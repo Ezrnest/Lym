@@ -111,6 +111,57 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun anActualNormalReceiptDischargesOnlyTheCalleeFailurePath() {
+        val file = root.resolve("store").createDirectories().resolve("Box.lym")
+        val program = """
+            package store
+            import lym.core.*
+            import lym.math.nat.order.*
+            public class Box(var value: Nat) {
+                public fun put(x: Nat): Unit #nothrow #terminating
+                    #modifies {this.value} #ensures { this.value == x } {
+                    this.value = x
+                }
+            }
+            public fun change(b: Box,v: Nat,refuse: Bool): Unit #terminating
+                #ensures { b.value == v }
+                #ensures throws { b.value == old(b.value) } {
+                if (refuse) { throw RuntimeException("stop") }
+                b.value = v
+                b.put(v)
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("store.snapshot")
+        val input = CompilationSession().use { session ->
+            file.writeText(program)
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            val partial = program.replace(" #terminating", "").replace(" #ensures { this.value == x }", "")
+                .replace("#ensures { b.value == v }", "")
+            file.writeText(partial)
+            val observed = session.check(listOf(file), listOf(root)).selectExport("store.change")
+            observed.owner.replay(observed.name)
+            val guard = """#requires { good: Lt(Nat.Zero,x) } else throw RuntimeException("zero")"""
+            for (bad in listOf(
+                program.replace(" #nothrow", ""),
+                partial.replace(" #nothrow", ""),
+                program.replace("#modifies", "$guard\n        #modifies"),
+                program.replace("b.put(v)", "b.put(0)"),
+                program.replace("b.put(v)", "b.put(v)\n    throw RuntimeException(\"after\")"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { compiler ->
+            val change = compiler.checkLibraryFor("store.change").selectExport("store.change")
+            change.owner.replay(change.name)
+            assertEquals(emptySet(), change.owner.replayDependencies(change.name).axioms)
+        }
+    }
+
     @Test fun anAccessFramePreservesTheCurrentProjectionOnBothExits() {
         val file = root.resolve("kept").createDirectories().resolve("Box.lym")
         val program = """

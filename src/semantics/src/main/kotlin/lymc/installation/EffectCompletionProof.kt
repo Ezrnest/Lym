@@ -42,6 +42,7 @@ import lymc.sir.SirHeapReceiver
 import lymc.sir.SirPostExit
 import lymc.sir.SirValuePost
 import lymc.sir.VirtualEffectCall
+import lymc.sir.effectTerminators
 import lymc.sir.nominalTypeHead
 
 private val semantics = LName("lym.program.semantics")
@@ -153,7 +154,7 @@ internal val effectCompletionReferences = setOf(codeSpec, machineType, hasComple
     entryHeapRequestCompletion, withEntryHeap, factoryCreationCompletes, bindFactoryCompletion, bindCallbackCompletion, bindCallbackExit,
     EffectCore.invoke, EffectCore.function, invokeCompletion, selectedClosureCompletionPostAt,
     liveState.child("intro"), sameNormalRegistry, concatenateNormalRegistryGrowth) +
-    setOf(completedWithNormalExit, reachedWithNormalExit, normalExit, falseElimProp) + callbackNormalExitReferences +
+    setOf(completedWithNormalExit, reachedWithNormalExit, linkedWorkerNormalExits, normalExit, falseElimProp) + callbackNormalExitReferences +
     linkedCallReferences + linkedRecursiveLoopReferences + linkedFactoryReferences + completionHeapReferences +
     CompletionEdge.entries.flatMap { listOf(it.post, it.rule) }
 
@@ -431,7 +432,17 @@ private fun linkedCompletionGoal(
     val returnedClosures = body.registeredCalls.keys.mapNotNull { site ->
         linkedWorkers.callee(site.target).returnedCompletion(runProof)?.let { site to it }
     }.toMap()
-    val targets = body.registeredCalls.keys.filter { it in returnedClosures || linkedWorkers.callee(it.target).sourceInterface.contract.hasRunLaw(runProof) }
+    // A caller can have an exceptional obligation after a state change. A normal-exit
+    // theorem rules out failure of the body, even if its post only describes success.
+    val observeNormal = heapPosts?.first?.any { it.value.exit == SirPostExit.RAISED } == true ||
+        (heapPosts != null || body.proofPoints.hasHeapProof) && effectTerminators(sir.blocks).any {
+            it is SirEffectTerminator.Handling || it is SirEffectTerminator.Cleanup
+        }
+    val targets = body.registeredCalls.keys.filter { site ->
+        val contract = linkedWorkers.callee(site.target).sourceInterface.contract
+        site in returnedClosures || contract.hasRunLaw(runProof) ||
+            observeNormal && runProof == RunProof.Exit && contract.guarantees.noThrow
+    }
     val factories = body.factorySlots.keys.toList()
     val invoked = body.calls.callbackInvocations.values.mapNotNullTo(mutableSetOf()) { it.parameter }
     val requirements = LinkedWorkerRequirements(targets, factories, loops = body.proofPoints.accessibleLoops,
@@ -483,7 +494,7 @@ private fun linkedCompletionGoal(
         callee.callbackPolicies.isEmpty() && callee.accessPolicy?.contract?.modifies != null
     }
     val calls = LinkedWorkerCalls.prepare(body.context, linkedWorkers, requirements, accessor, factoryCompletion = factoryLaws,
-        directAccess = frameAccess) { scope, reference, _ ->
+        directAccess = frameAccess, observeNormal = observeNormal) { scope, reference, _ ->
         returnedClosures[reference.instance]?.let { returned ->
             return@prepare linkedInvocationReturnedClosureCompletionType(kernel, scope, reference, returned, accessor)
         }
@@ -2904,8 +2915,11 @@ private class EffectCompletionProof(
             val framed = registry.registeredAccessLaw(scope, target)?.let { access ->
                 frameInvocation(scope, machine, result, program, before, targetPost, call, checked, growth, access, completed, observation)
             }
+            val normal = call.normalLaw?.let { law ->
+                listOf(call.argument, before.value, growth).fold(law, LymTerm::App)
+            }
             return composeInvocationAtExit(scope, machine, result, program, before, targetPost, completed, observation,
-                capturesFailure, returnsOutcome = outcomeCarrier != null, framed = framed)
+                capturesFailure, returnsOutcome = outcomeCarrier != null, framed = framed, normalRun = normal)
         }
         val known = callPositions(scope, machine, before, target.target.value, invocation.actualArguments,
             callObjects[target.target]?.entries.orEmpty()) {

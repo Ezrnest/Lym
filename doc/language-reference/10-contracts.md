@@ -696,6 +696,8 @@ fun certified(failure: Failure): Bool #nothrow by proof { @exact(refl) }
 
 ### 异常后置条件
 
+在证明异常出口的堆后件时，直接调用可使用被调函数的公开 `#nothrow` 保证。检查器将[同一次调用的无异常证明](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)用于当前实参和入口状态。该保证仅排除函数体抛出的异常。调用前的动态判定仍可能失败，后续语句也可能抛出异常。仅检查到达的出口时，不要求函数另有终止保证。这里的自动组合适用于无需额外回调或虚调用凭据的具名程序。
+
 普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。调用方可在非递归直接调用中使用该保证。分组函数在最后一组使用全部实参实例化该保证。
 
 异常上界须覆盖所有公开异常。省略 `#throws` 时使用默认的 `RuntimeException`。命题中的 `error` 具有该上界类型。每个异常出口都须证明该命题。`#nothrow` 不能与 `#ensures throws` 并用。当前检查器要求自动建立异常后置条件，不接受条款后的显式 [`by proof`](#102-ensures)。处理器在接收本次调用的异常时可以使用证据，所捕获的仍是原异常对象。

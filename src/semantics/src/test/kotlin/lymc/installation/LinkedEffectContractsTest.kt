@@ -52,7 +52,7 @@ class LinkedEffectContractsTest {
             assertNotNull(call.invoke(bound(0)).constantApplication()).first)
 
         val signed = RegisteredValuePostLaws(call, callee, accessor)
-        val observation = assertNotNull(signed.at(RegisteredProofCall(callee, bound(0), owner, call), addedBinders = 0))
+        val observation = assertNotNull(signed.at(RegisteredProofCall(callee, bound(0), owner, call, normalLaw = null), addedBinders = 0))
         val actualPredicate = applyConstant(predicate, listOf(actual), listOf(bound(2), bound(1), bound(0)))
         assertEquals(actualPredicate, observation.predicate.body)
         val scope = CoreContext.empty.extend("A", LymTerm.Sort(actual)).extend("value", bound(0))

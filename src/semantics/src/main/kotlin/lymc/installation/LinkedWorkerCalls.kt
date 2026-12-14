@@ -124,6 +124,7 @@ internal data class LinkedCallReference(
 
 internal data class RegisteredProofCall(
     val callee: EffectCallBinding, val argument: LymTerm, val law: LymTerm, val reference: LinkedCallReference,
+    val normalLaw: LymTerm?,
 )
 
 /** Shared call bindings for one checked worker. Certificate-specific laws belong to [LinkedWorkerCalls]. */
@@ -238,7 +239,8 @@ internal class LinkedWorkerCalls private constructor(
             ?: callSlots.entries.firstOrNull { (_, slot) -> call.instance == null && matches(slot) }?.key
             ?: throw CoreKernelException("registered call has no checked capability slot")
         val (reference, law) = registeredLaw(scope, target)
-        return RegisteredProofCall(callees.getValue(target.target), call.argument, law, reference)
+        return RegisteredProofCall(callees.getValue(target.target), call.argument, law, reference,
+            laws.getValue(target).normalSlot?.let(scope::termAt))
     }
 
     fun matchValuePosts(
@@ -335,8 +337,10 @@ internal class LinkedWorkerCalls private constructor(
             factoryCompletion: LinkedFactoryCompletionPremises? = null,
             directAccess: Set<EffectCallInstance> = emptySet(),
             kernel: LymKernel? = null,
+            observeNormal: Boolean = false,
             premise: (CoreContext, LinkedCallReference, EffectCallBinding) -> LymTerm,
-        ): LinkedWorkerCalls = prepareCalls(initial, worker, requirements, accessor, premise, factoryCompletion, directAccess, kernel)
+        ): LinkedWorkerCalls = prepareCalls(initial, worker, requirements, accessor, premise, factoryCompletion, directAccess,
+            kernel, observeNormal)
 
         fun prepareValuePosts(
             initial: CoreContext, worker: CheckedLinkedWorkers, requirements: LinkedWorkerRequirements, accessor: (LName) -> LName,
@@ -348,6 +352,7 @@ internal class LinkedWorkerCalls private constructor(
             factoryCompletion: LinkedFactoryCompletionPremises? = null,
             directAccess: Set<EffectCallInstance> = emptySet(),
             kernel: LymKernel? = null,
+            observeNormal: Boolean = false,
         ): LinkedWorkerCalls {
             val body = linked.body
             val sir = linked.sir
@@ -380,7 +385,15 @@ internal class LinkedWorkerCalls private constructor(
                         callee.returnedClosureDepth)
                     scope = scope.extend("returnedClosure", type)
                 }
-                laws[target] = RegisteredCallPremise(slot, call, valuePosts, accessSlot, returnedClosureSlot)
+                // Use the ordinary registered normal-exit theorem for this very invocation.
+                // A receipt requiring additional entry evidence cannot be assumed unconditionally.
+                val normalSlot = if (observeNormal && callee.sourceInterface.noThrow && callee.hasNormalExitProof &&
+                    !call.hasEntryAdmissions && call.callbackParameters.isEmpty() && call.outcomeCarrier == null) {
+                    scope.size.also {
+                        scope = scope.extend("callNormal", linkedInvocationNormalType(call.weaken(it - slot), accessor))
+                    }
+                } else null
+                laws[target] = RegisteredCallPremise(slot, call, valuePosts, accessSlot, returnedClosureSlot, normalSlot)
             }
             val factories = requirements.factories.associateWith { name ->
                 val method = body.calls.boundSignatures.getValue(name)
@@ -520,6 +533,7 @@ private class ParameterCallbackPremise(
 
 private class RegisteredCallPremise(
     val slot: Int, val call: LinkedCallReference, val valuePosts: RegisteredValuePostLaws?, val accessSlot: Int?, val returnedClosureSlot: Int?,
+    val normalSlot: Int?,
 )
 private class RecursiveLoopPremise(val slot: Int, val loop: LinkedRecursiveLoop)
 
