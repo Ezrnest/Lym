@@ -132,6 +132,8 @@ public fun setThenGet<A: Type>(c: Box<A>, value: A): A #nothrow
 
 正常返回值的后件也可用于证明新对象的初始状态。例如 `keep(x)` 保证 `result == x` 时，`Box<A>(keep(x))` 可据此证明初始内容等于 `x`。这只给出了这次调用返回值的性质。对象在堆中的位置仍由实际构造或已证明的分配条件取得。
 
+只读调用可以保持由多个字段计算得到的观察。若 `size()` 承诺 `#modifies {}`，客户可以据此证明另一属性 `limit = capacityOf(backing)` 保持。检查器先证明本次接收者的 `backing` 没有变化，再用等式逐项替换同一函数的参数。此推导无需展开 `capacityOf` 的定义。换用另一对象的字段，或放宽允许写入的位置，就需要额外证据。见[跨库的复合观察](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)。
+
 ### 公开逻辑属性与入口判定
 
 若公开属性直接等于一个私有可变字段，且字段类型不依赖类的参数或宇宙变量，普通前提可以在需要判定时读取该值。例如以下方法在每次调用时按当前上界检查，别名写入后不能沿用旧的判定结果。

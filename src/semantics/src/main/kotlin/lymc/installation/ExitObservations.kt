@@ -225,8 +225,50 @@ internal class ExitObservationProofs(
             if (atomic) substituteReachedEqualities(goal) else null
         }
         val proof = search(goal, shape) { specialized } ?: specialized ?: (if (atomic) specializeFact(goal) else null)
+            ?: (if (atomic) applicationEquality(goal) else null)
             ?: reached.measured.firstNotNullOfOrNull { proveMeasuredValueBridge(kernel, scope, goal, it) }
         previous.add(Answer(goal, proof))
+        return proof
+    }
+
+    /** Reached equalities need only agree by conversion with the operands
+     * of an observation. Rebuild the common application one argument at a
+     * time. Each recursive goal concerns a strict subterm of both operands. */
+    private fun applicationEquality(goal: LymTerm): LymTerm? {
+        val (equality, terms) = reduce(goal).constantApplication() ?: return null
+        if (equality.name != CorePrelude.EQ || terms.size != 3 || equations().isEmpty()) return null
+        val rank = equality.levels.singleOrNull() ?: return null
+        val (type, left, right) = terms
+        val (head, first) = left.constantApplication() ?: return null
+        val (other, second) = right.constantApplication() ?: return null
+        if (head != other || first.size != second.size || first.isEmpty()) return null
+        var function: LymTerm = head
+        var proof = CorePrelude.eqRefl(type, left, rank)
+        for ((i, from) in first.withIndex()) {
+            val to = second[i]
+            if (!queries.hasSameStructure(from, to)) {
+                val binder = kernel.whnf(scope, kernel.infer(scope, function)) as? LymTerm.Pi ?: return null
+                val domain = binder.domain
+                if (!queries.isDefEq(scope, domain, from, to)) {
+                    val level = (kernel.whnf(scope, kernel.infer(scope, domain)) as? LymTerm.Sort)?.level ?: return null
+                    val applied = first.drop(i + 1).fold(LymTerm.App(function.weaken(1), bound(0)) as LymTerm) { term, fixed ->
+                        LymTerm.App(term, fixed.weaken(1))
+                    }
+                    val body = CorePrelude.eqType(type.weaken(1), left.weaken(1), applied, rank)
+                    try {
+                        // A dependent suffix can cease to typecheck at a variable argument.
+                        kernel.checkTerm(scope.extend(null, domain), body, prop())
+                    } catch (failure: CoreKernelException) {
+                        if (failure.missingDeclaration != null) throw failure
+                        return null
+                    }
+                    val same = findProof(CorePrelude.eqType(domain, from, to, level)) ?: return null
+                    proof = applyConstant(transport, listOf(level, level(0)),
+                        listOf(domain, LymTerm.Lam(domain, body), from, to, same, proof))
+                }
+            }
+            function = LymTerm.App(function, to)
+        }
         return proof
     }
 

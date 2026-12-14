@@ -369,6 +369,58 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun anOpaqueFunctionOfPreservedFieldsAlsoStaysEqual() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")
+        val source = """
+            package cells
+            import lym.core.*
+            public inductive class Storage<A: Type>: Type {
+                private case store(capacity: Size, info: A): Storage<A>
+            }
+            public ghost fun logical<A: Type>(a: Storage<A>): Size = a.capacity
+            public class Box<A: Type>(private var stored: Storage<A>, private var n: Size) {
+                public ghost val length: Size = this.n
+                public fun size(): Size #nothrow #noescape(this) #terminating
+                    #reads {this} #modifies {} #ensures { result == old(this.length) } = this.n
+                public ghost val pair: Pair<Size,Size> = (this.n,logical<A>(this.stored))
+                public ghost val other: Size = logical<A>(this.stored)
+            }
+        """.trimIndent()
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Use.lym")
+        val use = """
+            package use
+            import cells.*
+            public fun count<A: Type>(xs: Box<A>, ys: Box<A>): Size #nothrow #terminating
+                #ensures { result == old(xs.length) }
+                #ensures { xs.other == old(xs.other) }
+                #ensures { xs.pair == old(xs.pair) } = xs.size()
+        """.trimIndent()
+        fun publish(text: String, name: String): LogicLibraryInput {
+            val header = root.resolve(name)
+            provider.writeText(text)
+            val abi = CompilationSession().use { it.publishInterface(listOf(provider), listOf(providerRoot), header) }
+            Files.delete(provider)
+            return LogicLibraryInput(header, abi.sha256)
+        }
+        val immutable = publish(source, "read.lymlib")
+        val mutable = publish(source.replace("#modifies {}", "#modifies {this}"), "write.lymlib")
+        CompilationSession(listOf(immutable)).use { compiler ->
+            client.writeText(use)
+            val proof = compiler.check(listOf(client), listOf(clientRoot)).selectExport("use.count")
+            assertEquals(emptySet(), proof.owner.replayDependencies(proof.name).axioms)
+            for (bad in listOf(use.replace("old(xs.other)", "old(ys.other)"), use.replace("old(xs.pair)", "old(ys.pair)"))) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+            compiler.replaceLibraries(listOf(mutable))
+            client.writeText(use)
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertContains(failure.message.orEmpty(), "#ensures")
+        }
+    }
+
     @Test fun aReadOnlyReceiverFrameOpensAtEachGenericCall() {
         val provider = root.resolve("cells").createDirectories().resolve("Box.lym")
         val source = """
