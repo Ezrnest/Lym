@@ -1,0 +1,24 @@
+package fill
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.math.nat.plus
+import step.Series
+
+universe u
+
+public fun blocks<A: Type u>(front: A, left: Nat, back: A, right: Nat, ready: Bool):
+    Series<A, plus(left, right)> #transparent
+    #requires { ready == true }
+    #decreases { plus(left, right) }
+= when (left) {
+    case Succ(k) => {
+        val rest = blocks<A>(front, k, back, right, true)
+        Series.more<A, plus(k, right)>(front, rest)
+    }
+    case Zero => when (right) {
+        case Succ(j) => Series.more<A, j>(back, blocks<A>(front, Zero, back, j, true))
+        case Zero => Series.empty<A>
+    }
+}

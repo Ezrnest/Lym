@@ -155,6 +155,49 @@ internal class WellFoundedRecursionTest : ReplayCacheFixture() {
         CompilationSession(listOf(LogicLibraryInput(archive, publication.sha256))).use { it.check(listOf(customer), roots) }
     }
 
+    @Test fun threeCarriedValuesIncludeAnAbstractTypeAndGeneralizeALaterDependentArgument() {
+        val text = """
+            package counts
+            import lym.core.*
+            import lym.core.Nat.Zero
+            import lym.core.Nat.Succ
+            import lym.math.nat.plus
+            universe u
+            public ghost fun cost<A: Type u>(left: Nat, marker: A, right: Nat): Nat #transparent = plus(left, right)
+            public inductive class Box<n: Nat>(value: Bool): Type
+            public fun transfer<A: Type u>(left: Nat, marker: A, row: Box<left>, right: Nat, ready: Bool):
+                A #transparent #requires { ready == true } #decreases { cost<A>(left, marker, right) } =
+                when (left) {
+                    case Succ(k) => transfer<A>(k, marker, Box<k>(row.value), right, true)
+                    case Zero => when (right) {
+                        case Zero => marker
+                        case Succ(j) => {
+                            check { transfer<A>(Zero, marker, row, j, true) == transfer<A>(Zero, marker, row, j, true) }
+                                by proof { @exact(refl) }
+                            transfer<A>(Zero, marker, row, j, true)
+                        }
+                    }
+                }
+            public theorem result<A: Type u>(x: A): transfer<A>(2, x, Box<2>(true), 3, true) == x
+                by proof { @exact(refl) }
+        """.trimIndent()
+        val file = source("counts/Transfer.lymx", text)
+        CompilationSession().use { session ->
+            session.check(listOf(file), roots)
+            fun reject(before: String, after: String, message: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), message)
+            }
+            reject("k, marker, Box<k>", "k, marker, Box<Succ(k)>", "type mismatch")
+            reject("j, true) ==", "Succ(j), true) ==", "declared decrease")
+            reject("row, j, true)\n", "row, Succ(j), true)\n", "declared decrease")
+            reject("right, true)", "right, false)", "precondition")
+            reject("cost<A>(left, marker, right)", "cost<Box<left>>(left, row, right)", "fixed across recursive calls")
+            reject("cost<A>(left, marker, right)", "0", "depend on an ordinary parameter")
+        }
+    }
+
     @Test fun changingOneRecursiveArgumentChecksBothTheEdgeAndItsReturnFamily() {
         val path = "stride/Countdown.lymx"
         val text = fixtures.resolve(path).readText()

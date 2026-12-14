@@ -87,7 +87,7 @@ provider=examples/program-contracts/user-proofs/provider
 
 ### 单独验收安装版证明附件
 
-通过 `--case recursion --case series` 分别检查[库递归的展开方程](../tests/installed-toolchain/recursion/stride/Countdown.lymx)和[带依赖返回的关系递归](../tests/installed-toolchain/recursion/step/Series.lymx)。客户独立核对结果，另需提供方补交被透明计算引用的私有下降证明。`--case trail` 对[按距离更新的游标](../tests/installed-toolchain/recursion/route/Trail.lymx)验证全函数度量、一般展开方程、单步递归及具体结果，核对客户证明内含的同包定理。
+通过 `--case recursion --case series` 分别检查[库递归的展开方程](../tests/installed-toolchain/recursion/stride/Countdown.lymx)和[带依赖返回的关系递归](../tests/installed-toolchain/recursion/step/Series.lymx)。客户独立核对结果，另需提供方补交被透明计算引用的私有下降证明。`--case trail` 对[按距离更新的游标](../tests/installed-toolchain/recursion/route/Trail.lymx)验证全函数度量、一般展开方程、单步递归及具体结果，核对客户证明内含的同包定理。`--case blocks` 分别发布索引序列和[按两段长度之和递归的函数](../tests/installed-toolchain/recursion/fill/Blocks.lymx)，移走提供方源码再核对两段的长度、次序和空段。
 
 脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[符号层级与声明身份](../tests/installed-toolchain/levels)、[树高与行列索引归纳](../tests/installed-toolchain/indexed)、[良基递归](../tests/installed-toolchain/recursion)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)、[第三方工作体](../examples/program-contracts/user-proofs)、[私有类、方法、递归组与归纳族](../tests/installed-toolchain/worker-evidence)和[子群与函子范畴](../tests/installed-toolchain/structures)等项目。项目及附件清单以本次报告为准。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
 

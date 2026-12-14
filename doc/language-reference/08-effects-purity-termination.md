@@ -45,9 +45,11 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 用 `#decreases { measure }` 声明普通顶层函数的递归度量。度量在形参和前提的作用域内检查为 `Nat`。每次直接自调用都用实际实参实例化度量与 `#requires`，证明 `natLe(Succ(递归调用度量), 调用者度量)`。下降证据可来自调用所在分支的局部事实或 `check`。递归保持类型参数与层级。
 
-例如，归并排序的两半分别需要长度下降证明。当前检查器接受带 `#terminating` 的普通程序的自然数度量。对[全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)，度量可以是一个普通数据形参上的表达式，形参的类型在调用之间固定。其余形参和返回类型可依赖它。适用的参数组和前提限制与下述关系形式相同。
+例如，归并排序的两半分别需要长度下降证明。当前检查器接受带 `#terminating` 的普通程序的自然数度量。对[全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)，度量可以依赖一个或多个普通数据形参。参与度量的形参类型须在调用之间固定，可使用泛型参数。其余形参、前提和返回类型可以依赖这些数据。适用的参数组和前提限制与下述关系形式相同。
 
 [游标](../../tests/installed-toolchain/recursion/route/Trail.lymx)每步重新构造并翻转标志，度量只读剩余距离。`#decreases { height(c) }` 按距离检查新游标，程序仍向下一步传递整个游标。若下降目标按定义化为自然数小于等于自身，检查器可自动给出反身性证明。
+
+[两段序列](../../tests/installed-toolchain/recursion/fill/Blocks.lymx)用 `#decreases { plus(left, right) }`。第一段每次减少 `left`，当 `left` 为零时，第二段每次减少 `right`。每次调用都按两个实参重算下降命题，返回的 `Series` 长度也由这两个实参决定。
 
 ### 良基关系
 

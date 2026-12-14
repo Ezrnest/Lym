@@ -274,6 +274,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)核对两种初始标志和距离 0、1、2、9、20，并检查度量函数及可达性见证未进入执行代码。
 
+### 多个形参上的度量
+
+先发布[索引序列](../../../tests/installed-toolchain/recursion/step/Series.lymx)，移走源码后再发布[两段序列](../../../tests/installed-toolchain/recursion/fill/Blocks.lymx)。度量和返回长度都是第 2、4 项的和。第一段左边减少，第二段右边减少。保持任一项不变且另一项也不减、篡改前提、给错尾部长度、互换任意两个元素或少写一项均被拒绝。
+
+[客户](../../../tests/installed-toolchain/recursion/client/Blocks.lymx)证明任意层级的两个元素按一项和两项的次序排列。具体计算另验两段都有、任一段为空和两段都为空。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/WellFoundedRecursionTest.kt)还让度量函数接收三项，其中一项有抽象类型，另一个不参与度量的形参类型随首项变化。[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)核对左段长度 0、1、4 和右段长度 0、1、3 的九种组合。
+
+单独运行安装版 `--case blocks --jobs 1 --profile` 用 25.37 秒。首次检查客户十条声明用 919 毫秒，同会话复查和新进程恢复分别 3 和 885 毫秒，均未重新定型。移走签发输入后五份附件各自完整复核，大小在 30,031 至 30,477 字节之间，单份复核用 1.65 至 1.69 秒，没有待补定理或公理依赖。
+
 ### 多动机归纳
 
 [生成策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)、[树及其计算方程](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)和[索引互归纳族](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)分别独立发布。这里的动机是对每个索引和该索引下的对象要证明的命题。

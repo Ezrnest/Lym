@@ -421,6 +421,32 @@ def trail_case(checker, record, *, profile=False):
             audit.verify(name, f"client.{name}", verified={"client.unfold"} if name == "turnOnce" else ())
 
 
+def blocks_case(checker, record, *, profile=False):
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+        names = ("order", "both", "first", "last", "neither")
+        with audit.issue() as issuer:
+            issuer.publish("step", RECURSION, ["step/Series.lymx"], "series", side="series")
+            shutil.rmtree(issuer.directory / "series")
+            provider, _ = issuer.publish("fill", RECURSION, ["fill/Blocks.lymx"], dependencies=issuer.libraries)
+            check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, [
+                ("sameLeft", "front, k, back, right", "front, Succ(k), back, right", ["declared decrease"]),
+                ("sameRight", "Zero, back, j", "Zero, back, Succ(j)", ["declared decrease"]),
+                ("wrongPremise", "back, right, true", "back, right, false", ["precondition"]),
+                ("wrongLength", "plus(k, right)>(front", "plus(k, Succ(right))>(front", ["type mismatch"]),
+            ])
+            shutil.rmtree(issuer.directory / "provider")
+            client = issuer.sources(RECURSION, "client", ["client/Series.lymx", "client/Blocks.lymx"], issuer.libraries)
+            check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
+                ("wrongOrder", "(x, 1, y, 2", "(y, 1, x, 2", ["type mismatch"]),
+                ("wrongCount", "[3, 3, 7, 7, 7]", "[3, 3, 7, 7]", ["type mismatch"]),
+            ])
+            for name in names:
+                issuer.export(f"client.{name}", client)
+        for name in names:
+            audit.verify(name, f"client.{name}")
+
+
 def finite_case(checker, record, *, profile=False):
     base = "fixture.quotient"
     prop, sound = "lym.logic.extensionality.propExt", "lym.quotient.quotSound"
@@ -558,6 +584,7 @@ CASES = {
     "recursion": recursion_case,
     "series": series_case,
     "trail": trail_case,
+    "blocks": blocks_case,
     "levels": example("binary", ["binary/Relation.lymx"],
         "client/Relation.lymx", "binary.swap", "client.joined",
         variants=(("symbolic", "client.symbolic"), ("guarded", "client.guarded"), ("concrete", "client.concrete")),

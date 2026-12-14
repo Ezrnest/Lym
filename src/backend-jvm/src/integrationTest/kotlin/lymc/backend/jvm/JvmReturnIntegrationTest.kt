@@ -179,6 +179,22 @@ class JvmReturnIntegrationTest {
         }
     }
 
+    @Test fun measuredBlocksPreserveEachSegmentAcrossChangesOfEitherIndex() {
+        val files = listOf(recursionSource("step", "Series.lymx"), recursionSource("fill", "Blocks.lymx"),
+            recursionSource("client", "Series.lymx"), recursionSource("client", "Blocks.lymx"))
+        val entry = CompilationSession().use {
+            it.check(files, listOf(output)).program("client.runs").prepare()
+        }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("blocks.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (left in listOf(0, 1, 4)) for (right in listOf(0, 1, 3)) {
+                assertEquals((List(left) { 3 } + List(right) { 7 }).toString(), executable.display(left, right))
+            }
+        }
+    }
+
     @Test fun wellFoundedSourceErasesTheCustomWitnessAndEvaluatesTheOriginalExample() {
         val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .map { it.resolve("tests/fixtures/language/checked-well-founded-recursion.lym") }.first { Files.isRegularFile(it) }

@@ -48,9 +48,11 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 [全函数程序](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt) 由 `elaboratePureProgram` 生成 `SirFunction` 和核心定义。存在成功后件时，证书中的 `result` 绑定到该函数的实际应用。[`PureLoopElaboration`](../../src/frontend/src/main/kotlin/lymc/elab/PureLoopElaboration.kt) 把支持的局部赋值和 `while` 转换为新的局部版本与受检循环调用。
 
-结构递归和[关系递归](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)共用[参数抽象](../../src/frontend/src/main/kotlin/lymc/elab/RecursiveParameters.kt)。在泛型前缀之后绑定下降参数，将其余形参和前提按原顺序放入返回族。关系在原词法作用域中解析，再检查它是否只依赖固定的泛型参数。关系形式给 `wellFoundedRec` 传入实际索引、`ghost` 见证和步骤函数。自然数度量形式把度量抽象成下降参数的函数，给 [`measureRec`](../../prelude/lym/math/nat/recursion/Measure.lymx) 传入该函数、实际索引和步骤函数。递归和纯循环共用按度量构造可达性见证的 `measureAccessibility`。步骤函数中只开放本轮的参数和前提。匹配下降参数时，回调与其他依赖它的形参一起在分支内细化。
+结构递归和[关系递归](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)共用[参数抽象](../../src/frontend/src/main/kotlin/lymc/elab/RecursiveParameters.kt)。在泛型前缀之后绑定下降参数，将其余形参和前提按原顺序放入返回族。关系在原词法作用域中解析，再检查它是否只依赖固定的泛型参数。关系形式给 `wellFoundedRec` 传入实际索引、`ghost` 见证和步骤函数。自然数度量形式把度量抽象成下降参数的函数，给 [`measureRec`](../../prelude/lym/math/nat/recursion/Measure.lymx) 传入该函数、实际索引和步骤函数。递归和纯循环共用按度量构造可达性见证的 `measureAccessibility`。
 
-回调要求先给索引和下降证据，再给返回族中的其余实参。递归调用在源码位置构造普通函数，先按源码顺序绑定实参和前提，再绑定下降证据，最后按回调的签名调用。只有一个索引时直接使用回调。证据使用实例化后的实际索引检查，程序对应检查和内核分别核验 SIR 与核心定义。见[递归语义](../language-reference/08-effects-purity-termination.md#良基关系)。
+[度量输入](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedInputs.kt)从已检查的度量项取得自由的值参数。只有一项时直接传入该值，多项时用 [Pair 组合](../../src/semantics/src/main/kotlin/lymc/sir/EffectValuePacket.kt)。返回族中的类型和度量表达式使用同一组投影。步骤函数给各分量单独的绑定，在其下重建回调类型，因而匹配每一项时都能细化回调和后续实参。把投影与回调实参传给这层函数时，内核检查原类型和投影重建后的类型定义相等。步骤函数中只开放本轮的参数和前提。匹配下降参数时，回调与其他依赖它的形参一起在分支内细化。
+
+回调要求先给索引和下降证据，再给返回族中的其余实参。递归调用在源码位置构造普通函数，先按源码顺序绑定实参和前提，再绑定下降证据，最后按回调的签名调用。只有一个值参数且没有前提时直接使用回调。证据使用实例化后的实际索引检查，程序对应检查和内核分别核验 SIR 与核心定义。见[递归语义](../language-reference/08-effects-purity-termination.md#良基关系)。
 
 [效果程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt) 先由 `prepareEffectSource` 准备参数、前提和结果，再由 `elaborateEffectBody` 构造核心计算与 `SirEffectFunction`。可变局部以独立身份跟踪当前槽位。分支汇合传递外层仍可见的状态，循环区分回边、退出和函数返回。异常路径保留抛出前的更新，清理代码须处理实际到达的出口。安装时根据声明要求核验访问范围、退出、终止和后件证据。支持范围见[效果与终止](../language-reference/08-effects-purity-termination.md)。
 

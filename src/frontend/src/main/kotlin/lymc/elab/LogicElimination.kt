@@ -50,7 +50,7 @@ internal class StructuralCall(
     val target: LName,
     override val arity: Int,
     override val genericParameterCount: Int,
-    override val subjectOperand: Int,
+    val subjectOperand: Int,
     val match: Int,
     private val hypotheses: Map<Int, Int>,
 ) : RecursiveTarget {
@@ -65,7 +65,7 @@ internal class StructuralCall(
     fun hypothesis(scope: LogicScope, field: Int): LymTerm = bound(scope.bindings.lastIndex - hypotheses.getValue(field))
 }
 
-internal class StructuralMatch(val syntax: Expr.When, val parameters: RecursiveParameters)
+internal class StructuralMatch(val syntax: Expr.When, val subjectPosition: Int, val parameters: RecursiveParameters)
 
 internal sealed interface EffectRegionBody {
     val span: SourceSpan
@@ -1244,7 +1244,7 @@ internal class LogicElimination(
         val recursive = target.family.recursor.constructorCases.any { it.recursiveFields.isNotEmpty() }
         if (target.hasFixedIndex() && (!recursive || syntax.cases.size < target.family.recursor.constructorCases.size &&
                 syntax.cases.all { it.pattern.withoutAlias() is Pattern.Constructor })) return null
-        return StructuralMatch(syntax, parameters)
+        return StructuralMatch(syntax, position, parameters)
     }
 
     fun structuralDefinition(
@@ -1253,12 +1253,12 @@ internal class LogicElimination(
         elaborateCase: (Expr, LogicScope, LymTerm?) -> LymTerm,
     ): LymTerm {
         val root = match.parameters
-        if (root.subjectPosition == root.prefix.bindings.size) {
+        if (match.subjectPosition == root.prefix.bindings.size) {
             val lowered = structuralElimination(match, root.prefix, function, ::logicalGuard, elaborateCase, logicalMatch)
             return root.prefix.lambda(lowered.term)
         }
         val lowered = structuralElimination(match, root.scope, function, ::logicalGuard, elaborateCase, logicalMatch)
-        return root.scope.lambda(lowered.select(root.parameter(root.subjectPosition), root.scope))
+        return root.scope.lambda(lowered.select(root.parameter(match.subjectPosition), root.scope))
     }
 
     fun structuralProgram(
@@ -1269,7 +1269,7 @@ internal class LogicElimination(
     ): PureValue {
         val root = match.parameters
         val lowered = structuralElimination(match, root.scope, function, elaborateGuard, elaborateValue, executableMatch)
-        val subject = PureValue(SirValue.Local(root.subjectPosition), root.parameter(root.subjectPosition))
+        val subject = PureValue(SirValue.Local(match.subjectPosition), root.parameter(match.subjectPosition))
         return lowered.programMatch(subject, root.scope, structural = true) { SirValue.Local(it) }
     }
 
@@ -1290,7 +1290,7 @@ internal class LogicElimination(
             indices = family.indices.map { it.weaken(added) },
         )
         val motive = structuralMotive(match, family).let { it.copy(term = it.term.weaken(added)) }
-        val definition = StructuralDefinition(function, root.subjectPosition - prefix.bindings.size, prefix.bindings.size)
+        val definition = StructuralDefinition(function, match.subjectPosition - prefix.bindings.size, prefix.bindings.size)
         val selection = expressionSelection(match.syntax, outer, elaborateGuard, elaborateCase)
         val coverage = constructorBranches(selection, family.family)
         return cases(selection, outer, liftedFamily, motive, definition, emitter, coverage)

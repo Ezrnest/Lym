@@ -1766,7 +1766,7 @@ internal class LogicTerms(
             val recursion = recursiveCall(scope, self, operands.size + requirements.size, generics, levels, where)
             if (recursion is WellFoundedCall) {
                 val call = recursion.reference(scope, kernel, where, ::caseOperand)
-                val edge = recursion.edge(this, scope, operands[recursion.subjectOperand].span)
+                val edge = recursion.edge(this, scope, where) { operands[it].span }
                 return applyChecked(kernel, scope.context, call.term, operands + requirements + edge)
             }
             check(recursion is StructuralCall)
@@ -3653,7 +3653,7 @@ internal class LogicTerms(
             val recursion = recursiveCall(scope, self, arguments.size + requirements.size, generics, applied?.universeArgs, span)
             if (recursion is WellFoundedCall) {
                 val call = recursion.reference(scope, kernel, span, ::caseOperand)
-                val edge = recursion.edge(this, scope, arguments[recursion.subjectOperand].span)
+                val edge = recursion.edge(this, scope, span) { arguments[it].span }
                 val proof = ProgramOperand(edge.span) { type ->
                     val term = checkNotNull(edge.build)(type)
                     PureValue(SirValue.Proof(term), term)
