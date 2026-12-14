@@ -5,7 +5,7 @@ import json
 from check_installed_toolchain import run
 
 
-def check_search(checker, inputs, issuer, environment, record):
+def replay_pair(checker, inputs, issuer, environment):
     elapsed = {}
 
     def inspect(stage, *options):
@@ -23,6 +23,11 @@ def check_search(checker, inputs, issuer, environment, record):
     traces = inspect("first")
     if traces != inspect("repeat"):
         raise RuntimeError("repeated search changed the branch order, goals or cost")
+    return traces, elapsed
+
+
+def check_search(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     if len(traces) != 5 or not all(t["result"] == "closed" for t in traces):
         raise RuntimeError(f"unexpected source tactic invocations: {traces}")
     selected = [event for t in traces for event in t["events"] if event["operation"] == "matchRules"]
@@ -38,3 +43,19 @@ def check_search(checker, inputs, issuer, environment, record):
             or retry[1]["target"] != retry[4]["target"] or retry[2]["target"] == retry[5]["target"]):
         raise RuntimeError(f"unexpected branch targets: {retry}")
     record("search", searchSeconds=elapsed, tacticTrace=traces)
+
+
+def check_schedule(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if len(traces) != 6 or not all(t["result"] == "closed" for t in traces):
+        raise RuntimeError(f"unexpected scheduling attempts: {traces}")
+    a, b = "zero.atZero", "one.atOne"
+    expected = [[a], [a, b], [a, b, a], [a, b, a, b], [a, b, a, b, a], [a, b, a, b, a]]
+    for trace, rules in zip(traces, expected):
+        if [r for e in trace["events"] if e["operation"] == "apply" for r in e["rules"]] != rules:
+            raise RuntimeError(f"unexpected candidate order: {trace}")
+    for trace, size in zip(traces[4:6], (5, 1)):
+        actions = [e["operation"] for e in trace["events"]]
+        if actions.count("matchRules") != size or actions.count("intro") != 4 * size:
+            raise RuntimeError(f"wrong prefix replay count: {actions}")
+    record("schedule", searchSeconds=elapsed, tacticTrace=traces)

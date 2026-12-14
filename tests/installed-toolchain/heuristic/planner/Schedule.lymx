@@ -1,0 +1,70 @@
+package planner
+
+import lym.core.*
+import lym.proof.plan.*
+
+// Lower is better. Inspect the new premise, after the selected witness has been substituted.
+public fun preferZero(goal: ProofGoal): Nat #transparent = when (goal.target()) {
+    case ProofTerm.application(_, List.cons(ProofTerm.natural(Nat.Zero()), List.nil())) => 0
+    case _ => 1
+}
+
+public fun preferOne(goal: ProofGoal): Nat #transparent = when (goal.target()) {
+    case ProofTerm.application(_, List.cons(ProofTerm.natural(Nat.Succ(Nat.Zero())), List.nil())) => 0
+    case _ => 1
+}
+
+public fun tied(goal: ProofGoal): Nat #transparent = 1
+
+private fun accept(goal: ProofGoal): Nat = 0
+
+private fun introduce(count: Nat): ProofPlan = ProofPlan.repeat(count, ProofPlan.sequence([ProofAction.intro]))
+
+// On a tie, visit both branches in query order before trying their premises in that same order.
+private fun visits(turns: Nat, a: ProofPlan, b: ProofPlan, lastA: ProofPlan, lastB: ProofPlan): List.{1}<ProofPlan> =
+    when (turns) {
+        case Nat.Zero => [lastA, lastB]
+        case Nat.Succ(n) => List.cons(a, List.cons(b, visits(n, a, b, lastA, lastB)))
+    }
+
+private fun assess(score: ProofGoal -> Nat, goal: ProofGoal): ProofStep<Bool, ProofPlan> = when (score(goal)) {
+    case Nat.Zero => ProofStep.perform<Bool, ProofPlan>(ProofAction.assumption, true)
+    case Nat.Succ(_) => ProofStep.fail<Bool, ProofPlan>("deferred premise")
+}
+
+private fun two(choices: List<ProofRuleMatch>, resume: ProofRef -> ProofRef -> ProofStep<Bool, ProofPlan>): ProofStep<Bool, ProofPlan> =
+    when (choices) {
+        case List.cons(ProofRuleMatch.matched(_, _, a, _), List.cons(ProofRuleMatch.matched(_, _, b, _), _)) => resume(a)(b)
+        case _ => ProofStep.fail<Bool, ProofPlan>("expected two applicable rules")
+    }
+
+private fun replay(groups: List<ProofRuleGroup>, left: Bool, score: ProofGoal -> Nat, depth: Nat): ProofPlan =
+    ProofPlan.complete(ProofPlan.sequencePlans([introduce(depth), proofStepping(false,
+        { applied: Bool -> { goal: ProofGoal -> if (applied) assess(score, goal)
+            else ProofStep.matchRules<Bool, ProofPlan>(groups, { choices -> two(choices, { a -> { b ->
+                ProofStep.perform<Bool, ProofPlan>(ProofAction.apply(if (left) a else b), true)
+            } }) }) } })]))
+
+@tactic
+public fun fromRoot(first: ProofRuleGroup, second: ProofRuleGroup, score: ProofGoal -> Nat, depth: Nat, turns: Nat): ProofPlan = {
+    val groups = [first, second]
+    ProofPlan.firstPlan(visits(turns, replay(groups, true, score, depth), replay(groups, false, score, depth),
+        replay(groups, true, accept, depth), replay(groups, false, accept, depth)))
+}
+
+// Move all shared work out of the replay loop. Even the rule references stay valid inside this runPlan.
+private fun expand(rule: ProofRef, score: ProofGoal -> Nat): ProofPlan = ProofPlan.complete(
+    ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.apply(rule)]),
+        proofStepping(false, { _: Bool -> { goal: ProofGoal -> assess(score, goal) } })]))
+
+private fun schedule(choices: List<ProofRuleMatch>, score: ProofGoal -> Nat, turns: Nat): ProofStep<Bool, ProofPlan> =
+    two(choices, { a -> { b -> ProofStep.runPlan<Bool, ProofPlan>(
+        ProofPlan.firstPlan(visits(turns, expand(a, score), expand(b, score), expand(a, accept), expand(b, accept))), true, true)
+    } })
+
+@tactic
+public fun atFork(first: ProofRuleGroup, second: ProofRuleGroup, score: ProofGoal -> Nat, depth: Nat, turns: Nat): ProofPlan =
+    ProofPlan.sequencePlans([introduce(depth), proofStepping(false, { tried: Bool -> { _: ProofGoal ->
+        if (tried) ProofStep.fail<Bool, ProofPlan>("no premise closed")
+        else ProofStep.matchRules<Bool, ProofPlan>([first, second], { choices -> schedule(choices, score, turns) })
+    } })])

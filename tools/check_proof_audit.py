@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 
 from check_installed_toolchain import maintenance_tool, receipt, run
-from check_heuristic_search import check_search
+from check_heuristic_search import check_schedule, check_search
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -180,6 +180,10 @@ def main():
                         "client/Select.lymx", "one.atOne", "client.reconsider",
                         provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_search,
                         independent=(("search", "search/Select.lymx"), ("zero", "zero/Choose.lymx"))),
+            pool.submit(check_case, checker, reporter("schedule"), "zero", ["zero/Choose.lymx"],
+                        "client/Schedule.lymx", "zero.atZero", "client.replayFirst",
+                        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_schedule,
+                        independent=(("planner", "planner/Schedule.lymx"), ("one", "one/Choose.lymx"))),
             pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",
                         ["fixture/quotient/Multiset.lymx"], "fixture/quotient/client/Swap.lymx",
                         "fixture.quotient.swapAdjacent", "fixture.quotient.client.useSwap",

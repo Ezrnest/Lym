@@ -1,0 +1,30 @@
+package client
+
+import lym.logic.Exists
+import planner.*
+import zero.initial
+import one.successor
+
+public theorem favorFirst(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+    @atFork(initial, successor, preferZero, 0, 1)
+}
+
+public theorem favorSecond(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+    @atFork(initial, successor, preferOne, 0, 1)
+}
+
+public theorem replayFirst(P: Nat -> Prop, p: P(0)): Exists<Nat, P> by proof {
+    @atFork(initial, successor, tied, 0, 1)
+}
+
+public theorem replaySecond(P: Nat -> Prop, q: P(1)): Exists<Nat, P> by proof {
+    @atFork(initial, successor, tied, 0, 1)
+}
+
+public theorem repeatRoot(P: Nat -> Prop): (a: Nat) -> (b: Nat) -> (c: Nat) -> (p: P(0)) -> Exists<Nat, P> by proof {
+    @fromRoot(initial, successor, tied, 4, 2)
+}
+
+public theorem repeatFork(P: Nat -> Prop): (a: Nat) -> (b: Nat) -> (c: Nat) -> (p: P(0)) -> Exists<Nat, P> by proof {
+    @atFork(initial, successor, tied, 4, 2)
+}

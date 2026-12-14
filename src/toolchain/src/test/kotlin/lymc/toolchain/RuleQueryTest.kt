@@ -117,6 +117,49 @@ internal class RuleQueryTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun scoresUseTheNewPremiseAndHoistingThePrefixStillReplaysTheWitness() {
+        val inputs = listOf(publish("planner/Schedule.lymx"), publish("one/Choose.lymx"), publish("zero/Choose.lymx"))
+        val client = copy("client/Schedule.lymx")
+        val original = client.readText()
+        val files = listOf(client)
+        val observations = LogicObservations(recordTactics = true)
+        val checked = CompilationSession(inputs).use { it.inspect(files, roots, observations) }
+        val traces = checkNotNull(observations.tacticTrace)
+        fun actions(index: Int, operation: String) = traces[index].events.filter { it.operation == operation }
+        fun verify(index: Int, theorem: String, vararg attempts: String) {
+            assertEquals(attempts.toList(), actions(index, "apply").flatMap { it.rules })
+            val name = LName("client.$theorem")
+            val replay = checked.selectExport(name.value).owner.replayDependencies(name)
+            assertEquals(setOf(LName(attempts.last())), replay.opaqueTheorems)
+            assertEquals(emptySet(), replay.axioms)
+        }
+        val a = "zero.atZero"
+        val b = "one.atOne"
+        verify(0, "favorFirst", a)
+        verify(1, "favorSecond", a, b)
+        assertEquals(actions(0, "assumption").single().target, actions(1, "rollback").single().target)
+        verify(2, "replayFirst", a, b, a)
+        verify(3, "replaySecond", a, b, a, b)
+        verify(4, "repeatRoot", a, b, a, b, a)
+        verify(5, "repeatFork", a, b, a, b, a)
+        assertEquals(20, actions(4, "intro").size)
+        assertEquals(4, actions(5, "intro").size)
+        assertEquals(5, actions(4, "matchRules").size)
+        assertEquals(1, actions(5, "matchRules").size)
+        assertTrue(traces[4].execution > traces[5].execution)
+        assertEquals(actions(4, "assumption").single().target, actions(5, "assumption").single().target)
+
+        client.writeText(original.substringBefore("public theorem") + "public theorem repeatFork" +
+            original.substringAfter("public theorem repeatFork"))
+        val failure = assertFailsWith<LogicDiagnostic> {
+            CompilationSession(TacticLimits(execution = 100), inputs).use { it.check(files, roots) }
+        }
+        assertContains(failure.message.orEmpty(), "execution budget exhausted")
+        client.writeText(original.replaceFirst("p: P(0), q: P(1)", "q: P(2)"))
+        val unrelated = assertFailsWith<LogicDiagnostic> { CompilationSession(inputs).use { it.check(files, roots) } }
+        assertContains(unrelated.message.orEmpty(), "no premise closed")
+    }
+
     @Test fun dependencyEdgesDescribeMissingSlotsAndAnExplicitArgumentRenumbersThem() {
         val caller = source("scope/Graph.lymx", """
             package scope
