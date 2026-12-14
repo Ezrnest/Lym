@@ -1,0 +1,52 @@
+package lym.program.loop
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.wellfounded.AccessibilityTree
+import lym.math.nat.order.*
+
+universe u
+
+// A state may admit many different ranks, including for the same runtime inputs.
+public ghost fun rankedBelow<A: Type u>(rank: (A,Nat) -> Prop, x: A, upper: Nat): Prop #transparent =
+    Exists<Nat,{ n: Nat -> And<Lt<n,upper>,rank(x,n)> }>
+
+public ghost fun rankedStep<A: Type u>(rank: (A,Nat) -> Prop, next: A, current: A): Prop #transparent =
+    (n: Nat) -> rank(current,n) -> rankedBelow(rank,next,n)
+
+public theorem rankedBelowIntro<A: Type u>(rank: (A,Nat) -> Prop, x: A, upper: Nat, k: Nat,
+    smaller: Lt<k,upper>, ready: rank(x,k)): rankedBelow(rank,x,upper) by proof {
+    @exact(Exists(k,And(smaller,ready)))
+}
+
+private theorem lowerRank<A: Type u>(rank: (A,Nat) -> Prop, current: A, next: A, n: Nat,
+    source: rankedBelow(rank,current,Nat.Succ(n)), edge: rankedStep(rank,next,current)):
+    rankedBelow(rank,next,n) by proof {
+    @destruct(source,Exists(k,info))
+    @destruct(edge(k)(info.right),Exists(j,facts))
+    @exact(rankedBelowIntro(rank,next,n,j,natLeTransitive(Nat.Succ(j),k,n,facts.left,info.left),facts.right))
+}
+
+private theorem noRank<A: Type u>(rank: (A,Nat) -> Prop, current: A,
+    impossible: rankedBelow(rank,current,Nat.Zero)): False by proof {
+    @destruct(impossible,Exists(n,facts))
+    @exact(facts.left)
+}
+
+// Bound the tree by the *initial* rank. Later ranks never have to be
+// projected from an existential into a computational universe.
+private ghost fun rankTreeBelow<A: Type u>(rank: (A,Nat) -> Prop, fuel: Nat, at: A,
+    live: rankedBelow(rank,at,Nat.Succ(fuel))):
+    AccessibilityTree<A,{ y: A, x: A -> rankedStep(rank,y,x) },at> #transparent = when (fuel) {
+    case Nat.Zero => AccessibilityTree.step<A,{ y: A, x: A -> rankedStep(rank,y,x) },at>({ y, edge ->
+        falseElim<AccessibilityTree<A,{ y: A, x: A -> rankedStep(rank,y,x) },y>>(
+            noRank(rank,y,lowerRank(rank,at,y,Nat.Zero,live,edge)))
+    })
+    case Nat.Succ(n) => AccessibilityTree.step<A,{ y: A, x: A -> rankedStep(rank,y,x) },at>({ y, edge ->
+        rankTreeBelow(rank,n,y,lowerRank(rank,at,y,Nat.Succ(n),live,edge))
+    })
+}
+
+public ghost fun witnessedRankTree<A: Type u>(rank: (A,Nat) -> Prop, initial: A, n: Nat, start: rank(initial,n)):
+    AccessibilityTree<A,{ y: A, x: A -> rankedStep(rank,y,x) },initial> #transparent =
+    rankTreeBelow(rank,n,initial,rankedBelowIntro(rank,initial,Nat.Succ(n),n,ltSucc(n),start))

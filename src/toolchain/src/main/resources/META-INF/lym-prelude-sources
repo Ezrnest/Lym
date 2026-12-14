@@ -162,6 +162,7 @@ lym/program/iteration/NatRange.lymx
 lym/program/iteration/SizeRange.lymx
 lym/program/iteration/ListTraversal.lymx
 lym/program/loop/Basic.lymx
+lym/program/loop/WitnessedRank.lymx
 lym/program/loop/MeasuredComputation.lymx
 lym/program/computation/RecursiveCode.lymx
 lym/program/semantics/Registry.lymx
