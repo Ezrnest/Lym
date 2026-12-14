@@ -161,6 +161,8 @@ public fun twice(f: Positive, x: Nat): Nat #total
 
 带契约的全函数回调使用普通值参数，每组非空。连续分组时，末尾的前提和后件在最后一组生效。前提只接受 `#requires static`，可省略前提或后件。调用时擦除证据，保留实际的函数应用。 [泛型、分组和跨库调用](../../src/toolchain/src/test/kotlin/lymc/toolchain/TotalCallbackContractTest.kt) · [擦除和 JVM 执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)
 
+上述自动传证适用于程序中的嵌套调用。在独立证明中，可显式使用[全函数契约的组合定理](02-language-layers.md#用库定理组合两次调用)。如果库用 `positive()` 定义了接受条件和结果关系，回调类型可以直接引用 `positive().accepts(x)` 和 `positive().guarantees(x,result)`。客户从 `ValueSatisfies` 取得的证明须对应本次传入的函数。
+
 ### 程序回调的静态前提
 
 程序回调类型可以声明 `#requires static`。每次调用都要用本次实参建立证据。以 `Wrap` 为例，调用者要证明两个下标相等，正常返回的类型由第一个下标决定。

@@ -1,17 +1,88 @@
 package lymc.backend.jvm
 
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import lymc.backend.jvm.application.LibrarySnapshot
+import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerToMir
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedMir
+import org.jetbrains.org.objectweb.asm.Type
 import org.junit.jupiter.api.io.TempDir
 
 class TotalCallbackContractJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun publishedValueLawCertifiesTheFunctionPassedToTwice() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("steps").createDirectories().resolve("Positive.lymx")
+        provider.writeText("""
+            package steps
+            import lym.core.*
+            import lym.math.nat.order.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+
+            public ghost fun unary(): Signature.{0} #transparent = Signature.{0}(Nat,{ _: Nat -> Nat })
+            public ghost fun positive(): ValueContract<unary()> #transparent =
+                ValueContract<unary()>({ x -> Lt<0,x> },{ _,y -> Lt<0,y> })
+            public fun advance(x: Nat): Nat = Nat.Succ(x)
+            public theorem asPositive(): ValueSatisfies<unary(),advance,positive()> by proof {
+                @intro(x) @intro(h) @exact(True.intro)
+            }
+            public type Positive = fun(x: Nat): Nat #total
+                #requires static { valid: positive().accepts(x) }
+                #ensures { positive().guarantees(x,result) }
+            public fun twice(f: Positive, n: Nat): Nat #total
+                #requires static { start: Lt<0,n> } #ensures { Lt<0,result> } = f(f(n))
+        """.trimIndent())
+        val (logic, library, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("steps.jar"),
+            listOf("steps.advance", "steps.twice"))
+        Files.delete(provider)
+        val exported = LibrarySnapshot.read(library).exports
+        val twice = exported.getValue(functions["steps.twice"])
+        assertEquals(2, Type.getArgumentTypes(twice.getValue("descriptor")).size)
+
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        val source = """
+            package use
+            import steps.*
+            import lym.core.*
+            import lym.math.nat.order.*
+            import lym.program.semantics.*
+
+            private fun applyStep(f: Nat -> Nat, law: ValueSatisfies<unary(),f,positive()>, n: Nat): Nat #total
+                #requires static { ready: positive().accepts(n) }
+                #ensures { positive().guarantees(n,result) } by proof { @exact(law(n,ready)) } = f(n)
+            private fun zero(n: Nat): Nat #total = 0
+            public fun entry(n: Nat): Nat #total #ensures { Lt<0,result> } =
+                twice({ x -> applyStep(advance,asPositive(),x) },Nat.Succ(n))
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { session ->
+            client.writeText(source)
+            val checked = session.check(listOf(client), listOf(clientRoot))
+            client.writeText(source.replace("applyStep(advance,", "applyStep(zero,"))
+            val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
+            assertEquals(source.lines().size, error.span.start.line, error.message)
+            checked
+        }
+        val program = compilation.program("use.entry").prepare()
+        val checked = CheckedMir.verifyErasure(program, lowerToMir(program))
+        assertEquals(setOf(functions["steps.advance"], functions["steps.twice"]),
+            checked.program.functions.filter { it.importedInterface }.mapTo(mutableSetOf()) { it.name })
+        val output = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(output)
+        withJvmFixture(output) { runtime ->
+            assertEquals("3", runtime.display(0))
+            assertEquals("42", runtime.display(39))
+        }
+    }
 
     @Test fun erasedCallbackEvidenceLeavesBothApplicationsAndTheirActualValues() {
         val source = root.resolve("steps").createDirectories().resolve("Entry.lym")

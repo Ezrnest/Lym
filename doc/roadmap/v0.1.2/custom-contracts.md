@@ -8,11 +8,12 @@
 
 ## 现有的程序证明接口
 
-Lym 已经能让程序进入证明。下面三条路径说明已有能力及其边界。
+Lym 已经能让程序进入证明。下面列出现有接口及其边界。
 
 | 问题 | 已有依据 |
 | --- | --- |
 | 一个成功返回的值满足什么条件？ | 对能在逻辑中应用的函数，[后置条件定理](../../language-reference/10-contracts.md#102-ensures)约束应用于实际参数的结果。证明可使用 `f.ensures(args)`。 |
+| 客户怎样给全函数回调传证？ | 用 [`ValueContract`](../../../prelude/lym/program/semantics/ValueContract.lymx) 定义接受条件和结果关系，显式传入 `ValueSatisfies` 证明。[独立客户](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)用它证明实际全函数满足相同的回调后件。 |
 | 带效果的程序运行后发生了什么？ | [提供方](../../../examples/program-contracts/user-proofs/provider/act/Entries.lymx)用 `ghost fun recordEntry` 在预期 `LinkedComputation` 的位置引用 `record(m,n)`。[证明作者](../../../examples/program-contracts/user-proofs/proof-author/laws/Updates.lymx)从 `EntryRuns` 证明登记信息在一次已完成的运行中得到保留。[第三方](../../../examples/program-contracts/user-proofs/client/thirdparty/Use.lymx)再使用该定理。此结论不保证运行终止。 |
 | 同一个函数值可以按更弱的接口使用吗？ | [FunctionContract](../../../prelude/lym/program/semantics/FunctionContract.lymx) 定义 `CallContract`、`FnSatisfies` 和 `refineFnContract`。精化定理保留实际函数句柄和机器，改变调用者可以依赖的保证。 |
 
