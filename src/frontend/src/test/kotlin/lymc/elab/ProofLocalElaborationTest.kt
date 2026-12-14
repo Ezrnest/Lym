@@ -135,7 +135,7 @@ class ProofLocalElaborationTest {
     @Test
     fun namedCallAppliesItsResultAfterTheDeclaredOperandsAndPreconditions() {
         val source = """
-            public fun make<T: Type>(input: Tag): T -> T #requires (premise: Fact) = { value: T -> value }
+            public fun make<T: Type>(input: Tag): T -> T #requires { premise: Fact } = { value: T -> value }
             public fun use(input: Tag): Tag {
                 val result = (make<Tag>(input) using (premise = Fact.holds))(echo(input))
                 return result
@@ -178,7 +178,7 @@ class ProofLocalElaborationTest {
     @Test
     fun proofExpressionsApplyRemainingOperandsAfterCheckedRequirements() {
         val programs = elaborate("""
-            public fun make(input: Tag): Tag -> Fact #requires (premise: Fact) = { value: Tag -> premise }
+            public fun make(input: Tag): Tag -> Fact #requires { premise: Fact } = { value: Tag -> premise }
             public fun use(input: Tag): Fact = (make(input) using (premise = Fact.holds))(input)
         """)
         val proof = assertIs<SirValue.Proof>(programs.getValue(programs.keys.callableName("use")).returned)
@@ -401,7 +401,7 @@ class ProofLocalElaborationTest {
             public inductive class Tagged<tag: Tag>: Type { case item: Tagged<Tag.mark> }
             public theorem witness<T: Type>(input: T): Fact by proof { @exact(Fact.holds) }
             public theorem witnessAt(value: Tag): FactAt<value> by proof { @exact(FactAt.holds(value)) }
-            public ghost fun guarded(P: Prop): P #requires (premise: P) by proof { @exact(premise) }
+            public ghost fun guarded(P: Prop): P #requires { premise: P } by proof { @exact(premise) }
             public ghost fun ghostData(value: Tag): Tag = value
             public fun ordinaryProof(value: Tag): Fact #total by proof { @exact(Fact.holds) }
             public fun echo(value: Tag): Tag #total = value

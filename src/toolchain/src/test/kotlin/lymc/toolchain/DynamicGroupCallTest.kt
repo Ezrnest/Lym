@@ -26,8 +26,8 @@ class DynamicGroupCallTest {
             import lym.logic.bool.boolDecidableEq
             public fun pick(a: Bool)(b: Bool)(c: Bool, d: Bool): Bool #total
                 #requires static { b == b }
-                #requires (same: a == c)
-                #requires (other: b == d)
+                #requires { same: a == c }
+                #requires { other: b == d }
                 #ensures { result == c } by proof { @exact(same) } = a
         """.trimIndent())
         val archive = root.resolve("pick.lymlib")
@@ -51,10 +51,10 @@ class DynamicGroupCallTest {
                 val select = partial(y)
                 return select(y, x)
             }
-            public fun proved(x: Bool, y: Bool): Bool #nothrow #requires static (p: x == y) =
+            public fun proved(x: Bool, y: Bool): Bool #nothrow #requires static { p: x == y } =
                 choose(x)(x)(y, y) using (same = p, other = p)
             public fun pure(x: Bool): Bool #total = choose(x)(x)(x, x)
-            public fun certified(x: Bool, y: Bool): Bool #total #requires static (p: x == y) =
+            public fun certified(x: Bool, y: Bool): Bool #total #requires static { p: x == y } =
                 choose(x)(x)(y, y) using (same = p, other = p)
         """.trimIndent()
         CompilationSession(listOf(LogicLibraryInput(archive, digest))).use { compiler ->

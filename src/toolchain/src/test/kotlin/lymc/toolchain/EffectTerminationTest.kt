@@ -203,7 +203,7 @@ class EffectTerminationTest {
 
     @Test fun framesTheSameFieldOnlyAcrossSeparatedReceivers() {
         val source = root.resolve("frames").createDirectories().resolve("Keep.lym")
-        val premise = "#requires static (apart: sameRef(left,right) == false)"
+        val premise = "#requires static { apart: sameRef(left,right) == false }"
         val authored = """
             package frames
             import lym.core.*

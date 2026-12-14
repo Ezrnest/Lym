@@ -22,8 +22,8 @@ public fun points(link: Option<Node>, expected: Node): Bool #total = when (link)
 // Both nodes may have aliases. The modifies clause names the existing slots changed
 // by this operation. Allocation supplies the new node and its initialized links.
 public fun splice(x: Node, y: Node, value: Nat): Node #nothrow
-    #requires static (apart : sameRef(x,y) == false)
-    #requires static (adjacent : x.next == Option.some<Node>(y))
+    #requires static { apart : sameRef(x,y) == false }
+    #requires static { adjacent : x.next == Option.some<Node>(y) }
     #reads {} #modifies { x.next, y.prev }
     #ensures { result.next == Option.some<Node>(y) }
     #ensures { result.prev == Option.some<Node>(x) }
@@ -139,7 +139,7 @@ public ghost fun readQuestion(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Na
     fromSome(firstHeapQuestion((inserting(nodeAt(x.id),v).prepare)(size),ringPost(x,y,rest,v,b),ringFail))(True.intro)
 public ghost fun identical(a: Node,b: Node): Bool #transparent = sameRef(a,b)
 private ghost fun knownLayout(d: ObjectDescription.{0,0}): SeparatedObjectFieldLayout<d>
-    #requires static (layout : SeparatedObjectFieldLayout<d>) = layout
+    #requires static { layout : SeparatedObjectFieldLayout<d> } = layout
 public ghost fun layoutFor(x: Nat,y: Nat,v: Nat): SeparatedObjectFieldLayout<specObject(x,y,v).description> =
     knownLayout(specObject(x,y,v).description)
 

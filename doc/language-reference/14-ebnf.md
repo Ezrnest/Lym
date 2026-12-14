@@ -99,9 +99,10 @@ ThrowsClause  ::= "#" "throws" (Type | "{" Type ("," Type)* ","? "}")
 Footprint     ::= "#" ("reads" | "modifies") ("*" | "{" (FootprintPlace ("," FootprintPlace)*)? "}")
 FootprintPlace ::= QualifiedName ("[" IndexBound ("..<" IndexBound)? "]")?
 IndexBound    ::= Number | QualifiedName
-Contract      ::= "#" "requires" ("static" Precondition | Precondition ("else" "throw" Expression)?)
+Contract      ::= Requires
                 | "#" "ensures" "throws"? "{" Expression "}" ProofBody?
-Precondition  ::= "(" Ident ":" Expression ")" | "{" Expression "}"
+Requires      ::= "#" "requires" ("static" Precondition | Precondition ("else" "throw" Expression)?)
+Precondition  ::= "{" (Ident ":")? Expression "}"
 Decreases     ::= "#" "decreases" "{" Expression "}"
 WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression ")"
 ```
@@ -110,7 +111,9 @@ WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression
 
 泛型参数写在函数名之后。扩展函数的接收者 `this: T` 只能位于第一组值参数的首位，不能带 `ghost` 或 `context`。类方法的接收者由类提供。 [泛型与接收者](05-declarations.md#泛型与接收者)
 
-每组值参数对应一次应用。返回类型和尾部契约写在最后一组之后。普通分组全函数在 `.lym` 中可同时声明 `#requires` 和 `#requires static`，在 `.lymx` 中只接受 `#requires static`。[分组程序函数](10-contracts.md#分组程序函数的契约)也可声明这两种前提和正常后置条件 `#ensures`，暂不支持 `#ensures throws`。 [参数分组](05-declarations.md#参数分组) · [工具链限制](capabilities.md#函数状态与契约)
+`#requires { P }` 声明一个条件，`#requires { h: P }` 还把证据命名为 `h`。两种写法都可在花括号前加 `static`。普通前提可在花括号后指定 `else throw`。[前提检查](10-contracts.md#101-requires)
+
+每组值参数对应一次应用。返回类型和尾部契约写在最后一组之后。普通分组全函数在 `.lym` 中可同时声明 `#requires` 和 `#requires static`，在 `.lymx` 中只接受 `#requires static`。[分组程序函数](10-contracts.md#分组程序函数的契约)也可声明这两种前提。 [参数分组](05-declarations.md#参数分组) · [工具链限制](capabilities.md#函数状态与契约)
 
 每个函数至多一条 `#decreases`。带关系的形式用于普通无抛出顶层函数的直接自调用。`mutual` 组内的函数须采用同一阶段并显式声明结果类型。承诺终止的组要求各成员都声明自然数度量。 [递归与终止](08-effects-purity-termination.md#81-结构递归) · [函数契约](10-contracts.md)
 
@@ -130,6 +133,7 @@ CallableType  ::= "fun" CallableGroup+ ":" Type CallableSpec*
 CallableGroup ::= "(" (CallableParam ("," CallableParam)*)? ")"
 CallableParam ::= "ghost"? (Ident ":")? Type
 CallableSpec  ::= "#" ("pure" | "terminating" | "total" | "nothrow") | ThrowsClause | Footprint | NoEscape
+                | Requires
                 | "#" "ensures" "throws"? "{" Expression "}"
 TypeParams    ::= "<" TypeParam ("," TypeParam)* ">"
 TypeParam     ::= Ident (":" Type)?
@@ -145,7 +149,7 @@ Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 
 程序回调类型可省略异常声明，也可写 `#nothrow` 或 `#throws`。连续多组形参共用一个结果类型时，末尾的异常上界只约束最后一组。返回带规格的函数时，用括号界定各层的规格。以 `fun make(): (fun(): Nat #throws Missing) #nothrow` 为例，`#nothrow` 属于 `make`，`#throws Missing` 属于返回的函数。
 
-可调用类型的语法包含 `#ensures`，不包括证明块和 `#requires`。当前检查器接受的子集见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
+可调用类型的语法包含 `#requires` 和 `#ensures`，不包括证明块。当前检查器对程序回调类型只接受[静态前提](10-contracts.md#程序回调的静态前提)，尚不接受后置条件。其他限制见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
 
 ## 调用与证据
 

@@ -9,7 +9,7 @@ public class Declined(): RuntimeException("transfer declined")
 
 public fun transfer(src: Account, dst: Account, amount: Nat, fail: Bool, issue: RuntimeException): Unit
     #terminating #throws RuntimeException
-    #requires static (apart : sameRef(src,dst) == false)
+    #requires static { apart : sameRef(src,dst) == false }
     #reads {src.balance,dst.balance} #modifies {src.balance,dst.balance}
     #ensures { fail == false }
     #ensures { src.balance == minus(old(src.balance),amount) }
@@ -27,7 +27,7 @@ private fun restore(src: Account, saved: Nat): Unit #terminating #throws Runtime
 }
 
 public fun transferOrRollback(src: Account, dst: Account, amount: Nat, fail: Bool, issue: RuntimeException): Option<Exception>
-    #terminating #nothrow #requires static (apart : sameRef(src,dst) == false)
+    #terminating #nothrow #requires static { apart : sameRef(src,dst) == false }
     #reads {src.balance,dst.balance} #modifies {src.balance,dst.balance}
     #ensures { result == if (fail) Option.some<Exception>(issue) else Option.none<Exception> }
     #ensures { src.balance == if (fail) old(src.balance) else minus(old(src.balance),amount) }

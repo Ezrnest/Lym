@@ -22,9 +22,9 @@ class EffectGroupContractTest {
         provider.writeText("""
             package indexed
             public inductive class Box<k: Nat>(value: Nat): Type
-            public type Wrap = fun(n: Nat, other: Nat): Box<n> #nothrow #requires static (valid: n == other)
+            public type Wrap = fun(n: Nat, other: Nat): Box<n> #nothrow #requires static { valid: n == other }
             private fun box(payload: Nat)(k: Nat, m: Nat): Box<k> #nothrow
-                #requires static (agree: k == m) = Box<k>(payload)
+                #requires static { agree: k == m } = Box<k>(payload)
             public fun make(payload: Nat): Wrap #nothrow = box(payload)
         """.trimIndent())
         val header = root.resolve("indexed.lymi")
@@ -35,7 +35,7 @@ class EffectGroupContractTest {
             package client
             import indexed.*
             public fun entry(payload: Nat, n: Nat, m: Nat): Box<n> #nothrow
-                #requires static (agree: n == m) = make(payload)(n, m) using (valid = agree)
+                #requires static { agree: n == m } = make(payload)(n, m) using (valid = agree)
         """.trimIndent()
         CompilationSession(listOf(LogicLibraryInput(header, publication.sha256))).use { session ->
             client.writeText(source)
@@ -44,7 +44,7 @@ class EffectGroupContractTest {
             client.writeText(source.replace("Box<n>", "Box<payload>"))
             val mismatch = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
             assertContains(mismatch.message.orEmpty(), "type mismatch")
-            client.writeText(source.replace(" #requires static (agree: n == m)", "").replace(" using (valid = agree)", ""))
+            client.writeText(source.replace(" #requires static { agree: n == m }", "").replace(" using (valid = agree)", ""))
             val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
             assertContains(missing.message.orEmpty(), "missing static evidence for precondition 'valid'")
         }
@@ -55,16 +55,16 @@ class EffectGroupContractTest {
         val source = """
             package chained
             public type Read = fun(x: Nat, y: Nat): Nat #nothrow
-                #requires static (agree: x == y) #requires static (zero: y == 0)
-                #requires static (coherent: agree == agree)
+                #requires static { agree: x == y } #requires static { zero: y == 0 }
+                #requires static { coherent: agree == agree }
             public type Reordered = fun(a: Nat, b: Nat): Nat #nothrow
-                #requires static (z: b == 0) #requires static (p: a == b)
-                #requires static (valid: p == p)
+                #requires static { z: b == 0 } #requires static { p: a == b }
+                #requires static { valid: p == p }
             private fun checked(a: Nat, b: Nat): Nat #nothrow
-                #requires static (same: a == b) #requires static (stable: same == same) = a
+                #requires static { same: a == b } #requires static { stable: same == same } = a
             private fun invoke(f: Reordered, n: Nat, m: Nat): Nat #nothrow
-                #requires static (same: n == m) #requires static (zero: m == 0)
-                #requires static (stable: same == same) =
+                #requires static { same: n == m } #requires static { zero: m == 0 }
+                #requires static { stable: same == same } =
                 f(n, m) using (valid = stable, p = same, z = zero)
             public fun entry(): Nat #nothrow {
                 val read: Read = checked
@@ -93,7 +93,7 @@ class EffectGroupContractTest {
         val source = """
             package entries
             public type Action = fun(Nat): Nat #nothrow
-            private fun identity(x: Nat): Nat #nothrow #requires static (ok: x == x) = x
+            private fun identity(x: Nat): Nat #nothrow #requires static { ok: x == x } = x
             public fun make(): Action #nothrow = identity
         """.trimIndent()
         CompilationSession().use { session ->
@@ -104,7 +104,7 @@ class EffectGroupContractTest {
                 file.writeText(program.replace("x == x", "x == 0"))
                 val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
                 assertContains(failure.message.orEmpty(), "missing static evidence for precondition 'ok'")
-                file.writeText(program.replace("static (ok: x == x)", "{ x == 0 }"))
+                file.writeText(program.replace("static { ok: x == x }", "{ x == 0 }"))
                 val dynamic = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
                 assertContains(dynamic.message.orEmpty(), "nonthrowing")
             }
@@ -116,11 +116,11 @@ class EffectGroupContractTest {
         val source = """
             package premises
             public type Action = fun(x: Nat, y: Nat): Nat #nothrow
-                #requires static (agree: x == y) #requires static (zero: y == 0)
-            private fun checked(a: Nat, b: Nat): Nat #nothrow #requires static (same: a == b) = a
+                #requires static { agree: x == y } #requires static { zero: y == 0 }
+            private fun checked(a: Nat, b: Nat): Nat #nothrow #requires static { same: a == b } = a
             public fun make(): Action #nothrow = checked
             public fun apply(f: Action, m: Nat, n: Nat): Nat #nothrow
-                #requires static (eq: m == n) #requires static (z: n == 0) =
+                #requires static { eq: m == n } #requires static { z: n == 0 } =
                 f(m, n) using (zero = z, agree = eq)
             public fun entry(): Nat #nothrow {
                 val f = make()
@@ -139,10 +139,10 @@ class EffectGroupContractTest {
                 assertContains(failure.message.orEmpty(), diagnostic)
             }
             rejected(source.replace("same: a == b", "same: a == 1"), "missing static evidence for precondition 'same'")
-            rejected(source.replace(" #requires static (z: n == 0)", "").replace("zero = z, ", ""),
+            rejected(source.replace(" #requires static { z: n == 0 }", "").replace("zero = z, ", ""),
                 "missing static evidence for precondition 'zero'")
             rejected(source.replace("zero = z", "other = z"), "unknown precondition 'other'")
-            rejected(source.replace("static (zero: y == 0)", "{ y == 0 }"), "static precondition")
+            rejected(source.replace("static { zero: y == 0 }", "{ y == 0 }"), "static precondition")
         }
     }
 
@@ -150,7 +150,7 @@ class EffectGroupContractTest {
         val source = root.resolve("api").createDirectories().resolve("Callback.lym")
         source.writeText("""
             package api
-            public type Action = fun(x: Nat): Nat #nothrow #requires static (valid: x == 0)
+            public type Action = fun(x: Nat): Nat #nothrow #requires static { valid: x == 0 }
             private fun keep(first: Nat)(later: Nat): Nat #nothrow #requires static { later == 0 } = first
             public fun make(x: Nat): Action #nothrow = keep(x)
         """.trimIndent())
@@ -161,14 +161,14 @@ class EffectGroupContractTest {
         val usage = """
             package client
             import api.*
-            public fun entry(x: Nat, n: Nat): Nat #nothrow #requires static (p: n == 0) =
+            public fun entry(x: Nat, n: Nat): Nat #nothrow #requires static { p: n == 0 } =
                 make(x)(n) using (valid = p)
         """.trimIndent()
         CompilationSession(listOf(LogicLibraryInput(header, published.sha256))).use { session ->
             client.writeText(usage)
             val entry = session.check(listOf(client), listOf(root)).selectExport("client.entry")
             assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
-            client.writeText(usage.replace(" #requires static (p: n == 0)", "").replace(" using (valid = p)", ""))
+            client.writeText(usage.replace(" #requires static { p: n == 0 }", "").replace(" using (valid = p)", ""))
             val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
             assertContains(missing.message.orEmpty(), "missing static evidence for precondition 'valid'")
             client.writeText("""
@@ -188,9 +188,9 @@ class EffectGroupContractTest {
             public type First = fun(x: Nat, y: Nat): Nat #nothrow
                 #requires static { x == y } #requires static { y == 0 }
             public type Second = fun(a: Nat, b: Nat): Nat #nothrow
-                #requires static (zero: b == 0) #requires static (agree: a == b)
+                #requires static { zero: b == 0 } #requires static { agree: a == b }
             public fun apply(f: Second, n: Nat): Nat #nothrow
-                #requires static (ok: n == 0) = f(n, n) using (zero = ok)
+                #requires static { ok: n == 0 } = f(n, n) using (zero = ok)
             public fun reordered(f: First): Nat #nothrow = apply(f, 0)
             public fun entry(): Nat #nothrow {
                 val f: First = { x, y -> x }
@@ -265,7 +265,7 @@ class EffectGroupContractTest {
             file.writeText(source.replace("fun(Nat): Nat #throws Missing", "fun(Nat): Nat #throws Other"))
             val wrong = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
             assertContains(wrong.message.orEmpty(), "#throws")
-            file.writeText(source.replace("#requires { this.value == n }", "#requires static (ok: n == 0)"))
+            file.writeText(source.replace("#requires { this.value == n }", "#requires static { ok: n == 0 }"))
             val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
             assertContains(missing.message.orEmpty(), "missing static evidence for precondition 'ok'")
         }
@@ -378,7 +378,7 @@ class EffectGroupContractTest {
         val file = root.resolve("handles").createDirectories().resolve("Choose.lym")
         val source = """
             package handles
-            private fun pick(a: Nat)(b: Nat, c: Nat): Nat #nothrow #requires static (ok: a == a) = c
+            private fun pick(a: Nat)(b: Nat, c: Nat): Nat #nothrow #requires static { ok: a == a } = c
             public type Pick = fun(Nat)(Nat, Nat): Nat #nothrow
             public fun make(): Pick #nothrow = pick
             public fun use(n: Nat): Nat #nothrow = make()(n)(1, 2)
@@ -403,7 +403,7 @@ class EffectGroupContractTest {
             public type Action = fun(Nat): Nat #nothrow
             public inductive class Box<A: Type, n: Nat>(value: A): Type
             private fun read<A, n: Nat>(actual: Nat, box: Box<A,n>)(later: Nat): A #nothrow
-                #requires static (ok: n == actual) = box.value
+                #requires static { ok: n == actual } = box.value
             public fun make(extra: Nat, n: Nat, box: Box<Nat,n>): Action #nothrow =
                 read<Nat,n>(n, box)
         """.trimIndent()
@@ -422,8 +422,8 @@ class EffectGroupContractTest {
         provider.writeText("""
             package api
             public fun pick(a: Nat)(b: Nat)(c: Nat, d: Nat): Nat
-                #requires static (same: b == d)
-                #requires (agree: a == c) = b
+                #requires static { same: b == d }
+                #requires { agree: a == c } = b
             public fun first(a: Nat)(b: Nat): Nat #ensures { result == a } = a
         """.trimIndent())
         val archive = root.resolve("api.snapshot")
@@ -443,7 +443,7 @@ class EffectGroupContractTest {
                 val select = alias(y)
                 return select(y, y)
             }
-            public fun proved(x: Nat, y: Nat): Nat #requires static (p: x == y) =
+            public fun proved(x: Nat, y: Nat): Nat #requires static { p: x == y } =
                 choose(x)(y)(y, y) using (agree = p)
             public fun post(): Nat #ensures { result == 7 } = first(7)(2)
         """.trimIndent()
@@ -479,7 +479,7 @@ class EffectGroupContractTest {
             import lym.core.*
             public inductive class Box<A: Type, n: Nat>(value: A): Type
             public fun read<A>(fallback: A, index: Nat)(held: Box<A,index>, requested: Nat): A #nothrow
-                #requires static (same: index == requested) = held.value
+                #requires static { same: index == requested } = held.value
         """.trimIndent())
         val header = root.resolve("indexed.lymi")
         val publication = CompilationSession().use { it.publishInterface(listOf(provider), listOf(root), header) }
@@ -547,7 +547,7 @@ class EffectGroupContractTest {
             public type Action = fun(Nat): Nat #nothrow
             public type Two = fun(Nat): Action #nothrow
             private fun same(a: Nat, b: Nat)(later: Nat): Nat #nothrow
-                #requires static (agree: a == b) = later
+                #requires static { agree: a == b } = later
             private fun first(a: Nat)(b: Nat)(c: Nat): Nat #nothrow #ensures { result == a } = a
             private fun four(a: Nat)(later: Nat): Nat #nothrow #requires static { a == 4 } = a
             public fun make(x: Nat): Action #nothrow = same(x, x)

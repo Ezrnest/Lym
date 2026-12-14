@@ -22,7 +22,7 @@ check { value == value } by proof { @exact(same) }
 | 单独写 `check { P }` | 在当前路径上留下匿名事实，后续证明可使用它。 |
 | `val h = check { P }` | 在当前作用域内用 `h` 引用该程序点的证据。 |
 | `@have(h, P) { … }` | 在证明块中引入中间结论，`h` 只供该证明块后续步骤使用。 |
-| `#requires (h: P)` | 给调用前提的证据命名，调用者可用 `using` 提供它。 |
+| `#requires { h: P }` | 给调用前提的证据命名，调用者可用 `using` 提供它。 |
 | `f(x) gives (h: P)` | 在调用正常返回后用 `h` 引用该次调用的后置条件证据。见[调用证据](10-contracts.md#传入和取得证据)。 |
 
 例如，[欧几里得算法](../../examples/math/loop-gcd/euclidtarget/Euclid.lym)在循环中计算 `remainder = left % right`，另用 `ghost val division = divRem(left, right)` 保存证明所需的商和余数。以下片段复用了两种写法得到同一余数的证据。

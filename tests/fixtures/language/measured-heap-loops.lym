@@ -99,7 +99,7 @@ public fun run(): Pair<Nat, Pair<Nat, Nat>> #nothrow {
 public class Halt(val code: Nat) : Exception("halt")
 
 public fun raiseAtZero(cell: Cell, input: Nat, expected: Nat, halt: Halt): Nat #terminating #throws Halt
-    #requires static (matching : expected == input) {
+    #requires static { matching : expected == input } {
     val alias = cell
     var remaining: Nat = input
     var mirror: Nat = expected

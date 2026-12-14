@@ -46,7 +46,7 @@ class HigherOrderResultGroupsTest {
             public type Together<A> = (A, A) -> A
             public fun keep<A>(f: Curried<A>): Curried<A> #total = f
             public fun guarded<A>(a: A, b: A, f: Together<A>): Together<A> #total
-                #requires static (same: a == b) = f
+                #requires static { same: a == b } = f
         """.trimIndent())
         val archive = root.resolve("functions.lymlib")
         val input = CompilationSession().use { publisher ->

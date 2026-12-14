@@ -21,8 +21,8 @@ class TextComparisonReflectionTest {
             import lym.logic.bool.boolEqual
             import lym.text.*
 
-            fun same<A>(left: A, right: A): Bool #total #requires static (equal: left == right) = true
-            fun apart<A>(left: A, right: A): Bool #total #requires static (different: Not<left == right>) = false
+            fun same<A>(left: A, right: A): Bool #total #requires static { equal: left == right } = true
+            fun apart<A>(left: A, right: A): Bool #total #requires static { different: Not<left == right> } = false
 
             public fun flags(x: Bool, y: Bool): Bool #total =
                 if (x == y) same(x, y) else apart(x, y)

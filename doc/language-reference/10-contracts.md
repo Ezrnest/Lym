@@ -16,20 +16,20 @@
 
 ```lym
 fun keep(flag: Bool): Bool
-    #requires (accepted: flag == true)
+    #requires { accepted: flag == true }
 = flag
 ```
 
-`keep` 的函数体可以用 `accepted` 证明 `flag == true`。若直接写布尔条件 `#requires (accepted: flag)`，得到的证据类型同样是 `flag == true`。
+`keep` 的函数体可以用 `accepted` 证明 `flag == true`。若直接写布尔条件 `#requires { accepted: flag }`，得到的证据类型同样是 `flag == true`。
 
-前提有两个独立的选择。用 `(h: P)` 给证据命名，用 `{ P }` 只声明条件。加上 `static` 就要求调用方在编译期建立证据。
+每条 `#requires` 用一对花括号声明一个条件。需要引用证据时，在条件前写 `h:`。是否命名与检查方式相互独立。把 `static` 写在花括号前，要求调用方在编译期建立证据。
 
 | 检查方式 | 匿名证据 | 具名证据 |
 | --- | --- | --- |
-| 允许在适用的调用点运行判定 | `#requires { P }` | `#requires (h: P)` |
-| 只允许编译期证据 | `#requires static { P }` | `#requires static (h: P)` |
+| 允许在适用的调用点运行判定 | `#requires { P }` | `#requires { h: P }` |
+| 只允许编译期证据 | `#requires static { P }` | `#requires static { h: P }` |
 
-具名证据可在后续前提和函数体中引用。调用者可按声明中的名字传证，例如 `keep(flag) using (accepted = h)`。 [调用证据](#传入和取得证据)
+有多个条件时，按建立证据的顺序逐条写 `#requires`。名字从下一条前提起可用，不能与形参或前面已绑定的证据重名。函数体和后置条件的证明也可引用它。调用者可按声明中的名字传证，例如 `keep(flag) using (accepted = h)`。 [调用证据](#传入和取得证据)
 
 ### 前提何时检查
 
@@ -52,12 +52,12 @@ fun keep(flag: Bool): Bool
 
 ```lym
 fun select<A>(a: A)(b: A): A #total
-    #requires static (same: a == b)
+    #requires static { same: a == b }
     #ensures { result == b } by proof { @exact(same) }
 = a
 
 fun checked(x: Nat, y: Nat): Nat #total
-    #requires static (given: x == y) {
+    #requires static { given: x == y } {
     val partial = select(x)
     return partial(y) using (same = given)
 }
@@ -81,8 +81,8 @@ import lym.logic.bool.boolDecidableEq
 
 public fun pick(a: Bool)(b: Bool)(c: Bool, d: Bool): Bool #total
     #requires static { b == b }
-    #requires (same: a == c)
-    #requires (other: b == d)
+    #requires { same: a == c }
+    #requires { other: b == d }
     #ensures { result == c } by proof { @exact(same) }
 = a
 
@@ -93,7 +93,7 @@ fun staged(x: Bool, y: Bool): Bool {
 }
 
 fun proved(x: Bool, y: Bool): Bool #nothrow
-    #requires static (p: x == y)
+    #requires static { p: x == y }
 = pick(x)(x)(y, y) using (same = p, other = p)
 
 fun pure(x: Bool): Bool #total = pick(x)(x)(x, x)
@@ -107,12 +107,12 @@ fun pure(x: Bool): Bool #total = pick(x)(x)(x, x)
 
 ### 分组程序函数的契约
 
-`.lym` 中的普通顶层程序函数可在最后一组之后写 `#requires static`、`#requires` 和正常返回的 `#ensures`。前几组只求值并保存已经传入的实参。每次传齐最后一组时，才按全部实参检查前提、执行函数体。正常返回时，调用方可以使用本次的后置条件。
+`.lym` 中的普通顶层程序函数可在最后一组之后写 `#requires static`、`#requires`、`#ensures` 和 [`#ensures throws`](#106-异常路径)。前几组只求值并保存已经传入的实参。每次传齐最后一组时，才按全部实参检查前提、执行函数体。调用方可在相应出口使用该次调用的后置条件。
 
 ```lym
 fun choose(a: Nat)(b: Nat)(c: Nat, d: Nat): Nat
-    #requires static (same: b == d)
-    #requires (agree: a == c)
+    #requires static { same: b == d }
+    #requires { agree: a == c }
 = b
 
 fun saved(x: Nat, y: Nat): Nat {
@@ -123,7 +123,7 @@ fun saved(x: Nat, y: Nat): Nat {
 }
 
 fun approved(x: Nat, y: Nat): Nat
-    #requires static (p: x == y)
+    #requires static { p: x == y }
 = choose(x)(y)(y, y) using (agree = p)
 ```
 
@@ -134,8 +134,26 @@ fun approved(x: Nat, y: Nat): Nat
 **当前检查器的限制。**
 
 - 函数名须能唯一解析。各组都使用普通值形参，暂不支持接收者、方法或互递归组。跨库导入和导入改名保留分组及契约。
-- 每组传齐位置实参。只有最后一组可附 `using`，暂不支持 `gives` 和 `#ensures throws`。
+- 每组传齐位置实参。只有最后一组可附 `using`，暂不支持 `gives`。
 - 用不写类型标注的局部 `val` 保存、复制和重复调用部分应用时，仍按每次的实际参数检查前提。前几组确定的泛型实参和依赖索引也保留下来。
+
+### 程序回调的静态前提
+
+程序回调类型可以声明 `#requires static`。每次调用都要用本次实参建立证据。以 `Wrap` 为例，调用者要证明两个下标相等，正常返回的类型由第一个下标决定。
+
+```lym
+public inductive class Box<k: Nat>(value: Nat): Type
+public type Wrap = fun(n: Nat, other: Nat): Box<n> #nothrow
+    #requires static { valid: n == other }
+
+public fun apply(f: Wrap, x: Nat, y: Nat): Box<x> #nothrow
+    #requires static { agree: x == y }
+= f(x, y) using (valid = agree)
+```
+
+`valid` 是回调类型公开的前提名，`agree` 是 `apply` 已经取得的证据。即使实际绑定的函数把前提命名为 `same`，调用 `f` 时仍写 `valid`。省略 `using` 时，检查器也可复用已有的相等证据。
+
+回调的后续前提可以引用先前绑定的证据，例如在 `Wrap` 的前提后再写 `#requires static { stable: valid == valid }`。返回类型只能引用声明返回类型时已在作用域内的名字，不能依赖后面绑定的证明。证据在运行时擦除。[跨模块传证与依赖结果](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectGroupContractTest.kt) · [运行时示例](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
 ### 部分应用作为程序回调
 
@@ -145,7 +163,7 @@ fun approved(x: Nat, y: Nat): Nat
 type Action = fun(Nat): Nat #nothrow
 
 fun same(a: Nat, b: Nat)(later: Nat): Nat #nothrow
-    #requires static (agree: a == b)
+    #requires static { agree: a == b }
 = later
 
 fun make(x: Nat): Action #nothrow = same(x, x)
@@ -157,24 +175,24 @@ fun run(x: Nat): Nat #nothrow {
 }
 ```
 
-`same(x, x)` 的前提对任意 `later` 都由自反性成立。`make` 可以返回它，`run` 也可以把 `saved` 传给 `use`。若改为 `#requires static (agree: a == later)`，`Action` 允许传入任意自然数，因而两处都缺少所需证据。此时仍可直接写 `same(x, x)(x)`。
+`same(x, x)` 的前提对任意 `later` 都由自反性成立。`make` 可以返回它，`run` 也可以把 `saved` 传给 `use`。若改为 `#requires static { agree: a == later }`，`Action` 允许传入任意自然数，因而两处都缺少所需证据。此时仍可直接写 `same(x, x)(x)`。
 
 | 检查项 | 转为程序回调的条件 |
 | --- | --- |
 | 参数分组 | 已传入至少一组，剩余各组与目标类型逐组匹配。还剩两组时，应返回接受下一组的回调，不能合并为一次调用。 |
-| 前提 | 若有前提，只接受 `#requires static`，且须根据保留的实参和回调形参证明。普通 `#requires` 仍须在直接调用处处理。 |
-| 参数与结果类型 | 允许实例化普通类型参数。带有 `<n: Nat>` 这类值索引参数的声明暂不支持转换。回调形参和结果的类型不能依赖已捕获的局部值。 |
+| 前提 | 对目标签名允许的每次调用，须能用已捕获的实参、本次形参和目标签名提供的证据建立实现的静态前提。普通前提若需运行判定，判定失败必须符合目标异常上界。 |
+| 参数与结果类型 | 可实例化类型参数和 `<n: Nat>` 这样的值索引参数。需要保留的索引须能在捕获的作用域中解释。回调结果可以依赖回调形参。 |
 | 异常 | 末组的[回调异常上界](08-effects-purity-termination.md#回调签名与异常上界)须覆盖函数声明的异常范围。即便函数体恰好没有抛出异常，也不能据此缩小公开上界。 |
 
 检查器保留同一捕获值的重复引用和直接传入的自然数字面量。例如，前提为 `a == 4` 时，前一组直接传入 `4` 可以保留证明所需的值。创建处的局部分支事实不会自动带入回调。
 
-原函数仍须证明自己的 `#ensures`。转换后，调用方只能依赖回调类型提供的保证。要在末组显式传证或使用原函数的后置条件，可保留未标注类型的局部绑定后直接调用。
+原函数仍须证明自己的 `#ensures`。转换后，调用方按回调类型公开的前提传证，只能依赖该类型提供的保证。要直接使用原函数的前提名或后置条件，可保留未标注类型的局部绑定后直接调用。
 
 ### 传入和取得证据
 
 ```lym
-fun verify(flag: Bool): Unit #total #requires (accepted: flag) #ensures { flag == true } = unit
-fun keep(flag: Bool): Bool #total #requires (accepted: flag) = flag
+fun verify(flag: Bool): Unit #total #requires { accepted: flag } #ensures { flag == true } = unit
+fun keep(flag: Bool): Bool #total #requires { accepted: flag } = flag
 
 fun example(flag: Bool): Bool {
     verify(flag) gives (checked: flag)
@@ -197,7 +215,7 @@ fun example(flag: Bool): Bool {
 
 实参从左到右各求值一次。静态前提在调用处核验。需要运行的判定在实参求值后按声明顺序执行，后续前提可引用已建立的具名证据。只有全部前提都满足时才进入函数体。
 
-判定失败默认抛出 `RuntimeException`。前提后可写 `else throw payload`，用已绑定的参数构造异常对象。调用者须允许该异常逸出、处理异常或证明失败不可达，即使被调函数声明了 `#nothrow` 或 `#total`。当前检查器要求直接绑定为[程序回调](08-effects-purity-termination.md#回调签名与异常上界)的具名程序函数没有调用前提。
+判定失败默认抛出 `RuntimeException`。在普通前提的花括号之后可写 `else throw payload`，例如 `#requires { valid: actual == 4 } else throw GuardFailure(17)`。失败分支只属于这条前提。匿名条件也可指定失败分支，`#requires static` 不能指定失败分支。调用者须允许该异常逸出、处理异常或证明失败不可达，即使被调函数声明了 `#nothrow` 或 `#total`。
 
 定制的载荷构造须纯、终止且无异常。声明了 `#reads` 或 `#modifies` 的调用者也可执行这种构造，构造时的可变字段读写限于新分配的对象。在使用准备堆的程序中，显式指定载荷时完整调用的前提失败上界为 `Exception`。普通类构造器在本次调用的堆上分配对象，处理器收到该对象。已有证据或判定成功时，跳过载荷构造。
 
@@ -209,7 +227,7 @@ fun example(flag: Bool): Bool {
 - **虚方法。** 有状态的具体虚方法可声明运行前提。直接调用和绑定方法调用都在实参求值后按公开槽的前提取得证据，再执行实际接收者的实现。
 - **直接自递归。** 每次递归重新检查堆前提。例如入口要求 `cell.count == 4` 时，外层先写入 3 再递归，内层判定失败，处理器仍观察到 3。承诺终止的递归还须证明下降。只承诺访问范围的递归可持续运行，所有可达前缀都须遵守范围。独立编译的调用方使用提供方签发的入口和权限证据。
 
-`#requires static (matches: cell.value == expected)` 可为普通直接调用声明堆前提。证据对应实际接收者、实参和函数体入口堆，函数体可以使用 `matches`。共享堆和封闭私有堆均可根据实际读写建立字段事实。
+`#requires static { matches: cell.value == expected }` 可为普通直接调用声明堆前提。证据对应实际接收者、实参和函数体入口堆，函数体可以使用 `matches`。共享堆和封闭私有堆均可根据实际读写建立字段事实。
 
 使用读取结果时，检查器把该值与本次读取的位置及堆版本绑定。经过读取、不同位置的写入或其他调用时，检查器用实际位置和已核验的写范围证明该事实仍成立。库端放宽范围后，调用方重新核验依赖这项保证的前提。
 
@@ -362,7 +380,7 @@ fun certified(failure: Failure): Bool #nothrow by proof { @exact(refl) }
 
 ### 异常后置条件
 
-单组普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。调用方可在非递归直接调用中使用该保证。
+普通顶层函数和非虚实例方法可用 `#ensures throws` 约束函数体逸出的异常。调用方可在非递归直接调用中使用该保证。分组函数在最后一组使用全部实参实例化该保证。
 
 异常上界须覆盖所有公开异常。省略 `#throws` 时使用默认的 `RuntimeException`。命题中的 `error` 具有该上界类型。每个异常出口都须证明该命题。`#nothrow` 不能与 `#ensures throws` 并用。当前检查器要求自动建立异常后置条件，不接受条款后的显式 [`by proof`](#102-ensures)。处理器在接收本次调用的异常时可以使用证据，所捕获的仍是原异常对象。
 

@@ -24,7 +24,7 @@ class LexerParserTest {
     @Test fun specificationsUseTheirOwnCallableLayer() {
         val source = SourceFile("specifications.lym", """
             fun build(flag: Bool): (fun(x: Nat): Nat #pure #nothrow #reads {} #ensures { result == x })
-                #requires static (accepted: flag == true)
+                #requires static { accepted: flag == true }
                 #ensures { True } by proof { @exact(True.intro) }
                 #total
             = { x -> x }
@@ -65,7 +65,7 @@ class LexerParserTest {
             "fun f(): Nat #reads {} #reads {} = 0" to "duplicate reads clause",
             "fun f(): Nat #requiresSomething = 0" to "unsupported specification '#requiresSomething'",
             "type Callback = fun(): Nat #ensures throws { True } #nothrow" to "nothrow callable cannot declare ensures throws",
-            "type Callback = fun(): Nat #requires { True }" to "unexpected token '#' in type",
+            "type Callback = fun(): Nat #requires static (ok: True)" to "#requires static { ok: condition }",
             "operator(\"#\", infixl, 60) fun hash(a: Nat, b: Nat): Nat = a" to "reserved for specifications",
         )
         for ((text, expected) in invalid) {

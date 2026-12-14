@@ -43,7 +43,7 @@ fun keep<A>(this: List<A>): List<A> #total = this
 
 ```lym
 fun at<A, n: Size>(xs: Array<A, n>)(i: Size): A #total
-    #requires static (valid: arrayInBounds(xs, i))
+    #requires static { valid: arrayInBounds(xs, i) }
 = xs[i]
 
 fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {

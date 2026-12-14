@@ -14,7 +14,7 @@ public class Holder(var action: Setter, val seed: Nat) : Seeded {
 public fun holderView(h: Holder): Seeded #total #transparent = h
 
 public fun applyBoth(h: Holder, left: MutableArray<Nat,3>, right: MutableArray<Nat,3>, i: Index<3>, j: Index<3>): Pair<Nat,Nat>
-    #requires static (apart: sameRef(holderView(h),left) == false)
+    #requires static { apart: sameRef(holderView(h),left) == false }
     #nothrow #reads {h.action,left[i],right[j]} #modifies {h.action,left[i],right[j]} {
     h.action = make(left,h.initial())
     val first = h.action

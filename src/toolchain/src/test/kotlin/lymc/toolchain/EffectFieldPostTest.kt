@@ -210,7 +210,7 @@ class EffectFieldPostTest {
                     { _,_ -> fallback },{ T,X,op,_,_ -> requested<T>(op,fallback) },{ _,_,_,_ -> fallback },
                     { _,_,_,first,_,_ -> first },{ _,_ -> fallback },{ _,_,first,_,_ -> first },Cell,(entry(value).prepare)(0))
             private ghost fun known(d: Description()): SeparatedObjectFieldLayout<d>
-                #requires static (layout : SeparatedObjectFieldLayout<d>) = layout
+                #requires static { layout : SeparatedObjectFieldLayout<d> } = layout
             public ghost fun certify(value: Nat,d: Description()): SeparatedObjectFieldLayout<description(value,d)> =
                 known(description(value,d))
         """.trimIndent()
@@ -229,7 +229,7 @@ class EffectFieldPostTest {
             import api.*
             import lym.program.heap.*
             private ghost fun known(d: Description()): SeparatedObjectFieldLayout<d>
-                #requires static (layout : SeparatedObjectFieldLayout<d>) = layout
+                #requires static { layout : SeparatedObjectFieldLayout<d> } = layout
             public theorem useCert(value: Nat,d: Description()): SeparatedObjectFieldLayout<description(value,d)> by proof {
                 @exact(certify(value,d))
             }
@@ -251,9 +251,9 @@ class EffectFieldPostTest {
             package api
             public class Box<A: Type>(var value: A)
             public fun admit<A: Type>(box: Box<A>, expected: A): A #total
-                #requires static (coherent: box.value == expected) = expected
+                #requires static { coherent: box.value == expected } = expected
             public fun relay<A: Type>(box: Box<A>, expected: A): A #total
-                #requires static (coherent: box.value == expected) = admit<A>(box,expected)
+                #requires static { coherent: box.value == expected } = admit<A>(box,expected)
         """.trimIndent())
         val artifact = root.resolve("boxes.lymi")
         val hash = CompilationSession().use { it.publish(listOf(provider), listOf(root.resolve("library")), artifact) }
@@ -295,7 +295,7 @@ class EffectFieldPostTest {
             import lym.core.*
             public class Link(var next: Option<Link>)
             public fun admit(x: Link,y: Link): Bool #nothrow
-                #requires static (adjacent : x.next == Option.some<Link>(y))
+                #requires static { adjacent : x.next == Option.some<Link>(y) }
                 #reads {} #modifies {} = true
         """.trimIndent())
         val archive = root.resolve("links.lymi")
@@ -626,7 +626,7 @@ class EffectFieldPostTest {
                     return n
                 }
             }
-            public fun inspect(cell: Cell,n: Nat): Nat #requires static (valid: n == 7)
+            public fun inspect(cell: Cell,n: Nat): Nat #requires static { valid: n == 7 }
                 #ensures {cell.value == result}
                 #ensures {cell.value == old(cell.value)}
                 #ensures {cell.spare == old(cell.spare)} { return cell.value }
@@ -645,13 +645,13 @@ class EffectFieldPostTest {
             import api.Cell
             import api.inspect
             import api.bridge
-            public fun relay(cell: Cell,other: Cell,n: Nat): Nat #requires static (valid: n == 7)
+            public fun relay(cell: Cell,other: Cell,n: Nat): Nat #requires static { valid: n == 7 }
                 #ensures {cell.value == result} #ensures {cell.spare == old(cell.spare)} {
                 val local = cell.put
                 val read = inspect(cell,n) using (valid = valid)
                 return bridge(cell,read)
             }
-            public fun preserve(cell: Cell,n: Nat): Nat #requires static (valid: n == 7)
+            public fun preserve(cell: Cell,n: Nat): Nat #requires static { valid: n == 7 }
                 #ensures {cell.value == old(cell.value)} {
                 return inspect(cell,n) using (valid = valid)
             }

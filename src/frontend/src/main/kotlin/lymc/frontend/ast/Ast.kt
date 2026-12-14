@@ -893,8 +893,9 @@ fun TypeAst.render(): String = when (this) {
         for (requirement in requirements) {
             append(" #requires")
             if (requirement.isStatic) append(" static")
-            if (requirement.proofName == null) append(" { ").append(requirement.expr.render()).append(" }")
-            else append(" (").append(requirement.proofName).append(": ").append(requirement.expr.render()).append(')')
+            append(" { ")
+            requirement.proofName?.let { append(it).append(": ") }
+            append(requirement.expr.render()).append(" }")
             requirement.error?.let { append(" else throw ").append(it.render()) }
         }
         ensures.forEach { append(" #ensures { ").append(it.expr.render()).append(" }") }

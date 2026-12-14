@@ -73,7 +73,7 @@ The [safe-indexing project](../examples/safe-indexing) packages that lookup as `
 
 ```lym source=../examples/safe-indexing/verified/access/Index.lym
 public fun elementAt<A: Type u>(xs: List<A>, index: Nat): A #total
-    #requires (valid: listInBounds(xs, index))
+    #requires { valid: listInBounds(xs, index) }
     #ensures { listAtValue(xs, index, result) } by proof {
         @exact(listGetAt(xs, index, valid))
     }
@@ -111,7 +111,7 @@ A handler can run after some writes have already happened. In the account exampl
 ```lym source=../examples/program-contracts/transactions/transactions/Transactions.lym
 public fun transfer(src: Account, dst: Account, amount: Nat, fail: Bool, issue: RuntimeException): Unit
     #terminating #throws RuntimeException
-    #requires static (apart : sameRef(src,dst) == false)
+    #requires static { apart : sameRef(src,dst) == false }
     #reads {src.balance,dst.balance} #modifies {src.balance,dst.balance}
     #ensures { fail == false }
     #ensures { src.balance == minus(old(src.balance),amount) }

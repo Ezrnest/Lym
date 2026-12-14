@@ -7,7 +7,7 @@ import lym.program.loop.*
 // Inputs with identical runtime values may choose different ghost budgets.
 public class Cell(var value: Nat)
 public fun countDown(cell: Cell, seed: Nat, early: Bool, ghost first: Nat): Nat #nothrow #terminating
-    #requires static (enough: Lt<seed,first>) {
+    #requires static { enough: Lt<seed,first> } {
     var rest = seed
     ghost var budget = first
     check { natLe(rest,seed) } by proof { @exact(natLeReflexive(seed)) }

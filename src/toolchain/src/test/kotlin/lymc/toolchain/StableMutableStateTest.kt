@@ -83,7 +83,7 @@ class StableMutableStateTest {
             package branch
             import lym.core.*
             public fun select(n: Nat, target: Nat, other: Nat): Nat #nothrow
-                #requires static (same: n == target) {
+                #requires static { same: n == target } {
                 var current = n
                 when (current) {
                     case Zero => {
@@ -116,7 +116,7 @@ class StableMutableStateTest {
             public inductive class Box<k: Nat>(value: Nat): Type
             private fun box<k: Nat>(n: Nat): Box<k> #total #transparent = Box<k>(n)
             public inductive class Index<k: Nat>(value: Nat, valid: value == k): Type
-            public fun select(n: Nat, k: Nat): Nat #nothrow #requires static (same: n == k) {
+            public fun select(n: Nat, k: Nat): Nat #nothrow #requires static { same: n == k } {
                 val i = Index<k>(n,same)
                 check { i == Index<k>(n,same) } by proof { @exact(eqRefl(i)) }
                 return i.value

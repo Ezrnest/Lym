@@ -4,7 +4,7 @@ import lym.core.*
 import containerlib.Box
 
 public fun admit<A: Type>(box: Box<A>, expected: A): A #total
-    #requires static (coherent: box.value == expected) = expected
+    #requires static { coherent: box.value == expected } = expected
 
 public fun publish<A: Type>(box: Box<A>, interim: A, expected: A): A #nothrow #terminating
     #reads {} #modifies {box.value} #ensures {box.value == expected} {
@@ -22,4 +22,4 @@ public fun retarget<A: Type>(root: Box<Box<A>>, old: Box<A>, replacement: Box<A>
 
 // Object identity is meaningful across generic views. The value retains its own type.
 public fun keep<A: Type,B: Type>(left: Box<A>,right: Box<B>,x: A): A #total
-    #requires static (alias: sameRef(left,right) == true) = x
+    #requires static { alias: sameRef(left,right) == true } = x

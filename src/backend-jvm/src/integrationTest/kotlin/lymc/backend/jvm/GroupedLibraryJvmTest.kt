@@ -44,7 +44,7 @@ class GroupedLibraryJvmTest {
             public fun first(a: Nat)(b: Nat)(c: Nat): Nat #total = select(a, b)
             public fun last<A>(a: A)(b: A): A #total = b
             public fun both(n: Nat, flag: Bool): Pair<Nat, Bool> #total = (last<Nat>(0)(n), last<Bool>(false)(flag))
-            public fun witness(a: Nat)(b: Nat): Nat #total #requires static (same: a == b) = b
+            public fun witness(a: Nat)(b: Nat): Nat #total #requires static { same: a == b } = b
             public fun ordinary(a: Nat): (fun(b: Nat): Nat #nothrow) #nothrow = { b: Nat -> a }
         """.trimIndent())
         val published = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("$name.jar"), emptyList())

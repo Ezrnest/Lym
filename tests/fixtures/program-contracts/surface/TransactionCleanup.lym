@@ -56,7 +56,7 @@ public ghost fun totalGuards(active: Bool,outer: Nat,inner: Nat,start: Nat): Nat
     afterGuards(active,outer,inner,innerGuards(active,inner,start))
 
 public fun nested(cell: Book, tests: Book, enabled: Bool, outerCount: Nat, innerCount: Nat): Nat #terminating #nothrow
-    #requires static (apart : sameRef(cell,tests) == false)
+    #requires static { apart : sameRef(cell,tests) == false }
     #ensures {cell.closed == cleanedCount(enabled,outerCount,innerCount,old(cell.closed))}
     #ensures {tests.closed == totalGuards(enabled,outerCount,innerCount,old(tests.closed))} {
     var outer = outerCount

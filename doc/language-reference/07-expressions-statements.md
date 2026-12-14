@@ -182,7 +182,7 @@ import lym.core.*
 import lym.collections.array.*
 
 fun at<A, n: Size>(xs: Array<A, n>)(i: Size): A #total
-    #requires static (valid: arrayInBounds(xs, i))
+    #requires static { valid: arrayInBounds(xs, i) }
 = xs[i]
 
 public fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {

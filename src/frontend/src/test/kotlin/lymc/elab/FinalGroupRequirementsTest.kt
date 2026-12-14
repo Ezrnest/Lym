@@ -23,14 +23,14 @@ class FinalGroupRequirementsTest {
             }
             public inductive class Tag: Type { case one: Tag; case two: Tag }
             public fun pick(a: Tag)(ignored: Tag)(b: Tag, c: Tag): Tag #total
-                #requires static (same: a == b)
+                #requires static { same: a == b }
                 #ensures { result == b } by proof { @exact(same) }
             {
                 val checked = check { a == b } by proof { @exact(same) }
                 return a
             }
             public fun automatic(x: Tag): Tag #total = pick(x)(x)(x, x)
-            public fun staged(x: Tag, y: Tag): Tag #total #requires static (given: x == y) {
+            public fun staged(x: Tag, y: Tag): Tag #total #requires static { given: x == y } {
                 val partial = pick(x)
                 val finalStep = partial(x)
                 return finalStep(y, x) using (same = given)

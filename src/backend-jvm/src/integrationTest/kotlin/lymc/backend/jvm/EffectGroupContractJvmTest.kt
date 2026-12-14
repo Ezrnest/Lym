@@ -21,10 +21,10 @@ class EffectGroupContractJvmTest {
             import lym.core.*
             private inductive class Box<k: Nat>(value: Nat): Type
             private type Wrap = fun(payload: Nat, index: Nat, mirror: Nat): Box<index>
-                #nothrow #requires static (valid: index == mirror)
-                #requires static (stable: valid == valid)
+                #nothrow #requires static { valid: index == mirror }
+                #requires static { stable: valid == valid }
             private fun pack(value: Nat, n: Nat, m: Nat): Box<n> #nothrow
-                #requires static (agree: n == m) #requires static (ok: agree == agree) = Box<n>(value)
+                #requires static { agree: n == m } #requires static { ok: agree == agree } = Box<n>(value)
             private fun apply(f: Wrap, n: Nat, value: Nat): Box<n> #nothrow = f(value, n, n)
             public fun entry(n: Nat): Nat #nothrow {
                 val wrap: Wrap = pack

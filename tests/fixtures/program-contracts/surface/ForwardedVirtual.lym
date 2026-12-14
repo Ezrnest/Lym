@@ -25,7 +25,7 @@ fun addOne(cell: Cell, n: Nat): Nat #nothrow {
 public fun plain(cell: Cell): Update #nothrow = { n: Nat -> set(cell, n) }
 public fun extra(cell: Cell): Update #nothrow = { n: Nat -> addOne(cell, n) }
 
-public fun use(receiver: Base, n: Nat): Nat #nothrow #requires static (allowed : n == 17) =
+public fun use(receiver: Base, n: Nat): Nat #nothrow #requires static { allowed : n == 17 } =
     receiver.put(n) using (allowed)
 
 public fun run(): Pair<Pair<Nat, Nat>, Pair<Nat, Nat>> #nothrow {

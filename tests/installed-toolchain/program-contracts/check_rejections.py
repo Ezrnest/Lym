@@ -21,7 +21,7 @@ TRANSACTION_REJECTIONS = {
          "#reads {src.balance,dst.balance,src.reserve} #modifies {src.balance,dst.balance}\n    #ensures { fail")),
     "unpermitted-write-before-throw": ("if (fail) { throw issue }", "if (fail) { dst.reserve = 1; throw issue }"),
     "rollback-from-ghost": ("restore(src,saved)", "restore(src,entryBalance)"),
-    "aliased-transfers": ("    #requires static (apart : sameRef(src,dst) == false)\n", ""),
+    "aliased-transfers": ("    #requires static { apart : sameRef(src,dst) == false }\n", ""),
 }
 
 CONTAINER_REJECTIONS = (
@@ -94,7 +94,7 @@ def cases(family):
         reverse = "    y.prev = Option.some<Node>(z)"
         incoming = "val z = splice(x,y,value)"
         observer = ("public fun observeCompleteLink(neighbor: Node, joined: Option<Node>): Unit #total\n"
-                    "    #requires static (linked : neighbor.prev == joined) { return unit }\n\n")
+                    "    #requires static { linked : neighbor.prev == joined } { return unit }\n\n")
         aliased = ("public fun invalid(x: Node): Node #nothrow #reads {} #modifies {x.next} {\n"
                    "    x.next = Option.some<Node>(x)\n    val alias = x\n    return splice(x,alias,7)\n}\n\n")
         for name, edits, where in (

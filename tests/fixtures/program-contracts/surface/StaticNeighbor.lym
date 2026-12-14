@@ -4,8 +4,8 @@ import lym.core.*
 public class Node(var data: Nat, var next: Option<Node>, var prev: Option<Node>)
 
 public fun connect(x: Node, y: Node, z: Node): Node #terminating #nothrow
-    #requires static (adjacent : x.next == Option.some<Node>(y))
-    #requires static (apart : sameRef(x,y) == false)
+    #requires static { adjacent : x.next == Option.some<Node>(y) }
+    #requires static { apart : sameRef(x,y) == false }
     #reads {} #modifies {x.next,y.prev}
     #ensures {x.next == Option.some<Node>(result)} #ensures {y.prev == Option.some<Node>(result)} {
     x.next = Option.some<Node>(z)

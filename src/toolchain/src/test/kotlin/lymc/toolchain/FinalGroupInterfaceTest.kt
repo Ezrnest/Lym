@@ -18,7 +18,7 @@ class FinalGroupInterfaceTest {
         provider.writeText("""
             package api
             public fun select<A: Type>(a: A)(b: A, c: A): A
-                #requires static (same: a == b)
+                #requires static { same: a == b }
                 #requires static { c == c }
                 #ensures { result == b } by proof { @exact(same) } = a
         """.trimIndent())

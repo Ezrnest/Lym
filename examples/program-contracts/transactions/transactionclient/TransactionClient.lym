@@ -9,7 +9,7 @@ import transactions.run
 import transactions.transferOrRollback
 
 public fun forward(src: Account, dst: Account, amount: Nat, fail: Bool, issue: RuntimeException): Option<Exception>
-    #terminating #nothrow #requires static (apart: sameRef(src,dst) == false)
+    #terminating #nothrow #requires static { apart: sameRef(src,dst) == false }
     #reads {src.balance,dst.balance} #modifies {src.balance,dst.balance}
     #ensures { result == if (fail) Option.some<Exception>(issue) else Option.none<Exception> }
     #ensures { dst.balance == if (fail) old(dst.balance) else plus(old(dst.balance),amount) }

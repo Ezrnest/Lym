@@ -72,7 +72,7 @@ private #invariant bounds { size <= backing.capacity }
 private #invariant prefix { initialized(backing, size) }
 
 fun get(i: Size): A
-    #requires (valid: i < size)
+    #requires { valid: i < size }
     #reads { storage }
     #modifies {}
     #ensures { result == contents[i] }

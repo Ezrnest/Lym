@@ -57,7 +57,7 @@ class GroupedApplicationJvmTest {
         source.writeText("""
             package groups
             public fun select<A>(a: A)(b: A, c: A): A #total
-                #requires static (same: a == b)
+                #requires static { same: a == b }
                 #ensures { result == c } by proof { @exact(refl) } = c
 
             public fun entry(x: Nat, y: Nat): Pair<Nat, Nat> #total {
@@ -81,7 +81,7 @@ class GroupedApplicationJvmTest {
             import lym.collections.array.*
 
             fun at<A, n: Size>(xs: Array<A, n>)(i: Size): A #total
-                #requires static (valid: arrayInBounds(xs, i))
+                #requires static { valid: arrayInBounds(xs, i) }
             = xs[i]
 
             fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {

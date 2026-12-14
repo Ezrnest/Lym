@@ -160,7 +160,7 @@ internal class ModuleReplayCacheTest : ReplayCacheFixture() {
         val original = """
             package api
             public fun pick(a: Nat)(b: Nat, c: Nat): Nat #nothrow
-                #requires static (same: a == b) = b
+                #requires static { same: a == b } = b
         """.trimIndent()
         val provider = source("api/Pick.lym", original)
         val client = source("client/Main.lym", """
@@ -170,7 +170,7 @@ internal class ModuleReplayCacheTest : ReplayCacheFixture() {
         """)
         compileClient(client, provider).selectExport("client.use")
 
-        provider.writeText(original.replace(") = b", ") = c"))
+        provider.writeText(original.replace("} = b", "} = c"))
         assertContains(compileClient(client, provider).restoredModules, "client")
 
         // The flattened worker has the same arguments, but the client must issue another application.

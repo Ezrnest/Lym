@@ -1379,20 +1379,16 @@ class Parser private constructor(
             "requires" -> {
                 val isStatic = current().text == "static" && check(TokenKind.IDENT)
                 if (isStatic) advance()
-                val proofName = if (matchSymbol("(")) expectIdentifier("precondition proof name") else null
-                val expr = when {
-                    proofName == null -> parseBracedExpr()
-                    matchSymbol(")") -> {
-                        val close = previousOrCurrent().span
-                        val message = "expected ':' after precondition name '$proofName', use '($proofName: condition)'"
-                        diagnostics.error(message, close)
-                        skipBalanced("{", "}")
-                        Expr.Unsupported(message, close)
+                var proofName: String? = null
+                val expr = if (checkSymbol("(")) {
+                    rejectParenthesizedRequirement(isStatic)
+                } else {
+                    expectSymbol("{")
+                    if (peek(1).isSymbol(":")) {
+                        proofName = expectIdentifier("precondition proof name")
+                        advance()
                     }
-                    else -> {
-                        expectSymbol(":")
-                        parseExpression().also { expectSymbol(")") }
-                    }
+                    parseExpression().also { expectSymbol("}") }
                 }
                 val error = if (matchKeyword("else")) {
                     expectKeyword("throw")
@@ -1420,6 +1416,18 @@ class Parser private constructor(
                 Requires(Expr.BoolLiteral(true, keyword.span), keyword.span)
             }
         }
+    }
+
+    private fun rejectParenthesizedRequirement(isStatic: Boolean): Expr {
+        val open = current().span
+        val split = peek(2).isSymbol(")") && peek(3).isSymbol("{")
+        val binder = if (split || peek(2).isSymbol(":")) "${peek(1).text}: " else ""
+        val prefix = if (isStatic) "#requires static" else "#requires"
+        val message = "preconditions use braces, write '$prefix { ${binder}condition }'"
+        diagnostics.error(message, open)
+        skipBalanced("(", ")")
+        if (split) skipBalanced("{", "}")
+        return Expr.Unsupported(message, SourceSpan(open.start, previousOrCurrent().span.end))
     }
 
     private fun parseBracedExpr(): Expr {

@@ -910,11 +910,11 @@ class JvmLibraryTest {
                 private fun pack(n: Nat): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}> #total =
                     Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>(Nat.Succ(n), eqRefl(Nat.Succ(n)))
                 public fun read<A: Type>(cell: Cell, n: Nat, witness: A): Subtype<Nat, {value: Nat -> value == Nat.Succ(n)}>
-                    #nothrow #requires static (valid: witness == witness) #reads {} #modifies {cell.marker} {
+                    #nothrow #requires static { valid: witness == witness } #reads {} #modifies {cell.marker} {
                     cell.marker = worker$generation(n)
                     return pack(n)
                 }
-                public fun verifiedRead(n: Nat): Nat #total #requires static (valid: n == n) = worker$generation(n)
+                public fun verifiedRead(n: Nat): Nat #total #requires static { valid: n == n } = worker$generation(n)
                 public theorem known(n: Nat): n == n by proof { @exact(refl) }
             """.trimIndent())
             val surface = root.resolve("$generation.lymlib")
@@ -2801,7 +2801,7 @@ class JvmLibraryTest {
 
             public class Cell(var value: Nat)
             public fun writeAndReturn<A: Sort u>(cell: Cell, value: A, next: Nat): A
-                #nothrow #requires static (valid: next == next) #reads {} #modifies {cell.value} {
+                #nothrow #requires static { valid: next == next } #reads {} #modifies {cell.value} {
                 cell.value = next
                 return value
             }

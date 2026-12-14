@@ -46,10 +46,10 @@ class BooleanReflectionTest {
             import lym.math.nat.order.natLe
             import lym.math.nat.order.natLeBool
 
-            fun same<A>(x: A, y: A): Bool #total #requires static (equal: x == y) = true
-            fun apart<A>(x: A, y: A): Bool #total #requires static (unequal: Not<x == y>) = false
-            fun ordered(x: Nat, y: Nat): Bool #total #requires static (le: natLe(x, y)) = true
-            fun unordered(x: Nat, y: Nat): Bool #total #requires static (noLe: Not<natLe(x, y)>) = false
+            fun same<A>(x: A, y: A): Bool #total #requires static { equal: x == y } = true
+            fun apart<A>(x: A, y: A): Bool #total #requires static { unequal: Not<x == y> } = false
+            fun ordered(x: Nat, y: Nat): Bool #total #requires static { le: natLe(x, y) } = true
+            fun unordered(x: Nat, y: Nat): Bool #total #requires static { noLe: Not<natLe(x, y)> } = false
 
             public fun natural(x: Nat, y: Nat): Bool #total =
                 if (x == y) same(x, y) else apart(x, y)
@@ -95,11 +95,11 @@ class BooleanReflectionTest {
             }
 
             fun at<A, n: Size>(xs: Array<A, n>)(i: Size): A #total
-                #requires static (valid: arrayInBounds(xs, i))
+                #requires static { valid: arrayInBounds(xs, i) }
             = xs[i]
 
             fun outside<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total
-                #requires static (invalid: Not<arrayInBounds(xs, i)>)
+                #requires static { invalid: Not<arrayInBounds(xs, i)> }
             = fallback
 
             public fun getOr<A, n: Size>(xs: Array<A, n>, i: Size, fallback: A): A #total {
@@ -138,9 +138,9 @@ class BooleanReflectionTest {
             import lym.logic.*
             import lym.math.nat.compare.*
 
-            fun same<A>(x: A, y: A): Bool #total #requires static (equal: x == y) = true
-            fun apart<A>(x: A, y: A): Bool #total #requires static (unequal: Not<x == y>) = false
-            fun notApart<A>(x: A, y: A): Bool #total #requires static (nn: Not<Not<x == y>>) = true
+            fun same<A>(x: A, y: A): Bool #total #requires static { equal: x == y } = true
+            fun apart<A>(x: A, y: A): Bool #total #requires static { unequal: Not<x == y> } = false
+            fun notApart<A>(x: A, y: A): Bool #total #requires static { nn: Not<Not<x == y>> } = true
             public fun direct(x: Nat, y: Nat): Bool #total =
                 if (x != y) apart(x, y) else {
                     val recovered = same(x, y)

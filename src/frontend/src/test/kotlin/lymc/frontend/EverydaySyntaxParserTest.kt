@@ -29,9 +29,9 @@ class EverydaySyntaxParserTest {
         val fn = function("""
             fun guarded(x: Nat, issue: Failure): Nat
                 #requires static { permitted(x) }
-                #requires static (valid: inRange(x))
+                #requires static { valid: inRange(x) }
                 #requires { positive(x) }
-                #requires (ready: usable(x, valid)) else throw issue
+                #requires { ready: usable(x, valid) } else throw issue
             = x
         """)
         val requirements = fn.contracts.map { assertIs<Requires>(it) }
@@ -43,15 +43,43 @@ class EverydaySyntaxParserTest {
     }
 
     @Test
-    fun preconditionNameAndPropositionShareOneBinder() {
+    fun onlyALeadingNameAndColonBindPreconditionEvidence() {
+        val fn = function("""
+            fun guarded(flag: Bool): Bool
+                #requires { flag }
+                #requires { static: flag }
+                #requires static { (x: Nat) -> x == x }
+            = flag
+        """)
+        val clauses = fn.contracts.map { assertIs<Requires>(it) }
+        assertEquals(listOf(null, "static", null), clauses.map { it.proofName })
+        assertEquals(listOf(false, false, true), clauses.map { it.isStatic })
+        assertIs<Expr.Pi>(clauses.last().expr)
+    }
+
+    @Test
+    fun callablePreconditionsRetainBindingAndOrderWhenRendered() {
+        val type = "fun(x: Nat, y: Nat): Nat #nothrow #requires static { same: x == y } " +
+            "#requires static { stable: same == same } #requires static { y == 0 }"
+        val (program, diagnostics) = parse("type Guarded = $type")
+        assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+        val callable = assertIs<TypeAst.Callable>(assertIs<TypeAliasDecl>(program.declarations.single()).body)
+        assertEquals(listOf("same", "stable", null), callable.requirements.map { it.proofName })
+        assertEquals(type, callable.render())
+    }
+
+    @Test
+    fun retiredPreconditionsSuggestBracesAndRecoverAtTheNextClause() {
         for (prefix in listOf("#requires", "#requires static")) {
-            val (program, diagnostics) = parse("""
-                fun keep(flag: Bool): Bool $prefix (valid) { flag } #ensures { result == flag } = flag
-            """)
-            assertTrue("(valid: condition)" in diagnostics.single().message, prefix)
-            val fn = assertIs<FunDecl>(program.declarations.single())
-            assertIs<Ensures>(fn.contracts.last())
-            assertEquals("flag", fn.body?.render())
+            for (legacy in listOf("(valid: accepted(flag))", "(valid) { flag }")) {
+                val (program, diagnostics) = parse("""
+                    fun keep(flag: Bool): Bool $prefix $legacy #ensures { result == flag } = flag
+                """)
+                assertTrue("$prefix { valid: condition }" in diagnostics.single().message, "$prefix $legacy")
+                val fn = assertIs<FunDecl>(program.declarations.single())
+                assertIs<Ensures>(fn.contracts.last())
+                assertEquals("flag", fn.body?.render())
+            }
         }
     }
 
@@ -62,7 +90,7 @@ class EverydaySyntaxParserTest {
         assertEquals(null, declared.noThrowProof)
         val certified = function("""
             fun main(flag: Bool): Bool #nothrow by proof { @exact(outcome) }
-                #requires (valid: flag == true)
+                #requires { valid: flag == true }
                 #ensures { result == true }
             = flag
         """)

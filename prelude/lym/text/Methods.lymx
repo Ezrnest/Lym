@@ -22,7 +22,7 @@ public fun isEmpty(this: String): Bool #transparent = natEqual(textLength(this),
 public fun isNotEmpty(this: String): Bool #transparent = boolNot(this.isEmpty())
 
 public fun get(this: String, index: Size): Char #transparent
-    #requires (valid: textInBounds(this, index.toNat))
+    #requires { valid: textInBounds(this, index.toNat) }
 = textGet(this, index.toNat, valid)
 
 public fun getOrNone(this: String, index: Size): Option<Char> #transparent = textGetOrNone(this, index.toNat)
@@ -32,5 +32,5 @@ public fun take(this: String, count: Size): String #transparent = textTake(this,
 public fun drop(this: String, count: Size): String #transparent = textDrop(this, count.toNat)
 
 public fun substring(this: String, start: Size, end: Size): String #transparent
-    #requires (valid: textSliceValid(this, start.toNat, end.toNat))
+    #requires { valid: textSliceValid(this, start.toNat, end.toNat) }
 = textSubstring(this, start.toNat, end.toNat, valid)

@@ -113,7 +113,7 @@ class SaturatedPureJvmTest {
     @Test fun erasedPreconditionsAreNotRuntimeArguments() {
         val jar = compile("""
             private fun choose(a: Nat)(b: Nat)(c: Nat): Nat #total
-                #requires static (same: a == b) = c
+                #requires static { same: a == b } = c
             public fun entry(a: Nat, c: Nat): Nat #total = choose(a)(a)(c)
         """)
         assertNoReachableClosures(jar)
