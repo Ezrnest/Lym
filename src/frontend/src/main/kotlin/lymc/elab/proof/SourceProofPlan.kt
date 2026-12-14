@@ -14,6 +14,7 @@ import lymc.core.LymTerm
 import lymc.core.level
 import lymc.core.payloadWords
 import lymc.core.renderDiagnostic
+import lymc.elab.LexicalVisibility
 import lymc.frontend.TacticLimits
 import lymc.frontend.TacticTrace
 import lymc.signature.proofPlanName
@@ -138,7 +139,7 @@ internal sealed interface SourceTacticStep {
 internal class SelectedRuleGroup(val name: LName, val members: List<LName>)
 
 /** Snapshot only printable data. A failed trial must not keep its proof state alive. */
-internal class TacticRecording(private val visibleNames: Set<LName>) {
+internal class TacticRecording(private val visibleNames: LexicalVisibility) {
     val events = mutableListOf<TacticTrace.Event>()
     private var retained = 0
     var peakSavedBranches = 0

@@ -794,6 +794,16 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 四次重新定型都只涉及 `pick`。每次换库的类型摘要、实际引用、信任报告均与对应的空缓存检查一致。原客户只需 `zero.atZero` 的附件，完整复核 1.71 秒，无公理依赖。另用[声明回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleGroupTest.kt)检验只有失配分支展开过的透明方程发生改变时，搜索能转向更早的候选，直接指定另一条规则的 `@apply` 保持可回放。
 
+### 改写规则和隐式辅助定理
+
+[提供方](../../../tests/installed-toolchain/library-changes/laws/Keep.lymx)声明两条同类型的改写定理，并重导出 `Iff` 和 `iffRefl`。[客户](../../../tests/installed-toolchain/library-changes/client/Keep.lymx)分别使用组内简化、显式正反改写和逻辑自反性。`--case rewrite --profile --jobs 1` 用时 28.46 秒。
+
+- 增加未启用组、只给 `iffRefl` 换导出别名，两次都回放四条证明。
+- 调换所选组的成员顺序时，只有 `reduced` 重新定型，实际引用从 `laws.first` 切换到 `laws.last`。另两条显式改写仍使用原定理。
+- 撤掉 `iffRefl` 后，回放前三条，在第四条的 `@simp()` 上拒绝。换库、重新打开原缓存、空缓存检查的错误及源码位置一致，原发布仍可恢复。
+
+客户独立复核保留 `laws.first` 和两个只有签名的定义 `keep`、`other`。把两个定义改成透明后再签发同名定理，不能给原客户补证。两份发布的摘要不同。
+
 ### 透明方程和普通函数重载
 
 [提供方](../../../tests/installed-toolchain/library-changes/operators/Image.lymx)公开透明的 `image(n: Nat) = n` 和定理 `self(n): n == n`。[客户](../../../tests/installed-toolchain/library-changes/client/Image.lymx)的 `untouched` 没有提及 `image`，`sameCall` 只需两边是同一个调用，`evaluates` 需展开方程才能用 `self(n)` 证明 `image(n) == n`。

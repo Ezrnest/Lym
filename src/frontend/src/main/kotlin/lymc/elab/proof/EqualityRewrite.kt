@@ -15,6 +15,7 @@ import lymc.core.equivalentTo
 import lymc.core.instantiateArguments
 import lymc.core.termDependencies
 import lymc.core.weaken
+import lymc.elab.LexicalVisibility
 import lymc.elab.familyApplication
 
 internal data class Equality(
@@ -65,7 +66,7 @@ internal fun rewriteEqualityGoal(
     equality: Equality,
     evidence: LymTerm,
     direction: RewriteDirection,
-    visibleNames: Set<LName>? = null,
+    visibleNames: LexicalVisibility? = null,
 ): RewrittenGoal? {
     val forward = direction == RewriteDirection.FORWARD
     val from = if (forward) equality.left else equality.right

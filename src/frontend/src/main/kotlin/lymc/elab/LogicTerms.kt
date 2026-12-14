@@ -297,7 +297,7 @@ internal class LogicTerms(
     private val lexicalNames: Map<String, List<List<LogicNameBinding>>>,
     private val receiverNames: Map<String, List<LogicNameBinding>>,
     private val operators: Map<String, List<LName>>,
-    private val visibleNames: Set<LName>,
+    private val visibleNames: LexicalVisibility,
     private val implicitParameters: Map<LName, Int>,
     private val primaryConstructors: Set<LName>,
     private val onLookup: (String, SourceSpan, List<LName>) -> Unit,

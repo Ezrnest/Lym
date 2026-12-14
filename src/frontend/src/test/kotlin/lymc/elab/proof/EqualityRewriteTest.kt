@@ -16,6 +16,7 @@ import lymc.core.level
 import lymc.core.termDependencies
 import lymc.core.universeParam
 import lymc.core.weaken
+import lymc.elab.LexicalVisibility
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -105,7 +106,7 @@ class EqualityRewriteTest {
         val goal = LymTerm.App(caseMotive, bound(0))
         val visible = setOf(projection.name, inner.name, enclosing.name, read.name, alias.name)
         val rewritten = assertNotNull(rewriteEqualityGoal(kernel.typeQueries(), context, goal, equality, bound(0),
-            RewriteDirection.FORWARD, visible))
+            RewriteDirection.FORWARD, LexicalVisibility(visible)))
         assertEquals(CorePrelude.eqType(carrier, expected, expected), rewritten.goal)
         assertFalse(hidden.name in termDependencies(rewritten.goal, rewritten.transport))
         kernel.checkTerm(context, LymTerm.App(rewritten.transport, CorePrelude.eqRefl(carrier, expected)), goal)

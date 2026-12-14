@@ -12,7 +12,7 @@ import lymc.sir.RecordFieldBinding
 /** Explain an already rejected constructor argument using the original dependent field
  * telescope. A failed explanation never changes which applications are accepted. */
 internal class RecordFieldConflict(
-    private val queries: CoreTypeQueries, private val visible: Set<LName>,
+    private val queries: CoreTypeQueries, private val visible: LexicalVisibility,
     private val binding: (LName) -> RecordFieldBinding?,
 ) {
     fun describe(

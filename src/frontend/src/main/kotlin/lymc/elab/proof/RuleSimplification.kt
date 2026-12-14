@@ -3,10 +3,10 @@ package lymc.elab.proof
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreTypeQueries
-import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.weaken
+import lymc.elab.LexicalVisibility
 
 private const val maxRewriteSteps = 128
 
@@ -19,7 +19,7 @@ internal fun simplifyByRules(
     context: CoreContext,
     goal: LymTerm,
     rules: List<RewriteRule>,
-    visibleNames: Set<LName> = emptySet(),
+    visibleNames: LexicalVisibility = LexicalVisibility(),
     execution: ProofExecution = ProofExecution(),
     prove: ((LymTerm) -> LymTerm?)? = null,
     onRewrite: ((LymTerm, RewriteRule) -> Unit)? = null,

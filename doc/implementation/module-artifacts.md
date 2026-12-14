@@ -12,6 +12,8 @@
 
 检查策略和 Prelude 由外层身份固定。无法复现查询、涉及尚未记录的上下文或依赖未覆盖的归纳声明时，按源码重查。恢复成功仍须把原证明交给当前环境重新核验。[依赖记录](../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofGroupReplay.kt) · [有序搜索与方程变化](../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleGroupTest.kt)
 
+`@rewrite`、`@rewriteBack`、`@simpOnly` 及 `@simp` 还可能按完整身份查询可见性。例如 `@simp()` 要求当前文件能看到 `lym.logic.iffRefl` 才能闭合自反的 `Iff`。这些查询按实际询问的名字记录可见与不可见两种结果，保留别名下的同一声明可以重放，撤掉唯一的重导出会触发重查。[简化和重导出](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedSimplificationTest.kt)
+
 ## 普通函数身份迁移
 
 普通顶层函数从首个声明起使用包含规范化参数签名摘要的身份。相同包与源码名下，增加另一个重载不会重命名原函数。导入和重导出按源码名保留候选，选中后的调用、派生证书和 JVM 链接都绑定完整身份。候选集合或契约变化仍会影响客户检查与接口摘要。[签名编码](../../src/frontend/src/main/kotlin/lymc/frontend/SourceCallableSignature.kt) · [公开名称解析](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicModuleScope.kt)

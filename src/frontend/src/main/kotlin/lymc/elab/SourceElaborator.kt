@@ -65,6 +65,17 @@ data class LexicalBindingRead(
     val binding: LogicNameBinding, val implicitParameters: Int, val primaryConstructor: Boolean,
 )
 
+/** A proof can require a declaration by identity without ever resolving its source spelling. */
+internal class LexicalVisibility(
+    private val names: Set<LName> = emptySet(), private val onRead: ((LName) -> Unit)? = null,
+) {
+    operator fun contains(name: LName?): Boolean {
+        if (name == null) return false
+        onRead?.invoke(name)
+        return name in names
+    }
+}
+
 fun parseLogic(source: SourceFile, allowNativeBindings: Boolean = false): Program {
     val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
     diagnostics.firstOrNull { it.severity == Severity.ERROR }?.let {
@@ -209,6 +220,7 @@ class SourceElaborator(
     private val onTactic: ((TacticTrace) -> Unit)? = null,
     dictionaryOutputs: Map<LName, Set<Int>>? = null,
     private val onContext: ((ContextTrace) -> Unit)? = null,
+    onVisibility: ((LName) -> Unit)? = null,
 ) {
     private val declarationSlots = program.declarations.zip(declarationSymbols).toMap()
     private val symbols = declarationSymbols.flatten()
@@ -253,6 +265,7 @@ class SourceElaborator(
     private fun visibleBindings(spelling: String) = lexicalNames[spelling]?.first().orEmpty()
 
     private val accessible = hashSetOf<LName>()
+    private val visibility = LexicalVisibility(accessible, onVisibility)
     private val operators = mutableMapOf<String, MutableList<LName>>()
     private val receiverNames: Map<String, List<LogicNameBinding>>
 
@@ -274,6 +287,8 @@ class SourceElaborator(
     fun lexicalBindings(spelling: String): List<LexicalBindingRead> = visibleBindings(spelling).map {
         LexicalBindingRead(it, generics[it.name] ?: 0, it.name in primary)
     }
+
+    fun lexicallyVisible(name: LName): Boolean = name in accessible
 
     /** Resolve source spellings and exact tool queries against the same installed lexical view. */
     fun checkedLexicalNames(spelling: String, hasFamilyMember: (LName, LName) -> Boolean): List<LName> {
@@ -394,7 +409,7 @@ class SourceElaborator(
         }
 
         fun newTerms(observations: EffectBodyObservations): LogicTerms = LogicTerms(
-            kernel.typeQueries(), program.universeParameters, lexicalNames, receiverNames, operators, accessible, generics, primary,
+            kernel.typeQueries(), program.universeParameters, lexicalNames, receiverNames, operators, visibility, generics, primary,
             observations.lookup, observations.goal,
             checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass, defaultDecisions,
             pureNominalMember = pureNominalMember, nominalStableField = nominalStableField, nominalUpcast = nominalUpcast,
@@ -516,7 +531,7 @@ class SourceElaborator(
             provisional: Map<LName, LymTerm.Const> = emptyMap(),
             observations: EffectBodyObservations = EffectBodyObservations(onLookup, onGoal, onTactic, onContext),
         ) =
-            LogicTerms(queries, program.universeParameters, lexicalNames, receiverNames, operators, accessible, generics,
+            LogicTerms(queries, program.universeParameters, lexicalNames, receiverNames, operators, visibility, generics,
                 primary, observations.lookup, observations.goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass,
                 defaultDecisions, provisional,
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,

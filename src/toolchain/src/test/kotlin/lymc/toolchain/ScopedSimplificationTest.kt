@@ -69,6 +69,49 @@ internal class ScopedSimplificationTest : ReplayCacheFixture() {
         assertContains(error.message.orEmpty(), "execution budget exhausted")
     }
 
+    @Test fun replayTracksImplicitLogicalHelpersByVisibilityEvenWithNoDirectReference() {
+        val original = """
+            package api
+            public import lym.logic.Iff
+            public import lym.logic.iffRefl
+        """.trimIndent()
+        val api = source("api/Helpers.lymx", original)
+        val client = source("client/Use.lymx", """
+            package client
+            import api.*
+            public theorem reflexive(P: Prop): Iff(P, P) by proof { @simp() }
+        """)
+        fun check() = compileClient(client, api).moduleWork.getValue("client")
+        assertEquals(1, check().elaborationAttempts)
+        api.writeText(original + " as renamed")
+        assertEquals(1, check().replayedProofGroups)
+        api.writeText(original.substringBeforeLast('\n'))
+        val error = assertFailsWith<LogicDiagnostic> { check() }
+        assertContains(error.message.orEmpty(), "requires checked logical support 'lym.logic.iffRefl'")
+    }
+
+    @Test fun replaySeparatesExplicitRulesFromTheGroupsThatUseThem() {
+        val inputs = fixture.resolveSibling("library-changes")
+        val original = inputs.resolve("laws/Keep.lymx").readText()
+        val laws = source("laws/Keep.lymx", original)
+        val client = source("client/Keep.lymx", inputs.resolve("client/Keep.lymx").readText())
+        fun check(replayed: Int, rule: String) {
+            val compiled = compileClient(client, laws)
+            assertEquals(replayed, compiled.moduleWork.getValue("client").replayedProofGroups)
+            for (name in listOf("reduced", "forwards", "backwards")) {
+                val target = LName("client.$name")
+                val proof = compiled.selectExport(target.value).owner.replayDependencies(target)
+                val expected = LName(if (name == "reduced") "laws.$rule" else "laws.first")
+                assertEquals(setOf(expected), proof.opaqueTheorems + proof.certificates.keys - target)
+            }
+        }
+        check(0, "first")
+        laws.writeText(original + "\npublic rulegroup idle { last }")
+        check(4, "first")
+        laws.writeText(original.replace("first, last", "last, first"))
+        check(3, "last")
+    }
+
     @Test fun failedConditionsDoNotHideLaterRulesOrInventNonProofArguments() {
         val module = publish("boxes/Rules.lymx", """
             package boxes

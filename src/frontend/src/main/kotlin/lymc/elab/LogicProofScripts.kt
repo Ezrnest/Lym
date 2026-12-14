@@ -73,7 +73,7 @@ internal class LogicProofScripts(
     private val term: (Expr, LogicScope, LymTerm?) -> LymTerm,
     private val rule: (Expr, LogicScope) -> RewriteRule,
     private val ruleGroup: (Expr, LogicScope) -> SelectedRuleGroup?,
-    private val visibleNames: Set<LName>,
+    private val visibleNames: LexicalVisibility,
     private val observeGoal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
     private val proofCheckpoint: () -> (() -> Unit),
     private val sourceTactic: (ProofStmt.Action, LogicScope, SourceProofPlan) -> SourceTacticCall,

@@ -105,6 +105,8 @@ provider=examples/program-contracts/user-proofs/provider
 
 通过 `--case parents --case premises` 分别改动父角色、共享运算和自动取得的子群前提。逐个[客户](../tests/installed-toolchain/library-changes/client)固定源码和其余依赖，对照省略与显式传参，并验证原发布的证明附件。[诊断与重检范围](../doc/roadmap/v0.1.1/acceptance.md#父角色和子群前提的替换)
 
+通过 `--case rewrite` 对照[按组简化、正反改写和逻辑自反性](../tests/installed-toolchain/library-changes/client/Keep.lymx)。改变规则顺序，以及重命名或撤掉逻辑辅助定理的重导出。[可见性与重查](../doc/roadmap/v0.1.1/acceptance.md#改写规则和隐式辅助定理)
+
 通过 `--case equations` 区分[不涉及名字、仅用签名和实际展开方程](../tests/installed-toolchain/library-changes/client/Image.lymx)的三条证明。替换提供方，比较两版间的重检次数、所选重载和错误位置，再用同一外部定理的两版证明分别补证。[检查结果](../doc/roadmap/v0.1.1/acceptance.md#透明方程和普通函数重载)
 
 `contexts` 在[同一客户](../tests/installed-toolchain/structures/client/Context.lymx)中改变可见的父角色和额外规则。报告的 `searches` 逐组保存 `contextTrace` 和合计工作量。`--profile` 对每种成功导入另用空缓存。最小导入用 `clientWork`、`session` 和 `restore`，其他范围以组名为前缀，例如 `twoRoles.clientWork`。[结果与计数](../doc/roadmap/v0.1.1/acceptance.md#导入范围与实例查找)

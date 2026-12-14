@@ -828,6 +828,7 @@ internal class ModuleChecker(
                     activeReads[file]?.lookup(spelling, options)
                     observations?.lookup(spelling, span, options)
                 },
+                onVisibility = if (groups == null) null else { name -> activeReads[file]?.visibility(name) },
                 onGoal = observations?.takeIf { it.observesGoals }?.let { it::goal },
                 onTactic = if (bundled) null else observations?.onTactic,
                 onContext = if (bundled) null else observations?.onContext,

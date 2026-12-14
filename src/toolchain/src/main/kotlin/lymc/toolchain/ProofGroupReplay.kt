@@ -42,10 +42,12 @@ internal data class ProofGroupReplay(
     }
 }
 
-internal data class ProofGroupDependencies(
+internal data class ProofGroupDependencies(val queries: ProofGroupQueries, val reads: ArtifactIdentity)
+
+internal data class ProofGroupQueries(
     val lookups: List<String>,
     val equations: List<LName>,
-    val reads: ArtifactIdentity,
+    val visibility: List<LName>,
 )
 
 /** Use the authored declaration and its file's lexical setup independently of its schedule position. */
@@ -93,7 +95,8 @@ private fun ProofStmt.directLogicalStep(): Boolean {
     if (this !is ProofStmt.Action || body != null || caseBlock != null) return false
     return when (name) {
         "exact" -> args.singleOrNull()?.directLogicalTerm() == true
-        "solve", "apply", "assumption" -> args.all { it is Expr.Name && it.directLogicalTerm() }
+        "solve", "apply", "assumption", "rewrite", "rewriteBack", "simp", "simpOnly" ->
+            args.all { it is Expr.Name && it.directLogicalTerm() }
         else -> false
     }
 }
@@ -125,6 +128,7 @@ internal class ProofGroupReads(
 ) {
     private val lookups = linkedSetOf<String>()
     private val equations = linkedSetOf<LName>()
+    private val visibility = linkedSetOf<LName>()
     private var complete = true
 
     fun lookup(spelling: String, choices: List<LName>) {
@@ -133,21 +137,21 @@ internal class ProofGroupReads(
     }
 
     fun equation(name: LName) { equations.add(name) }
+    fun visibility(name: LName) { visibility.add(name) }
     fun unsupported() { complete = false }
 
     fun finish(transaction: InstallationTransaction, step: ModuleReplayStep): ProofGroupReplay? {
         if (!complete) return null
-        val names = lookups.toList()
-        val unfolded = equations.toList()
-        val reads = proofGroupReadIdentity(transaction, elaborator, step, names, unfolded, inPrelude) ?: return null
-        return ProofGroupReplay(source, step, ProofGroupDependencies(names, unfolded, reads))
+        val queries = ProofGroupQueries(lookups.toList(), equations.toList(), visibility.toList())
+        val reads = queries.readIdentity(transaction, elaborator, step, inPrelude) ?: return null
+        return ProofGroupReplay(source, step, ProofGroupDependencies(queries, reads))
     }
 }
 
 internal fun ProofGroupDependencies.matches(
     step: ModuleReplayStep,
     transaction: InstallationTransaction, elaborator: SourceElaborator, inPrelude: (LName) -> Boolean,
-): Boolean = reads == proofGroupReadIdentity(transaction, elaborator, step, lookups, equations, inPrelude)
+): Boolean = reads == queries.readIdentity(transaction, elaborator, step, inPrelude)
 
 private val groupTerms = CoreTermCodec(CoreTermLimits(bytes = ModuleReplayCodec.maxBytes))
 
@@ -161,9 +165,9 @@ private fun DeclarationCandidate.groupDeclaration(): UncheckedDeclaration? = whe
     else -> null
 }
 
-private fun proofGroupReadIdentity(
+private fun ProofGroupQueries.readIdentity(
     transaction: InstallationTransaction, elaborator: SourceElaborator, step: ModuleReplayStep,
-    lookups: List<String>, equations: List<LName>, inPrelude: (LName) -> Boolean,
+    inPrelude: (LName) -> Boolean,
 ): ArtifactIdentity? {
     val declaration = step.candidate.groupDeclaration() ?: return null
     val kernel = transaction.queryKernel()
@@ -178,8 +182,9 @@ private fun proofGroupReadIdentity(
         val name = pending.removeFirst()
         // The group key already fixes the complete checked Prelude, including its generated declarations.
         if (!dependencies.add(name) || inPrelude(name)) continue
-        val members = transaction.queryRuleGroup(name)
-        if (members != null) {
+        val checked = environment.lookup(name)
+        if (checked == null) {
+            val members = transaction.queryRuleGroup(name) ?: return null
             // The final proof omits failed candidates. A change to one of their signatures or
             // the order in which the rules were tried can change the next successful proof.
             signatures.add(ArtifactIdentity.build("ordered source rule group") {
@@ -190,7 +195,6 @@ private fun proofGroupReadIdentity(
             pending.addAll(members)
             continue
         }
-        val checked = environment.lookup(name) ?: return null
         if (checked.origin == LDeclarationOrigin.KERNEL_GENERATED || environment.lookupInductive(name) != null) return null
         val visibleEquation = kernel.hasVisibleEquation(name)
         if (name in unfolded && !visibleEquation) return null
@@ -249,6 +253,11 @@ private fun proofGroupReadIdentity(
         })
     }
     return ArtifactIdentity.build("v0.43 theorem source reads") {
+        count(visibility.size)
+        for (name in visibility) {
+            text(name.value)
+            flag(elaborator.lexicallyVisible(name))
+        }
         count(lexical.size)
         for ((spelling, candidates) in lexical) {
             text(spelling)
@@ -281,7 +290,7 @@ private fun proofGroupReadIdentity(
 }
 
 internal object ProofGroupReplayCodec {
-    private const val formatVersion = 7
+    private const val formatVersion = 8
 
     fun encode(groups: List<ProofGroupReplay>): ByteArray {
         val steps = ModuleReplayCodec.encodeLocal(groups.map { it.step })
@@ -293,10 +302,13 @@ internal object ProofGroupReplayCodec {
             for (group in groups) {
                 writeString(group.source.hex)
                 val lexical = group.lexical ?: continue
-                writeInt(lexical.lookups.size)
-                lexical.lookups.forEach(::writeString)
-                writeInt(lexical.equations.size)
-                lexical.equations.forEach { writeString(it.value) }
+                val queries = lexical.queries
+                writeInt(queries.lookups.size)
+                queries.lookups.forEach(::writeString)
+                writeInt(queries.equations.size)
+                queries.equations.forEach { writeString(it.value) }
+                writeInt(queries.visibility.size)
+                queries.visibility.forEach { writeString(it.value) }
                 writeString(lexical.reads.hex)
             }
         }
@@ -315,7 +327,9 @@ internal object ProofGroupReplayCodec {
             format(step.candidate.groupDeclaration() != null, "unsupported declaration replay group")
             val lookups = List(readCount(available() / Int.SIZE_BYTES)) { readRequiredString() }
             val equations = List(readCount(available() / Int.SIZE_BYTES)) { LName(readRequiredString()) }
-            ProofGroupReplay(source, step, ProofGroupDependencies(lookups, equations, ArtifactIdentity.parse(readRequiredString())))
+            val visibility = List(readCount(available() / Int.SIZE_BYTES)) { LName(readRequiredString()) }
+            val queries = ProofGroupQueries(lookups, equations, visibility)
+            ProofGroupReplay(source, step, ProofGroupDependencies(queries, ArtifactIdentity.parse(readRequiredString())))
         }
         format(available() == 0, "trailing proof group replay data")
         groups

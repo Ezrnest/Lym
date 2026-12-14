@@ -1,6 +1,7 @@
 """Change one published dependency while keeping the customer and its proof target fixed."""
 
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -216,6 +217,39 @@ def solve_case(checker, record, *, profile=False):
         audit.verify("clientOnly", TARGET, pending={"zero.atZero": pin})
         audit.reject("unselected", TARGET, ["one.atOne"], "unrelated proof for 'one.atOne'")
         audit.verify("completeEvidence", TARGET, ["zero.atZero"], verified=["zero.atZero"])
+
+
+def rewrite_case(checker, record, *, profile=False):
+    source, target = "laws/Keep.lymx", "client.reduced"
+    text = (CASES_ROOT / source).read_text()
+    helper = "public import lym.logic.iffRefl"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            original, pin = publish_version(issuer, "initial", source, text)
+            inputs = issuer.sources(CASES_ROOT, "client", ["client/Keep.lymx"])
+            customer = Customer(issuer, inputs, target, ["reduced", "forwards", "backwards", "reflexive"])
+            issuer.export(target, [*selection([original]), *inputs])
+            names = None
+            for stage, version, recheck, selected in [
+                ("inactive", text + "\npublic rulegroup idle { last }\n", set(), "laws.first"),
+                ("order", text.replace("first, last", "last, first"), {target}, "laws.last"),
+                ("alias", text.replace(helper, helper + " as renamed"), set(), "laws.first"),
+                ("hidden", text.replace(helper, ""), {"client.reflexive"}, None),
+            ]:
+                replacement, _ = publish_version(issuer, stage + "Library", source, version)
+                reject = None if selected else (["requires checked logical support 'lym.logic.iffRefl'"], "@simp()")
+                proof = customer.exercise(stage, [original], [replacement], initial=["laws.first"], changed=[selected],
+                                          replayed=customer.names - recheck, rejection=reject)
+                if proof and names is None:
+                    names = re.findall(r"laws\.\w+\$overload[0-9a-f]{64}", proof["type"])
+                    if [name.split("$")[0] for name in names] != ["laws.keep", "laws.other"]:
+                        raise RuntimeError(f"missing opaque functions in rewritten type: {proof}")
+            # Revealing the equations creates a different publication. It cannot retroactively
+            # supply missing evidence for the original customer.
+            publish_version(issuer, "equations", source, text.replace(": Nat = n", ": Nat #transparent = n"), "laws.first")
+        audit.verify("clientOnly", target, pending={"laws.first": pin}, definitions=names)
+        audit.reject("differentVisibility", target, ["laws.first"], "mismatched publication")
 
 
 def equation_case(checker, record, *, profile=False):

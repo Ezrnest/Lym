@@ -1,0 +1,12 @@
+package laws
+
+public import lym.logic.Iff
+public import lym.logic.iffRefl
+
+public fun keep(n: Nat): Nat = n
+public fun other(n: Nat): Nat = n
+
+public theorem first(n: Nat): keep(n) == other(n) by proof { @exact(refl) }
+public theorem last(n: Nat): keep(n) == other(n) by proof { @exact(refl) }
+
+public rulegroup enabled { first, last }

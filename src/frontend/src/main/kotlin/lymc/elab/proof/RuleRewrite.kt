@@ -4,7 +4,6 @@ import java.util.IdentityHashMap
 import lymc.core.CoreContext
 import lymc.core.CoreLevel
 import lymc.core.CoreTypeQueries
-import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
@@ -12,6 +11,7 @@ import lymc.core.prop
 import lymc.core.renderDiagnostic
 import lymc.core.universeParam
 import lymc.core.withoutInnerBinders
+import lymc.elab.LexicalVisibility
 import lymc.elab.bindersInChild
 
 internal class RewriteRule(
@@ -44,7 +44,7 @@ internal fun rewriteByRule(
     goal: LymTerm,
     rule: RewriteRule,
     direction: RewriteDirection,
-    visibleNames: Set<LName>,
+    visibleNames: LexicalVisibility,
     execution: ProofExecution,
     prove: ((LymTerm) -> LymTerm?)? = null,
 ): RewrittenGoal {
