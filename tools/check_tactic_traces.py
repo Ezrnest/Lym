@@ -242,8 +242,9 @@ def check_grid(checker, inputs, issuer, environment, record):
 
 def check_grouped(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
-    if sorted(t["tactic"] for t in traces) != ["paired", "paired", "simplifyInduction"]:
+    if sorted(t["tactic"] for t in traces) != ["commonGoal", "commonGoal", "paired", "paired", "simplifyInduction"]:
         raise RuntimeError(f"unexpected grouped induction traces: {traces}")
+    fixed = []
     for trace in traces:
         events = trace["events"]
         if trace["result"] != "closed" or events[0]["operation"] != "inductWith":
@@ -252,15 +253,23 @@ def check_grouped(checker, inputs, issuer, environment, record):
             branches = list(dict.fromkeys(e["branch"] for e in events if e["branch"]))
             if branches != ["paths.Left.zero", "paths.Left.next", "paths.Right.back"]:
                 raise RuntimeError(f"incorrect mutual induction order: {branches}")
+        elif trace["tactic"] == "commonGoal":
+            fixed.append([e["branch"] for e in events if e["operation"] == "assumption"])
         else:
             closed = [e["branch"] for e in events if e["operation"] == "refl"]
             steps = [e["branch"] for e in events if e["operation"] == "rewrite"]
             if (closed != ["trees.Tree.node", "lym.core.List.nil", "lym.core.List.cons"]
                     or steps != ["trees.Tree.node", "lym.core.List.cons", "lym.core.List.cons"]):
                 raise RuntimeError(f"incorrect nested induction branches: {events}")
+    if fixed != [["paths.Left.zero", "paths.Right.back"], ["paths.Left.zero", "paths.Left.next"]]:
+        raise RuntimeError(f"incorrect fixed indices in mutual induction: {fixed}")
     check_rejections(checker, inputs, issuer, environment, elapsed, [
         ("wrongRight", "@paired(start, R", "@paired(start, L", ["invalid companion motive for 'paths.Right'"]),
         ("wrongLeft", "@paired(start, L", "@paired(start, R", ["invalid companion motive for 'paths.Left'"]),
+        ("dropCondition", "Eq<Nat, k, 1> -> L(k, tail)", "L(k, tail)", ["type mismatch"]),
+        ("otherIndex", "Eq<Nat, k, 1> -> L(k, tail)", "Eq<Nat, k, 0> -> L(k, tail)", ["type mismatch"]),
+        ("missingCompanion", "case Right.back(k, tail) with ih => @exact(ok)", "",
+         ["missing constructor case 'paths.Right.back'"]),
     ])
     record("grouped", searchSeconds=elapsed, tacticTrace=traces)
 

@@ -58,7 +58,7 @@
 
 | 机制 | 生产入口已有的行为 | 下一步的判断依据 |
 | --- | --- | --- |
-| 互归纳 | 源码 `mutual` 中各族共享统一参数，各有索引。各自的 `rec` 共享动机和构造器分支。[跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)核对实际索引、可见性和重放 | 扩大复合索引和依赖字段匹配。泛化的后续参数须按分支实例化，删除不可达分支必须有矛盾证据 |
+| 互归纳 | 源码 `mutual` 中各族共享统一参数，各有索引。各自的 `rec` 共享动机和构造器分支。[跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)核对实际索引、可见性和重放 | [手写和生成归纳](acceptance.md#多动机归纳)均能限制主族的索引，回到主族时保留索引等式。继续检查复合索引和依赖字段，删除不可达分支必须有矛盾证据 |
 | 嵌套递归字段 | 独立无索引族的字段形如 `C<I<P>>`，`P` 和层级原样传入。若 `C` 是单参数、无索引、可大消去的空与头尾两构造器容器，内核可额外生成 `I.nestedRec`。按实际形状检查，构造器次序可变。[容器规则](../../../src/kernel/src/main/kotlin/lymc/core/CoreNestedSpine.kt) | 对 `Option<Tree<A>>`、成对孩子、`List<List<Tree<A>>>` 和带索引的容器分别说明需要的动机、内部假设、归约与类型保持。能通过严格正性检查的字段仍可使用普通消去器，未建立遍历规则时不能给出内部假设 |
 | 源码归纳 | 手写 `@induct` 从目标取得主族动机，从归纳假设标注取得伴随动机。[树例](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)在节点取得整列假设，在非空列表分支分别取得孩子和尾部的假设 | [生成计划](acceptance.md#多动机归纳)已有单族 `ProofAction.induction` 和多动机 `ProofAction.inductionWith`，错误动机与误用外层树的假设被拒绝。后续检验复合索引和多层嵌套 |
 

@@ -308,6 +308,15 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版单独运行这一组用时 24.22 秒。加入这三份附件后，八组安装版审计共三十二份附件，`--jobs 3` 一次运行用时 85.65 秒。三份新证明在删除源文件、库、缓存和策略实现后都没有待补定理、不透明定义或额外公理。[定向回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedTacticTest.kt)从三族中的第二族开始，检查动机次序和数目。固定左族索引为零时，只有左族的后继分支可凭矛盾证据关闭。交换动机、用外层树替代整列假设、使用不可见构造器或向没有嵌套消去器的族请求伴随动机均被拒绝。
 
+固定索引的补充回归采用同一份[路径源码](../../../tests/installed-toolchain/formalization/client/client/Paths.lymx)。手写的 `atOne` 用右族字段的标注推导伴随动机。递归回左族时，只能在 `k == 1` 下使用左族假设。把这个前提删去或改成 `k == 0` 都失败。`atZero` 以独立于对象的目标推导常值伴随动机，缺少右族的分支也会失败。
+
+| 自动推导伴随动机的调用 | 实际打开的分支 |
+| --- | --- |
+| `zeroByPlan` 选择 `Left<0>` | `Left.zero`、`Right.back` |
+| `unmarkedByPlan` 选择 `Right<false>` | `Left.zero`、`Left.next` |
+
+加入这四个目标后，安装版 `--profile --case nestedTree --jobs 1` 用时 39.49 秒。两个客户包的 11 条声明首次定型用 1,001 毫秒，原会话复查和新进程恢复分别为 4 和 897 毫秒，均未再次定型客户。移走源码、发布库和缓存后，共核对九份附件。新增四份附件各为 25,789 至 26,627 字节，单份复核用时 1.61 至 1.65 秒，没有待补定理、定义或公理。
+
 ### 局部规则组与条件简化
 
 [客户](../../../tests/installed-toolchain/simplification/client/Simplify.lymx)分别导入三个独立发布的包。[策略](../../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)在调用时选择规则组。[第一组](../../../tests/installed-toolchain/simplification/guard/Fixed.lymx)把 `apply(f,x)` 化为 `x`，前提为 `f(x) == x`。当 `f = box<A>(flag)` 时，[第二组](../../../tests/installed-toolchain/simplification/boxes/Rules.lymx)用对布尔参数的分类证明这个前提。两条计算方程已发布，但未知的 `flag` 阻止直接归约。外层任意函数 `g` 下的改写还需要等式消去。

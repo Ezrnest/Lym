@@ -447,29 +447,29 @@ internal class LogicElimination(
         }
         val names = List(target.indices.size + 1) { null }
         val motiveScope = bindMotive(scope, target, names, where)
-        // A constant companion is inferred from the unguarded goal. A fixed-index guard
-        // changes the motive used by its recursive occurrences, so it needs explicit companions.
-        val fixed = if (companions.isNotEmpty() && target.hasFixedIndex()) {
+        val inductionCases = recursor.inductionCases()
+        val owners = (recursor.blockInductiveNames + inductionCases.map { it.inductiveName }).distinct().associateWith {
+            charge()
+            checkNotNull(kernel.environment.lookupInductive(it))
+        }
+        val coverage = constructorBranches(selection, target.family, owners.values.toList())
+        // Restrict only the selected family. A complete handwritten induction
+        // can still establish a stronger claim at every index.
+        val fixed = if (target.hasFixedIndex() && target.family.constructors.any { it.name !in coverage.explicit }) {
             fixedIndexMotive(scope, motiveScope, target, value, goal, where)
         } else null
         val primary = fixed ?: selectionMotive(selection, scope, target, motiveScope, names, goal, value)
         val levels = recursorHead(target, primary.level, recursor).levels
         val families = recursor.blockInductiveNames.map { name ->
-            charge()
-            val family = checkNotNull(kernel.environment.lookupInductive(name))
-            MatchedFamily(LymTerm.Const(name, target.head.levels), family, target.parameters, emptyList())
+            MatchedFamily(LymTerm.Const(name, target.head.levels), owners.getValue(name), target.parameters, emptyList())
         } + recursor.inductionContainers(levels).map { head ->
-            charge()
-            val container = checkNotNull(kernel.environment.lookupInductive(head.name))
             val element = target.parameters.fold(target.head as LymTerm, LymTerm::App)
-            MatchedFamily(head, container, listOf(element), emptyList())
+            MatchedFamily(head, owners.getValue(head.name), listOf(element), emptyList())
         }
         val byName = families.associateBy { it.family.name }
         if (byName.size != families.size) {
             throw LogicDiagnostic(where, "@induct needs distinct family names to identify nested container cases")
         }
-        val coverage = constructorBranches(selection, target.family, families.map { it.family })
-        val inductionCases = recursor.inductionCases()
         val motives = if (companions.isEmpty()) {
             inferInductionMotives(selection, scope, target, primary, recursor, families, byName, inductionCases, coverage)
         } else {
@@ -530,12 +530,16 @@ internal class LogicElimination(
                 }
             }
         }
-        // A result independent of the selected value and indices also serves as a constant companion motive.
-        val selectedArity = target.indices.size + 1
-        var body = primary.term
-        repeat(selectedArity) { body = (body as LymTerm.Lam).body }
-        repeat(primary.caseParameters.size) { body = (body as LymTerm.Pi).codomain }
-        val constant = body.withoutInnerBinders(selectedArity + primary.caseParameters.size)
+        // Only the conclusion may be shared. A call back to the primary
+        // family still needs all the guards and generalized arguments.
+        val constant by lazy(LazyThreadSafetyMode.NONE) {
+            val selectedArity = target.indices.size + 1
+            val premises = primary.guard?.proofs.orEmpty().size + primary.caseParameters.size
+            var body = primary.term
+            repeat(selectedArity) { body = (body as LymTerm.Lam).body }
+            repeat(premises) { body = (body as? LymTerm.Pi ?: return@lazy null).codomain }
+            body.withoutInnerBinders(selectedArity + premises)
+        }
         return families.map { member ->
             val predicate = motives[member.family.name] ?: run {
                 val result = constant ?: run {

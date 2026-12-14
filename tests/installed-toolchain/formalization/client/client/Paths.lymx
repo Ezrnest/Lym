@@ -3,6 +3,7 @@ package client
 import lym.core.*
 import paths.*
 import companions.paired
+import companions.commonGoal
 
 public theorem fromLeft<n: Nat>(
     L: (i: Nat, Left<i>) -> Prop, R: (b: Bool, Right<b>) -> Prop,
@@ -21,3 +22,26 @@ public theorem fromRight<marked: Bool>(
     start: Right<marked>): R(marked, start) by proof {
     @paired(start, L, next, back)
 }
+
+public theorem atZero(value: Left<Nat.Zero>, P: Prop, ok: P): P by proof {
+    @induct(value) {
+        case Left.zero => @exact(ok)
+        case Right.back(k, tail) with ih => @exact(ok)
+    }
+}
+
+// The companion sees only the implication for recursive calls back to the selected index.
+public theorem atOne(
+    L: (i: Nat, Left<i>) -> Prop, R: (b: Bool, Right<b>) -> Prop,
+    next: (flag: Bool, tail: Right<flag>, R(flag, tail)) -> L(1, Left.next<flag>(tail)),
+    back: (k: Nat, tail: Left<k>, Eq<Nat, k, 1> -> L(k, tail)) -> R(true, Right.back<k>(tail)),
+    start: Left<1>): L(1, start) by proof {
+    @induct(start) {
+        case Left.next(flag, tail) with ih: R(flag, tail) => @exact(next(flag, tail, ih))
+        case Right.back(k, tail) with ih => @exact(back(k, tail, ih))
+    }
+}
+
+public theorem zeroByPlan(value: Left<0>, P: Prop, ok: P): P by proof { @commonGoal(value) }
+
+public theorem unmarkedByPlan(value: Right<false>, P: Prop, ok: P): P by proof { @commonGoal(value) }

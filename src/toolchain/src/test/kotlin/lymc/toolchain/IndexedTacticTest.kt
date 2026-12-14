@@ -207,14 +207,19 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
         CompilationSession(inputs).use { session ->
             val log = LogicObservations(recordTactics = true)
             val checked = session.inspect(files, roots, log)
-            for (name in listOf("client.fromLeft", "client.fromRight", "client.byChildren")) {
+            for (name in listOf("client.fromLeft", "client.fromRight", "client.byChildren", "client.atZero",
+                "client.atOne", "client.zeroByPlan", "client.unmarkedByPlan")) {
                 val report = checked.selectExport(name).owner.replayDependencies(LName(name))
                 assertEquals(emptySet(), report.axioms)
                 assertEquals(emptySet(), report.opaqueTheorems)
             }
             val traces = checkNotNull(log.tacticTrace)
-            assertEquals(3, traces.size)
+            assertEquals(5, traces.size)
             for (trace in traces) assertEquals("inductWith", trace.events.first().operation)
+            assertEquals(listOf(listOf("paths.Left.zero", "paths.Right.back"), listOf("paths.Left.zero", "paths.Left.next")),
+                traces.filter { it.tactic == "commonGoal" }.map { trace ->
+                    trace.events.filter { it.operation == "assumption" }.map { it.branch }
+                })
             val nested = traces.single { it.tactic == "simplifyInduction" }
             assertEquals(listOf("trees.Tree.node", "lym.core.List.cons", "lym.core.List.cons"),
                 nested.events.filter { it.operation == "rewrite" }.map { it.branch })
@@ -234,6 +239,11 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             reject(pathFile, paths, "@paired(start, R", "@paired(start, L", "invalid companion motive for 'paths.Right'")
             reject(pathFile, paths, "@paired(start, L", "@paired(start, R", "invalid companion motive for 'paths.Left'")
             reject(pathFile, paths, "@paired(start, L, next, back)", "@paired(start, L, next, next)", "does not match")
+            reject(pathFile, paths, "case Right.back(k, tail) with ih => @exact(ok)",
+                "case Right.back(k, tail) with ih => @exact(ih)", "type mismatch")
+            val fixed = "@induct(value) {\n        case Left.zero => @exact(ok)"
+            reject(pathFile, paths, "$fixed\n        case Right.back(k, tail) with ih => @exact(ok)", fixed,
+                "missing constructor case 'paths.Right.back'")
             val call = children.substringAfter("    @simplifyInduction").substringBefore("\n}")
             reject(treeFile, children, call, "(tree, { children: List<Tree<A>> -> sumSizes(children) })",
                 "invalid companion motive for 'lym.core.List'")
@@ -255,6 +265,13 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
                     ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))])
             public theorem atZero(value: Left<Nat.Zero>, p: True): True by proof {
                 @tryAll(value, { flag: Bool, _: Right<flag> -> True })
+            }
+            public theorem allIndices(value: Left<0>, P: Prop, ok: P): P by proof {
+                @induct(value) {
+                    case Left.zero => @exact(ok)
+                    case Left.next(flag, tail) with ih => @exact(ih)
+                    case Right.back(k, tail) with ih => @exact(ih)
+                }
             }
         """)
         val log = LogicObservations(recordTactics = true)

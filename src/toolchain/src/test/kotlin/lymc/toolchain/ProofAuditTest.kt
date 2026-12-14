@@ -957,7 +957,8 @@ class ProofAuditTest {
         issuer.issue("trees/Tree.lymx")
         issuer.issue("paths/Types.lymx")
         val nested = issuer.customers("client/Children.lymx", "byChildren")
-        val paired = issuer.customers("client/Paths.lymx", "fromLeft", "fromRight")
+        val paired = issuer.customers("client/Paths.lymx", "fromLeft", "fromRight", "atZero", "atOne",
+            "zeroByPlan", "unmarkedByPlan")
         issuer.remove()
         for (proof in nested + paired) {
             assertNoTacticImplementations(proof)

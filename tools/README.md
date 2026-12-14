@@ -134,7 +134,7 @@ lymc publish --module middle --source-root "$src" --output middle.lymlib \
 
 `polynomial` 分别发布策略与代数库，检查十二次 `@ring` 调用及四个反例。`sharedParents`、`inheritedParent` 和 `roundTrip` 单独核对共享父路径、自动取得加法字典和从父结构重建原值的证明。抽象与自然数客户的平方展开式都只需补入 `algebra.agree`、`algebra.normalizedAdd`、`algebra.normalizedMul`。每次补入一份时核对剩余依赖和已复核引理，共享的插入排序引理在最终报告中只出现一次。
 
-`nestedTree` 还分别发布多动机策略和两种索引的互归纳族。`byChildren` 直接从子树列表的归纳假设证明节点数不变，`fromLeft` 与 `fromRight` 分别从两个族开始归纳。三份附件都须在无策略实现时独立完整复核。错误的伴随动机须指出对应的族。
+`nestedTree` 还分别发布多动机策略和两种索引的互归纳族。`byChildren` 直接从子树列表的归纳假设证明节点数不变，`fromLeft` 与 `fromRight` 分别从两个族开始归纳。另有四个固定索引的手写和生成目标。七份附件都须在无策略实现时独立完整复核。错误的伴随动机须指出对应的族。删除递归回主族时的索引等式、换成另一索引或漏写伴随分支都要失败。
 
 `indexed` 对照显式消去器、手写归纳、生成计划、外层归纳中的调用和依赖参数泛化后的分支。五个目标都须只补入 `balanced.join`，固定高度为零的对照 `fixed` 单独通过。脚本还核对两次运行中实际进入的构造器及三处错误证明。
 

@@ -118,6 +118,8 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 
 `@induct(subject)` 从当前目标构造主归纳动机。互归纳和嵌套归纳的分支覆盖受检消去器中的各族及容器。目标独立于主归纳对象及其索引时，可以作为其他族的常值动机。要推导依赖型的伴随动机，在对应分支用 `with hypothesis: proposition` 标出递归字段的归纳结论。定型器从该命题抽象出实际递归字段和可泛化的索引。多个标注指定同一个动机时，它们须定义相等。
 
+在[固定索引的互归纳](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)中，`Left<1>` 可省略只给出 `Left<0>` 的分支。伴随族 `Right` 的分支仍须覆盖。若其中有一个递归字段 `tail : Left<k>`，相应假设的类型为 `Eq<Nat, k, 1> -> L(k, tail)`。从伴随族回到左族不能省掉这个前提。若手写归纳给出主族的全部分支，则仍可对所有索引证明一个更强的结论。
+
 [树的 `mapSize` 证明](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)要同时说明两件事。映射保持树的大小，也保持孩子列表中各棵树的大小之和。
 
 ```lym source=../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx
@@ -340,7 +342,7 @@ public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related
 
 这两个生成动作使用单族普通消去器。多动机归纳可用手写 `@induct` 的假设标注，也可用 `ProofAction.inductionWith(subject, companions)`。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
 
-主族的动机从当前目标取得。`companions` 是一列当前作用域中的项引用，按消去器的动机顺序排列并跳过主族。每个动机都要按实际索引、族参数和层级检查。给出非空列表时必须一次给齐。列表为空时，仅在主目标独立于所选对象和被泛化的索引时，才可推导常值伴随动机。单族没有受检嵌套消去器时，使用 `induction`。
+主族的动机从当前目标取得。`companions` 是一列当前作用域中的项引用，按消去器的动机顺序排列并跳过主族。每个动机都要按实际索引、族参数和层级检查。给出非空列表时必须一次给齐。列表为空时，仅在主目标独立于所选对象和被泛化的索引时，才可推导常值伴随动机。主族因固定索引引入的前提不会成为伴随族的目标，但在递归回主族时仍须满足。单族没有受检嵌套消去器时，使用 `induction`。
 
 - [互归纳](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)从左族出发时传右族的命题函数，从右族出发时传左族的命题函数。两种情况下都按声明顺序打开各族分支。
 - [列表嵌套归纳](../../tests/installed-toolchain/formalization/client/client/Children.lymx)传入整列子树的命题函数。[策略](../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)在节点处取得整列假设，在非空列表处分别取得孩子和尾部的假设。客户只能使用自身有权访问的消去器和构造器。

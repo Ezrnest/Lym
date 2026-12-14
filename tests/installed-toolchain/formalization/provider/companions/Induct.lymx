@@ -33,3 +33,8 @@ public fun paired(subject: ProofRef, companion: ProofRef, left: ProofRef, right:
             [ProofAction.apply(left), ProofAction.assumption],
             [ProofAction.apply(right), ProofAction.assumption]
         ])))])
+
+@tactic
+public fun commonGoal(subject: ProofRef): ProofPlan =
+    ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(subject, [])]),
+        ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))])
