@@ -191,15 +191,52 @@ public theorem linkedKnownVirtualInvokeCompletion<S: Type,E: Type,A: Type h,B: A
     })
 }
 
+// A caller supplies only a bound. Its packet need not have the same type as this member's packet.
+public type LinkedWorkerBelow(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
+    callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
+    ready: (A, EntryState<S,E,table>) -> Type w,
+    post: (x: A, before: EntryState<S,E,table>, ready(x,before)) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
+    bound: Nat) =
+    (y: A, at: EntryState<S,E,table>, Lt<measure(y),bound>, LinkedCompletionGrowth<S,E,table,base,at>,
+        prepared: ready(y,at)) ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
+            B(y),Computation.invoke<S,E,A,B>(callee,y),at,post(y,at,prepared))
+
 public type LinkedSmallerWorkerCompletion(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
     callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
     ready: (A, EntryState<S,E,table>) -> Type w,
     post: (x: A, before: EntryState<S,E,table>, ready(x,before)) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
-    parent: A) =
-    (y: A, at: EntryState<S,E,table>, Lt<measure(y),measure(parent)>, LinkedCompletionGrowth<S,E,table,base,at>,
-        prepared: ready(y,at)) ->
+    parent: A) = LinkedWorkerBelow(S,E,table,A,B,callee,base,measure,ready,post,measure(parent))
+
+// Each member proves one component of the shared claim. Only the smaller claims can be used
+// to complete its worker. Resolve the actual handle in the state reached by this invocation.
+public theorem linkedWorkerBelowStep<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
+    callee: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>>(
+    measure: A -> Nat,ready: (A, EntryState<S,E,table>) -> Type w,
+    post: (x: A, before: EntryState<S,E,table>, ready(x,before)) -> Exit<E,B(x)> -> EntryState<S,E,table> -> Prop,
+    selected: SelectedWorkerFrom<S,E,table,A,B,callee,worker,base>,
+    claim: Nat -> Prop,
+    each: (x: A, before: EntryState<S,E,table>, LinkedCompletionGrowth<S,E,table,base,before>,
+        prepared: ready(x,before), claim(measure(x))) ->
         CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
-            B(y),Computation.invoke<S,E,A,B>(callee,y),at,post(y,at,prepared))
+            B(x),worker(x),before,post(x,before,prepared)),
+    bound: Nat,previous: (n: Nat, Lt<n,bound>) -> claim(n)):
+    LinkedWorkerBelow(S,E,table,A,B,callee,base,measure,ready,post,bound) by proof {
+    @intro(y) @intro(at) @intro(less) @intro(growth) @intro(prepared)
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val finished = each(y,at,growth,prepared,previous(measure(y),less))
+        val chosen = selected(at,growth)
+        val body = resolveBody<S,K,spec,{ T: Type h -> Computation<S,E,T> },A,B>(at.table,callee,m.bodies,chosen.valid,y)
+        val requested = post(y,at,prepared)
+        val aligns = { program: Computation<S,E,B(y)> -> CompletionPost(S,K,spec,E,St,m,B(y),program,at,requested) }
+        invocationCompletion(m = m,callee = callee,arg = y,before = at,valid = chosen.valid,post = requested,
+            finished = transport(aligns,worker(y),body,eqSym(body,worker(y),chosen.body(y)),finished))
+    })
+}
 
 // Select the worker in the reached registry and index its contract by the evidence for its own entry heap.
 public theorem linkedMeasuredWorkerCompletion<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
@@ -215,24 +252,11 @@ public theorem linkedMeasuredWorkerCompletion<S: Type,E: Type,table: List<Publis
     CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),
         B(initial),worker(initial),before,post(initial,before,prepared)) by proof {
     @exact({
-        val K = CodeKey<S,E,table>
-        val spec = tableShape<S,E>(table)
-        val St = EntryState<S,E,table>
-        val m = entryMachine<S,E>(table)
-        val claim = { n: Nat -> (x: A) -> (s: St) -> measure(x) == n -> LinkedCompletionGrowth<S,E,table,base,s> ->
-            (admitted: ready(x,s)) -> CompletionPost(S,K,spec,E,St,m,B(x),worker(x),s,post(x,s,admitted)) }
-        natStrongRec<claim>({ n,previous -> { x,s,size,grew,admitted ->
-            each(x,s,grew,admitted,{ y,at,less,growth,readyAt -> {
-                val smaller = transport({ bound: Nat -> Lt<measure(y),bound> },measure(x),n,size,less)
-                val finished = previous(measure(y),smaller)(y,at,eqRefl(measure(y)),growth,readyAt)
-                val chosen = selected(at,growth)
-                val body = resolveBody<S,K,spec,{ T: Type h -> Computation<S,E,T> },A,B>(at.table,callee,m.bodies,chosen.valid,y)
-                val requested = post(y,at,readyAt)
-                val aligns = { program: Computation<S,E,B(y)> -> CompletionPost(S,K,spec,E,St,m,B(y),program,at,requested) }
-                invocationCompletion(m = m,callee = callee,arg = y,before = at,valid = chosen.valid,post = requested,
-                    finished = transport(aligns,worker(y),body,eqSym(body,worker(y),chosen.body(y)),finished))
-            } })
-        } },measure(initial))(initial,before,eqRefl(measure(initial)),entry,prepared)
+        val claim = { n: Nat -> LinkedWorkerBelow(S,E,table,A,B,callee,base,measure,ready,post,n) }
+        val smaller = natStrongRec<claim>({ n,previous ->
+            linkedWorkerBelowStep<S,E,table,A,B,callee,worker,base>(measure,ready,post,selected,claim,each,n,previous)
+        },measure(initial))
+        each(initial,before,entry,prepared,smaller)
     })
 }
 
