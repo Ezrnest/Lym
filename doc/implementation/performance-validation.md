@@ -15,6 +15,8 @@
 
 按实际入口测量源码检查、证明构造、kernel 首检或重放、目标生成及核验、宿主编译、链接和运行。`lymc` 的检查、应用构建、`publish`、`publish-jvm`、`link-jvm` 和 `lym-maintenance` 的 `prelude`、`replay`、`export-proof`、`verify-proof` 支持 `--timings`。把标准错误中的[阶段计时](compiler-sessions.md)与标准输出分开保存。在 Linux 上可用 `/usr/bin/time -f '%e %U %S %M'` 分别记录每个进程的墙钟秒、用户 CPU 秒、内核 CPU 秒和峰值 RSS（KiB）。按顺序累计各命令的 CPU 时间，峰值取各命令的最大值。不要把累计分配量当成峰值驻留量。对于编译期的热点，可用 JFR 采样调用栈、分配与 GC，记录中保留机器、工具链、输入和冷热条件。采样会改变耗时，发布门槛用普通运行。
 
+先关闭 `--timings` 测量整条命令。需要区分阶段时，再用相同输入和缓存条件开启计时。进程 CPU 包含 JIT 和 GC 等后台工作，不能按主线程耗时推算。要判断短命令对 JIT 的敏感性，可临时运行 `LYMC_OPTS=-XX:TieredStopAtLevel=1 lymc check FILE`，维护命令使用 `LYM_MAINTENANCE_OPTS`。同时对照默认 JVM 下的源码重建和连续编辑，记录各自的结果。[分层编译对照](../roadmap/v0.1.1/acceptance.md#分层编译与计时开销)
+
 以同一个受检程序比较构造与核验时，固定实际证明、命题、声明环境和展开权限。分别记录唯一 Core 节点、证书字节、线程累计分配和实际墙钟。JVM 样例另测宿主编译及执行。逐例冷查时，每份完整输入在 180 秒内完成 Lym 检查及需要的转换核验。反例须在指定阶段命中对应义务。 [完整契约快排](../../examples/program-contracts/README.md#完整契约快排) · [基准入口](../../tools/benchmarks/README.md)
 
 ## 冷热会话

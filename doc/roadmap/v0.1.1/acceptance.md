@@ -101,6 +101,41 @@
 
 在 `424e9b8` 上另做一轮临时实验。仅对编译器和维护命令追加 `-XX:TieredStopAtLevel=1`，应用仍使用默认 JVM。JVM 六条命令共用 57.1 秒 CPU、40.4 秒墙钟，峰值 RSS 为 473 MiB。Tree 七条命令另开启 `--timings` 后共用 58.4 秒 CPU、44.8 秒墙钟，峰值 RSS 为 342 MiB。完整补证时，独立环境的 `prelude-install` 消耗 6.76 秒主线程 CPU，两次 `proof-evidence` 合计 0.054 秒。该实验未覆盖长时间运行的编译会话，保留默认分层编译。
 
+### 分层编译与计时开销
+
+在 `12a9de4` 上沿用前面的安装版、4 核、JDK 28-ea 和 `-Xmx512m`，关闭 `--timings`。比较默认分层编译、仅 C1（`-XX:TieredStopAtLevel=1`）和限制编译线程（`-XX:CICompilerCount=2`）。每格依次为墙钟秒、进程 CPU 秒、峰值 RSS（MiB），均含 JVM 启动。短查的默认和 C1 各取两次均值，其余各一次。
+
+| 工作负载 | 默认 | 仅 C1 | 两个编译线程 |
+| --- | ---: | ---: | ---: |
+| 商类型客户，随包 Prelude | 5.61 / 16.75 / 318 | 4.16 / 5.80 / 278 | 5.52 / 12.32 / 270 |
+| 同一客户，`--cold` 从源码重建 | 23.84 / 73.79 / 657 | 29.90 / 40.61 / 567 | 27.85 / 67.76 / 616 |
+| 同一会话交替编辑和原样复查各 2,000 次 | 39.92 / 82.76 / 444 | 33.23 / 37.35 / 275 | 44.84 / 85.83 / 418 |
+| 构建 `arithmetic.calculate` 应用 | 14.75 / 38.70 / 555 | 11.34 / 16.75 / 472 | 12.98 / 27.75 / 523 |
+
+连续编辑同步替换定理两处数字，每次确认只重建客户，原样复查时复用客户。每批 80 对请求，末五批墙钟中位数依次为 1.125、1.140、1.595 秒。三份应用 JAR 逐字节相同。仅 C1 节约了短命令的 CPU，但源码重建接近[安装版用例](../../../tests/installed-toolchain/program-contracts/incremental-fields/check.py)的 30 秒上限，保留项目默认设置。
+
+在 `3415b7d` 上按关、开、开、关的顺序执行商类型客户短查，每次新建空用户缓存。关闭和开启 `--timings` 时，墙钟均值分别为 5.29 和 5.33 秒，进程 CPU 均值为 15.58 和 15.86 秒。样本不足以断言固定开销。用 `javap -c -p` 核对 `CompilationSession.compile`，`ModuleSources` 构造调用点从四处降为一处。对同一客户与 Tree 两份附件做完整复核，读取和证据核验各输出一对起止记录，标准输出逐字节相同。
+
+### 大型证明中的闭包比较
+
+[局部绑定回归](../../../src/kernel/src/test/kotlin/lymc/core/ClosureConversionTest.kt)中的两个 `Pi` 在一个参数上需要代入外部实参。另一个参数是共享的 `F` 应用链，只使用当前变量。以比较器已有的步数计数，对比 `12a9de4` 和 `77471a6` 的内核，保持外部实参、层级和深度限制相同。
+
+| 共享链深度 | 原比较器 | 识别子项依赖后 |
+| --- | ---: | ---: |
+| 1 | 30 步 | 19 步 |
+| 64 | 408 步 | 19 步 |
+| 1,000 | 776 步后转交通用转换 | 19 步 |
+
+单次比较上限为 32,768 步，深度上限为 128。回归另用 24 步检验共享链，并拒绝错误的外部实参、取值不同的局部绑定。这里的步数只衡量闭包比较，整条命令还包括证书构造和内核检查。
+
+### 完整契约快排的检查上限
+
+在 `77471a6` 的安装版上，先取[局部定义回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/StableMutableStateTest.kt)中的 `bounds` 源码，增加 `public fun main(): Nat #nothrow { return caller(7) }`。用 `lymc --main bounds.main --jar bounded.jar Bound.lym --timings` 编译，`lym bounded.jar` 返回 `7`。该例覆盖通过静态前提构造下标、在有下降量的循环中引用其字段及执行生成的代码。
+
+使用同一 JVM 设置和空用户缓存，运行[完整契约快排](../../../examples/program-contracts/README.md#完整契约快排)的 `lymc sort --project examples/program-contracts/quicksort --jar quicksort.jar --timings`。单次构建达到 180 秒上限时仍在 `source-check`。含终止清理的墙钟为 180.26 秒，进程 CPU 为 283.08 秒，峰值 RSS 为 709 MiB。未进入宿主编译，未验证排序输出。随包 Prelude 解码和安装分别耗时 0.85 和 3.86 秒。
+
+构建期间用 JDK 在进程外读取三次主线程栈。前两次在 `completionPointSaver` 保存分支证书时进入 `checkTheorem`，栈中出现了应用项的依赖类型比较和记录的逐字段比较。第三次在 `certifyCompletion` 安装根证书时进入同一核验入口。这些采样只能定位后续排查位置。另用[分区回边反例](../../../tests/installed-toolchain/program-contracts/quicksort/check.py)将一次递增改为原地赋值，`--cold` 在 33.44 秒后按预期拒绝该处的下降义务。
+
 ## 首个跨包用例
 
 ### 已有的安装版记录
