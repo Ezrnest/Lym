@@ -3,6 +3,7 @@ package client
 import lym.core.*
 import lym.core.Nat.Zero
 import lym.core.Nat.Succ
+import lym.collections.*
 import lym.logic.wellfounded.*
 import stride.*
 
@@ -36,3 +37,28 @@ public theorem anyWitness<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
     wellFoundedRec<A, r, B>(x, left, step) == wellFoundedRec<A, r, B>(x, right, step) by proof {
     @exact(wellFoundedRecIndependent<A, r, B, x>(step, respects, left, right))
 }
+
+public fun values<n: Nat>(chain: Chain<n>): List<Nat> #transparent = when (chain) {
+    case Chain.empty => []
+    case Chain.push(k, item, rest) => List.cons(item, values(rest))
+}
+
+public fun mapChain<n: Nat>(f: Nat -> Nat, chain: Chain<n>): Chain<n> #transparent = when (chain) {
+    case Chain.empty => Chain.empty
+    case Chain.push(k, item, rest) => Chain.push<k>(f(item), mapChain(f, rest))
+}
+
+public theorem readMap<n: Nat>(f: Nat -> Nat, chain: Chain<n>):
+    values(mapChain(f, chain)) == List.map(values(chain), f) by proof {
+    @induct(chain) {
+        case Chain.empty => @exact(refl)
+        case Chain.push(k, item, rest) with ih =>
+            @exact(congrArg({ tail: List<Nat> -> List.cons(f(item), tail) },
+                values(mapChain(f, rest)), List.map(values(rest), f), ih))
+    }
+}
+
+public fun run(n: Nat): Pair<List<Nat>, List<Nat>> #transparent =
+    Pair(values(mapChain({ x: Nat -> Succ(x) }, countdown(n))), values(countdown(3)))
+
+public theorem observed(): run(2) == Pair([2, 1], [2, 1, 0]) by proof { @exact(refl) }

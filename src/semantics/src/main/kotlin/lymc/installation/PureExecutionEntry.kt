@@ -509,12 +509,15 @@ internal data class RuntimeInstantiation(
 ) {
     val levels = binding.sir.universeParameters.zip(universes).toMap()
     val ambientContext = scopedArguments?.context ?: CoreContext.empty
+    private val varyingIndices = binding.body.structuralReturn?.varyingIndices.orEmpty()
 
     fun inScope(term: LymTerm, depth: Int): LymTerm {
         val specialized = term.instantiateLevels(levels)
         if (specialized.maxLooseBVarIndex < 0 || scopedArguments == null && generics.all { it == null }) return specialized
         val sourceDepth = depth - ambientContext.size
         val arguments = List(sourceDepth) { index ->
+            // Even a closed first call must use a layout valid at every recursive index.
+            if (index in varyingIndices) return@List bound(sourceDepth - 1 - index)
             generics.getOrNull(index) ?: scopedArguments?.arguments?.getOrNull(index)?.weaken(sourceDepth)
                 ?: bound(sourceDepth - 1 - index)
         }
@@ -1181,6 +1184,9 @@ class PureRuntimeFunction private constructor(
             val nominalSlots = instance.scopedArguments?.nominalSlots.orEmpty() +
                 (0 until sir.genericParameterCount).associateBy { context.size + it }
             val captures = indexSources.capturedIndices(binding)
+            if (binding.body.structuralReturn?.varyingIndices.orEmpty().any { it in binding.referencedIndexBinders }) {
+                reject(sir.name, "recursive call cannot retain a changing family index as runtime data")
+            }
             fun carrier(index: Int, domain: LymTerm): RuntimeParameter {
                 return RuntimeParameter(index, runtimeParameterType(checker, context, domain, runtimeTypes, sir.name, index,
                     typeParameters, nominalSlots))

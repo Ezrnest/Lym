@@ -303,6 +303,42 @@ class ProgramInstallationTest {
         assertContains(assertFailsWith<CoreKernelException> { entry.function }.message.orEmpty(), "needs a checked structural entry")
     }
 
+    @Test fun changingAnIndexCannotChangeAValueCapturedByTheOriginalRecursor() {
+        val shade = LymTerm.Const(LName("m.Shade"))
+        val light = LymTerm.Const(shade.name.child("light"))
+        val dark = LymTerm.Const(shade.name.child("dark"))
+        val chain = LymTerm.Const(LName("m.Chain"))
+        val end = LymTerm.Const(chain.name.child("end"))
+        val step = LymTerm.Const(chain.name.child("step"))
+        fun at(index: LymTerm) = LymTerm.App(chain, index)
+        val levels = listOf(level(1))
+        val motive = LymTerm.Lam(shade, LymTerm.Lam(at(bound(0)), shade))
+        val function = LName("m.original")
+        val installed = ModuleInstallation().install("m") {
+            inductive(UncheckedInductive(shade.name, type(0), listOf(
+                UncheckedConstructor(light.name, shade), UncheckedConstructor(dark.name, shade))))
+            inductive(UncheckedInductive(chain.name, LymTerm.Pi(shade, type(0)), listOf(
+                UncheckedConstructor(end.name, at(light)), UncheckedConstructor(step.name, LymTerm.Pi(at(light), at(dark))))))
+            val recursor = checkNotNull(environment.lookupInductive(chain.name)).recursor
+            // The base case returns the outer index, even under the recursive call at light.
+            val next = LymTerm.Lam(at(light), LymTerm.Lam(shade, bound(0)))
+            val body = listOf(motive, bound(1), next, bound(1), bound(0))
+                .fold(LymTerm.Const(recursor.recursorName, levels) as LymTerm, LymTerm::App)
+            val match = SirValue.Match(chain.name, levels, emptyList(), listOf(bound(1)), motive, SirValue.Local(1), listOf(
+                SirCase(end.name, emptyList(), SirValue.IndexUse(0, "n")),
+                SirCase(step.name, listOf(at(light), shade), SirValue.RecursiveCall(0, 2)),
+            ), structuralReturn = true)
+            val candidate = SirFunction(function, emptyList(), listOf(shade, at(bound(0))), shade, match, 1)
+            program(candidate, UncheckedDeclaration(function, LymTerm.Pi(shade, LymTerm.Pi(at(bound(0)), shade)),
+                LymTerm.Lam(shade, LymTerm.Lam(at(bound(0)), body))))
+        }
+        val checked = checkNotNull(installed.programOf(function))
+        val outer = checked.specialize(emptyList(), listOf(dark))
+        assertEquals(dark, outer.bind(listOf(LymTerm.App(step, end))).normalizeCall())
+        assertEquals(light, checked.specialize(emptyList(), listOf(light)).bind(listOf(end)).normalizeCall())
+        assertContains(assertFailsWith<CoreKernelException> { outer.function }.message.orEmpty(), "needs a checked structural entry")
+    }
+
     private fun keep(postcondition: LymTerm?) =
         SirFunction(name, listOf(universe.id), domains, resultType, SirValue.Local(1), 1, postcondition)
 

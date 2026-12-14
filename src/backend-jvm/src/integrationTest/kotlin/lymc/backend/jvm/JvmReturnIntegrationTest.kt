@@ -13,6 +13,7 @@ import lymc.core.type
 import lymc.erasure.lowerToMir
 import lymc.launcher.JVM_ENTRY_CLASS
 import lymc.launcher.JVM_METADATA_FILE
+import lymc.mir.MirCase
 import lymc.mir.MirFunction
 import lymc.mir.MirLoopCase
 import lymc.mir.MirLoopRegion
@@ -155,11 +156,15 @@ class JvmReturnIntegrationTest {
         }
     }
 
-    @Test fun wellFoundedCountdownReturnsEveryIndexInOrderAcrossTwoStepCalls() {
+    private fun countdownSource(owner: String): Path {
         val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .map { it.resolve("tests/installed-toolchain/recursion/stride/Countdown.lymx") }
+            .map { it.resolve("tests/installed-toolchain/recursion/$owner/Countdown.lymx") }
             .first { Files.isRegularFile(it) }
-        val provider = Files.copy(source, Files.createDirectories(output.resolve("stride")).resolve("Countdown.lymx"))
+        return Files.copy(source, Files.createDirectories(output.resolve(owner)).resolve(source.fileName))
+    }
+
+    @Test fun wellFoundedCountdownReturnsEveryIndexInOrderAcrossTwoStepCalls() {
+        val provider = countdownSource("stride")
         val entry = CompilationSession().use {
             it.check(listOf(provider), listOf(output)).program("stride.countdown").prepare()
         }
@@ -170,6 +175,38 @@ class JvmReturnIntegrationTest {
             for (n in listOf(0, 1, 2, 5, 10)) {
                 val expected = (0 until n).fold("Chain.empty") { tail, k -> "Chain.push($k, $tail)" }
                 assertEquals(expected, executable.display(n))
+            }
+        }
+    }
+
+    @Test fun changingErasedIndicesUseTheCheckedTailAtEachStructuralCall() {
+        val provider = countdownSource("stride")
+        val client = countdownSource("client")
+        val entry = CompilationSession().use {
+            it.check(listOf(provider, client), listOf(output)).program("client.run").prepare()
+        }
+        val candidate = lowerToMir(entry)
+        val checked = CheckedMir.verifyErasure(entry, candidate)
+        val (position, reader) = candidate.functions.withIndex().first { it.value.name.contains("values") }
+        val selection = assertIs<MirValue.Match>(reader.returnExpression)
+        val (empty, push) = selection.cases
+        val cons = assertIs<MirValue.Constructor>(push.body)
+        val tail = assertIs<MirValue.Call>(cons.fields.last())
+        assertEquals(1, tail.arguments.size)
+        assertIs<MirValue.Local>(tail.arguments.single())
+        val wrong = MirValue.Call(tail.target, listOf(MirValue.Parameter(0)), tail.typeArguments)
+        val wrongCons = MirValue.Constructor(cons.type, cons.constructor, listOf(cons.fields.first(), wrong))
+        val changed = candidate.functions.toMutableList()
+        val invalid = MirValue.Match(selection.subjectType, selection.subject, selection.result,
+            listOf(empty, MirCase(push.constructor, wrongCons)))
+        changed[position] = MirFunction(reader.name, reader.ordinaryParameterTypes, reader.ordinaryReturnType, invalid, reader.typeBinders)
+        val failure = assertFailsWith<IllegalArgumentException> { CheckedMir.verifyErasure(entry, MirProgram(changed)) }
+        assertContains(failure.message.orEmpty(), "changes the returned operand")
+        val jar = output.resolve("countdown.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10)) {
+                assertEquals("(${(n downTo 1).toList()}, [2, 1, 0])", executable.display(n))
             }
         }
     }

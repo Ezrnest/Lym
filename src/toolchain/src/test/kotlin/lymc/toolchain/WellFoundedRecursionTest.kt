@@ -54,6 +54,8 @@ internal class WellFoundedRecursionTest : ReplayCacheFixture() {
             }
             assertEquals(setOf("unfold", "decrease"), pending("next"))
             assertEquals(setOf("decrease"), pending("four"))
+            assertEquals(emptySet(), pending("readMap"))
+            assertEquals(setOf("decrease"), pending("observed"))
             assertEquals(emptySet(), pending("actualEdge"))
             assertEquals(emptySet(), pending("anyWitness"))
             fun reject(before: String, after: String) {
@@ -65,6 +67,8 @@ internal class WellFoundedRecursionTest : ReplayCacheFixture() {
             reject("wellFoundedRecIndependent<A, r, B, x>(step, respects, left, right)", "refl")
             reject("step, respects, left, right", "step, left, right")
             reject("Chain.push<k>(k, countdown(k))", "Chain.push<k>(Succ(k), countdown(k))")
+            reject("f(item), mapChain(f, rest)", "item, mapChain(f, rest)")
+            reject("[2, 1], [2, 1, 0]", "[2, 1], [2, 1]")
             file.writeText(text)
             session.check(listOf(file), roots)
         }

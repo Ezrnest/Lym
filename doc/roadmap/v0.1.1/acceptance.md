@@ -225,16 +225,20 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。
 
-`--case recursion --profile` 共用 27.94 秒。安装目录摘要 `e89b13e517647798afb3b974c66250a08093489ff7692cbe4caea321f8cd2832`。客户输入 1,483 字节，首次定型四条声明用 967 毫秒，复查和新进程恢复分别 2 和 854 毫秒，均未再次定型客户。此次完整 Prelude 源码冷查为 340 个文件、4,225 条声明，512 MiB 堆上限，用时 6.25 秒。
+`--case recursion --profile` 共用 34.95 秒。安装目录摘要 `8c134ee456ab6df295c3fca6284dccf2b741053fefa47a12e8902352905c4756`。客户输入 2,559 字节，首次定型九条声明用 920 毫秒，复查和新进程恢复分别 3 和 883 毫秒，均未再次定型客户。引入展开方程时，完整 Prelude 源码冷查为 340 个文件、4,225 条声明，512 MiB 堆上限，用时 6.25 秒。
 
 | 客户证明 | 附件字节 | 完整复核所用的外部证明 | 复核秒数 |
 | --- | ---: | --- | ---: |
-| `client.actualEdge` | 17,215 | 无，沿抽象树的实际子树展开 | 1.61 |
-| `client.anyWitness` | 17,168 | 无，给定 `RespectsCalls` 后可换树 | 1.60 |
-| `client.four` | 16,277 | 公开方程引用的私有下降证明，12,137 字节 | 1.83 |
-| `client.next` | 18,382 | 先补同一份下降证明，再补 `stride.unfold` 的 15,822 字节 | 1.85 |
+| `client.actualEdge` | 21,966 | 无，沿抽象树的实际子树展开 | 1.69 |
+| `client.anyWitness` | 21,919 | 无，给定 `RespectsCalls` 后可换树 | 1.64 |
+| `client.four` | 21,028 | 公开方程引用的私有下降证明，12,137 字节 | 1.67 |
+| `client.next` | 23,133 | 先补同一份下降证明，再补 `stride.unfold` 的 15,822 字节 | 1.65 |
+| `client.readMap` | 22,268 | 无，任意长度和函数下，先映射再读出等于读出后逐项映射 | 1.70 |
+| `client.observed` | 21,167 | 求值 `run(2)` 时只补同一份下降证明 | 1.65 |
 
-六份附件均无公理依赖。把下降证据换成别的边，或改成合法下降一步却返回错误长度，都在实际调用处失败。[源码测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/WellFoundedRecursionTest.kt)还拒绝用 `refl` 代替抽象树的展开或换树证明。[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)逐项核对长度 0、1、2、5、10 的结果，并保留对错误递归目标的独立核验。
+八份附件均无公理依赖。把下降证据换成别的边，或改成合法下降一步却返回错误长度，都在实际调用处失败。[源码测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/WellFoundedRecursionTest.kt)还拒绝用 `refl` 代替抽象树的展开或换树证明。映射漏掉表头、预期列表缺一项时，对应的客户证明失败。
+
+[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)逐项核对长度 0、1、2、5、10 的生成结果。客户对尾部作[结构递归](../../language-reference/18-erasure-semantics.md#类型索引的默认擦除)，分别读出逐项加一的变长链和固定长度为 3 的链。独立核验拒绝把尾部换回原序列。[安装层反例](../../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)的终点分支直接读取初始索引。在不同索引处重新进入函数会改变结果，因此拒绝这种执行。
 
 ### 多动机归纳
 

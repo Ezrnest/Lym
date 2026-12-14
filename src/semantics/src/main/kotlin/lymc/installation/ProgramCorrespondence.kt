@@ -14,6 +14,7 @@ import lymc.core.UncheckedDeclaration
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.isTypeBinding
+import lymc.core.outerBinders
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.sir.ErasedIndexRecursion
@@ -142,12 +143,39 @@ internal class CheckedStructuralReturn(
     val subjectParameter: Int,
     otherParameters: List<Int>,
     calls: Set<RuntimeValueSite<SirValue.RecursiveCall>>,
+    varyingIndices: Set<Int>,
 ) {
     val otherParameters: List<Int> = java.util.List.copyOf(otherParameters)
     val calls: Set<RuntimeValueSite<SirValue.RecursiveCall>> = java.util.Set.copyOf(calls)
+    val varyingIndices: Set<Int> = if (calls.isEmpty()) emptySet() else java.util.Set.copyOf(varyingIndices)
     private val argumentByParameter = this.otherParameters.withIndex().associate { it.value to it.index }
 
     fun argumentIndex(parameter: Int): Int = argumentByParameter.getValue(parameter)
+}
+
+/**
+ * An induction hypothesis reuses the recursor prefix, not the original subject or its indices.
+ * Re-entering this declaration implements that hypothesis only if the prefix stays identical
+ * after replacing the index binders and ordinary arguments with the recursive inputs.
+ */
+private fun SirValue.Match.reentryIndices(
+    kernel: LymKernel, context: CoreContext, domains: List<LymTerm>, genericCount: Int, branches: List<LymTerm>,
+): Set<Int>? {
+    val varying = mutableSetOf<Int>()
+    for (index in indices) {
+        val slot = domains.lastIndex - ((index as? LymTerm.BVar)?.index ?: return null)
+        if (slot !in 0 until genericCount || !varying.add(slot)) return null
+        val domain = kernel.infer(context, index)
+        if (kernel.isTypeBinding(context, domain) || kernel.isProposition(context, domain)) return null
+    }
+    // Keep every other generic argument in the same telescope when substituting new indices.
+    if (varying.isNotEmpty()) for (slot in 0 until genericCount) {
+        if (domains[slot].outerBinders().any { slot - 1 - it in varying }) return null
+    }
+    for (term in parameters + motive + branches) {
+        if (term.outerBinders().any { domains.lastIndex - it >= genericCount || domains.lastIndex - it in varying }) return null
+    }
+    return varying
 }
 
 internal class CheckedProgramBody(
@@ -367,6 +395,7 @@ private fun checkProgramValueBody(
     val calls = mutableListOf<CheckedCallSite>()
     val indexUses = mutableListOf<SirValue.IndexUse>()
     val recursiveCalls = linkedSetOf<RuntimeValueSite<SirValue.RecursiveCall>>()
+    var varyingIndices = emptySet<Int>()
     val appliedReturn = returned as? SirValue.Apply
     val structuralReturn = ((appliedReturn?.function ?: returned) as? SirValue.Match)?.takeIf { it.structuralReturn }
     val subjectParameter = (structuralReturn?.subject as? SirValue.Local)?.index
@@ -741,12 +770,10 @@ private fun checkProgramValueBody(
                 valueTypes[RuntimeValueSite(value, scope.runtimeBindings)] = kernel.infer(scope.context, term)
                 recordEmptyElimination(value, term, scope, recursor, arguments.last())
 
-                // Re-entry uses the same recursor parameters, motive, and branches. These must
-                // be independent of the original ordinary arguments, and no family index may vary.
-                val canReenter = value === structuralReturn && recursor.indexCount == 0 &&
-                    (value.parameters + value.motive + arguments.take(layouts.size)).all {
-                        it.withoutInnerBinders(parameters.size - genericCount) != null
-                    }
+                val reentry = if (value === structuralReturn) {
+                    value.reentryIndices(kernel, scope.context, parameters, genericCount, arguments.take(layouts.size))
+                } else null
+                if (reentry != null) varyingIndices = reentry
                 val recursorLevels = recursor.universeParameters.zip(value.universes).toMap()
                 val familyLevels = family.universeParameters.map(recursorLevels::getValue)
                 for ((index, layout) in layouts.withIndex()) {
@@ -767,7 +794,7 @@ private fun checkProgramValueBody(
                         if (recursive != null) {
                             val position = outerDepth + field
                             hypotheses[position] = outerDepth + slot++
-                            if (canReenter && recursive.inductiveName == family.name && recursive.higherOrderBinders.isEmpty()) {
+                            if (reentry != null && recursive.inductiveName == family.name && recursive.higherOrderBinders.isEmpty()) {
                                 reentryFields.add(position)
                             }
                         }
@@ -802,7 +829,7 @@ private fun checkProgramValueBody(
     }
     checkValue(returned, term, root)
     val structural = structuralReturn?.let {
-        CheckedStructuralReturn(it, checkNotNull(subjectParameter), otherParameters, recursiveCalls)
+        CheckedStructuralReturn(it, checkNotNull(subjectParameter), otherParameters, recursiveCalls, varyingIndices)
     }
     return CheckedProgramBody(calls, valueTypes, stableFields, nominalUpcasts,
         emptyEliminationSubjects, erasedRecursions, loops, caseFields, indexUses, structural)
