@@ -1,0 +1,13 @@
+package paths
+
+import lym.core.*
+
+mutual {
+    public inductive class Left<n: Nat>: Type {
+        case zero: Left<Nat.Zero>
+        case next<flag: Bool>(tail: Right<flag>): Left<Nat.Succ(Nat.Zero)>
+    }
+    public inductive class Right<flag: Bool>: Type {
+        case back<k: Nat>(tail: Left<k>): Right<true>
+    }
+}

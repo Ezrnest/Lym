@@ -157,7 +157,7 @@ class ProofAuditTest {
         }
     }
 
-    private inner class IndependentLibraries(private val fixtures: Path) {
+    private inner class IndependentLibraries(private val fixtures: Path, private val clientRoot: Path = fixtures) {
         private val libraries = mutableListOf<LogicLibraryInput>()
 
         fun issue(relative: String, target: String? = null): Proof? {
@@ -172,7 +172,7 @@ class ProofAuditTest {
         }
 
         fun customers(relative: String, vararg names: String): List<Proof> {
-            val client = source("client/$relative", fixtures.resolve(relative))
+            val client = source("client/$relative", clientRoot.resolve(relative))
             val inputs = listOf("--source-root", root.resolve("client").toString(), client.toString()) +
                 libraries.flatMap { listOf("--library", it.file.toString(), it.sha256) }
             return names.map { export("client.$it", inputs) }.also { Files.delete(client) }
@@ -197,6 +197,21 @@ class ProofAuditTest {
             checkDependency(proof, one)
             assertContains(verify(proof, zero, expected = 1), "unrelated proof")
             assertNoTacticImplementations(proof)
+        }
+    }
+
+    @Test fun generatedMutualAndNestedInductionsNeedOnlyTheirPublishedComputationRules() {
+        val formal = tests.resolve("installed-toolchain/formalization")
+        val issuer = IndependentLibraries(formal.resolve("provider"), formal.resolve("client"))
+        issuer.issue("companions/Induct.lymx")
+        issuer.issue("trees/Tree.lymx")
+        issuer.issue("paths/Types.lymx")
+        val nested = issuer.customers("client/Children.lymx", "byChildren")
+        val paired = issuer.customers("client/Paths.lymx", "fromLeft", "fromRight")
+        issuer.remove()
+        for (proof in nested + paired) {
+            assertNoTacticImplementations(proof)
+            assertReport(verify(proof, complete = true), "", proof.target)
         }
     }
 

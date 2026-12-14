@@ -170,6 +170,31 @@ def check_indexed(checker, inputs, issuer, environment, record):
     record("indexed", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_grouped(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if sorted(t["tactic"] for t in traces) != ["paired", "paired", "simplifyInduction"]:
+        raise RuntimeError(f"unexpected grouped induction traces: {traces}")
+    for trace in traces:
+        events = trace["events"]
+        if trace["result"] != "closed" or events[0]["operation"] != "inductWith":
+            raise RuntimeError("expected a complete multi-motive induction")
+        if trace["tactic"] == "paired":
+            branches = list(dict.fromkeys(e["branch"] for e in events if e["branch"]))
+            if branches != ["paths.Left.zero", "paths.Left.next", "paths.Right.back"]:
+                raise RuntimeError(f"incorrect mutual induction order: {branches}")
+        else:
+            closed = [e["branch"] for e in events if e["operation"] == "refl"]
+            steps = [e["branch"] for e in events if e["operation"] == "rewrite"]
+            if (closed != ["trees.Tree.node", "lym.core.List.nil", "lym.core.List.cons"]
+                    or steps != ["trees.Tree.node", "lym.core.List.cons", "lym.core.List.cons"]):
+                raise RuntimeError(f"incorrect nested induction branches: {events}")
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("wrongRight", "@paired(start, R", "@paired(start, L", ["invalid companion motive for 'paths.Right'"]),
+        ("wrongLeft", "@paired(start, L", "@paired(start, R", ["invalid companion motive for 'paths.Left'"]),
+    ])
+    record("grouped", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_rejections(checker, inputs, issuer, environment, elapsed, changes):
     client = Path(inputs[-1])
     original = client.read_text()

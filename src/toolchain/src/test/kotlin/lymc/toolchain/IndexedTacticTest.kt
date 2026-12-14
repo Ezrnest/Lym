@@ -16,6 +16,7 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
     private val tests = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
         .map { it.resolve("tests") }.first { Files.isDirectory(it.resolve("installed-toolchain/indexed")) }
     private val indexed = tests.resolve("installed-toolchain/indexed")
+    private val formal = tests.resolve("installed-toolchain/formalization")
 
     private fun publish(relative: String, text: String = indexed.resolve(relative).readText()): LogicLibraryInput {
         val module = relative.substringBeforeLast('/').replace('/', '.')
@@ -92,6 +93,125 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             file.writeText(text.replace("P(k) -> P(Succ(k))", "P(k) -> P(k)"))
             val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
             assertContains(error.message.orEmpty(), "type mismatch")
+        }
+    }
+
+    @Test fun companionMotivesAreCheckedOnBothSidesOfTheMutualBlockAndOnListChildren() {
+        fun library(relative: String) = publish(relative, formal.resolve("provider/$relative").readText())
+        val inputs = listOf(library("companions/Induct.lymx"), library("paths/Types.lymx"), library("trees/Tree.lymx"))
+        val children = formal.resolve("client/client/Children.lymx").readText()
+        val paths = formal.resolve("client/client/Paths.lymx").readText()
+        val treeFile = source("client/Children.lymx", children)
+        val pathFile = source("client/Paths.lymx", paths)
+        val files = listOf(treeFile, pathFile)
+        CompilationSession(inputs).use { session ->
+            val log = LogicObservations(recordTactics = true)
+            val checked = session.inspect(files, roots, log)
+            for (name in listOf("client.fromLeft", "client.fromRight", "client.byChildren")) {
+                val report = checked.selectExport(name).owner.replayDependencies(LName(name))
+                assertEquals(emptySet(), report.axioms)
+                assertEquals(emptySet(), report.opaqueTheorems)
+            }
+            val traces = checkNotNull(log.tacticTrace)
+            assertEquals(3, traces.size)
+            for (trace in traces) assertEquals("inductWith", trace.events.first().operation)
+            val nested = traces.single { it.tactic == "simplifyInduction" }
+            assertEquals(listOf("trees.Tree.node", "lym.core.List.cons", "lym.core.List.cons"),
+                nested.events.filter { it.operation == "rewrite" }.map { it.branch })
+            assertEquals(listOf("trees.Tree.node", "lym.core.List.nil", "lym.core.List.cons"),
+                nested.events.filter { it.operation == "refl" }.map { it.branch })
+            for (trace in traces.filter { it.tactic == "paired" }) {
+                assertEquals(listOf("paths.Left.zero", "paths.Left.next", "paths.Right.back"),
+                    trace.events.mapNotNull { it.branch }.distinct())
+            }
+            fun reject(file: Path, text: String, before: String, after: String, reason: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(files, roots) }
+                assertContains(error.message.orEmpty(), reason)
+                assertEquals(text.lines().indexOfFirst { before.substringBefore('\n') in it } + 1, error.span.start.line)
+                file.writeText(text)
+            }
+            reject(pathFile, paths, "@paired(start, R", "@paired(start, L", "invalid companion motive for 'paths.Right'")
+            reject(pathFile, paths, "@paired(start, L", "@paired(start, R", "invalid companion motive for 'paths.Left'")
+            reject(pathFile, paths, "@paired(start, L, next, back)", "@paired(start, L, next, next)", "does not match")
+            val call = children.substringAfter("    @simplifyInduction").substringBefore("\n}")
+            reject(treeFile, children, call, "(tree, { children: List<Tree<A>> -> sumSizes(children) })",
+                "invalid companion motive for 'lym.core.List'")
+            reject(treeFile, children, call, "(tree, { _: List<Tree<A>> -> Eq<Nat>(treeSize(tree), treeSize(tree)) })",
+                "type mismatch")
+            session.check(files, roots)
+        }
+    }
+
+    @Test fun onlyContradictoryPrimaryCasesAreSkippedWhenCompanionsAreExplicit() {
+        val input = publish("paths/Types.lymx", formal.resolve("provider/paths/Types.lymx").readText())
+        val client = source("client/Fixed.lymx", """
+            package client
+            import paths.*
+            import lym.core.*
+            import lym.proof.plan.*
+            @tactic private fun tryAll(x: ProofRef, other: ProofRef): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(x, [other])]),
+                    ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))])
+            public theorem atZero(value: Left<Nat.Zero>, p: True): True by proof {
+                @tryAll(value, { flag: Bool, _: Right<flag> -> True })
+            }
+        """)
+        val log = LogicObservations(recordTactics = true)
+        CompilationSession(listOf(input)).use { it.inspect(listOf(client), roots, log) }
+        val branches = checkNotNull(log.tacticTrace).single().events.filter { it.operation == "assumption" }
+        assertEquals(listOf("paths.Left.zero", "paths.Right.back"), branches.map { it.branch })
+    }
+
+    @Test fun generatedCompanionsFollowTheRecursorOrderAndDoNotUnlockPrivateConstructors() {
+        val input = publish("data/Types.lymx", """
+            package data
+            import lym.core.*
+            mutual {
+                public inductive class First: Type { case initial: First }
+                public inductive class Middle: Type { case base(x: First): Middle }
+                public inductive class Last: Type { case end(x: Middle): Last }
+            }
+            public inductive class Hidden: Type {
+                private case node(children: List<Hidden>): Hidden
+            }
+            public inductive class Box: Type { case box(item: Option<Box>): Box }
+        """.trimIndent())
+        val header = """
+            package client
+            import lym.core.*
+            import lym.proof.plan.*
+            import data.*
+            @tactic private fun auto(x: ProofRef): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(x, [])]),
+                    ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))])
+            @tactic private fun both(x: ProofRef, a: ProofRef, b: ProofRef): ProofPlan =
+                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(x, [a, b])]),
+                    ProofPlan.allGoals(ProofPlan.sequence([ProofAction.refl]))])
+        """.trimIndent()
+        val text = """
+            public theorem ordered(x: Middle): x == x by proof {
+                @both(x, { a: First -> Eq<First>(a, a) }, { b: Last -> Eq<Last>(b, b) })
+            }
+            public theorem automatic(x: Middle, P: Prop, p: P): P by proof { @auto(x) }
+        """.trimIndent()
+        val client = source("client/Ordered.lymx", "$header\n$text")
+        CompilationSession(listOf(input)).use { session ->
+            fun check(prefix: String = header, body: String = text) {
+                client.writeText("$prefix\n$body")
+                session.check(listOf(client), roots)
+            }
+            check()
+            fun reject(reason: String, prefix: String = header, body: String = text) {
+                val error = assertFailsWith<LogicDiagnostic> { check(prefix, body) }
+                assertContains(error.message.orEmpty(), reason)
+            }
+            reject("invalid companion motive for 'data.First'", header.replace("[a, b]", "[b, a]"))
+            reject("expected 2 companion motives", header.replace("[a, b]", "[a]"))
+            reject("cannot infer induction motive", header.replace("[a, b]", "[]"))
+            reject("inaccessible", body = "public theorem hide(x: Hidden, p: True): True by proof { @auto(x) }")
+            reject("no companion motive", body = "public theorem box(x: Box, p: True): True by proof { @auto(x) }")
+            check()
         }
     }
 }

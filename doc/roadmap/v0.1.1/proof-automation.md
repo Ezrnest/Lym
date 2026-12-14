@@ -10,7 +10,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 | --- | --- | --- |
 | [源码策略](../../language-reference/11-proof-language.md#115-自定义-tactic) | `@tactic` 把返回 `ProofPlan` 的顶层全函数注册为策略。分步计划可查询目标、局部证据和归纳假设，预览规则，执行子计划并回溯。[列表归纳](../../../examples/proof-tactics/listindex/Main.lym) · [前缀访问](../../../examples/proof-tactics/prefix/Main.lym) | 更一般的依赖约束传播和跨步骤状态复用 |
 | [项视图](../../../src/frontend/src/main/kotlin/lymc/elab/SourceProofGoal.kt)与[策略调用](../../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) | `ProofTerm` 是有界只读视图，绑定器只显示定义域，`sort` 未携带层级，部分子项可显示为 `opaque`。[查询](../../language-reference/11-proof-language.md#当前目标中的项)能在抽象类型和实际字典下构造投影、拆分与构造应用、打开与关闭绑定器、查类型并比较定义相等 | 读取符号层级的结构，区分看不到的结构和确定不匹配的结构 |
-| [消去动作](../../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) | 已接通生成的 `cases` 与 `induction`，使用单族普通消去器。[索引归纳](acceptance.md#索引归纳与多条递归假设)已核对实际字段、外层归纳和依赖后续参数。手写 `@induct` 另支持互归纳和一层列表形嵌套归纳 | 生成多个动机和内层假设，保留依赖索引及后继目标的精化 |
+| [消去动作](../../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) | 已接通生成的 `cases` 与 `induction`，使用单族普通消去器。[索引归纳](acceptance.md#索引归纳与多条递归假设)已核对实际字段、外层归纳和依赖后续参数。手写 `@induct` 和 `inductionWith` 共享[互归纳与一层列表嵌套归纳](acceptance.md#多动机归纳)的分支构造 | 多个复合索引和更一般的嵌套容器 |
 | [显式搜索与简化](../../implementation/checked-rewrite-simp.md) | `@solve` 支持单条定理和[显式规则组](../../language-reference/13-formal-declarations.md#规则组)。策略可生成 `ProofAction.solve` 或[按目标查询](../../language-reference/11-proof-language.md#按目标查询规则组)显式传入的组，自行选择候选。`@simpOnly` 和 `ProofAction.simpGroups` 在本次选择的规则与局部证据中查找前提，生成[可复核的条件改写](acceptance.md#局部规则组与条件简化) | 模块范围启用、按读取内容精细复用 |
 
 ## 跨包策略的公开边界

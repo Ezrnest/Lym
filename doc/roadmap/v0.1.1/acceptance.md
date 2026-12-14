@@ -206,6 +206,17 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 移走完整发布物、源码和生成缓存后，三种方法的证明附件分别为 19,251、19,741、19,690 字节。各自只缺 `balanced.join`。嵌套调用和后续参数泛化的客户也只需这份 16,978 字节的证明。固定高度为零的附件可单独完整复核。八组安装版审计共二十九份附件，`--jobs 3` 一次运行用时 59.96 秒。这里记录的是单族归纳，外层嵌套调用没有使用多动机消去器。
 
+### 多动机归纳
+
+[生成策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)、[树及其计算方程](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)和[索引互归纳族](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)分别独立发布。这里的动机是对每个索引和该索引下的对象要证明的命题。
+
+| 客户目标 | 实际进入的分支 | 独立复核 |
+| --- | --- | --- |
+| [映射保持树的节点数](../../../tests/installed-toolchain/formalization/client/client/Children.lymx) | 节点使用整列子树的归纳假设。空列表由自反性闭合，非空列表分别按孩子和尾部的假设改写 | `client.byChildren` 的 50,610 字节附件单独通过。对照 `customer.preservedSize` 直接调用提供方定理，必须补入 `trees.mapSize` |
+| [从左族或右族出发](../../../tests/installed-toolchain/formalization/client/client/Paths.lymx) | 左族带自然数索引，右族带布尔索引。两次都依序检查 `Left.zero`、`Left.next` 和 `Right.back`，主族不同，传入的伴随动机也不同 | `client.fromLeft` 与 `client.fromRight` 两份附件分别为 29,830 和 29,863 字节，均单独通过 |
+
+安装版单独运行这一组用时 24.22 秒。加入这三份附件后，八组安装版审计共三十二份附件，`--jobs 3` 一次运行用时 85.65 秒。三份新证明在删除源文件、库、缓存和策略实现后都没有待补定理、不透明定义或额外公理。[定向回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedTacticTest.kt)从三族中的第二族开始，检查动机次序和数目。固定左族索引为零时，只有左族的后继分支可凭矛盾证据关闭。交换动机、用外层树替代整列假设、使用不可见构造器或向没有嵌套消去器的族请求伴随动机均被拒绝。
+
 ### 局部规则组与条件简化
 
 [客户](../../../tests/installed-toolchain/simplification/client/Simplify.lymx)分别导入三个独立发布的包。[策略](../../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)在调用时选择规则组。[第一组](../../../tests/installed-toolchain/simplification/guard/Fixed.lymx)把 `apply(f,x)` 化为 `x`，前提为 `f(x) == x`。当 `f = box<A>(flag)` 时，[第二组](../../../tests/installed-toolchain/simplification/boxes/Rules.lymx)用对布尔参数的分类证明这个前提。两条计算方程已发布，但未知的 `flag` 阻止直接归约。外层任意函数 `g` 下的改写还需要等式消去。
@@ -270,7 +281,7 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 **库内评分和重放。** 固定两个规则包、目标和局部证据，分别将 [`preferZero` 与 `preferOne`](../../../tests/installed-toolchain/heuristic/planner/Schedule.lymx) 传给同一策略。两次都先展开甲，观察 `P(0)` 后前者用局部证据闭合，后者先转向乙，在 `P(1)` 闭合。同分时按查询顺序选择。[客户](../../../tests/installed-toolchain/heuristic/client/Schedule.lymx) 的 `replayFirst` 依次访问甲、乙、甲。`savedFirst` 只应用甲、乙各一次，恢复甲时是 `P(0)`。`savedSecond` 在甲上缺证据，恢复乙时是 `P(1)` 并闭合。`replayFirst`、`savedFirst`、`longSaved` 的证书分别为 25,176、25,172、25,511 字节，各自只需补入 5,118 字节的 `zero.atZero` 证明。两次执行记录一致。
 
-**重放与恢复。** 只给 `P(0)` 时，每种调度的有效展开都为两次。下表的重复列只统计为恢复前提重做的规则应用，另列前缀引入次数、查询次数和未用句柄的同时存活峰值。[复验脚本](../../../tools/check_heuristic_search.py)核对每次恢复的句柄、原目标和实际见证。
+**重放与恢复。** 只给 `P(0)` 时，每种调度的有效展开都为两次。下表的重复列只统计为恢复前提重做的规则应用，另列前缀引入次数、查询次数和未用句柄的同时存活峰值。[复验脚本](../../../tools/check_tactic_traces.py)核对每次恢复的句柄、原目标和实际见证。
 
 | 前缀层数 / 轮数 | 调度 | 引入 | 查询 | 重复 | 峰值 | 生成 | 输出 | 执行 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

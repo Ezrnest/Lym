@@ -1,0 +1,35 @@
+package companions
+
+import lym.core.*
+import lym.proof.plan.*
+
+// The implementation has no dependency on the customer's family or its constructors.
+private fun hypotheses(locals: List<ProofLocal>): List<ProofRef> = when (locals) {
+    case List.nil => []
+    case List.cons(local, rest) => when (local.origin()) {
+        case ProofLocalOrigin.inductionHypothesis(_, _, Option.some(_)) =>
+            List.cons(local.reference(), hypotheses(rest))
+        case _ => hypotheses(rest)
+    }
+}
+
+private fun finish(rules: List<ProofRef>): ProofStep<Unit, ProofPlan> = when (rules) {
+    case List.nil => ProofStep.perform<Unit, ProofPlan>(ProofAction.refl, unit)
+    case List.cons(_, _) => ProofStep.perform<Unit, ProofPlan>(
+        ProofAction.sequence([ProofAction.simpOnly(rules), ProofAction.refl]), unit)
+}
+
+@tactic
+public fun simplifyInduction(subject: ProofRef, companion: ProofRef): ProofPlan =
+    ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(subject, [companion])]),
+        ProofPlan.allGoals(ProofPlan.complete(proofStepping(unit,
+            { _: Unit -> { goal: ProofGoal -> finish(hypotheses(goal.locals())) } })))])
+
+@tactic
+public fun paired(subject: ProofRef, companion: ProofRef, left: ProofRef, right: ProofRef): ProofPlan =
+    ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(subject, [companion])]),
+        ProofPlan.allGoals(ProofPlan.complete(ProofPlan.first([
+            [ProofAction.assumption],
+            [ProofAction.apply(left), ProofAction.assumption],
+            [ProofAction.apply(right), ProofAction.assumption]
+        ])))])

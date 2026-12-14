@@ -78,7 +78,7 @@ internal sealed interface SourcePlanAction {
     data class Rewrite(val reference: Int, val direction: RewriteDirection) : SourcePlanAction
     data class Simplify(val references: List<Int>, val groups: List<Int> = emptyList()) : SourcePlanAction
     data class Solve(val group: Int) : SourcePlanAction
-    data class Eliminate(val subject: Int, val induction: Boolean) : SourcePlanAction
+    data class Eliminate(val subject: Int, val induction: Boolean, val companions: List<Int>? = null) : SourcePlanAction
     data class Sequence(val actions: List<SourcePlanAction>) : SourcePlanAction
     data class First(val alternatives: List<List<SourcePlanAction>>) : SourcePlanAction
     data class OnGoal(val position: Int, val actions: List<SourcePlanAction>) : SourcePlanAction
@@ -485,6 +485,8 @@ internal class SourceProofPlan(
             proofActionName.child("solve") -> SourcePlanAction.Solve(groupIndex(action.fields.single()))
             proofActionName.child("cases") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = false)
             proofActionName.child("induction") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = true)
+            proofActionName.child("inductionWith") -> SourcePlanAction.Eliminate(
+                referenceIndex(action.fields[0]), induction = true, companions = references(action.fields[1]))
             proofActionName.child("sequence") -> sequence(action.fields.single(), depth)
             proofActionName.child("first") -> first(action.fields.single(), depth)
             proofActionName.child("onGoal") -> onGoal(action.fields, depth)

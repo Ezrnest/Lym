@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 
 from check_installed_toolchain import maintenance_tool, receipt, run
-from check_heuristic_search import check_indexed, check_retry, check_schedule, check_search, check_simplification
+from check_tactic_traces import check_grouped, check_indexed, check_retry, check_schedule, check_search, check_simplification
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -102,8 +102,9 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
                     raise RuntimeError("rejected export replaced the existing proof")
                 record("wrongPublication", rejectedMismatchedPublication=True, seconds=elapsed.copy())
             shutil.rmtree(issuer / "provider")
+            clients = [client] if isinstance(client, str) else client
             inputs = ["--source-root", str(issuer / "client"), *libraries,
-                      copy(client_root, "client", client)]
+                      *(copy(client_root, "client", source) for source in clients)]
             if inspect_client:
                 inspect_client(checker, inputs, issuer, environment, record)
             customer = export(target, inputs)
@@ -200,7 +201,12 @@ def main():
                         controls=(("computation", "customer.selectedFoldResults"), ("dictionary", "customer.abstractRightUnit"),
                                   ("abstraction", "customer.everyRightUnit"))),
             pool.submit(check_case, checker, reporter("nestedTree"), "trees", ["trees/Tree.lymx"],
-                        "customer/TreeProofs.lymx", "trees.mapSize", "customer.preservedSize", check_mismatch=True),
+                        ["customer/TreeProofs.lymx", "client/Children.lymx", "client/Paths.lymx"],
+                        "trees.mapSize", "customer.preservedSize", check_mismatch=True,
+                        controls=(("byChildren", "client.byChildren"), ("fromLeft", "client.fromLeft"),
+                                  ("fromRight", "client.fromRight")),
+                        independent=(("companions", "companions/Induct.lymx"), ("paths", "paths/Types.lymx")),
+                        inspect_client=check_grouped),
             pool.submit(check_case, checker, reporter("heuristic"), "one", ["one/Choose.lymx"],
                         "client/Select.lymx", "one.atOne", "client.reconsider",
                         provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_search,

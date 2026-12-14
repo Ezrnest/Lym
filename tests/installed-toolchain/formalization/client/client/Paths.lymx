@@ -1,0 +1,23 @@
+package client
+
+import lym.core.*
+import paths.*
+import companions.paired
+
+public theorem fromLeft<n: Nat>(
+    L: (i: Nat, Left<i>) -> Prop, R: (b: Bool, Right<b>) -> Prop,
+    zero: L(Nat.Zero, Left.zero),
+    next: (flag: Bool, tail: Right<flag>, R(flag, tail)) -> L(Nat.Succ(Nat.Zero), Left.next<flag>(tail)),
+    back: (k: Nat, tail: Left<k>, L(k, tail)) -> R(true, Right.back<k>(tail)),
+    start: Left<n>): L(n, start) by proof {
+    @paired(start, R, next, back)
+}
+
+public theorem fromRight<marked: Bool>(
+    L: (i: Nat, Left<i>) -> Prop, R: (b: Bool, Right<b>) -> Prop,
+    zero: L(Nat.Zero, Left.zero),
+    next: (flag: Bool, tail: Right<flag>, R(flag, tail)) -> L(Nat.Succ(Nat.Zero), Left.next<flag>(tail)),
+    back: (k: Nat, tail: Left<k>, L(k, tail)) -> R(true, Right.back<k>(tail)),
+    start: Right<marked>): R(marked, start) by proof {
+    @paired(start, L, next, back)
+}

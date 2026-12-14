@@ -747,7 +747,11 @@ internal class LogicProofScripts(
                 is SourcePlanAction.Exact -> trace.record(evaluator.focus, "exact")
                 is SourcePlanAction.Rewrite -> trace.record(evaluator.focus, "rewrite")
                 is SourcePlanAction.Solve -> trace.record(evaluator.focus, "solve", listOf(run.group(action.group)))
-                is SourcePlanAction.Eliminate -> trace.record(evaluator.focus, if (action.induction) "induct" else "cases")
+                is SourcePlanAction.Eliminate -> trace.record(evaluator.focus, when {
+                    action.companions != null -> "inductWith"
+                    action.induction -> "induct"
+                    else -> "cases"
+                })
                 else -> Unit // Apply needs the resolved rule. Combinators record their leaf actions.
             }
         }
@@ -780,7 +784,7 @@ internal class LogicProofScripts(
             }
             is SourcePlanAction.Eliminate -> {
                 val (goals, assemble) = elimination.tacticCases(evidence(action.subject), open.scope, target, span,
-                    action.induction, execution::spend)
+                    action.induction, action.companions?.map(::evidence), execution::spend)
                 open.branch(goals, execution) { proofs ->
                     assemble(proofs).also { queries.checkTerm(context, it, target) }
                 }

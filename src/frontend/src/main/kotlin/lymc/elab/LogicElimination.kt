@@ -360,7 +360,7 @@ internal class LogicElimination(
         val recursor: CoreRecursor,
         val cases: List<CoreRecursorCase>,
         val families: Map<LName, MatchedFamily>,
-        val motives: List<LymTerm>,
+        val motives: List<Pair<LName, LymTerm>>,
     )
 
     private sealed interface CaseBody<out T> {
@@ -429,17 +429,33 @@ internal class LogicElimination(
         if (recursor == target.family.recursor && recursor.blockInductiveNames.size == 1) {
             return match(selection, scope, goal, value, logicalMatch).select(value, scope)
         }
+        return groupInduction(selection, scope, target, goal, value, recursor, logicalMatch).select(value, scope)
+    }
+
+    /** Both syntaxes use the checked recursor order, including when the selected family is not first. */
+    private fun <T> groupInduction(
+        selection: Selection<T>, scope: LogicScope, target: MatchedFamily, goal: LymTerm, value: LymTerm,
+        recursor: CoreRecursor, emitter: MatchEmitter<T>, companions: List<LymTerm> = emptyList(), charge: () -> Unit = {},
+    ): Elimination<T> {
+        val where = selection.span
         if (!canUseEliminator(recursor.recursorName)) {
             throw LogicDiagnostic(where, "inaccessible eliminator '${recursor.recursorName}'")
         }
         val names = List(target.indices.size + 1) { null }
         val motiveScope = bindMotive(scope, target, names, where)
-        val primary = selectionMotive(selection, scope, target, motiveScope, names, goal, value)
+        // A constant companion is inferred from the unguarded goal. A fixed-index guard
+        // changes the motive used by its recursive occurrences, so it needs explicit companions.
+        val fixed = if (companions.isNotEmpty() && target.hasFixedIndex()) {
+            fixedIndexMotive(scope, motiveScope, target, value, goal, where)
+        } else null
+        val primary = fixed ?: selectionMotive(selection, scope, target, motiveScope, names, goal, value)
         val levels = recursorHead(target, primary.level, recursor).levels
         val families = recursor.blockInductiveNames.map { name ->
+            charge()
             val family = checkNotNull(kernel.environment.lookupInductive(name))
             MatchedFamily(LymTerm.Const(name, target.head.levels), family, target.parameters, emptyList())
         } + recursor.inductionContainers(levels).map { head ->
+            charge()
             val container = checkNotNull(kernel.environment.lookupInductive(head.name))
             val element = target.parameters.fold(target.head as LymTerm, LymTerm::App)
             MatchedFamily(head, container, listOf(element), emptyList())
@@ -450,9 +466,21 @@ internal class LogicElimination(
         }
         val coverage = constructorBranches(selection, target.family, families.map { it.family })
         val inductionCases = recursor.inductionCases()
-        val motives = inferInductionMotives(selection, scope, target, primary, recursor, families, inductionCases, coverage)
+        val motives = if (companions.isEmpty()) {
+            inferInductionMotives(selection, scope, target, primary, recursor, families, byName, inductionCases, coverage)
+        } else {
+            if (companions.size != families.size - 1) {
+                val namesNeeded = byName.keys - target.family.name
+                throw LogicDiagnostic(where, "expected ${namesNeeded.size} companion motives for $namesNeeded, got ${companions.size}")
+            }
+            val supplied = companions.iterator()
+            families.map { member ->
+                val name = member.family.name
+                name to if (name == target.family.name) primary.term else supplied.next()
+            }
+        }
         val group = InductionGroup(recursor, inductionCases, byName, motives)
-        return cases(selection, scope, target, primary, null, logicalMatch, coverage, group = group).select(value, scope)
+        return cases(selection, scope, target, primary, null, emitter, coverage, charge, group)
     }
 
     private fun needsNestedInduction(target: MatchedFamily, selection: Selection<LymTerm>, recursor: CoreRecursor): Boolean {
@@ -469,11 +497,11 @@ internal class LogicElimination(
         }
     }
 
-    private fun inferInductionMotives(
-        selection: Selection<LymTerm>, outer: LogicScope, target: MatchedFamily, primary: Motive, recursor: CoreRecursor,
-        families: List<MatchedFamily>, cases: List<CoreRecursorCase>, coverage: ConstructorBranches<LymTerm>,
-    ): List<LymTerm> {
-        val familiesByName = families.associateBy { it.family.name }
+    private fun <T> inferInductionMotives(
+        selection: Selection<T>, outer: LogicScope, target: MatchedFamily, primary: Motive, recursor: CoreRecursor,
+        families: List<MatchedFamily>, familiesByName: Map<LName, MatchedFamily>,
+        cases: List<CoreRecursorCase>, coverage: ConstructorBranches<T>,
+    ): List<Pair<LName, LymTerm>> {
         val motives = mutableMapOf(target.family.name to primary.term)
         for (case in cases) for (branch in coverage.explicit[case.constructorName].orEmpty()) {
             if (branch.hypothesisTypes.none { it != null }) continue
@@ -505,12 +533,16 @@ internal class LogicElimination(
         repeat(primary.caseParameters.size) { body = (body as LymTerm.Pi).codomain }
         val constant = body.withoutInnerBinders(selectedArity + primary.caseParameters.size)
         return families.map { member ->
-            motives[member.family.name] ?: run {
-                val result = constant ?: throw LogicDiagnostic(selection.span,
-                    "cannot infer induction motive for '${member.family.name}'; annotate a recursive hypothesis with 'with name: proposition'")
+            val predicate = motives[member.family.name] ?: run {
+                val result = constant ?: run {
+                    val hint = if (selection.mode.generated) "supply the companion motives in recursor order"
+                        else "annotate a recursive hypothesis with 'with name: proposition'"
+                    throw LogicDiagnostic(selection.span, "cannot infer induction motive for '${member.family.name}'; $hint")
+                }
                 val arity = member.family.indexCount + 1
                 bindMotive(outer, member, List(arity) { null }, selection.span).lambda(result.weaken(arity), outer.bindings.size)
             }
+            member.family.name to predicate
         }
     }
 
@@ -586,13 +618,12 @@ internal class LogicElimination(
     }
 
     fun tacticCases(
-        subject: LymTerm, scope: LogicScope, target: LymTerm, where: SourceSpan, induct: Boolean, charge: () -> Unit,
+        subject: LymTerm, scope: LogicScope, target: LymTerm, where: SourceSpan, induct: Boolean,
+        companions: List<LymTerm>?, charge: () -> Unit,
     ): Pair<List<ScopedProofGoal<LogicScope>>, (List<LymTerm>) -> LymTerm> {
-        val family = matchedFamily(scope, kernel.infer(scope.context, subject), where)
-        val recursor = family.family.recursor.recursorName
-        if (!canUseEliminator(recursor)) throw LogicDiagnostic(where, "inaccessible eliminator '$recursor'")
+        val family = matchedFamily(scope, kernel.infer(scope.context, subject), where, allowMutual = companions != null)
         val mode = if (induct) CaseMode.TACTIC_INDUCTION else CaseMode.TACTIC_CASES
-        val branches = if (family.family.constructors.isEmpty()) emptyList() else listOf(
+        val branches = if (companions == null && family.family.constructors.isEmpty()) emptyList() else listOf(
             Branch(null, where) { local, goal, _ -> ScopedProofGoal(local, ProofGoal(local.context, goal)) },
         )
         val selection = Selection(where, branches, where, mode = mode)
@@ -601,7 +632,17 @@ internal class LogicElimination(
             local = { _, _ -> error("a generated constructor case has no nested patterns") },
             select = { _, _, _ -> error("a generated constructor case has no nested patterns") },
         )
-        val plan = match(selection, scope, target, subject, deferred, chargeCase = charge)
+        val plan = if (companions == null) {
+            val recursor = family.family.recursor.recursorName
+            if (!canUseEliminator(recursor)) throw LogicDiagnostic(where, "inaccessible eliminator '$recursor'")
+            match(selection, scope, target, subject, deferred, chargeCase = charge)
+        } else {
+            val recursor = family.family.nestedRecursor ?: family.family.recursor
+            if (recursor == family.family.recursor && recursor.blockInductiveNames.size == 1) {
+                throw LogicDiagnostic(where, "no companion motive for '${family.family.name}'; use ordinary induction")
+            }
+            groupInduction(selection, scope, family, target, subject, recursor, deferred, companions, charge)
+        }
         val goals = plan.cases.mapNotNull { (it.body as? CaseBody.Source)?.value }
         return goals to { proofs ->
             val available = proofs.iterator()
@@ -1473,7 +1514,16 @@ internal class LogicElimination(
         val recursorHead = recursorHead(target, motive.level, recursor)
         val application = RecursorApplication(outer, selection.span, recursorHead)
         for (parameter in parameters) application.apply(parameter)
-        for (predicate in group?.motives ?: listOf(motive.term)) application.apply(predicate)
+        if (group == null) application.apply(motive.term) else {
+            for ((name, predicate) in group.motives) {
+                try {
+                    application.apply(predicate)
+                } catch (error: CoreKernelException) {
+                    if (error.missingDeclaration != null || name == family.name) throw error
+                    throw LogicDiagnostic(selection.span, "invalid companion motive for '$name': ${error.message}")
+                }
+            }
+        }
         val elaboratedCases = ArrayList<ElaboratedCase<T>>(constructors.size)
         val domains = application.caseDomains(constructors.size, chargeCase)
         for ((caseIndex, constructor) in constructors.withIndex()) {

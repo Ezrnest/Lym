@@ -302,7 +302,12 @@ public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, 
 
 [索引归纳策略](../../tests/installed-toolchain/indexed/induction/Index.lymx)用 `typeOf(field)` 取得递归字段的实际类型，再用 `argumentOf` 读取末尾索引。它约定各递归字段有共同的末尾索引，步骤定理先接收这个索引，再按构造器顺序接收各字段与相应的归纳假设。[等高树客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)中的 `@byIndex(tree, join<A>) { @exact(refl) }` 使用叶子证明和两份子树假设证明镜像的对合律。
 
-这两个生成动作使用单族的普通消去器。需要多个动机的互归纳，或需要容器内部子项假设的嵌套归纳，使用手写 `@induct` 和伴随动机所需的假设标注。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
+这两个生成动作使用单族普通消去器。多动机归纳可用手写 `@induct` 的假设标注，也可用 `ProofAction.inductionWith(subject, companions)`。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
+
+主族的动机从当前目标取得。`companions` 是一列当前作用域中的项引用，按消去器的动机顺序排列并跳过主族。每个动机都要按实际索引、族参数和层级检查。给出非空列表时必须一次给齐。列表为空时，仅在主目标独立于所选对象和被泛化的索引时，才可推导常值伴随动机。单族没有受检嵌套消去器时，使用 `induction`。
+
+- [互归纳](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)从左族出发时传右族的命题函数，从右族出发时传左族的命题函数。两种情况下都按声明顺序打开各族分支。
+- [列表嵌套归纳](../../tests/installed-toolchain/formalization/client/client/Children.lymx)传入整列子树的命题函数。[策略](../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)在节点处取得整列假设，在非空列表处分别取得孩子和尾部的假设。客户只能使用自身有权访问的消去器和构造器。
 
 ### 子计划和多目标组合
 

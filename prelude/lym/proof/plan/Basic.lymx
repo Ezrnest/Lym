@@ -127,6 +127,7 @@ public inductive class ProofAction: Type {
     case simpGroups(groups: List<ProofRuleGroup>, extra: List<ProofRef>): ProofAction
     case cases(subject: ProofRef): ProofAction
     case induction(subject: ProofRef): ProofAction
+    case inductionWith(subject: ProofRef, companions: List<ProofRef>): ProofAction
     case solve(group: ProofRuleGroup): ProofAction
     case sequence(actions: List.{0}<ProofAction>): ProofAction
     case first(alternatives: List.{0}<List.{0}<ProofAction>>): ProofAction
