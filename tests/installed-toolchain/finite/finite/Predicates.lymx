@@ -1,0 +1,116 @@
+package finite
+
+import fixture.quotient.*
+import lym.core.*
+import lym.logic.*
+import lym.logic.extensionality.propExt
+
+universe u
+
+// These predicates do not require a decision procedure for equality.
+public ghost fun inList<A: Type u>(x: A, xs: List<A>): Prop #transparent = when (xs) {
+    case List.nil => False
+    case List.cons(a, tail) => Or<x == a, inList(x, tail)>
+}
+
+public ghost fun distinct<A: Type u>(xs: List<A>): Prop #transparent = when (xs) {
+    case List.nil => True
+    case List.cons(a, tail) => And<Not<inList(a, tail)>, distinct(tail)>
+}
+
+private theorem exchange(P: Prop, Q: Prop, R: Prop): Or<P, Or<Q, R>> -> Or<Q, Or<P, R>> by proof {
+    @intro(first)
+    when (first) {
+        case Or.inl(p) => @exact(Or.inr<Q, Or<P, R>>(Or.inl<P, R>(p)))
+        case Or.inr(later) => {
+            when (later) {
+                case Or.inl(q) => @exact(Or.inl<Q, Or<P, R>>(q))
+                case Or.inr(r) => @exact(Or.inr<Q, Or<P, R>>(Or.inr<P, R>(r)))
+            }
+        }
+    }
+}
+
+private theorem exchangeEq(P: Prop, Q: Prop, R: Prop): Or<P, Or<Q, R>> == Or<Q, Or<P, R>> by proof {
+    @exact(propExt(Or<P, Or<Q, R>>, Or<Q, Or<P, R>>, And(exchange(P, Q, R), exchange(Q, P, R))))
+}
+
+public theorem inListStable<A: Type u>(x: A, xs: List<A>, ys: List<A>, step: swaps(xs, ys)):
+    inList(x, xs) == inList(x, ys) by proof {
+    @induct(step) {
+        case ListSwap.swap(a, b, tail) => @exact(exchangeEq(x == a, x == b, inList(x, tail)))
+        case ListSwap.under(a, before, after, inner) with ih =>
+            @exact(congrArg({ p: Prop -> Or<x == a, p> }, inList(x, before), inList(x, after), ih))
+    }
+}
+
+private theorem exchangeDistinct<A: Type u>(a: A, b: A, tail: List<A>):
+    distinct(List.cons<A>(a, List.cons<A>(b, tail))) -> distinct(List.cons<A>(b, List.cons<A>(a, tail))) by proof {
+    @intro(And(freshA, rest))
+    @destruct(rest, And(freshB, unique))
+    @have(newB, Not<Or<b == a, inList(b, tail)>>) {
+        @intro(found)
+        when (found) {
+            case Or.inl(same) => @exact(freshA(Or.inl<a == b, inList(a, tail)>(eqSym(b, a, same))))
+            case Or.inr(later) => @exact(freshB(later))
+        }
+    }
+    @have(newA, Not<inList(a, tail)>) {
+        @intro(found) @exact(freshA(Or.inr<a == b, inList(a, tail)>(found)))
+    }
+    @exact(And(newB, And(newA, unique)))
+}
+
+private theorem extendDistinct(P: Prop, Q: Prop, S: Prop, T: Prop, sameHead: P == Q, sameTail: S == T):
+    And<Not<P>, S> == And<Not<Q>, T> by proof {
+    @rewrite(sameHead) @rewrite(sameTail) @exact(refl)
+}
+
+public theorem distinctStable<A: Type u>(xs: List<A>, ys: List<A>, step: swaps(xs, ys)):
+    distinct(xs) == distinct(ys) by proof {
+    @induct(step) {
+        case ListSwap.swap(a, b, tail) => @exact(propExt(
+            distinct(List.cons<A>(a, List.cons<A>(b, tail))), distinct(List.cons<A>(b, List.cons<A>(a, tail))),
+            And(exchangeDistinct(a, b, tail), exchangeDistinct(b, a, tail))))
+        case ListSwap.under(a, before, after, inner) with ih =>
+            @exact(extendDistinct(inList(a, before), inList(a, after), distinct(before), distinct(after),
+                inListStable(a, before, after, inner), ih))
+    }
+}
+
+public ghost fun member<A: Type u>(x: A, s: Multiset<A>): Prop #transparent =
+    quotLift<List<A>, swaps.{u}<A>, Prop>({ xs: List<A> -> inList(x, xs) },
+        { (xs: List<A>, ys: List<A>, step: swaps(xs, ys)) -> inListStable(x, xs, ys, step) }, s)
+
+public ghost fun nodup<A: Type u>(s: Multiset<A>): Prop #transparent =
+    quotLift<List<A>, swaps.{u}<A>, Prop>(distinct.{u}<A>, distinctStable.{u}<A>, s)
+
+public type Finset(A: Type u) = Subtype<Multiset<A>, nodup.{u}<A>>
+
+public fun prepend<A: Type u>(a: A, s: Multiset<A>): Multiset<A> #transparent =
+    multisetAdd(ofList(List.cons<A>(a, List.nil<A>)), s)
+
+public theorem memberPrepend<A: Type u>(x: A, a: A, s: Multiset<A>):
+    member(x, prepend(a, s)) == Or<x == a, member(x, s)> by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { t: Multiset<A> -> member(x, prepend(a, t)) == Or<x == a, member(x, t)> },
+        { xs: List<A> -> eqRefl(inList(x, List.cons<A>(a, xs))) }, s))
+}
+
+public theorem nodupPrepend<A: Type u>(a: A, s: Multiset<A>):
+    nodup(prepend(a, s)) == And<Not<member(a, s)>, nodup(s)> by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { t: Multiset<A> -> nodup(prepend(a, t)) == And<Not<member(a, t)>, nodup(t)> },
+        { xs: List<A> -> eqRefl(distinct(List.cons<A>(a, xs))) }, s))
+}
+
+public theorem cardPrepend<A: Type u>(a: A, s: Multiset<A>):
+    card(prepend(a, s)) == Nat.Succ(card(s)) by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { t: Multiset<A> -> card(prepend(a, t)) == Nat.Succ(card(t)) },
+        { xs: List<A> -> eqRefl(Nat.Succ(length(xs))) }, s))
+}
+
+public ghost fun contains<A: Type u>(x: A, s: Finset<A>): Prop #transparent = member(x, s.value)
+
+public fun size<A: Type u>(s: Finset<A>): Nat #transparent = card(s.value)

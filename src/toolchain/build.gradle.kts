@@ -16,6 +16,15 @@ sourceSets.test {
     resources.srcDir(rootProject.file("tests/installed-toolchain/polynomial"))
 }
 
+// Most cross-package tests copy fixture sources into fresh, isolated roots.
+// Changes to those files must invalidate a previous in-process test result.
+tasks.test {
+    inputs.files(rootProject.fileTree("tests") {
+        include("installed-toolchain/**/*.lymx", "fixtures/language/packages/**/*.lymx")
+        exclude("installed-toolchain/polynomial/**")
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 val jvm = sourceSets.create("jvm")
 jvm.compileClasspath += sourceSets.main.get().output
 configurations.named(jvm.implementationConfigurationName) { extendsFrom(configurations.implementation.get()) }

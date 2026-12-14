@@ -1,0 +1,40 @@
+package client
+
+import finite.*
+import fixture.quotient.*
+import lym.core.*
+import lym.logic.*
+
+universe u
+
+// Representative computation needs neither a permutation proof nor decidable equality.
+public theorem memberOfList<A: Type u>(x: A, xs: List<A>): member(x, ofList(xs)) == inList(x, xs) by proof {
+    @exact(refl)
+}
+
+public theorem nodupOfList<A: Type u>(xs: List<A>): nodup(ofList(xs)) == distinct(xs) by proof {
+    @exact(refl)
+}
+
+public theorem sizeOfList<A: Type u>(xs: List<A>, h: distinct(xs)):
+    size(Subtype<Multiset<A>, nodup.{u}<A>>(ofList(xs), h)) == length(xs) by proof {
+    @exact(refl)
+}
+
+public theorem belowPrefix<A: Type u>(x: A, a: A, b: A, c: A, rest: List<A>):
+    inList(x, List.cons<A>(c, List.cons<A>(a, List.cons<A>(b, rest)))) ==
+        inList(x, List.cons<A>(c, List.cons<A>(b, List.cons<A>(a, rest)))) by proof {
+    @exact(inListStable(x, List.cons<A>(c, List.cons<A>(a, List.cons<A>(b, rest))),
+        List.cons<A>(c, List.cons<A>(b, List.cons<A>(a, rest))),
+        ListSwap.under<A>(c, List.cons<A>(a, List.cons<A>(b, rest)),
+            List.cons<A>(b, List.cons<A>(a, rest)), ListSwap.swap<A>(a, b, rest))))
+}
+
+public theorem distinctBelowPrefix<A: Type u>(a: A, b: A, c: A, rest: List<A>):
+    distinct(List.cons<A>(c, List.cons<A>(a, List.cons<A>(b, rest)))) ==
+        distinct(List.cons<A>(c, List.cons<A>(b, List.cons<A>(a, rest)))) by proof {
+    @exact(distinctStable(List.cons<A>(c, List.cons<A>(a, List.cons<A>(b, rest))),
+        List.cons<A>(c, List.cons<A>(b, List.cons<A>(a, rest))),
+        ListSwap.under<A>(c, List.cons<A>(a, List.cons<A>(b, rest)),
+            List.cons<A>(b, List.cons<A>(a, rest)), ListSwap.swap<A>(a, b, rest))))
+}
