@@ -247,6 +247,8 @@ fun first<A: Type u, n: Nat>(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
 
 构造器的索引参数也占一个模式位置，以上 `k` 是尾部长度。相同规则适用于复合字段。[等高二叉树的客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)从高度为 `Succ(Succ(n))` 的树取出高度为 `Succ(n)` 的左子树，分支中的左子树高度是模式绑定的 `k`。
 
+多个索引可以共同限制分支。例如 [`Mark<A, n, n>`](../../tests/installed-toolchain/indexed/client/Grid.lymx) 的行和列相等。可以省去一维为零、另一维为后继的两个构造器。改为独立的 `Mark<A, r, c>` 时，这两个分支都要覆盖。即使知道行列相等，也不能直接把分支中的两个前驱当成同一个局部变量。
+
 判定分支不可达须提供内核可核验的证据。未解约束不构成这种证据。`@arithmetic` 和 `@smt` 不提供可用于此处的证明证书。 [证明语言](11-proof-language.md) · [固定索引的返回族](../implementation/dependent-constructor-indices.md)
 
 ### 显式返回族

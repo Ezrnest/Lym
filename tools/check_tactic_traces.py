@@ -172,6 +172,26 @@ def check_indexed(checker, inputs, issuer, environment, record):
     record("indexed", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_grid(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    all_cases = ["origin", "vertical", "horizontal", "interior"]
+    expected = [["interior"], ["vertical", "interior"], ["origin", "interior"], all_cases]
+    if len(traces) != len(expected):
+        raise RuntimeError(f"unexpected grid traces: {traces}")
+    for trace, cases in zip(traces, expected):
+        events = [(e["operation"], e["branch"]) for e in trace["events"]]
+        steps = [("induct", None)] + [("assumption", f"grid.Mark.{case}") for case in cases]
+        if trace["tactic"] != "byBranch" or trace["result"] != "closed" or events != steps:
+            raise RuntimeError(f"incorrect reachable grid cases: {events}, expected {steps}")
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("axes", "readInterior<A, i, j>", "readInterior<A, j, i>", ["type mismatch"]),
+        ("coordinate", "i, Succ(j), x", "i, j, x", ["type mismatch"]),
+        ("arbitrary", "A: Type u, n: Nat>(p: Mark<A, n, n>", "A: Type u, n: Nat, m: Nat>(p: Mark<A, n, m>",
+         ["missing constructor case 'grid.Mark.vertical'"]),
+    ])
+    record("grid", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_grouped(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     if sorted(t["tactic"] for t in traces) != ["paired", "paired", "simplifyInduction"]:

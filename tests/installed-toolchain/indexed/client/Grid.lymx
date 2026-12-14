@@ -1,0 +1,50 @@
+package client
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import grid.*
+import induction.byBranch
+
+universe u
+
+public fun payload<A: Type u, r: Nat, c: Nat>(p: Mark<A, Succ(r), Succ(c)>):
+    Position<A, Succ(r), Succ(c)> #transparent = when (p) {
+    case Mark.interior(i, j, x) => Position.at<A>(Succ(i), Succ(j), x)
+}
+
+public theorem inside<A: Type u, r: Nat, c: Nat>(p: Mark<A, Succ(Succ(r)), Succ(c)>):
+    read(p) == payload<A, Succ(r), c>(p) by proof {
+    @induct(p) {
+        case Mark.interior(i, j, x) => @exact(readInterior<A, i, j>(x))
+    }
+}
+
+public fun up<A: Type u, r: Nat, c: Nat>(p: Mark<A, Succ(Succ(r)), c>): Position<A, Succ(r), c> #transparent =
+    when (p) {
+        case Mark.vertical(i, x) => Position.at<A>(i, Zero, x)
+        case Mark.interior(i, j, x) => Position.at<A>(i, Succ(j), x)
+    }
+
+public theorem upInterior<A: Type u, r: Nat, c: Nat>(x: A):
+    up<A, r, Succ(c)>(Mark.interior<A, Succ(r), c>(x)) == Position.at<A>(Succ(r), Succ(c), x)
+    by proof { @exact(refl) }
+
+public fun onDiagonal<A: Type u, n: Nat>(p: Mark<A, n, n>): A #transparent = when (p) {
+    case Mark.origin(x) => x
+    case Mark.interior(i, j, x) => x
+}
+
+public theorem diagonalValue<A: Type u, n: Nat>(x: A):
+    onDiagonal<A, Succ(n)>(Mark.interior<A, n, n>(x)) == x by proof { @exact(refl) }
+
+public theorem corner<A: Type u, r: Nat, c: Nat>(goal: Prop, h: goal, p: Mark<A, Succ(Succ(r)), Succ(c)>):
+    goal by proof { @byBranch(p) }
+
+public theorem positiveRow<A: Type u, r: Nat, c: Nat>(goal: Prop, h: goal, p: Mark<A, Succ(r), c>):
+    goal by proof { @byBranch(p) }
+
+public theorem diagonal<A: Type u, n: Nat>(goal: Prop, h: goal, p: Mark<A, n, n>):
+    goal by proof { @byBranch(p) }
+
+public theorem arbitrary<A: Type u, r: Nat, c: Nat>(goal: Prop, h: goal, p: Mark<A, r, c>):
+    goal by proof { @byBranch(p) }

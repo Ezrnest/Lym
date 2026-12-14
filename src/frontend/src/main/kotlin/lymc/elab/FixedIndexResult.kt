@@ -1,99 +1,192 @@
 package lymc.elab
 
+import lymc.core.CoreBinding
+import lymc.core.CoreConstructorView
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.CoreOccurrenceSpecialization
+import lymc.core.CorePrelude
+import lymc.core.CoreRecursor
 import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.abstractOccurrences
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.sameStructure
+import lymc.core.usesOuterBinder
 import lymc.core.weaken
 
-internal data class FixedIndexResult(val carrier: LymTerm, val level: CoreLevel, val family: LymTerm)
+internal data class FixedIndexResult(val body: LymTerm, val proofs: List<LymTerm>)
 
-/** Abstract the index and subject together, specializing the result at each index constructor. */
-internal fun fixedIndexResult(
-    kernel: CoreTypeQueries,
-    outer: CoreContext,
-    index: LymTerm,
-    subject: LymTerm,
-    subjectPosition: Int?,
-    subjectTypeAtIndex: LymTerm,
-    expected: LymTerm,
-    visible: (LName) -> Boolean,
-): FixedIndexResult? {
-    val carrier = kernel.infer(outer, index)
-    val (familyHead, parameters) = familyApplication(kernel.whnf(outer, carrier))
-    val data = familyHead?.let { kernel.environment.lookupInductive(it.name) } ?: return null
-    val recursor = data.recursor
-    val motiveParameter = recursor.motiveLevelParameter ?: return null
-    if (recursor.indexCount != 0 || recursor.blockInductiveNames.size != 1 || !visible(recursor.recursorName)) return null
-    val constructor = kernel.constructorView(outer, recursor, index) ?: return null
-    val fields = constructor.fields
+/** The result is checked in the telescope of fresh indices followed by the subject.
+ * Each extra premise has a reflexive witness at the original call site. */
+internal class FixedIndexMotive(
+    private val kernel: CoreTypeQueries,
+    private val outer: CoreContext,
+    private val written: List<LymTerm>,
+    generalized: Collection<Int>,
+    private val subject: LymTerm,
+    private val expected: LymTerm,
+    private val visible: (LName) -> Boolean,
+) {
+    private val arity = written.size + 1
+    private val unique = written.indices.filter { i ->
+        (written[i] !is LymTerm.BVar || i in generalized) &&
+            written.indices.none { j -> i != j && written[i].sameStructure(written[j]) }
+    }
 
-    val resultSort = kernel.whnf(outer, kernel.infer(outer, expected)) as LymTerm.Sort
-    val resultAtIndex = LymTerm.Pi("subject", subjectTypeAtIndex, resultSort)
-    val indexed = outer.extend("index", carrier)
-    val resultFamilySort = kernel.whnf(indexed, kernel.infer(indexed, resultAtIndex)) as LymTerm.Sort
-    val familyLevels = data.universeParameters.zip(familyHead.levels).toMap()
-    val recursorLevels = recursor.universeParameters.map {
-        if (it == motiveParameter) resultFamilySort.level else familyLevels.getValue(it)
+    private data class Equation(val type: LymTerm, val proof: LymTerm)
+
+    private fun equations(scope: CoreContext): List<Equation> = buildList {
+        for ((i, original) in written.withIndex()) {
+            val index = bound(written.size - i)
+            // A repeated variable imposes equality between its two slots. An
+            // independent variable must still range over every constructor.
+            val endpoint = if (original is LymTerm.BVar) {
+                val prior = (0 until i).firstOrNull { written[it].sameStructure(original) } ?: continue
+                bound(written.size - prior)
+            } else original.weaken(arity)
+            val carrier = kernel.infer(outer, original)
+            val lifted = carrier.weaken(arity)
+            if (!kernel.isTypeDefEq(scope, kernel.infer(scope, index), lifted) ||
+                !kernel.isTypeDefEq(scope, kernel.infer(scope, endpoint), lifted)) continue
+            val level = (kernel.whnf(outer, kernel.infer(outer, carrier)) as LymTerm.Sort).level
+            add(Equation(CorePrelude.eqType(lifted, index, endpoint, level), CorePrelude.eqRefl(carrier, original, level)))
+        }
     }
-    var term: LymTerm = LymTerm.Const(recursor.recursorName, recursorLevels)
-    var signature = kernel.infer(outer, term)
-    fun apply(argument: LymTerm) {
-        val binder = kernel.whnf(outer, signature) as LymTerm.Pi
-        kernel.checkTerm(outer, argument, binder.domain)
-        term = LymTerm.App(term, argument)
-        signature = binder.codomain.instantiateArguments(listOf(argument))
+
+    fun build(scope: CoreContext, binders: List<CoreBinding>): FixedIndexResult? {
+        check(scope.size == outer.size + arity && binders.size == arity)
+        val equations = equations(scope)
+        if (equations.isEmpty()) return null
+        val replacements = buildList {
+            add(subject to bound(0))
+            for (i in unique) add(written[i] to bound(written.size - i))
+        }
+        val direct = CoreOccurrenceSpecialization(replacements, arity)(expected)
+        val sort = kernel.whnf(outer, kernel.infer(outer, expected)) as LymTerm.Sort
+        val projections = projections(direct)
+
+        fun checked(candidate: () -> LymTerm): LymTerm? = try {
+            val result = candidate()
+            kernel.checkTerm(scope, result, sort)
+            result.takeIf { kernel.isTypeDefEq(outer, it.instantiateArguments(written + subject), expected) }
+        } catch (error: CoreKernelException) {
+            if (error.missingDeclaration != null) throw error
+            // An outer local can depend on the written index independently of the subject.
+            null
+        }
+
+        val specialized = if (projections.isEmpty()) null else checked {
+            val type = binders.foldRight(sort as LymTerm) { binder, rest -> LymTerm.Pi(binder.nameHint, binder.type, rest) }
+            val family = resultFamily(outer, type, 0, projections).weaken(arity)
+            (written.size downTo 0).fold(family) { term, i -> LymTerm.App(term, bound(i)) }
+        }
+        val result = specialized ?: checked { direct } ?: return null
+        val guarded = equations.foldRightIndexed(result.weaken(equations.size)) { position, equation, body ->
+            LymTerm.Pi(equation.type.weaken(position), body)
+        }
+        return FixedIndexResult(guarded, equations.map { it.proof })
     }
-    val family = try {
-        for (parameter in parameters) apply(parameter)
-        apply(LymTerm.Lam("index", carrier, resultAtIndex))
-        for (case in recursor.constructorCases) {
-            var type = (kernel.whnf(outer, signature) as LymTerm.Pi).domain
-            var scope = outer
-            val binders = List(case.fieldCount + case.recursiveFields.size) {
-                val binder = kernel.whnf(scope, type) as LymTerm.Pi
-                scope = scope.extend(binder.nameHint, binder.domain)
-                type = binder.codomain
-                binder
+
+    private data class Projection(
+        val recursor: CoreRecursor,
+        val levels: Map<Int, CoreLevel>,
+        val parameters: List<LymTerm>,
+        val constructor: CoreConstructorView,
+        val offsets: List<Int>,
+    )
+
+    /** Only inspect a constructor when one of its fields occurs outside the
+     * complete index or the scrutinee. Never guess which of two equal fields to use. */
+    private fun projections(direct: LymTerm): Map<Int, Projection> {
+        val candidates = buildMap {
+            for (i in unique) {
+                if (written[i] is LymTerm.BVar) continue
+                val carrier = kernel.whnf(outer, kernel.infer(outer, written[i]))
+                val (head, parameters) = familyApplication(carrier)
+                val data = head?.let { kernel.environment.lookupInductive(it.name) } ?: continue
+                val recursor = data.recursor
+                if (recursor.motiveLevelParameter == null || recursor.indexCount != 0 ||
+                    recursor.blockInductiveNames.size != 1 || !visible(recursor.recursorName)) continue
+                val constructor = kernel.constructorView(outer, recursor, written[i]) ?: continue
+                if (constructor.fields.isEmpty()) continue
+                put(i, Projection(recursor, data.universeParameters.zip(head.levels).toMap(), parameters, constructor, emptyList()))
             }
-            val subjectBinder = kernel.whnf(scope, type) as LymTerm.Pi
-            val depth = binders.size
-            val body = if (case.constructorName == constructor.name) {
-                val (_, arguments) = familyApplication(kernel.whnf(scope, subjectBinder.domain))
-                val atConstructor = arguments.lastOrNull() ?: return null
-                val replacements = buildList {
-                    val written = subjectPosition?.let { bound(outer.size - 1 - it) } ?: subject
-                    add(written to bound(0))
-                    add(index to atConstructor.weaken(1))
-                    // A repeated field cannot be assigned to either branch binder
-                    // without an additional proof. The entire index remains available.
-                    for ((offset, field) in fields.withIndex()) {
-                        if (fields.indices.any { it != offset && fields[it].sameStructure(field) }) continue
-                        val position = offset + case.recursiveFields.count { it.fieldOffset < offset }
-                        add(field to bound(depth - position))
+        }
+        val all = candidates.values.flatMap { it.constructor.fields }
+        return buildMap {
+            for ((i, projection) in candidates) {
+                val fields = projection.constructor.fields
+                val requested = fields.indices.filter { position ->
+                    val field = fields[position]
+                    val needed = if (field is LymTerm.BVar) direct.usesOuterBinder(field.index + arity)
+                        else direct.abstractOccurrences(field.weaken(arity)) != null
+                    needed && written.none { it.sameStructure(field) } && all.count { it.sameStructure(field) } == 1
+                }
+                if (requested.isNotEmpty()) put(i, projection.copy(offsets = requested))
+            }
+        }
+    }
+
+    /** Each selected recursor returns the entire remaining index telescope.
+     * Only the matching branch needs to inspect the next constructor. */
+    private fun resultFamily(
+        context: CoreContext, type: LymTerm, position: Int, projections: Map<Int, Projection>,
+    ): LymTerm {
+        val binder = kernel.whnf(context, type) as LymTerm.Pi
+        if (position == written.size) {
+            val (_, arguments) = familyApplication(kernel.whnf(context, binder.domain))
+            val actuals = arguments.takeLast(written.size)
+            val replacements = buildList {
+                add(subject to bound(0))
+                for (i in unique) add(written[i] to actuals[i].weaken(1))
+                for ((i, projection) in projections) {
+                    val form = checkNotNull(kernel.constructorView(context, projection.recursor, actuals[i]))
+                    check(form.name == projection.constructor.name)
+                    for (field in projection.offsets) {
+                        add(projection.constructor.fields[field] to form.fields[field].weaken(1))
                     }
                 }
-                CoreOccurrenceSpecialization(replacements, depth + 1)(expected)
-            } else {
-                // The index equation rules out these cases. Keep a well-typed constant result there.
-                expected.weaken(depth + 1)
             }
-            val branch: LymTerm = LymTerm.Lam(subjectBinder.nameHint, subjectBinder.domain, body)
-            apply(binders.foldRight(branch) { binder, result -> LymTerm.Lam(binder.nameHint, binder.domain, result) })
+            val result = CoreOccurrenceSpecialization(replacements, context.size + 1 - outer.size)(expected)
+            return LymTerm.Lam(binder.nameHint, binder.domain, result)
         }
-        val candidate = LymTerm.Lam("index", carrier, LymTerm.App(term.weaken(1), bound(0)))
-        val specialized = LymTerm.App(LymTerm.App(candidate, index), subject)
-        candidate.takeIf { kernel.isTypeDefEq(outer, specialized, expected) }
-    } catch (_: CoreKernelException) {
-        // A captured local may depend on the fixed index independently of the scrutinee.
-        null
-    } ?: return null
-    val sort = kernel.whnf(outer, kernel.infer(outer, carrier)) as LymTerm.Sort
-    return FixedIndexResult(carrier, sort.level, family)
+        val indexed = context.extend(binder.nameHint, binder.domain)
+        val projection = projections[position] ?: return LymTerm.Lam(binder.nameHint, binder.domain,
+            resultFamily(indexed, binder.codomain, position + 1, projections))
+        val sort = kernel.whnf(indexed, kernel.infer(indexed, binder.codomain)) as LymTerm.Sort
+        val recursor = projection.recursor
+        val levels = recursor.universeParameters.map {
+            if (it == recursor.motiveLevelParameter) sort.level else projection.levels.getValue(it)
+        }
+        var term: LymTerm = LymTerm.Const(recursor.recursorName, levels)
+        var signature = kernel.infer(context, term)
+        fun apply(argument: LymTerm) {
+            val input = kernel.whnf(context, signature) as LymTerm.Pi
+            kernel.checkTerm(context, argument, input.domain)
+            term = LymTerm.App(term, argument)
+            signature = input.codomain.instantiateArguments(listOf(argument))
+        }
+        for (parameter in projection.parameters) apply(parameter.weaken(context.size - outer.size))
+        apply(LymTerm.Lam(binder.nameHint, binder.domain, binder.codomain))
+        for (case in recursor.constructorCases) {
+            val selected = case.constructorName == projection.constructor.name
+            var branchType = (kernel.whnf(context, signature) as LymTerm.Pi).domain
+            var local = context
+            val remaining = if (selected) 0 else written.size - position
+            val fields = List(case.fieldCount + case.recursiveFields.size + remaining) {
+                val field = kernel.whnf(local, branchType) as LymTerm.Pi
+                local = local.extend(field.nameHint, field.domain)
+                branchType = field.codomain
+                field
+            }
+            val body = if (selected) resultFamily(local, branchType, position + 1, projections)
+                else expected.weaken(local.size - outer.size)
+            apply(fields.foldRight(body) { field, rest -> LymTerm.Lam(field.nameHint, field.domain, rest) })
+        }
+        return LymTerm.Lam(binder.nameHint, binder.domain, LymTerm.App(term.weaken(1), bound(0)))
+    }
 }

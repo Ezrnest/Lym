@@ -73,15 +73,7 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
     }
 
     @Test fun generatedInductionSkipsOnlyProvablyDisjointConstructorsAtNestedOrLiteralIndices() {
-        val tactic = publish("induction/Fixed.lymx", """
-            package induction
-            import lym.core.*
-            import lym.proof.plan.*
-            @tactic
-            public fun byBranch(subject: ProofRef): ProofPlan =
-                ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.induction(subject)]),
-                    ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))])
-        """.trimIndent())
+        val tactic = publish("induction/Fixed.lymx")
         val text = """
             package client
             import lym.core.*
@@ -107,6 +99,38 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             assertEquals(listOf(fork, fork), branches())
             file.writeText(text.replace("Succ(Succ(n))", "n"))
             assertEquals(listOf(listOf("balanced.Tree.leaf") + fork, fork), branches())
+        }
+    }
+
+    @Test fun bothDimensionsControlReachabilityAndTheResultFamily() {
+        val inputs = listOf(publish("induction/Fixed.lymx"), publish("grid/Mark.lymx"))
+        val text = indexed.resolve("client/Grid.lymx").readText()
+        val file = source("client/Grid.lymx", text)
+        CompilationSession(inputs).use { session ->
+            val log = LogicObservations(recordTactics = true)
+            val checked = session.inspect(listOf(file), roots, log)
+            val name = LName("client.inside")
+            val dependencies = checked.selectExport(name.value).owner.replayDependencies(name)
+            assertEquals(emptySet(), dependencies.axioms)
+            assertEquals(setOf(LName("grid.readInterior")), dependencies.opaqueTheorems)
+            val all = listOf("origin", "vertical", "horizontal", "interior")
+            assertEquals(listOf(listOf("interior"), listOf("vertical", "interior"), listOf("origin", "interior"), all),
+                checkNotNull(log.tacticTrace).map { trace ->
+                    trace.events.filter { it.operation == "assumption" }.map { it.branch?.substringAfterLast('.') }
+                })
+            fun reject(before: String, after: String, message: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), message)
+            }
+            reject("readInterior<A, i, j>", "readInterior<A, j, i>", "type mismatch")
+            reject("i, Succ(j), x", "i, j, x", "type mismatch")
+            reject("A: Type u, n: Nat>(p: Mark<A, n, n>", "A: Type u, n: Nat, m: Nat>(p: Mark<A, n, m>",
+                "missing constructor case 'grid.Mark.vertical'")
+            reject("case Mark.interior(i, j, x) => Position.at<A>(Succ(i)", "case Mark.vertical(i, x) => Position.at<A>(Succ(i)",
+                "constructor case 'grid.Mark.vertical' is unreachable")
+            file.writeText(text)
+            session.check(listOf(file), roots)
         }
     }
 

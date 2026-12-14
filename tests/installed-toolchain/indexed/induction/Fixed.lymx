@@ -1,0 +1,8 @@
+package induction
+import lym.core.*
+import lym.proof.plan.*
+
+@tactic
+public fun byBranch(subject: ProofRef): ProofPlan =
+    ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.induction(subject)]),
+        ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))])

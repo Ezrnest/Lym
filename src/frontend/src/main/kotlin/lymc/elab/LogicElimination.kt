@@ -340,10 +340,13 @@ internal class LogicElimination(
     }
 
     private sealed interface CaseGuard {
-        val proof: LymTerm
+        val proofs: List<LymTerm>
 
-        data class Condition(override val proof: LymTerm) : CaseGuard
-        data class FixedIndex(override val proof: LymTerm) : CaseGuard
+        class Condition(proof: LymTerm) : CaseGuard {
+            override val proofs = listOf(proof)
+        }
+
+        class FixedIndices(override val proofs: List<LymTerm>) : CaseGuard
     }
 
     private data class Motive(
@@ -383,7 +386,7 @@ internal class LogicElimination(
         val cases: List<ElaboratedCase<T>>,
         val caseParameters: List<CaseParameter>,
         val contradiction: LymTerm? = null,
-        val guardProof: LymTerm? = null,
+        val guardProofs: List<LymTerm> = emptyList(),
     ) {
         val term: LymTerm get() = assemble(core)
 
@@ -391,7 +394,7 @@ internal class LogicElimination(
             val selected = caseParameters.fold(LymTerm.App(assemble(materialize), contradiction ?: subject) as LymTerm) { applied, parameter ->
                 LymTerm.App(applied, bound(outer.bindings.lastIndex - parameter.position, parameter.name))
             }
-            return guardProof?.let { LymTerm.App(selected, it) } ?: selected
+            return guardProofs.fold(selected, LymTerm::App)
         }
     }
 
@@ -1153,7 +1156,8 @@ internal class LogicElimination(
         }
     }
 
-    private fun MatchedFamily.hasFixedIndex(): Boolean = indices.singleOrNull()?.let { it !is LymTerm.BVar } == true
+    private fun MatchedFamily.hasFixedIndex(): Boolean =
+        indices.any { it !is LymTerm.BVar } || indices.distinct().size != indices.size
 
     private fun fixedIndexMotive(
         outer: LogicScope,
@@ -1163,16 +1167,14 @@ internal class LogicElimination(
         expected: LymTerm,
         span: SourceSpan,
     ): Motive? {
-        val fixed = family.indices.singleOrNull()?.takeUnless { it is LymTerm.BVar } ?: return null
         val subjectPosition = outer.localPosition(subject)
-        val result = fixedIndexResult(kernel, outer.context, fixed, subject, subjectPosition, scope.bindings.last().type,
-            expected, canAccessConstructor) ?: return null
-        val index = bound(1)
-        val equation = CorePrelude.eqType(result.carrier.weaken(2), index, fixed.weaken(2), result.level)
-        val atSubject = LymTerm.App(LymTerm.App(result.family.weaken(2), index), bound(0))
-        return motive(outer, scope, LymTerm.Pi(equation, atSubject.weaken(1)), emptyMap(),
+        val written = subjectPosition?.let { bound(outer.bindings.lastIndex - it) } ?: subject
+        val generalized = family.indexBinders(outer.bindings.size, outer::localPosition)
+        val result = FixedIndexMotive(kernel, outer.context, family.indices, generalized.values,
+            written, expected, canAccessConstructor).build(scope.context, scope.bindings.drop(outer.bindings.size)) ?: return null
+        return motive(outer, scope, result.body, generalized,
             subjectPosition?.let { outer.sourceName(it) }, subjectPosition, emptyList(), span)
-            .copy(guard = CaseGuard.FixedIndex(CorePrelude.eqRefl(result.carrier, fixed, result.level)))
+            .copy(guard = CaseGuard.FixedIndices(result.proofs))
     }
 
     private fun contradictEquality(scope: LogicScope, type: LymTerm, evidence: LymTerm): LymTerm? {
@@ -1301,7 +1303,7 @@ internal class LogicElimination(
         structural: Boolean = false,
         localOperand: (Int) -> SirValue,
     ): PureValue {
-        val generalized = caseParameters.size + if (guardProof == null) 0 else 1
+        val generalized = caseParameters.size + guardProofs.size
         val branches = cases.map { case ->
             val caseBinders = case.scope.bindings.drop(outer.bindings.size).map { it.type }
             val binders = caseBinders.dropLast(generalized)
@@ -1316,7 +1318,7 @@ internal class LogicElimination(
         val selected = SirValue.Match(family, universes, parameters, indices, motive, input, branches, structuralReturn = structural)
         val operands = buildList {
             for (parameter in caseParameters) add(localOperand(parameter.position))
-            guardProof?.let { add(SirValue.Proof(it)) }
+            for (proof in guardProofs) add(SirValue.Proof(proof))
         }
         return PureValue(
             if (operands.isEmpty()) selected else SirValue.Apply(selected, operands),
@@ -1546,7 +1548,7 @@ internal class LogicElimination(
             if (!planRows && sourceRows.size > 1) throw LogicDiagnostic(sourceRows[1].span, "duplicate constructor case")
             val branch = source.takeUnless { planRows }
             fun missing(): Nothing = throw LogicDiagnostic(selection.span, "missing constructor case '${constructor.constructorName}'")
-            if (source == null && caseMotive.guard !is CaseGuard.FixedIndex) missing()
+            if (source == null && caseMotive.guard !is CaseGuard.FixedIndices) missing()
             val span = source?.span ?: selection.span
             val pattern = constructorPattern(branch, constructor, span)
             if (planRows && split == null) for (row in sourceRows) {
@@ -1664,22 +1666,30 @@ internal class LogicElimination(
                 if (whole != null) scope = scope.withAlias(whole.name, subject, match = outer.matchDepth)
             }
             var impossible: CaseBody.Impossible? = null
-            if (caseMotive.guard != null) {
-                bind(null)
-                scope = scope.withFact(bound(0))
-                if (caseMotive.guard is CaseGuard.FixedIndex) {
-                    val equation = kernel.infer(scope.context, bound(0))
-                    contradictEquality(scope, equation, bound(0))?.let { proof ->
-                        if (explicit != null) throw LogicDiagnostic(span, "constructor case '${constructor.constructorName}' is unreachable")
-                        impossible = CaseBody.Impossible(eliminateFalse(scope, expected, proof))
+            when (val guard = caseMotive.guard) {
+                is CaseGuard.FixedIndices -> {
+                    var contradiction: LymTerm? = null
+                    for (ignored in guard.proofs) {
+                        bind(null)
+                        scope = scope.withFact(bound(0))
+                        contradiction = contradiction?.weaken(1)
+                            ?: contradictEquality(scope, kernel.infer(scope.context, bound(0)), bound(0))
                     }
-                } else {
+                    if (contradiction != null) {
+                        if (explicit != null) throw LogicDiagnostic(span, "constructor case '${constructor.constructorName}' is unreachable")
+                        impossible = CaseBody.Impossible(eliminateFalse(scope, expected, contradiction))
+                    }
+                }
+                is CaseGuard.Condition -> {
+                    bind(null)
+                    scope = scope.withFact(bound(0))
                     scope = scope.withBooleanConsequences(kernel, bound(0))
                     if (caseMotive.subjectName != null) {
                         val selected = LymTerm.Const(constructor.constructorName, owner.head.levels)
                         scope = scope.withFact(CorePrelude.eqRefl(CorePrelude.boolType(), selected))
                     }
                 }
+                null -> Unit
             }
             if (selection.condition is Condition.Decision) {
                 val evidence = bound(scope.bindings.lastIndex - fields.single())
@@ -1735,7 +1745,7 @@ internal class LogicElimination(
             applied.term
         }
         return Elimination(assemble, emitter.core, family.name, recursorHead.levels, parameters, indices, motive.term, elaboratedCases,
-            motive.caseParameters, guardProof = motive.guard?.proof)
+            motive.caseParameters, guardProofs = motive.guard?.proofs.orEmpty())
     }
 
     private fun completePatternCoverage(fallback: DefaultCoverage?, branches: List<Branch<*>>) {

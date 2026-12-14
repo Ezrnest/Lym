@@ -14,11 +14,26 @@
 
 [结构替换](../../src/kernel/src/main/kotlin/lymc/core/CoreOps.kt)在一次遍历中先匹配外层项。若字段同时包含 `n` 与 `Succ(n)`，独立出现的 `n` 和整个 `Succ(n)` 可各自对应一个字段。新增绑定下按深度提升，不进入已插入的项。若两个字段在原索引中写成同一个项，不任选一个字段替换，仍可使用完整索引。匹配 `pair(n,n)` 没有赋予一般分支的两个变量定义相等的性质。
 
+## 多个索引
+
+[带行列的标记](../../tests/installed-toolchain/indexed/grid/Mark.lymx)有原点、两条坐标轴和内部四种构造器。[客户](../../tests/installed-toolchain/indexed/client/Grid.lymx)分别使用独立变量、固定后继和重复变量做索引。
+
+| 已知的行和列 | 新的等式前提 | 仍需检查 |
+| --- | --- | --- |
+| `Succ(Succ(r)), Succ(c)` | 行等于 `Succ(Succ(r))`，列等于 `Succ(c)` | 内部 |
+| `Succ(r), c` | 行等于 `Succ(r)` | 纵轴、内部 |
+| `n, n` | 列等于行 | 原点、内部 |
+| `r, c` | 无 | 四个分支 |
+
+等式两端必须具有可转换的类型。新索引的类型依赖于前面的索引时，原值的类型未必还适用。此时不会生成未经检查的同类型等式。重复变量约束的是两个索引位置，区别于同一构造器内部恰好相同的两个实参。
+
+先尝试在返回类型中同时替换完整索引和被匹配值。只有返回类型还单独使用某个构造器字段时，才需要把相应索引的消去器加入返回族。每层消去器返回剩余的索引参数、被匹配值及其结果类型。仅在匹配的分支继续分解下一维。进入最后一个分支时，从被匹配值的实际类型取得全部索引，按字段位置替换，防止把不同维度的同类型字段互换。按字段计算不成立时，仍须通过直接替换的类型检查和原实参的转换检查。
+
 ## 判断分支可达性
 
 构造器分支先取得实际字段和递归假设，再绑定索引等式。叶子分支有 `Zero == Succ(Succ(n))`。[构造器互斥证明](../../src/frontend/src/main/kotlin/lymc/elab/proof/ConstructorDisjointness.kt)利用已检查的消去器沿等式搬运证据，得到 `False`，再消去到该分支的目标。只有构造出这样的证明才能省略分支。递归字段的归纳假设也要满足相应的索引等式，通常不能直接应用于任意子树。
 
-值 `when`、证明 `when`、手写 `@induct` 和生成的消去动作共用分支检查。运行时只消费有计算内容的字段。检查程序与核心项的对应关系时保留索引等式及其证明。[源码规则](../language-reference/07-expressions-statements.md) · [归纳](../language-reference/11-proof-language.md)
+值 `when`、证明 `when`、手写 `@induct` 和生成的消去动作共用分支检查。若第一条等式已给出矛盾，仍须在完整的分支上下文中构造证明。检查程序与核心项的对应关系时保留全部等式及其证明，运行时擦除。[JVM 测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)从带计数器更新的输入取得两个同类型字段，并按相反次序返回，检查输入只计算一次。[源码规则](../language-reference/07-expressions-statements.md) · [归纳](../language-reference/11-proof-language.md)
 
 ## 范围与核对
 

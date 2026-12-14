@@ -12,7 +12,7 @@ from threading import Lock
 from proof_attachments import ProofAudit
 from check_installed_toolchain import check_rejections
 from check_structure_proofs import category_case, subgroup_case
-from check_tactic_traces import (check_grouped, check_indexed, check_polynomial, check_retry, check_schedule,
+from check_tactic_traces import (check_grid, check_grouped, check_indexed, check_polynomial, check_retry, check_schedule,
                                  check_search, check_simplification)
 
 
@@ -235,6 +235,12 @@ CASES = {
     "layouts": layouts_case,
     "subgroup": subgroup_case,
     "category": category_case,
+    "grid": example("grid", ["grid/Mark.lymx"],
+        "client/Grid.lymx", "grid.readInterior", "client.inside",
+        controls=(("up", "client.upInterior"), ("value", "client.diagonalValue"),
+                  ("repeated", "client.diagonal"), ("both", "client.corner")),
+        provider_root=INDEXED, client_root=INDEXED, inspect_client=check_grid,
+        independent=(("induction", "induction/Fixed.lymx"),)),
     "indexed": example("balanced", ["balanced/Tree.lymx"],
         "client/Mirror.lymx", "balanced.join", "client.generated",
         controls=(("fixed", "client.fixed"), ("left", "client.innerEquation"), ("fork", "client.atFork")),

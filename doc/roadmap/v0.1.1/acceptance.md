@@ -211,6 +211,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 更新后的安装版用 `--case indexed --profile --jobs 1` 核对九份证明，用时 46.79 秒。移走生成环境后，`client.innerEquation` 和 `client.atFork` 各自单独复核通过，分别为 19,343 和 22,151 字节，用时 1.65 和 1.67 秒，无公理依赖。
 
+### 多索引与重复变量
+
+[提供方](../../../tests/installed-toolchain/indexed/grid/Mark.lymx)用行列索引给格点分类，读取操作返回携带两个坐标的位置。若仅读取存放的值，调换两个坐标后值相同，无法用这个反例核对方向。[客户](../../../tests/installed-toolchain/indexed/client/Grid.lymx)的 `inside` 对任意内部格点证明两种读法一致。调换两个坐标、向上移动时误改列号、把对角线的两个位置放宽为独立变量却仍只写两个分支，均被拒绝。
+
+单独发布的[策略](../../../tests/installed-toolchain/indexed/induction/Fixed.lymx)对真实目标做归纳，再用假设关闭每个可达分支。安装版先后两次检查均生成[相同的构造器序列](../../implementation/dependent-constructor-indices.md#多个索引)，四个目标分别产生一、二、二、四个分支。另在 [JVM](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt) 上核对有副作用的输入，输入 7 和 0 分别得到 `((8, 7), 8)` 和 `((1, 0), 1)`。内层是交换次序后的两个字段，外层末项是更新一次的计数器。
+
+`client.inside` 单独复核时只缺 `grid.readInterior`，补入其 9,328 字节的附件后完成。公开方程、定理证据分开检查。另四份客户证明 `upInterior`、`diagonalValue`、`diagonal`、`corner` 分别可单独完整复核。六份证明均无公理依赖。
+
 ### 多动机归纳
 
 [生成策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)、[树及其计算方程](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)和[索引互归纳族](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)分别独立发布。这里的动机是对每个索引和该索引下的对象要证明的命题。
@@ -443,6 +451,13 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `client.useBoth` | 1003 | 5 | 1174 | 2 | 1139 | 1430 | 17112 | 2368 | 2162 | 31 | 466.3 |
 | `client.generated` | 2653 | 10 | 989 | 2 | 871 | 1196 | 20131 | 1949 | 1788 | 21 | 482.5 |
+
+支持多索引后，用 `--case grid --case indexed --profile --jobs 2` 检查十五份证明附件，墙钟 63.04 秒，安装目录摘要 `76eefc6472366c1c15521c6410440cc6cd370045e9de9eff43aa64bcbf33b3e4`。复查和恢复均未重新定型客户模块。
+
+| 目标 | 输入 | 定型 | 首次 | 复查 | 恢复 | 导出 | 附件 | 复核 | 安装 | 证据 | 峰值 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `client.inside` | 1856 | 10 | 1122 | 3 | 1007 | 1346 | 27262 | 5755 | 5347 | 50 | 290.2 |
+| `client.generated` | 2653 | 10 | 1156 | 2 | 1027 | 1400 | 20015 | 3836 | 3502 | 37 | 425.6 |
 
 ## 发行与性能证据
 
