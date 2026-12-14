@@ -51,6 +51,18 @@ private fun setAndRead<A: Type>(xs: ArrayList<A>,i: Size,x: A): A #terminating
     return actual
 }
 
+private fun saveAndAdd<A: Type>(xs: ArrayList<A>,x: A): List<A> #terminating
+    #ensures { result == old(xs.contents) }
+    #ensures { xs.contents == listAppend(result,List.cons<A>(x,List.nil<A>)) }
+    #ensures { xs.length == old(xs.length) + 1 }
+    #ensures throws { xs.contents == old(xs.contents) }
+    #ensures throws { xs.length == old(xs.length) } {
+    val alias = xs
+    val saved = xs.snapshot()
+    alias.add(x)
+    return saved
+}
+
 private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size
     #ensures { natLe(listSize(old(xs.contents)),old(xs.length).toNat) }
     #ensures { xs.length == (old(xs.length) + 1) + 1 }
@@ -281,8 +293,7 @@ private fun objects(): List<List<Nat>> #nothrow = try {
     val cell = Counter(10)
     val refs = empty<Counter>()
     refs.add(cell)
-    val saved = refs.snapshot()
-    refs.add(cell)
+    val saved = saveAndAdd(refs,cell)
     cell.value = 19
     val oldValue: Nat = when (saved) {
         case List.cons(c,tail) => c.value

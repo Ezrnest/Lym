@@ -1,0 +1,19 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+import lym.collections.listAppend
+
+// The snapshot is a separate sequence, even if a stored reference is shared.
+public fun live<A: Type>(xs: ArrayList<A>,x: A): List<A> #terminating
+    #ensures { result == xs.contents }
+    #ensures { xs.contents == listAppend(result,List.cons<A>(x,List.nil<A>)) }
+    #ensures { xs.length == old(xs.length) + 1 }
+    #ensures throws { xs.contents == old(xs.contents) }
+    #ensures throws { xs.length == old(xs.length) } {
+    val alias = xs
+    val saved = xs.snapshot()
+    alias.add(x)
+    return saved
+}
+
+public fun main(): Unit = Unit.unit

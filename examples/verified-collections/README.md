@@ -56,6 +56,8 @@ python3 tools/check_collections.py array-list
 
 `clear` 的循环每次将一个原有槽位写成 `none`。[区间证明](array-list/stdlib/lym/collections/arraylist/Clearing.lymx)使用写入后的实际数组，说明此槽已空且后面的已清空槽保持不变。`reset` 通过别名清空后再读取长度，同时验证内容、存储身份和 `released(old(xs.length))`。这只保证列表不再通过这些槽位保留引用，其他持有同一元素的对象仍可使用它。[清空后再次追加](../../tests/installed-toolchain/collections/array-list/RejectedRelease.lym)不能继续声称原区间全空。
 
+显式 `snapshot()` 逆序读取有效区间并将元素放到新列表头部。[逐次读取的证明](array-list/stdlib/lym/collections/arraylist/Snapshot.lymx)将未读前缀和已构造的列表拼接到同一份入口序列。客户 `saveAndAdd` 保存快照再通过别名追加元素，证明原快照保留旧序列，当前序列恰好多出尾项。[把快照等同于更新后的序列](../../tests/installed-toolchain/collections/array-list/RejectedSnapshot.lym)会失败。客户保存可变计数器后又修改其字段，运行中仍可通过快照中的原引用看到新值。
+
 客户还通过公开逻辑属性 `length` 和 `limit` 验证正常出口。工厂创建长度为零、容量与指定值相等的列表。`add` 与 `insert` 各增长一项，`removeAt` 减少一项，`clear` 后长度为零，`addAll` 的长度等于双方入口长度之和。`grow` 通过别名连续更新，`twice` 证明自身追加使长度翻倍。`initialized` 用工厂和容量查询的保证证明初始容量。`reset` 证明清空后查询得到零。这些证明适用于任意满足签名的输入，不保证调用必然正常返回。
 
 现场遍历用运行时标记禁止重入写操作，清理路径释放标记。当前实现尚未给出任意输入的内容与异常前缀证明，也未将别名冲突全部提前到静态检查。参见[验收目标](../../doc/roadmap/v0.1.2/array-list.md)。

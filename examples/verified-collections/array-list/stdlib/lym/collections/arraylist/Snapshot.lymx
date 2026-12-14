@@ -1,0 +1,44 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.collections.array.*
+import lym.collections.listAppend
+import lym.collections.listAppendAssoc
+import lym.collections.listAppendNilLeft
+import lym.collections.listAppendNilRight
+
+// Only an explicit snapshot allocates a new list. During the traversal,
+// the unseen prefix and the result so far reconstruct the original sequence.
+internal theorem snapshotStart<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Nat):
+    listAppend(prefixValues(xs,count),List.nil<A>) == prefixValues(xs,count) by proof {
+    @exact(listAppendNilRight(prefixValues(xs,count)))
+}
+
+internal theorem snapshotNext<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Nat,k: Nat,valid: Lt<k,n.toNat>,
+    x: A,seen: xs.getIndexed(Index<n>(Size(k),valid)) == Option.some<A>(x),items: List<A>,
+    previous: listAppend(prefixValues(xs,Nat.Succ(k)),items) == prefixValues(xs,count)):
+    listAppend(prefixValues(xs,k),List.cons<A>(x,items)) == prefixValues(xs,count) by proof {
+    @have(grew, prefixValues(xs,Nat.Succ(k)) == listAppend(prefixValues(xs,k),List.cons<A>(x,List.nil<A>))) {
+        @rewrite(prefixStep(xs,k))
+        @rewrite(slotRead(xs,k,valid))
+        @rewrite(seen)
+        @exact(refl)
+    }
+    @have(assoc, listAppend(listAppend(prefixValues(xs,k),List.cons<A>(x,List.nil<A>)),items) ==
+        listAppend(prefixValues(xs,k),List.cons<A>(x,items))) {
+        @exact(listAppendAssoc(prefixValues(xs,k),List.cons<A>(x,List.nil<A>),items))
+    }
+    @rewriteBack(assoc)
+    @rewriteBack(grew)
+    @exact(previous)
+}
+
+internal theorem snapshotEnd<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Nat,items: List<A>,
+    all: listAppend(prefixValues(xs,Nat.Zero),items) == prefixValues(xs,count)):
+    items == prefixValues(xs,count) by proof {
+    @rewriteBack(listAppendNilLeft(items))
+    @rewriteBack(emptyValues(xs))
+    @exact(all)
+}

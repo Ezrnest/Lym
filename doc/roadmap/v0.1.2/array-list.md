@@ -60,6 +60,8 @@ check { sum == 63 }
 
 `clear` 保持存储身份，归零长度并建立空序列和 `dense`。它还[逐步证明旧的有效区间全部释放](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Clearing.lymx)。释放命题直接观察物理槽位，不能从零长度推出。若遍历期间的重入保护或容量检查拒绝操作，长度和内容不变。
 
+`snapshot` 以[未读前缀和已收集后缀](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Snapshot.lymx)证明返回值等于入口的 `contents`，只读，终止，正常与异常出口都保持内容和长度。客户取快照后经别名追加一个元素，证明快照仍表示旧序列。
+
 ## 共享视图
 
 用 `ArrayView` 检验两个窗口指向同一存储的情形。设 `left` 覆盖 `[0,3)`，`right` 覆盖 `[2,5)`。通过 `left` 改写其下标 2，`right` 应在下标 0 读到新值。对于 `[0,2)` 和 `[2,5)` 则应证明槽位不相交。若两个槽位保存同一对象的引用，还须另证对象字段上的访问互不干扰。
