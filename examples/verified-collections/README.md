@@ -82,6 +82,12 @@ python3 tools/check_collections.py array-list
 
 独立客户用同一遍历证明了两件事。`countAll` 的计数等于任意初值加列表长度。`trace` 每次把当前元素放到记录头部，保留重复项。运行用例从 7 开始，空表返回 7，访问四项后通过别名读到 11。[写另一个计数器](../../tests/installed-toolchain/collections/array-list/RejectedVisitor.lym)和[每次加二](../../tests/installed-toolchain/collections/array-list/RejectedStep.lym)都无法提交逐次加一的证明。
 
+### 按公开序列折叠
+
+`foldTotal(initial,step)` 接收一个全函数，按下标递增使用上次的累计值和本次取出的元素。空表返回初值。正常返回时结果等于 [`foldValues`](array-list/stdlib/lym/collections/arraylist/Folding.lymx) 对入口序列的左折叠，`forEachWith` 的最终状态也满足同一个公式。`visitFold` 按前缀长度归纳，证明逐槽转移等于按序列折叠。
+
+客户 `checkBoth` 证明了用头插法处理任意输入时，这两种调用给出相同的列表。`checkedFold` 证明初值 `[9]` 和输入 `[3,2,3,7]` 得到 `[7,3,2,3,9]`，空输入保持 `[9]`。[丢掉初值的声明](../../tests/installed-toolchain/collections/array-list/RejectedFoldInitial.lym)会被拒绝。JVM 探针对每次调用核对输入元素和累计值。遍历自身每项读一次，不写入，不复制源数组。
+
 ### 原地转换与失败
 
 `mapInPlaceWith<S,plan>(state,issue,update)` 用 `#satisfies(updateContract<A,S>(plan,issue), state = state.value)` 约束每次调用。回调只读写该字段，先更新它，然后按入口状态和输入决定返回新值或抛出指定异常。列表长度和存储身份在两个出口都不变。入口有效槽已满时，出口仍然如此。

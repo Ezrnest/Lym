@@ -270,13 +270,65 @@ private fun countAll<A: Type>(xs: ArrayList<A>,state: VisitState<Nat>): Unit #te
     }
 }
 
-private ghost fun remember(xs: List<Nat>,value: Nat): List<Nat> #transparent = List.cons<Nat>(value,xs)
+private fun remember(acc: List<Nat>,item: Nat): List<Nat> #total #transparent = List.cons<Nat>(item,acc)
+
+private fun reversed(xs: ArrayList<Nat>,initial: List<Nat>): List<Nat> #terminating
+    #reads {xs.contents,xs.length} #modifies {}
+    #ensures { result == foldValues(old(xs.contents),initial,remember) }
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { xs.length == old(xs.length) } =
+    xs.foldTotal<List<Nat>>(initial,remember)
+
+private fun checkedFold(xs: ArrayList<Nat>): List<Nat> #terminating
+    #reads {xs.contents,xs.length} #modifies {}
+    #ensures { old(xs.contents) == [3,2,3,7] -> result == [7,3,2,3,9] }
+    #ensures { old(xs.contents) == List.nil<Nat> -> result == [9] } {
+    ghost val before = xs.contents
+    val answer = reversed(xs,[9])
+    val done = check { answer == foldValues(before,[9],remember) } by proof { @assumption() }
+    check { before == [3,2,3,7] -> answer == [7,3,2,3,9] } by proof {
+        @intro(known)
+        @rewrite(done)
+        @rewrite(known)
+        @exact(refl)
+    }
+    check { before == List.nil<Nat> -> answer == [9] } by proof {
+        @intro(known)
+        @rewrite(done)
+        @rewrite(known)
+        @exact(refl)
+    }
+    return answer
+}
 
 private fun trace(xs: ArrayList<Nat>,state: VisitState<List<Nat>>): Unit #terminating
     #reads {xs.contents,state.value} #modifies {state.value}
     #ensures { xs.contents == old(xs.contents) }
+    #ensures { state.value == foldValues(old(xs.contents),old(state.value),remember) }
     #ensures { state.value == visits<Nat,List<Nat>>(old(xs.at),old(state.value),remember,old(xs.length).toNat) } =
     xs.forEachWith<List<Nat>,remember>(state,{ x -> { state.value = List.cons<Nat>(x,state.value) } })
+
+private fun checkBoth(xs: ArrayList<Nat>,state: VisitState<List<Nat>>): List<Nat> #terminating
+    #reads {xs.contents,xs.length,state.value} #modifies {state.value}
+    #ensures { (xs.contents == old(xs.contents)) ∧ (result == state.value) } {
+    val initial = state.value
+    val answer = reversed(xs,initial)
+    trace(xs,state)
+    return answer
+}
+
+private fun comparedFolds(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    val initial = checkedFold(xs)
+    appendTwice(xs,3,2)
+    appendTwice(xs,3,7)
+    val state = VisitState<List<Nat>>([9])
+    val alias = xs
+    val pure = checkedFold(alias)
+    val same = checkBoth(xs,state)
+    val sum = xs.foldTotal<Nat>(1,{ total,x -> total + x });
+    [initial,pure,same,state.value,[sum],alias.snapshot()]
+} catch { case err: Exception => [[99]] }
 
 private fun traversals(): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
@@ -721,4 +773,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      lengths(),
      bounds(),
      traversals(),
-     checkedInterruption()]
+     checkedInterruption(),
+     comparedFolds()]

@@ -1,0 +1,14 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+private fun remember(acc: List<Nat>,item: Nat): List<Nat> #total #transparent = List.cons<Nat>(item,acc)
+
+private fun reversed(xs: ArrayList<Nat>,initial: List<Nat>): List<Nat> #terminating
+    #reads {xs.contents,xs.length} #modifies {}
+    #ensures { result == foldValues(old(xs.contents),List.nil<Nat>,remember) }
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { xs.length == old(xs.length) } =
+    xs.foldTotal<List<Nat>>(initial,remember)
+
+public fun main(): Nat #nothrow = 1

@@ -1,0 +1,47 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listAppend
+
+public ghost fun foldValues<A: Type,S: Type>(items: List<A>,initial: S,step: (S,A) -> S): S #transparent = when (items) {
+    case List.nil => initial
+    case List.cons(x,xs) => foldValues<A,S>(xs,step(initial,x),step)
+}
+
+public theorem foldAppended<A: Type,S: Type>(items: List<A>,more: List<A>,step: (S,A) -> S):
+    (initial: S) -> foldValues(listAppend(items,more),initial,step) ==
+        foldValues(more,foldValues(items,initial,step),step) by proof {
+    @induct(items) {
+        case List.nil => { @intro(initial) @exact(refl) }
+        case List.cons(x,xs) with ih => { @intro(initial) @exact(ih(step(initial,x))) }
+    }
+}
+
+internal theorem extendFold<A: Type,S: Type>(items: List<A>,item: Option<A>,initial: S,step: (S,A) -> S):
+    advanceVisit(step,foldValues(items,initial,step),item) ==
+        foldValues(includeSlot(items,item),initial,step) by proof {
+    when (item) {
+        case Option.none => { @exact(refl) }
+        case Option.some(x) => {
+            @exact(eqSym(foldValues(listAppend(items,[x]),initial,step),step(foldValues(items,initial,step),x),
+                foldAppended(items,[x],step)(initial)))
+        }
+    }
+}
+
+public theorem visitFold<A: Type,S: Type>(at: Size -> Option<A>,initial: S,step: (S,A) -> S,n: Nat):
+    visits(at,initial,step,n) == foldValues(observedPrefix(at,n),initial,step) by proof {
+    @induct(n) {
+        case Nat.Zero => { @rewrite(startPrefix(at)) @exact(refl) }
+        case Nat.Succ(i) with ih => {
+            @have(next, advanceVisit(step,visits(at,initial,step,i),at(Size(i))) ==
+                foldValues(includeSlot(observedPrefix(at,i),at(Size(i))),initial,step)) {
+                @rewrite(ih)
+                @exact(extendFold(observedPrefix(at,i),at(Size(i)),initial,step))
+            }
+            @rewrite(observedStep(at,i))
+            @exact(next)
+        }
+    }
+}

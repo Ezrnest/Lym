@@ -74,6 +74,12 @@ Clients use the public logical properties `length` and `limit` to verify normal 
 
 The independent client proves that `countAll` adds the list length to any initial count. With the same traversal, `trace` prepends each item to a log, retaining duplicates. Starting at 7, the client gets 7 for an empty list and reads 11 through an alias after four visits. Neither [updating a different counter](../../tests/installed-toolchain/collections/array-list/RejectedVisitor.lym) nor [incrementing twice](../../tests/installed-toolchain/collections/array-list/RejectedStep.lym) establishes a single increment at each visit.
 
+### Folding the public sequence
+
+`foldTotal(initial,step)` takes a total function and passes it the previous accumulator and the current item in increasing index order. An empty list returns the initial value. On normal return the result equals the left fold [`foldValues`](array-list/stdlib/lym/collections/arraylist/Folding.lymx) over the entry sequence. The final state of `forEachWith` satisfies the same formula. The proof of `visitFold` connects the slot transitions to the sequence by induction on the prefix length.
+
+The client `checkBoth` proves that prepending each item produces the same result with either call for any input. The client `checkedFold` proves that starting from `[9]` and visiting `[3,2,3,7]` produces `[7,3,2,3,9]`, and that empty input preserves `[9]`. A [claim that discards the initial value](../../tests/installed-toolchain/collections/array-list/RejectedFoldInitial.lym) fails. The JVM probe checks the accumulator and item on each call. The traversal reads each slot once, writes none and never copies the source array.
+
 ### Interrupted in-place updates
 
 `mapInPlaceWith<S,plan>(state,issue,update)` checks each call against `#satisfies(updateContract<A,S>(plan,issue), state = state.value)`. The callback can read and write only the designated field. It updates that field, then either returns the replacement or throws the supplied exception according to the incoming state and item. Both exits preserve the length and storage identity. If every live slot was occupied on entry, all remain occupied.

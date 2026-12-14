@@ -108,6 +108,15 @@ public final class Costs {
             return new Result$ok(kotlin.Unit.INSTANCE);
         });
         require(seen[0] == n && reads == n && writes == 0 && arrays == 0 && listCells == 0, "read-only visits");
+        reset();
+        seen[0] = 0;
+        var folded = $Fns.foldTotal(xs, 7, acc -> item -> {
+            int k = seen[0]++;
+            require((int) acc == k + 7 && (int) item == k, "fold input or accumulator");
+            return (int) acc + 1;
+        });
+        require((int) folded == n + 7 && seen[0] == n && reads == n && writes == 0, "fold result or cost");
+        require(arrays == 0 && bulkCopies == 0 && wrappers == 0 && listCells == 0, "fold copied the source");
     }
 
     private static void transform(int n, int stop) {

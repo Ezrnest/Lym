@@ -173,6 +173,9 @@ public ghost fun observedPrefix<A: Type>(at: Size -> Option<A>,k: Nat): List<A> 
 public theorem startPrefix<A: Type>(at: Size -> Option<A>):
     observedPrefix(at,Nat.Zero) == List.nil<A> by proof { @exact(refl) }
 
+internal theorem observedStep<A: Type>(at: Size -> Option<A>,i: Nat):
+    observedPrefix(at,Nat.Succ(i)) == includeSlot(observedPrefix(at,i),at(Size(i))) by proof { @exact(refl) }
+
 public theorem appendPosition<A: Type>(at: Size -> Option<A>,i: Nat,x: A,seen: at(Size(i)) == Option.some<A>(x)):
     observedPrefix(at,Nat.Succ(i)) == listAppend(observedPrefix(at,i),List.cons<A>(x,List.nil<A>)) by proof {
     @have(grow, includeSlot(observedPrefix(at,i),at(Size(i))) ==
