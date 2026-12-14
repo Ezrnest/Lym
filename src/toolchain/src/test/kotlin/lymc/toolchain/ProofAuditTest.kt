@@ -1510,6 +1510,43 @@ class ProofAuditTest {
         assertContains(verify(missing, expected = 1), "missing dependency")
     }
 
+    @Test fun exportRechecksTheEncodedProofWithoutPrivateAccessToOpaquePublicEquations() {
+        val provider = source("provider/laws/Keep.lymx", tests.resolve("installed-toolchain/library-changes/laws/Keep.lymx"))
+        val text = Files.readString(provider) + """
+
+            public theorem stable(n: Nat): keep(n) == keep(n) by proof { @exact(refl) }
+            private theorem local(n: Nat): keep(n) == other(n) by proof { @exact(refl) }
+            public theorem indirect(n: Nat): keep(n) == other(n) by proof { @exact(local(n)) }
+        """.trimIndent()
+        Files.writeString(provider, text)
+        val sources = listOf(provider)
+        val inputs = providerInputs("laws", sources)
+        val library = root.resolve("laws.lymlib")
+        val original = publish("laws", sources, library)
+        val pinned = inputs + listOf("--publication", original)
+        val usable = export("laws.stable", pinned)
+        assertContains(verify(usable), "opaqueDefinitions=[laws.keep")
+        for (name in listOf("laws.first", "laws.indirect")) {
+            val failure = maintain(listOf("export-proof", name, "--output", usable.file.toString()) + pinned, 1)
+            assertContains(failure, "cannot export '$name' against the published interface")
+            assertContains(failure, "signature-only definitions")
+            assertContains(failure, "laws.keep")
+            assertContains(failure, "laws.other")
+            assertContains(failure, "type mismatch")
+            assertEquals(usable.digest, ArtifactIdentity.file(usable.file).hex)
+        }
+        Files.writeString(provider, text.replace(": Nat = n", ": Nat #transparent = n"))
+        val updated = publish("laws", sources, library)
+        assertNotEquals(original, updated)
+        val law = export("laws.first", inputs + listOf("--publication", updated))
+        val indirect = export("laws.indirect", inputs)
+        Files.delete(provider)
+        Files.delete(library)
+        assertContains(verify(law, complete = true), "verified=[laws.first]")
+        assertContains(verify(indirect, complete = true), "verified=[laws.indirect]")
+        assertContains(verify(usable), "opaqueDefinitions=[laws.keep")
+    }
+
     @Test fun privateEquationsAndLemmasAreCheckedInDependencyOrderOnlyWithinTheAttachment() {
         val provider = Files.createDirectories(root.resolve("provider/laws")).resolve("Local.lymx")
         Files.writeString(provider, """

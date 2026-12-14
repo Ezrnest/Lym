@@ -2996,10 +2996,18 @@ class InstallationTransaction internal constructor(
                     recordName(symbol, exported = false)
                 }
             }
-            requireSupport(item.name, termDependencies(item.type, item.value))
+            val references = termDependencies(item.type, item.value)
+            requireSupport(item.name, references)
             val declaration = UncheckedDeclaration(item.name, item.type, item.value, universeParameters = item.universes)
-            if (item.theorem) installTheorem(declaration, exported = false)
-            else installDefinition(declaration, exported = false, exportEquation = false)
+            try {
+                if (item.theorem) installTheorem(declaration, exported = false)
+                else installDefinition(declaration, exported = false, exportEquation = false)
+            } catch (failure: CoreKernelException) {
+                val opaque = references.filter { kernel.environment.lookup(it)?.kind == LDeclarationKind.IMPORTED_DEFINITION }
+                if (opaque.isEmpty()) throw failure
+                throw CoreKernelException("evidence for '${item.name}' references signature-only definitions " +
+                    "${opaque.sorted()}: ${failure.message}", failure.missingDeclaration)
+            }
             remaining.remove(item.name)
         }
     }

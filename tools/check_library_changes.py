@@ -245,11 +245,28 @@ def rewrite_case(checker, record, *, profile=False):
                     names = re.findall(r"laws\.\w+\$overload[0-9a-f]{64}", proof["type"])
                     if [name.split("$")[0] for name in names] != ["laws.keep", "laws.other"]:
                         raise RuntimeError(f"missing opaque functions in rewritten type: {proof}")
-            # Revealing the equations creates a different publication. It cannot retroactively
-            # supply missing evidence for the original customer.
-            publish_version(issuer, "equations", source, text.replace(": Nat = n", ": Nat #transparent = n"), "laws.first")
+            # The source proof uses both equations. A rejected export must leave the customer intact.
+            path, digest = audit.proofs[target]
+            local = issuer.sources(CASES_ROOT, "original", [source])
+            audit.run("sealed", audit.maintenance, [
+                "export-proof", "laws.first", "--publication", pin, "--output", path, "--module", "laws", *local,
+            ], issuer.directory, issuer.environment, rejection=[
+                "cannot export 'laws.first' against the published interface", "signature-only definitions", *names,
+            ])
+            if digest_of(Path(path)) != digest:
+                raise RuntimeError("unreplayable proof replaced the existing attachment")
+            audit.record("sealed", rejectedSignatureOnlyExport=True)
+            # Revealing the equations creates a different publication. Reissue the same customer's proof.
+            opened, new_pin = publish_version(issuer, "equations", source,
+                                              text.replace(": Nat = n", ": Nat #transparent = n"), "laws.first")
+            updated = ["--module", "client", *selection([opened]), *inputs]
+            new_customer = issuer.publish_inputs("updated", updated, "updated")
+            if new_pin == pin or new_customer == audit.files[target]["publication"] or digest_of(customer.source) != customer.digest:
+                raise RuntimeError("both publications must change while the customer source stays fixed")
+            issuer.export(target, updated, new_customer, label="reissued")
         audit.verify("clientOnly", target, pending={"laws.first": pin}, definitions=names)
         audit.reject("differentVisibility", target, ["laws.first"], "mismatched publication")
+        audit.verify("completeEvidence", "reissued", ["laws.first"], verified=["laws.first"])
 
 
 def equation_case(checker, record, *, profile=False):

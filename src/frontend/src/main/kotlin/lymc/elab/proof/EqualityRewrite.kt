@@ -57,7 +57,7 @@ internal data class Equality(
 
 internal enum class RewriteDirection { FORWARD, BACKWARD }
 
-internal data class RewrittenGoal(val goal: LymTerm, val transport: LymTerm)
+internal data class RewrittenGoal(val goal: LymTerm, val transport: LymTerm, val conversionOnly: Boolean = false)
 
 internal fun rewriteEqualityGoal(
     queries: CoreTypeQueries,
@@ -71,12 +71,12 @@ internal fun rewriteEqualityGoal(
     val forward = direction == RewriteDirection.FORWARD
     val from = if (forward) equality.left else equality.right
     val to = if (forward) equality.right else equality.left
-    fun check(body: LymTerm, replacement: LymTerm): RewrittenGoal {
+    fun check(body: LymTerm, replacement: LymTerm, conversionOnly: Boolean = false): RewrittenGoal {
         val rewritten = body.instantiateArguments(listOf(replacement))
         val predicate = LymTerm.Lam("at", equality.carrier, body)
         val transport = equality.transport(evidence, predicate, fromRight = forward)
         queries.checkTerm(context, transport, LymTerm.Pi(rewritten, goal.weaken(1)))
-        return RewrittenGoal(rewritten, transport)
+        return RewrittenGoal(rewritten, transport, conversionOnly)
     }
 
     // Instantiate the case motive without unfolding its named calls. Rewriting the
@@ -111,7 +111,11 @@ internal fun rewriteEqualityGoal(
     val normalizedFrom = if (forward) normalized.left else normalized.right
     val normalizedTo = if (forward) normalized.right else normalized.left
     val reduced = queries.normalizeType(context, goal).abstractOccurrences(normalizedFrom)
-    if (reduced != null && (reduced != written || normalizedTo != to)) return check(reduced, normalizedTo)
+    if (reduced != null && (reduced != written || normalizedTo != to)) {
+        // An explicit rewrite may request this transport. Repeated simplification must
+        // distinguish changing an occurrence from merely normalizing an unrelated wrapper.
+        return check(reduced, normalizedTo, conversionOnly = normalizedFrom == normalizedTo)
+    }
     writtenFailure?.let { throw it }
     val unreduced = target.abstractOccurrences(from) ?: return null
     return check(unreduced, to)

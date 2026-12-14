@@ -46,7 +46,7 @@ internal fun simplifyByRules(
                 if (execution.exhausted || failure.missingDeclaration != null) throw failure
                 throw SimplificationFailure(index, "could not construct its rewrite proof: ${failure.message}", failure)
             }
-            if (rewritten.goal == target) continue
+            if (rewritten.conversionOnly || rewritten.goal == target) continue
             if (!visited.add(rewritten.goal)) throw SimplificationFailure(index, "causes a rewrite cycle")
             if (transports.size == maxRewriteSteps) {
                 throw SimplificationFailure(index, "exceeded $maxRewriteSteps checked rewrite steps")

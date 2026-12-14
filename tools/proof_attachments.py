@@ -187,9 +187,10 @@ class ProofAudit:
             raise RuntimeError(f"inconsistent kernel rules for {name}")
         self.rules = rules
         reported = {axiom for values in claims.values() for axiom in values}
+        target = self.files[name].get("target", name)
         expected = [
-            f"verified proof {name} publication={self.files[name]['publication']}",
-            f"verified={names({name, *verified})}", f"opaque={names(pending)}",
+            f"verified proof {target} publication={self.files[name]['publication']}",
+            f"verified={names({target, *verified})}", f"opaque={names(pending)}",
             *(f"opaque {entry} publication={pending[entry]}" for entry in sorted(pending)),
             f"opaqueDefinitions={names(definitions)}",
             *(f"pendingWorker {entry} publication={self.worker_files[entry]['publication']}" for entry in sorted(missing)),
@@ -205,7 +206,7 @@ class ProofAudit:
         required_endpoints = {*pending, *actual, *definitions, *(f"{w}.$linkedEntry" for w in required_workers)}
         if (lines != [*expected, *dependency_lines, *rules]
                 or sorted(endpoints) != sorted(required_endpoints)
-                or any(not line.startswith(f"dependency {name} -> ") for line in dependency_lines)
+                or any(not line.startswith(f"dependency {target} -> ") for line in dependency_lines)
                 or paths is not None and dependency_lines != paths):
             raise RuntimeError(f"unexpected {stage} proof audit: {[line for line in lines if line not in rules]}")
         self.record(stage, **{stage: lines})

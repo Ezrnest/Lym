@@ -1,9 +1,12 @@
 package lymc.toolchain
 
+import java.nio.file.Path
 import lymc.artifact.ArtifactIdentity
+import lymc.core.CoreKernelException
 import lymc.core.CorePositivityException
 import lymc.core.LName
 import lymc.installation.CheckedModule
+import lymc.installation.VerifiedTheoremEvidence
 import lymc.installation.VerifiedWorkerEvidence
 
 internal data class ProofAuditReport(
@@ -60,6 +63,33 @@ internal class WorkerVerification(
         } finally {
             active.remove(target)
         }
+    }
+}
+
+private fun ProofAttachment.verify(owner: CheckedModule, expectedPublication: String): VerifiedTheoremEvidence {
+    if (publication.hex != expectedPublication || rules != owner.kernelRules.sorted()) {
+        throw LogicInputError("wrong publication or kernel rules for '$target'")
+    }
+    return try {
+        owner.verifyTheoremEvidence(target, evidence)
+    } catch (failure: CorePositivityException) {
+        throw LogicInputError("invalid proof inductive for '$target': ${failure.message}")
+    }
+}
+
+/** Reopen the serialized selection without the issuer's local equations before replacing any file. */
+internal fun checkProofExport(bytes: ByteArray, destination: Path, expected: LName, support: Boolean) {
+    val proof = ProofAttachment.decode(bytes, destination)
+    if (proof.target != expected) throw LogicInputError("expected the original declaration '$expected'")
+    val records = proof.interfaces.auditLibraries(destination)
+    val checked = CompilationSession.forProofAudit(records, null).use { it.checkLibraryFor(expected.value) }
+    val owner = checked.proofOwner(expected)
+    if (support != (expected !in owner.exports)) throw LogicInputError("wrong proof visibility for '$expected'")
+    val publication = checked.libraryPublicationOf(owner) ?: throw LogicInputError("missing publication for '$expected'")
+    try {
+        proof.verify(owner, publication)
+    } catch (failure: CoreKernelException) {
+        throw LogicInputError("cannot export '$expected' against the published interface: ${failure.message}")
     }
 }
 
@@ -122,14 +152,7 @@ internal fun verifyProof(
                     pending[name] = publication
                     continue
                 }
-                if (proof.publication.hex != publication || proof.rules != owner.kernelRules.sorted()) {
-                    throw LogicInputError("wrong publication or kernel rules for '$name'")
-                }
-                try {
-                    owner.verifyTheoremEvidence(name, proof.evidence)
-                } catch (failure: CorePositivityException) {
-                    throw LogicInputError("invalid proof inductive for '$name': ${failure.message}")
-                }
+                proof.verify(owner, publication)
             } else {
                 val worker = workers[program]
                 if (worker == null) {

@@ -804,6 +804,10 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 客户独立复核保留 `laws.first` 和两个只有签名的定义 `keep`、`other`。把两个定义改成透明后再签发同名定理，不能给原客户补证。两份发布的摘要不同。
 
+加入[导出前核对接口](proof-audit.md#导出前核对接口)后，`--case rewrite --case simplification --profile --jobs 2` 用时 40.86 秒。原提供方尝试导出 `laws.first` 时，预检发现 `refl` 需要两个未公开的方程，指出两个定义的完整身份，已保存的客户附件摘要未变。改用公开方程并重新发布双方后，同一份客户源码生成的新证书只需 `laws.first`，完整复核 1.75 秒，无公理依赖。
+
+两个透明函数在完全归约后都返回原参数。第一条规则仍可把写出的 `keep(n)` 换为 `other(n)`，对第二条规则只靠归约整个目标得到的同项替换不计入化简，也不会引入 `laws.last` 依赖。显式单步改写仍可使用这种转换。
+
 ### 透明方程和普通函数重载
 
 [提供方](../../../tests/installed-toolchain/library-changes/operators/Image.lymx)公开透明的 `image(n: Nat) = n` 和定理 `self(n): n == n`。[客户](../../../tests/installed-toolchain/library-changes/client/Image.lymx)的 `untouched` 没有提及 `image`，`sameCall` 只需两边是同一个调用，`evaluates` 需展开方程才能用 `self(n)` 证明 `image(n) == n`。

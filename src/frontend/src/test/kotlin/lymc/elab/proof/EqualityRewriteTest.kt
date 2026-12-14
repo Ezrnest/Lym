@@ -76,6 +76,30 @@ class EqualityRewriteTest {
     }
 
     @Test
+    fun conversionAloneDoesNotCountAsSimplificationWithAnIdentityRule() {
+        val context = lccContext {
+            bind("A", type())
+            bind("x", "A".v)
+            bind("same", eq("A".v, lam("a", "A".v) { "a".v }("x".v), "x".v))
+        }
+        val queries = kernel.typeQueries()
+        val carrier = bound(2)
+        val x = bound(1)
+        val id = LymTerm.Lam("a", carrier, bound(0))
+        val call = LymTerm.App(id, x)
+        val rule = Equality(carrier, call, x, level(1))
+        val different = LymTerm.Let("y", carrier, x, bound(0))
+        val goal = CorePrelude.eqType(carrier, different, x)
+        val result = assertNotNull(rewriteEqualityGoal(queries, context, goal, rule, bound(0), RewriteDirection.FORWARD))
+        assertEquals(CorePrelude.eqType(carrier, x, x), result.goal)
+        kernel.checkTerm(context, LymTerm.App(result.transport, CorePrelude.eqRefl(carrier, x)), goal)
+        val fact = RewriteRule(kernel.infer(context, bound(0)), emptyList()) { bound(0) }
+        val simplified = simplifyByRules(queries, context, goal, listOf(fact))
+        assertEquals(goal, simplified.goal)
+        assertEquals(LymTerm.Lam(goal, bound(0)), simplified.transport)
+    }
+
+    @Test
     fun exposesNestedCallsInACaseMotiveAndKeepsItsUnrelatedWrapper() {
         val carrier = LymTerm.Const(LName("Value"))
         val hidden = LymTerm.Const(LName("Provider.hidden"))

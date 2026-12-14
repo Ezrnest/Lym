@@ -88,8 +88,12 @@ internal data class ProofAttachment(
         fun read(
             input: ProofInput,
             pinnedFor: ((LName, ArtifactIdentity) -> Map<ArtifactIdentity, ByteArray>)? = null,
+        ): ProofAttachment = decode(input.readBytes("proof"), input.file, pinnedFor)
+
+        fun decode(
+            bytes: ByteArray, origin: Path,
+            pinnedFor: ((LName, ArtifactIdentity) -> Map<ArtifactIdentity, ByteArray>)? = null,
         ): ProofAttachment {
-            val bytes = input.readBytes("proof")
             try {
                 val stream = DataInputStream(bytes.inputStream())
                 format(stream.readInt() == FORMAT, "unsupported proof format")
@@ -128,9 +132,9 @@ internal data class ProofAttachment(
                     return ProofAttachment(target, publication, interfaces, rules, evidence)
                 }
             } catch (failure: IOException) {
-                throw LogicInputError("invalid proof attachment '${input.file}': ${failure.message}")
+                throw LogicInputError("invalid proof attachment '$origin': ${failure.message}")
             } catch (failure: IllegalArgumentException) {
-                throw LogicInputError("invalid proof attachment '${input.file}': ${failure.message}")
+                throw LogicInputError("invalid proof attachment '$origin': ${failure.message}")
             }
         }
     }

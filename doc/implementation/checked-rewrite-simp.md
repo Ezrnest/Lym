@@ -30,6 +30,8 @@
 
 简化检测重复目标，并限制一次调用最多 128 个实际改变目标的步骤。循环或超限是带规则名字的失败，不是成功停止。`@rewrite` 仍可用于有意执行一次的对称规则。裸 `@simp()` 关闭两边 definitionally equal 的 Eq 或 Iff；它不是一般命题判定器，也不会导入排中律、命题外延性或 choice。
 
+若规则两端是不同的具名调用，写出的出现位置仍可替换，即使两个函数都透明且最终返回同一个值。只有在退回完整归约后才找到位置、且等式两端已经是相同的项时，`@simpOnly` 保留原目标，不把归约其他子项算作这条规则的贡献。这样下一条规则仍能看到原来的函数调用。显式的单步 `@rewrite` 和 `@rewriteBack` 仍可请求该转换。[归约和替换的对照](../../src/frontend/src/test/kotlin/lymc/elab/proof/EqualityRewriteTest.kt)
+
 ## 显式组和条件前提
 
 手写 `@simpOnly` 和生成的 `ProofAction.simpGroups` 使用同一个[简化器](../../src/frontend/src/main/kotlin/lymc/elab/proof/RuleSimplification.kt)。成员按定义方绑定的定理身份展开。合并多个来源时保留首次位置。只导入某个组不会使其参与当前化简。

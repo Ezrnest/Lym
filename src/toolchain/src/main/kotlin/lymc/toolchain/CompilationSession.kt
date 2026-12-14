@@ -460,7 +460,9 @@ class CompilationSession internal constructor(
         if (expectedPublication != null && expectedPublication != publication) {
             throw LogicInputError("publication mismatch for '${attachment.target}': expected $expectedPublication, got $publication")
         }
-        val digest = capture.writeBytes(destination, attachment.encode())
+        val bytes = attachment.encode()
+        timings.measurePhase("proof-preflight") { checkProofExport(bytes, destination, selected.name, support) }
+        val digest = capture.writeBytes(destination, bytes)
         ProofExportReceipt(attachment.target, publication, digest)
     }
 
