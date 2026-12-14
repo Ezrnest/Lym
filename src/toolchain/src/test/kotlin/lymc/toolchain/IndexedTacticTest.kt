@@ -72,6 +72,41 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun indexedMotiveSubstitutionKeepsTheRecursiveCallForRuleInference() {
+        val provider = listOf("Frame", "Transfer", "History").map { file ->
+            val name = "frame/$file.lymx"
+            source(name, indexed.resolve(name).readText())
+        }
+        val archive = root.resolve("frame.lymlib")
+        val issued = CompilationSession().use { it.publishInterface(provider, roots, archive, "frame") }
+        provider.forEach(Files::delete)
+        val name = "client/History.lymx"
+        val text = indexed.resolve(name).readText()
+        val file = source(name, text)
+        CompilationSession(listOf(LogicLibraryInput(archive, issued.sha256))).use { session ->
+            fun checkRule(rule: String) {
+                file.writeText(text.replace("recordMap(f, event, prior)", rule))
+                val checked = session.check(listOf(file), roots)
+                val theorem = LName("client.countMap")
+                val dependencies = checked.selectExport(theorem.value).owner.replayDependencies(theorem)
+                assertEquals(setOf(LName("frame.recordMap")), dependencies.opaqueTheorems)
+                assertEquals(emptySet(), dependencies.axioms)
+            }
+            checkRule("recordMap(f, event, prior)")
+            checkRule("recordMap")
+            fun reject(before: String, after: String, message: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), message)
+            }
+            reject("collect<t, k, e>", "collect<a, b, c>", "index does not match the smaller field")
+            reject("count(relabel(f, log)) == count(log)", "count(log) == count(log)", "pattern did not match")
+            reject("congrArg(Succ, count(relabel(f, prior)), count(prior), ih)", "refl", "type mismatch")
+            reject("1, 9, 0, 8", "1, 8, 0, 9", "type mismatch")
+            checkRule("recordMap<A, B, a, b, c, t, k, e>(f, event, prior)")
+        }
+    }
+
     @Test fun generatedInductionSkipsOnlyProvablyDisjointConstructorsAtNestedOrLiteralIndices() {
         val tactic = publish("induction/Fixed.lymx")
         val text = """

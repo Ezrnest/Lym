@@ -56,6 +56,30 @@ class EqualityRewriteTest {
     }
 
     @Test
+    fun substitutesAWholeDependentMotiveBeforeChoosingTheRewrittenOccurrence() {
+        val context = lccContext {
+            bind("A", type())
+            bind("x", "A".v)
+            bind("y", "A".v)
+            bind("path", eq("A".v, "x".v, "y".v))
+        }
+        val motive = lccTerm {
+            lam("T", type()) {
+                lam("u", "T".v) {
+                    lam("v", "T".v) { lam("p", eq("T".v, "u".v, "v".v)) { eq("T".v, "u".v, "v".v) } }
+                }
+            }
+        }
+        val goal = listOf(bound(3), bound(2), bound(1), bound(0)).fold(motive, LymTerm::App)
+        val equality = Equality(bound(3), bound(2), bound(1), level(1))
+        assertEquals(equality.proposition(), instantiateCaseMotive(goal))
+        val forward = assertNotNull(rewriteEqualityGoal(kernel.typeQueries(), context, goal, equality, bound(0),
+            RewriteDirection.FORWARD))
+        assertEquals(CorePrelude.eqType(bound(3), bound(1), bound(1)), forward.goal)
+        kernel.checkTerm(context, LymTerm.App(forward.transport, CorePrelude.eqRefl(bound(3), bound(1))), goal)
+    }
+
+    @Test
     fun rewritesAllOccurrencesOfANonlocalEndpointAfterReduction() {
         val context = lccContext {
             bind("A", type())

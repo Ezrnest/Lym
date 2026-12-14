@@ -1,0 +1,36 @@
+package frame
+
+import lym.core.*
+
+universe u, v
+
+// The most recent event determines the three indices. Its predecessor
+// may have another direction, header and stage altogether.
+public inductive class History<A: Type u, s: Stage, h: Header<s>, d: Direction<s, h>>: Type u {
+    case start: History<A, Stage.waiting, Header.idle, Direction.waiting>
+    case record<s: Stage, h: Header<s>, d: Direction<s, h>, t: Stage, k: Header<t>, e: Direction<t, k>>(
+        event: Transfer<A, s, h, d>, prior: History<A, t, k, e>): History<A, s, h, d>
+}
+
+public fun relabelPiece<A: Type u, B: Type v, i: Nat>(f: A -> B, piece: Piece<A, i>): Piece<B, i> #transparent =
+    when (piece) { case Piece.at(n, value) => Piece.at<B>(n, f(value)) }
+
+public fun relabelEvent<A: Type u, B: Type v, s: Stage, h: Header<s>, d: Direction<s, h>>(
+    f: A -> B, event: Transfer<A, s, h, d>): Transfer<B, s, h, d> #transparent = when (event) {
+    case Transfer.queued => Transfer.queued<B>
+    case Transfer.stopped => Transfer.stopped<B>
+    case Transfer.outgoing(i, j, x, y) => Transfer.outgoing<B, i, j>(relabelPiece(f, x), relabelPiece(f, y))
+    case Transfer.incoming(i, j, x, y) => Transfer.incoming<B, i, j>(relabelPiece(f, x), relabelPiece(f, y))
+}
+
+public fun relabel<A: Type u, B: Type v, s: Stage, h: Header<s>, d: Direction<s, h>>(
+    f: A -> B, log: History<A, s, h, d>): History<B, s, h, d> #transparent = when (log) {
+    case History.start => History.start<B>
+    case History.record(a, b, c, t, k, e, event, prior) =>
+        History.record<B, a, b, c, t, k, e>(relabelEvent(f, event), relabel<A, B, t, k, e>(f, prior))
+}
+
+public theorem recordMap<A: Type u, B: Type v, s: Stage, h: Header<s>, d: Direction<s, h>,
+    t: Stage, k: Header<t>, e: Direction<t, k>>(f: A -> B, event: Transfer<A, s, h, d>, prior: History<A, t, k, e>):
+    relabel(f, History.record<A, s, h, d, t, k, e>(event, prior)) ==
+    History.record<B, s, h, d, t, k, e>(relabelEvent(f, event), relabel(f, prior)) by proof { @exact(refl) }

@@ -16,6 +16,7 @@ import lymc.core.instantiateArguments
 import lymc.core.termDependencies
 import lymc.core.weaken
 import lymc.elab.LexicalVisibility
+import lymc.elab.applicationSpine
 import lymc.elab.familyApplication
 
 internal data class Equality(
@@ -142,9 +143,11 @@ private fun exposeOccurrences(
     val localEndpoint = endpoint.weaken(depth)
     if (goal == localEndpoint) return goal
 
-    val instantiated = instantiateCaseMotive(goal)
-    if (instantiated !== goal) expose(instantiated)?.let { return it }
-    val (candidateHead, candidateArguments) = familyApplication(goal)
+    val (function, candidateArguments) = applicationSpine(goal)
+    if (function is LymTerm.Lam && candidateArguments.isNotEmpty()) {
+        expose(applyLambdaPrefix(function, candidateArguments))?.let { return it }
+    }
+    val candidateHead = function as? LymTerm.Const
     if (candidateHead != null && candidateArguments.size == arity && candidateHead.sameInstance(head)) {
         val matches = try {
             queries.isDefEq(context, queries.infer(context, localEndpoint), goal, localEndpoint)
@@ -192,11 +195,14 @@ private fun exposeOccurrences(
     }
 }
 
-private fun instantiateCaseMotive(term: LymTerm): LymTerm {
+/** Substitute all indices and the subject together. Normalizing the goal
+ * instead can compute away the named call the rule is meant to rewrite. */
+internal fun instantiateCaseMotive(term: LymTerm): LymTerm {
     var result = term
     while (result is LymTerm.App) {
-        val function = result.function as? LymTerm.Lam ?: break
-        result = function.body.instantiateArguments(listOf(result.argument))
+        val (head, arguments) = applicationSpine(result)
+        if (head !is LymTerm.Lam) break
+        result = applyLambdaPrefix(head, arguments)
     }
     return result
 }
@@ -208,8 +214,13 @@ private fun exposeCall(
     head: LymTerm.Const,
     arguments: List<LymTerm>,
 ): LymTerm? {
-    var body = queries.whnf(context, head)
+    val body = queries.whnf(context, head)
     if (body == head) return null
+    return applyLambdaPrefix(body, arguments)
+}
+
+private fun applyLambdaPrefix(function: LymTerm, arguments: List<LymTerm>): LymTerm {
+    var body = function
     var consumed = 0
     while (body is LymTerm.Lam && consumed < arguments.size) {
         body = body.body

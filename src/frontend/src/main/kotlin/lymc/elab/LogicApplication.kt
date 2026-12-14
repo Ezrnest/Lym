@@ -7,6 +7,22 @@ import lymc.frontend.ast.UniverseParam
 
 internal class LogicUnsolved(span: SourceSpan, detail: String) : LogicDiagnostic(span, detail)
 
+/** Leave arguments in application order, even when the head is a binder or a lambda. */
+internal fun applicationSpine(term: LymTerm): Pair<LymTerm, List<LymTerm>> {
+    val arguments = ArrayList<LymTerm>()
+    var head = term
+    while (head is LymTerm.App) {
+        arguments.add(head.argument)
+        head = head.function
+    }
+    return head to arguments.asReversed()
+}
+
+internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm>> {
+    val (head, arguments) = applicationSpine(type)
+    return (head as? LymTerm.Const) to arguments
+}
+
 /** A missing source argument has no builder. Only solved core terms are passed to kernel queries. */
 internal data class LogicArgument(
     val span: SourceSpan, val source: Expr?, val build: ((LymTerm?) -> LymTerm)?,

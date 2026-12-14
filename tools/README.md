@@ -168,7 +168,7 @@ lymc publish --module middle --source-root "$src" --output middle.lymlib \
 
 `shapes` 对[同一棵树中的多种字段](../tests/installed-toolchain/formalization/provider/shapes/Tree.lymx)检查受检的嵌套遍历。验证两种列表形容器的动机和归约次序，核对每次改写的位置。手写归纳使用已发布定理，策略直接使用透明方程，独立复核分别检查其依赖。
 
-`grid` 和 `frames` 分别检查行列、阶段与帧头。通过 `--case transfers` 复核[传输方向与帧头](../tests/installed-toolchain/indexed/client/Transfer.lymx)共同确定的长度。逐项放开方向、帧头、阶段后，检查实际的归纳分支和独立证明依赖。
+`grid` 和 `frames` 分别检查行列、阶段与帧头。通过 `--case transfers` 复核[传输方向与帧头](../tests/installed-toolchain/indexed/client/Transfer.lymx)共同确定的长度。逐项放开方向、帧头、阶段后，检查实际的归纳分支和独立证明依赖。`--case history` 检查[递归映射历史](../tests/installed-toolchain/indexed/client/History.lymx)时三个索引一起改变，分别复核计数不变和实际载荷次序。
 
 `simplification` 记录两组规则在客户中的实际顺序。禁用前提所需的组或更换局部假设时检查相应失败。`clientOnly`、`After_boxes.remove`、`withProvider` 分别核对补入零份、一份和两份证据时的待证定理和发布摘要。
 

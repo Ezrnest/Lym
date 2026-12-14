@@ -321,6 +321,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)复用传输库和客户源码。计数器初值为 0 和 102 时，返回的第二项索引、值和最终计数器分别为 `(9, (1, 1))`、`(9, (103, 103))`。这也检查了生成输入的带状态调用只执行一次。
 
+### 三个相依索引上的递归
+
+[历史记录](../../../tests/installed-toolchain/indexed/frame/History.lymx)以最近一次传输的阶段、帧头和方向为索引。每条记录保存一次传输和先前的历史。三个旧索引可以与当前索引全部不同。`relabel` 沿历史递归，允许把载荷从 `A : Type u` 改为 `B : Type v`，并保持每次传输的三个索引。
+
+[客户](../../../tests/installed-toolchain/indexed/client/History.lymx)对任意历史和映射函数证明记录数不变。归纳步先用提供方的 `recordMap` 改写当前记录，再对上一步的计数等式取后继。[规则回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedTacticTest.kt)分别只给规则名、给普通实参和给全部参数。改用当前三个索引读旧记录、删去要重写的调用、用反身性代替归纳假设、交换两个载荷的顺序，均被拒绝。
+
+安装版 `--case history --case shapes --case simplification --profile --jobs 3` 共 48.66 秒。历史客户首次检查六条声明，同会话与新进程复查均未重新定型。移走源码、库和缓存后，`client.countMap` 的 38,400 字节附件只缺 21,924 字节的 `frame.recordMap`，补齐后复核用时 2.02 秒。具体计算 `client.observed` 的 32,362 字节附件可单独复核，用时 1.96 秒。两者均无公理依赖。
+
 ### 良基递归的展开方程
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。

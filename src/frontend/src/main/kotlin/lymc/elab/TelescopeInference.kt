@@ -85,7 +85,7 @@ internal class TelescopeInference(
                 pattern.structureName != actual.structureName || pattern.fieldName != actual.fieldName) return false
             is LymTerm.App -> {
                 if (actual !is LymTerm.App && boundPatterns == null) return false
-                val (formalHead, formalArguments) = application(pattern)
+                val (formalHead, formalArguments) = applicationSpine(pattern)
                 if (boundPatterns != null && formalHead is LymTerm.BVar && formalHead.index >= depth) {
                     val slot = formalHead.telescopeSlot(arity, depth)
                     if (slot >= 0 && inferable(slot)) {
@@ -112,7 +112,7 @@ internal class TelescopeInference(
                     }
                 }
                 if (actual !is LymTerm.App) return false
-                val (actualHead, actualArguments) = application(actual)
+                val (actualHead, actualArguments) = applicationSpine(actual)
                 if (formalArguments.size != actualArguments.size) return false
                 val variable = (formalHead as? LymTerm.BVar)?.takeIf { it.index >= depth }
                     ?.telescopeSlot(arity, depth)?.takeIf { it >= 0 }
@@ -160,16 +160,6 @@ internal class TelescopeInference(
     }
 
     private fun LymTerm.BVar.telescopeSlot(arity: Int, depth: Int): Int = arity - 1 - (index - depth)
-
-    private fun application(term: LymTerm.App): Pair<LymTerm, List<LymTerm>> {
-        val operands = ArrayList<LymTerm>()
-        var head: LymTerm = term
-        while (head is LymTerm.App) {
-            operands.add(head.argument)
-            head = head.function
-        }
-        return head to operands.asReversed()
-    }
 
     private fun matchSort(pattern: CoreLevel, relation: LevelRelation, actual: CoreLevel, source: Int): Boolean =
         if (relation == LevelRelation.EQUAL) matchLevel(pattern, actual, source = source)

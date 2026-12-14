@@ -42,16 +42,6 @@ import lymc.sir.IndexedFieldCase
 import lymc.sir.applyFieldMatch
 import lymc.sir.matchCases
 
-internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm>> {
-    val arguments = ArrayList<LymTerm>()
-    var head = type
-    while (head is LymTerm.App) {
-        arguments.add(head.argument)
-        head = head.function
-    }
-    return (head as? LymTerm.Const) to arguments.asReversed()
-}
-
 internal class StructuralMatch(val syntax: Expr.When, val subjectPosition: Int, val parameters: RecursiveParameters)
 
 internal sealed interface EffectRegionBody {

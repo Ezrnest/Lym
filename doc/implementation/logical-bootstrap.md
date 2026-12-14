@@ -289,7 +289,7 @@ Prelude 的同一模块已核验原样 `Program.lymx` 和 `SmallStep.lymx`，公
 
 现有脚本的 `@rewrite` 和 `@rewriteBack` 接受具体 Eq、Iff 证据或具有相应结论的规则。规则实例化保留声明写出的匹配位置，并可尝试透明归约后的目标与规则。参数推断复用普通调用的约束收集。实例使用当前作用域，未确定的实参或前提须显式给出。 [规则实例化](../../src/frontend/src/main/kotlin/lymc/elab/proof/RuleRewrite.kt)
 
-改写分支目标时，前端先实例化已经选定的返回族，由此消去未使用的依赖绑定。若目标出现隐藏在多层透明包装下，前端沿调用头展开并保留无关实参的原项；保留进一步展开的结果前核对新引入的引用。内核仍独立核验得到的等式传输项，安装器检查其引用的可见性。 [等式改写](../../src/frontend/src/main/kotlin/lymc/elab/proof/EqualityRewrite.kt) · [定向核验](../../src/frontend/src/test/kotlin/lymc/elab/proof/EqualityRewriteTest.kt)
+改写分支目标时，前端先将全部索引和主体同时代入返回族，消去未使用的依赖绑定。这样可以在透明函数算出结果之前匹配分支中的原调用。[三索引历史](../roadmap/v0.1.1/acceptance.md#三个相依索引上的递归)同时核对命名规则的实参推断和显式给出的证据。若目标出现隐藏在多层透明包装下，前端沿调用头展开并保留无关实参的原项；保留进一步展开的结果前核对新引入的引用。内核仍独立核验得到的等式传输项，安装器检查其引用的可见性。 [等式改写](../../src/frontend/src/main/kotlin/lymc/elab/proof/EqualityRewrite.kt) · [定向核验](../../src/frontend/src/test/kotlin/lymc/elab/proof/EqualityRewriteTest.kt)
 
 等式重写用 `Eq.rec` 构造从新目标回到原目标的证明函数。`import lym.logic.*` 提供构造 Iff 重写证书所需的已核验逻辑函数。证书按 `And`、`Or`、蕴含和量词的结构组合双向蕴含。替换真正依赖的定义域或任意谓词的 `Prop` 实参需要等式。`@simp()` 可关闭两端定义相等的 Eq 或 Iff。显式后件的 `result` 指向本次返回的受检工作体，完整证书由安装器提交给 kernel。 [等式重写](../../src/frontend/src/main/kotlin/lymc/elab/proof/EqualityRewrite.kt) · [逻辑重写](../../src/frontend/src/main/kotlin/lymc/elab/proof/LogicalRewrite.kt) · [构造性映射](../../prelude/lym/logic/CheckedRewrite.lymx)
 

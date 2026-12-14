@@ -114,13 +114,14 @@ internal fun rewriteByRule(
         return null
     }
 
-    attempt(relation, goal)?.let { return it }
+    val instantiated = instantiateCaseMotive(goal)
+    attempt(relation, instantiated)?.let { return it }
     val normalGoal = queries.normalizeType(context, goal)
-    if (normalGoal != goal) attempt(relation, normalGoal)?.let { return it }
+    if (normalGoal != instantiated) attempt(relation, normalGoal)?.let { return it }
     val normalRule = relationIn(queries.normalizeType(local, result))
     if (normalRule != null && normalRule != relation) {
-        attempt(normalRule, goal)?.let { return it }
-        if (normalGoal != goal) attempt(normalRule, normalGoal)?.let { return it }
+        attempt(normalRule, instantiated)?.let { return it }
+        if (normalGoal != instantiated) attempt(normalRule, normalGoal)?.let { return it }
     }
     unresolved?.let { throw it }
     noMatch()
