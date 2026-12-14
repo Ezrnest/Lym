@@ -219,6 +219,18 @@ class NominalObservationTest {
                 #ensures { c.contents == Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot())) } = c.switchTo(next)
         """.trimIndent()
         for (input in listOf(implementation, surface)) CompilationSession(listOf(input)).use { compiler ->
+            // The public image is usable without importing the backing module.
+            val opaque = use.substringBefore("public fun install").replace("import lym.collections.array.*", "")
+            client.writeText(opaque)
+            val independent = compiler.check(listOf(client), listOf(clientRoot)).selectExport("use.independent")
+            independent.owner.replay(independent.name)
+            for (illegal in listOf(
+                "public fun hidden<A: Type>(c: Container<A>): Storage<A> #nothrow = c.backing",
+                "public fun raw(x: MutableArray<Nat,3>): Unit #nothrow {}",
+            )) {
+                client.writeText(opaque + "\n" + illegal)
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
             client.writeText(use)
             val checked = compiler.check(listOf(client), listOf(clientRoot))
             val install = checked.selectExport("use.install")

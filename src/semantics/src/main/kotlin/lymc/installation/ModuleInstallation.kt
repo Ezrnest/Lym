@@ -1476,7 +1476,7 @@ class InstallationTransaction internal constructor(
                     throw CoreKernelException("public contract '$name' exposes private declaration '${field.owner}'")
                 }
                 findObservedField(context, field, type, checkVisibility = false)
-            }, ::findIndexedObject, recordAccessor = { accessor ->
+            }, ::observedIndexedObject, recordAccessor = { accessor ->
                 findRecordAccessor(accessor)?.takeIf { it.projection in publicNames || publicName(it.projection) }
             })
             val source = CheckedEffectInterface.imported(signature, kernel, errorBound, observationLayouts)
@@ -1530,7 +1530,7 @@ class InstallationTransaction internal constructor(
             fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess) =
                 checkedAccessPolicy(kernel, parameters, access,
                     typeParameters = source.arguments.typeParameters,
-                    indexedAt = ::findIndexedObject, recordAccessor = observationLayouts.recordAccessor,
+                    indexedAt = ::observedIndexedObject, recordAccessor = observationLayouts.recordAccessor,
                     receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = false) },
                     resolve = { context, field, type ->
                         observationLayouts.field(context, field, type)
@@ -2332,12 +2332,20 @@ class InstallationTransaction internal constructor(
         return CheckedNominalReferenceUse(listOf(head.name, layout.name), inputs + type)
     }
 
-    private fun findIndexedObject(context: CoreContext, receiverType: LymTerm): IndexedObjectOperand? {
-        val instance = findNominalInstance(receiverType, checkVisibility = false, context = context)
-            ?.takeIf { it.layout.indexed } ?: return null
-        checkReference(instance.layout.name)
-        return indexedObject(context, instance)
-    }
+    private fun findIndexedObject(context: CoreContext, receiverType: LymTerm): IndexedObjectOperand? =
+        indexedLayout(context, receiverType)?.let { instance ->
+            checkReference(instance.layout.name)
+            indexedObject(context, instance)
+        }
+
+    private fun indexedLayout(context: CoreContext, receiverType: LymTerm): CheckedNominalInstance? =
+        findNominalInstance(receiverType, checkVisibility = false, context = context)?.takeIf { it.layout.indexed }
+
+    /** The operand of an imported logical property is resolved through its
+     * checked layout. Source lookup and executable array operations retain
+     * their own visibility checks. */
+    private fun observedIndexedObject(context: CoreContext, receiverType: LymTerm): IndexedObjectOperand? =
+        indexedLayout(context, receiverType)?.let { indexedObject(context, it) }
 
     private fun findNominalAddress(context: CoreContext, receiverType: LymTerm, checkVisibility: Boolean): LymTerm? =
         findNominalInstance(receiverType, checkVisibility, context)?.let { it.apply(it.layout.addressAccessor) }
@@ -3998,7 +4006,7 @@ class InstallationTransaction internal constructor(
         fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess): CheckedAccessPolicy {
             val owner = memberOwner.takeUnless { exported }
             return checkedAccessPolicy(kernel, parameters, access, workUniverse = body.workUniverse,
-                typeParameters = sir.arguments.typeParameters, indexedAt = ::findIndexedObject, recordAccessor = ::findRecordAccessor,
+                typeParameters = sir.arguments.typeParameters, indexedAt = ::observedIndexedObject, recordAccessor = ::findRecordAccessor,
                 receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = true) }) { context, identity, type ->
                 findObservedField(context, identity, type, owner) ?: throw CoreKernelException(
                     "no checked field '${identity.owner}.${identity.spelling}' in field contract")
@@ -4309,7 +4317,7 @@ class InstallationTransaction internal constructor(
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add, ::findRecordAccessor)
         val layouts = HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)
-        }, ::findIndexedObject, references::add, ::findRecordAccessor, admissions)
+        }, ::observedIndexedObject, references::add, ::findRecordAccessor, admissions)
         val name = sir.name.child("\$heapPost\$$index")
         val goal = effectCompletionGoal(proofKernel, linkedWorkers, effectArgumentAccessor(references), supplied, admissions,
             recordCalledPost = heapPostReferenceRecorder(references),
@@ -4366,7 +4374,7 @@ class InstallationTransaction internal constructor(
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, observesHeap, references::add, ::findRecordAccessor)
         val layouts = if (observesHeap) HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)
-        }, ::findIndexedObject, references::add, ::findRecordAccessor, admissions) else null
+        }, ::observedIndexedObject, references::add, ::findRecordAccessor, admissions) else null
         val name = sir.name.child(if (publishesTermination) "\$termination" else "\$heapProof")
         val hasHeapProof = body.proofPoints.hasHeapProof
         val saved = supplied?.termination

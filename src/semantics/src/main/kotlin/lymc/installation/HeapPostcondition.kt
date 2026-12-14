@@ -59,7 +59,7 @@ internal val heapPostconditionReferences = setOf(heap, readPart, exists, existsE
 
 internal class HeapObservationLayouts(
     private val resolveField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
-    val indexed: (CoreContext, LymTerm) -> IndexedObjectOperand?,
+    private val resolveIndexed: (CoreContext, LymTerm) -> IndexedObjectOperand?,
     private val recordReference: ((LName) -> Unit)? = null,
     val recordAccessor: (LName) -> RecordFieldBinding? = { null },
     private val admissions: NominalCompletionAdmissions? = null,
@@ -72,6 +72,13 @@ internal class HeapObservationLayouts(
         val layout = admissions?.layoutOf(domain) ?: throw CoreKernelException("a selected reference needs a checked allocation layout")
         return admissions.shape(scope, rank, layout, domain).at(receiver)
     }
+
+    fun indexed(scope: CoreContext, receiver: LymTerm): IndexedObjectOperand? =
+        resolveIndexed(scope, receiver)?.also { indexed ->
+            recordReference?.let { record ->
+                termDependencies(indexed.addressAccessor, indexed.arrayType).forEach(record)
+            }
+        }
 
     fun field(scope: CoreContext, identity: NominalFieldName, receiver: LymTerm): NominalFieldOperand? =
         resolveField(scope, identity, receiver)?.also { field ->
