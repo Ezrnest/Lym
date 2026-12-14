@@ -6,6 +6,7 @@ import lymc.backend.jvm.ir.JvmProgram
 import lymc.backend.jvm.ir.JvmValue
 import lymc.backend.jvm.ir.JvmValueType
 import lymc.backend.jvm.validation.CheckedJvmReturn
+import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerToMir
 import lymc.mir.MirValue
 import lymc.runtime.LymExecutionError
@@ -20,6 +21,62 @@ import kotlin.test.assertIs
 
 class JvmVariantLayoutIntegrationTest {
     @TempDir lateinit var directory: Path
+
+    @Test fun anIndexedResultStoresAnotherFamilyAtTheConstructorIndex() {
+        val source = directory.resolve("Pop.lymx")
+        val program = """
+            import lym.core.*
+            import lym.core.Nat.Succ
+            private inductive class V<A: Type,n: Nat>: Type {
+                case start: V<A,0>
+                case push<m: Nat>(x: A, rest: V<A,m>): V<A,Succ(m)>
+            }
+
+            private inductive class Pop<A: Type,h: Nat>: Type {
+                case empty: Pop<A,0>
+                case some<n: Nat>(x: A, tail: V<A,n>): Pop<A,Succ(n)>
+            }
+
+            private fun uncons<A: Type,n: Nat>(v: V<A,n>): Pop<A,n> #transparent = when (v) {
+                case V.start => Pop.empty<A>
+                case V.push(m,x,t) => Pop.some<A,m>(x,t)
+            }
+
+            private fun read<A: Type,n: Nat>(result: Pop<A,n>, d: A): A = when (result) {
+                case Pop.empty => d
+                case Pop.some(m,x,tail) => when (tail) {
+                    case V.start => x
+                    case V.push(k,y,t) => y
+                }
+            }
+
+            public fun route<A: Type>(a: A,b: A,fallback: A): A {
+                val small = V.push<A,0>(b,V.start<A>)
+                val large = V.push<A,1>(a,small)
+                return read(uncons(large),fallback)
+            }
+
+            public fun test(x: Nat): List<Nat> {
+                val first = read(uncons(V.start<Nat>),0)
+                val next = read(uncons(V.push<Nat,0>(1,V.start<Nat>)),0)
+                val last = route<Nat>(0,x,2)
+                val flag = route<Bool>(false,true,false)
+                return [first,next,last,if (flag) 3 else 4]
+            }
+        """.trimIndent()
+        val entry = CompilationSession().use { session ->
+            source.writeText(program)
+            val checked = session.check(listOf(source)).program("test").prepare()
+            // The common carrier does not allow an inhabitant of a different index.
+            source.writeText(program.replace("Pop.some<A,m>(x,t)", "Pop.some<A,m>(x,V.push<A,m>(x,t))"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(source)) }
+            assertContains(failure.message.orEmpty(), "type mismatch")
+            checked
+        }
+        val jar = directory.resolve("pop.jar")
+        generateJvmFixture(CheckedMir.verifyErasure(entry, lowerToMir(entry))).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("[0, 1, 42, 3]", it.display(42)) }
+    }
 
     @Test fun defaultDecisionsUseTheCheckedOperandsAndKeepSourceEvaluationOrder() {
         val source = directory.resolve("Defaults.lymx")

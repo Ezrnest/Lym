@@ -558,7 +558,7 @@ private fun LymKernel.runtimeVariant(
     if ((family.parameterCount > 0 || family.indexCount > 0) && familySort.normalize().dataUniverse() != null) {
         val template = runtimeVariantTemplate(family, bindings, enclosingTypes)
         if (template != null) {
-            val retainedParameters = template.storedFields().mapNotNull { it.familyParameter }.toSet()
+            val retainedParameters = runtimeTypeParametersOf(template.storedFields().map { it.type }.asIterable())
             val runtimeArguments = buildMap {
                 for (index in retainedParameters) {
                     val argument = arguments[index]
@@ -602,6 +602,17 @@ private fun LymKernel.runtimeVariantTemplate(
         if (!isAbstractRuntimeTypeBinder(parameters, binding.type)) return null
         parameters = parameters.extend(binding.nameHint, binding.type)
     }
+    // A nested indexed family can retain a type parameter through its
+    // own uniform storage. Its indices and this constructor's local binders
+    // never select slots in the enclosing variant.
+    val slots = (0 until parameters.size).associateWith { it }
+    fun nested(scope: CoreContext, domain: LymTerm): RuntimeDataType? {
+        val head = domain.constantApplication()?.first ?: return null
+        if (head.name == family.name || environment.lookupInductive(head.name) == null) return null
+        val type = runtimeType(scope, domain, bindings, enclosingTypes, typeParameters = slots) as? RuntimeDataType ?: return null
+        val variant = type.shape as? RuntimeVariant ?: return null
+        return type.takeUnless { variant.specialized || variant.opaque }
+    }
     return family.variantConstructors(bindings) { declaration, recursive, prefix ->
         var telescope = declaration.type
         repeat(parameters.size) { telescope = (telescope as LymTerm.Pi).codomain }
@@ -617,7 +628,7 @@ private fun LymKernel.runtimeVariantTemplate(
                     authored.maxLooseBVarIndex < 0 && authored.maxUniverseParameterId < 0 ->
                         runtimeType(CoreContext.empty, authored, bindings, enclosingTypes)
                             ?.let { RuntimeVariantField.Stored(index, it) }
-                    else -> null
+                    else -> nested(scope, authored)?.let { RuntimeVariantField.Stored(index, it) }
                 }
             }
         }
