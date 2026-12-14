@@ -106,6 +106,39 @@ class EffectAccessTest {
         }
     }
 
+    @Test fun qualifyingAReferenceDoesNotAdmitEveryFieldOfTheSameType() {
+        val source = """
+            package api
+            import lym.core.*
+            public class Cell(var n: Nat)
+            public class Owner(var ref: Cell,var other: Cell)
+            public fun set(p: Owner,n: Nat): Unit #nothrow #terminating #reads {p.ref} #modifies {p.ref.n}
+                #ensures { p.ref.n == n } {
+                p.ref.n = n
+            }
+            public fun relay(p: Owner,n: Nat): Nat #nothrow #terminating #reads {p.ref,p.ref.n} #modifies {p.ref.n}
+                #ensures { result == n } {
+                val c = p.ref
+                set(p,n)
+                return c.n
+            }
+        """.trimIndent()
+        val provider = file("provider/api/Cell.lym", source)
+        CompilationSession().use { session ->
+            fun checkSource() = session.check(listOf(provider), listOf(root.resolve("provider")))
+            val entry = checkSource().selectExport("api.relay")
+            assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+            provider.writeText(source.replace("#reads {p.ref,p.ref.n} #modifies {p.ref.n}", "#modifies {p.other.n}"))
+            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "no witnessed allocation")
+            provider.writeText(source.replace("#reads {p.ref,p.ref.n} #modifies {p.ref.n}", "#reads {p.ref,p.ref.n} #modifies {p.other.n}"))
+            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "#modifies")
+            provider.writeText(source + """
+                public fun read(p: Owner): Nat #nothrow #terminating #modifies {p.other.n} = p.ref.n
+            """)
+            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "#terminating")
+        }
+    }
+
     @Test fun theSamePositionsAreAvailableToAllPartialExitProofs() {
         val source = """
             package api

@@ -4305,7 +4305,7 @@ class InstallationTransaction internal constructor(
     ): EffectCompletionCertificates = try {
         val sir = linkedWorkers.sir
         val body = linkedWorkers.body
-        val observesHeap = body.proofPoints.hasHeapProof || heapClaims.isNotEmpty() ||
+        val observesHeap = body.proofPoints.hasHeapProof || heapClaims.isNotEmpty() || contract.entryReceivers().isNotEmpty() ||
             linkedWorkers.callees.values.any { it.sourceInterface.contract.entryReceivers().isNotEmpty() } ||
             // The same completed run must carry the actual callee's postcondition
             // for a direct, bound or callback invocation, even for value-only goals.

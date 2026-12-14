@@ -24,6 +24,83 @@ import org.junit.jupiter.api.io.TempDir
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anAccessQualifierRequiresTheSelectedAllocationOnEveryCall() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Container.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            import lym.collections.array.*
+            public inductive class Buffers(xs: MutableArray<Nat,3>,ys: MutableArray<Nat,3>)
+            public inductive class Bundle(b: Buffers)
+            public class Container(var store: Bundle)
+            public fun setValue(box: Container,i: Index<3>,x: Nat): Unit #nothrow #terminating
+                #reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]} {
+                box.store.b.xs.setIndexed(i,x)
+            }
+            public fun apply(box: Container,i: Index<3>,x: Nat,
+                action: (fun(p: Container,j: Index<3>,n: Nat): Unit #nothrow #terminating
+                    #reads {p.store,p.store.b.xs[j]} #modifies {p.store.b.xs[j]})): Unit
+                #nothrow #terminating #reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]} {
+                action(box,i,x)
+            }
+            public fun update(box: Container,i: Index<3>,x: Nat): Unit #nothrow #terminating
+                #reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]}
+                #ensures { box.store.b.xs.snapshot() == old(box.store.b.xs.snapshot()).updatedIndexed(i,x) } {
+                box.store.b.xs.setIndexed(i,x)
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"),
+            listOf("cells.setValue", "cells.apply", "cells.update")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Main.lym")
+        val source = """
+            package use
+            import cells.*
+            import lym.core.*
+            import lym.collections.array.*
+            public fun put(box: Container,i: Index<3>,x: Nat): Unit #nothrow #terminating
+                #reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]} { setValue(box,i,x) }
+            public fun via(box: Container,i: Index<3>,x: Nat): Unit #nothrow #terminating
+                #reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]} { apply(box,i,x,setValue) }
+            public fun relay(box: Container,i: Index<3>,x: Nat): Unit #nothrow #terminating
+                #reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]}
+                #ensures { box.store.b.xs.snapshot() == old(box.store.b.xs.snapshot()).updatedIndexed(i,x) } {
+                update(box,i,x)
+            }
+            public fun entry(): List<Nat> #nothrow {
+                val a = makeMutableArray<Nat>(3,2)
+                val b = makeMutableArray<Nat>(3,5)
+                val i = Index<3>(1,True.intro)
+                val box = Container(Bundle(Buffers(a,b)))
+                put(box,i,8)
+                val before = a.getIndexed(i)
+                box.store = Bundle(Buffers(b,a))
+                via(box,i,9)
+                val after = b.getIndexed(i)
+                relay(box,i,11)
+                return [before,after,a.getIndexed(i),b.getIndexed(i)]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            val bounds = "#reads {box.store,box.store.b.xs[i]} #modifies {box.store.b.xs[i]}"
+            for (call in listOf("setValue(box,i,x)", "apply(box,i,x,setValue)")) {
+                client.writeText(source.replace("$bounds { $call }", "{ $call }"))
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+                assertTrue("#terminating" in failure.message.orEmpty(), failure.message)
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[8, 9, 8, 11]", it.display()) }
+    }
+
     @Test fun eachCallUsesItsOwnEntryFieldAndSuppliesThePositionForTheNextCall() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("links").createDirectories().resolve("Link.lym")

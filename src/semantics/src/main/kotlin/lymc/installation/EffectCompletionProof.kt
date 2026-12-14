@@ -265,13 +265,14 @@ private data class CompletionObjectSignature(
     val entries: Map<SirHeapReceiver.Parameter, CheckedNominalClass>, val result: CheckedNominalClass?, val openEntries: Map<Int, OpenCompletionReceiver>,
     val selectedInputs: List<ObservedReceiver> = emptyList(),
 ) {
-    val hasPositions get() = entries.isNotEmpty() || result != null || openEntries.isNotEmpty()
+    val hasPositions get() = entries.isNotEmpty() || result != null || openEntries.isNotEmpty() || selectedInputs.isNotEmpty()
 }
 
 private class CompletionCallPosts(
     val claims: List<SirHeapPost>, val layouts: HeapObservationLayouts, paths: List<EffectEntryPath> = emptyList(),
+    receivers: List<ObservedReceiver> = claims.entryReceivers(),
 ) {
-    val entry = HeapEntryReads(paths, layouts, claims.entryReceivers())
+    val entry = HeapEntryReads(paths, layouts, receivers)
 
     fun predicateAt(
         kernel: LymKernel, scope: CoreContext, machine: CompletionMachine, beforeHeap: LymTerm, arguments: EffectCallPacketArguments,
@@ -448,10 +449,11 @@ private fun linkedCompletionGoal(
             val claims = sourceClaims.getOrPut(target.target) {
                 source.postconditions.mapNotNull(SirEffectPost::observedExit).onEach(recordCalledPost)
             }
-            if (claims.isEmpty()) continue
+            val receivers = source.contract.entryReceivers()
+            if (claims.isEmpty() && receivers.isEmpty()) continue
             val universes = source.universeParameters.zip(target.universeArguments).toMap()
             put(target, CompletionCallPosts(claims.map { it.copy(proposition = it.proposition.instantiateLevels(universes)) },
-                heapLayouts, source.contract.entryObservations))
+                heapLayouts, source.contract.entryObservations, receivers))
         }
     }
     val factoryCreation = if (runProof == RunProof.Completion) {
@@ -570,9 +572,9 @@ private fun linkedCompletionGoal(
             proof.prove(context, current, result, linkedWorkers.entry(added), state, observed)
         }
     }
-    if (heapPosts != null) {
-        val (claims, layouts) = heapPosts
-        require(claims.isNotEmpty())
+    if (heapPosts != null || ownObjects.selectedInputs.isNotEmpty()) {
+        val claims = heapPosts?.first.orEmpty()
+        val layouts = checkNotNull(heapLayouts)
         val first = body.context.size - body.arguments.workerDomains.size
         checkCompletionHeapClaims(kernel, sir, claims, layouts)
         val world = current.parameters.first()
@@ -592,6 +594,11 @@ private fun linkedCompletionGoal(
         val entered = current.map { it.weaken(extra) }
         val actual = state.mapWithObjects(objects.values + selectedInputs.values) { it.weaken(extra) }.copy(facts = facts)
         val reply = body.resultAt(observed)
+        if (claims.isEmpty()) {
+            return EffectCompletionGoal(observed, proposition.weaken(extra)) {
+                proof.prove(observed, entered, reply, linkedWorkers.entry(added + extra), actual, demand.map { it.weaken(extra) })
+            }
+        }
         val position = returned?.let { it.copy(shape = it.shape.map { term -> term.weaken(extra) }) }
         val resultObservation = position?.let { HeapPostResult(reply, it.shape) }
         val contracts = claims.map { (index, claim) -> IndexedValue(index, checkHeapClaim(sir.name, index) {
@@ -931,19 +938,22 @@ private fun callbackHeapLaw(
         it.observedExit()?.also(record) ?: throw CoreKernelException("a callback needs a checked exit observation")
     }
     val paths = declaration.entryObservations.map { EffectEntryPath(parameter + it.parameter, it.projection) }
-    val posts = CompletionCallPosts(clauses, layouts, paths)
-    val inputs = body.arguments.parameterTypes.take(parameter) + declaration.parameterTypes
-    val receivers = clauses.flatMap { it.observations }.mapNotNullTo(sortedSetOf()) {
-        (it.receiver as? SirHeapReceiver.Parameter)?.index
-    }
-    receivers.addAll(paths.map { it.parameter })
-    val entries = receivers.associate { position ->
-        SirHeapReceiver.Parameter(position) to (admissions.layoutOf(inputs[position]) ?: throw CoreKernelException("callback observation needs a known receiver layout"))
-    }
+    val access = declaration.bounds?.access((0 until parameter).reversed().map(::bound))
+    val selected = (clauses.entryReceivers() + access.entryReceivers()).distinct()
+    val posts = CompletionCallPosts(clauses, layouts, paths, selected)
+    val receivers = clauses.flatMap { it.observations }.mapNotNull { it.receiver as? SirHeapReceiver.Parameter } +
+        paths.map { SirHeapReceiver.Parameter(it.parameter) } + selected.map { it.root }
     val entered = callback.entered
+    val entries = receivers.distinct().sortedBy { it.index }.associateWith { path ->
+        val input = callback.decoded.values.getOrNull(path.index)
+            ?: throw CoreKernelException("callback observation needs an actual receiver")
+        val value = layouts.select(kernel, entered, path, input)
+        admissions.layoutOf(kernel.whnf(entered, kernel.infer(entered, value)))
+            ?: throw CoreKernelException("callback observation needs a known receiver layout")
+    }
     val reply = callback.reply
     val returned = if (clauses.any { it.observesResult }) admissions.layoutOf(reply) else null
-    val objects = CompletionObjectSignature(entries, returned, emptyMap())
+    val objects = CompletionObjectSignature(entries, returned, emptyMap(), selected)
     val invocation = HeapCompletionInvocation(callback.program, callback.decoded, reply, reply, null)
     val machine = linkedCompletionMachine(callback.system, callback.error, body.workUniverse,
         CompletionLink(null, calls.tableAt(entered), calls.baseAt(entered)), runProof)

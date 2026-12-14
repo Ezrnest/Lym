@@ -14,6 +14,7 @@ import lymc.core.succ
 import lymc.core.weaken
 import lymc.signature.preludeName
 import lymc.sir.CallableContract
+import lymc.sir.SirDeclaredAccess
 import lymc.sir.SirHeapObservation
 import lymc.sir.SirHeapPhase
 import lymc.sir.SirHeapPost
@@ -99,4 +100,19 @@ internal class EntrySelections(
 internal fun List<SirHeapPost>.entryReceivers(): List<ObservedReceiver> =
     flatMap { claim -> claim.observations.mapNotNull { ObservedReceiver.from(claim, it) } }.distinct()
 
-internal fun CallableContract.entryReceivers(): List<ObservedReceiver> = postconditions.filterIsInstance<SirHeapPost>().entryReceivers()
+/** A qualified range names an entry receiver even without an old-value
+ * postcondition. Its position is a premise of the run law, discharged on
+ * the actual heap by each caller. Never treat a qualification as a read. */
+internal fun SirDeclaredAccess?.entryReceivers(): List<ObservedReceiver> =
+    (this?.reads.orEmpty() + this?.modifies.orEmpty()).mapNotNull { path ->
+        when {
+            path.fields.size == 1 && path.selection.isNotEmpty() ->
+                ObservedReceiver(path.root, SirHeapProjection.Field(path.fields.single()), path.selection)
+            path.fields.size > 1 ->
+                ObservedReceiver(path.root, SirHeapProjection.Field(path.fields.first()), emptyList())
+            else -> null
+        }
+    }.distinct()
+
+internal fun CallableContract.entryReceivers(): List<ObservedReceiver> =
+    (postconditions.filterIsInstance<SirHeapPost>().entryReceivers() + access.entryReceivers()).distinct()

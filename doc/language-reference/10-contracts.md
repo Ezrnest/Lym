@@ -388,6 +388,8 @@ public fun use(c: Cell): Nat #nothrow =
 
 可变字段保存普通记录时，还可从入口读到的那份记录逐层选择对象。设 `p.store` 存放长度 `n` 和数组 `data: MutableArray<A,n>`。`#reads {p.store,p.store.data}` 允许读取存储记录和其中的数组。`#reads {p.store.data}` 只许可后者。若函数先把 `p.store` 换为 `next`，旧权限仍指向入口的数组，读取新数组须另有 `next.data` 的权限或证明两者同址。选择单个下标或区间仍须按选中的实际长度证明界限。普通参数和回调使用相同的路径规则。[存储替换、下标与跨库回调](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectAccessTest.kt)
 
+若签名用 `p.ref.n` 或 `p.store.data[i]` 指定范围，终止和出口证明可以使用从入口字段选出的对象位置。调用者在使用这些保证时，须按本次调用的堆提供该位置的分配证据。这个条件不要求程序在运行时预读字段，也不授予对指向其他对象的同类型字段的权限。位置证明本身不保证数组内容保持。[跨库调用与替换后的实际写入](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
+
 检查器对实际绑定的程序建立访问与终止证据。可在本地展开的简单函数体能直接参与证明。只有公开接口时，调用外部程序须使用已发布的保证。重放还会把被捕获的对象和实参与实际程序逐一核对，单独删去私有工作体的保证和证明不能保留原回调签名。[绑定、独立客户和重放反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt)
 
 给 `run` 也加上 `#terminating` 时，外层证明会使用 `op` 在实际句柄、实参与当前堆上的完成保证。这个条件在每次调用时分别实例化。若只保留 `#nothrow` 或后件，调用可能永远不返回，外层不能据此承诺终止。正常返回和异常退出都属于完成。局部创建的回调还要从实际登记的工作体取得证据。[连续调用、异常和局部选择](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
