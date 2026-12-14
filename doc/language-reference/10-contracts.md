@@ -651,6 +651,8 @@ public fun relay(owner: Owner,x: Nat): Nat #nothrow #terminating
 
 `#invariant { counter.count == current }` 可以把实际堆中的字段与局部变量关联。进入循环时须由该次读取或已有事实建立等式。每条 `continue` 或自然回边须在本轮全部写入后重新建立等式。
 
+循环可以单独要求保持入口快照。例如 `#invariant { src.snapshot() == before }` 约束每轮回调之后的数组。即使外层函数没有声明数组后件，检查器也会在该次调用的入口确定读写范围。若回调只允许写入能证明独立的计数器，原数组仍可用于下一轮。若放宽为还可改写 `src`，则须另证写后内容。[每轮两次调用、扩大写范围的反例和独立重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/MeasuredLoopHeapPostTest.kt)
+
 在 [`sumMapped`](../../tests/fixtures/program-contracts/surface/SumMapped.lym) 中，循环同时维护输入数组的快照、累计值和已处理的项数。匹配到 `Zero` 时，可以把关于剩余项数的不变式用于零值分支。此时证明的 `subtotal.processed == n.toNat` 与 `acc.count == plus(initialCount,subtotal.processed)` 一起推出最终计数。函数返回时还要证明累计结果正确，且未修改的 `acc.spare` 等于入口值。三个条件针对同一次执行的退出状态。
 
 写入 `acc.sum` 和 `acc.count` 后，数组快照依然可用，因为这两个字段属于普通对象，而数组存储属于另一处分配。两个数组参数则可能指向同一数组。若要在写入 `b[i]` 后继续使用 `a` 的旧快照来描述当前内容，必须证明这次写入没有改变所观察的内容。 [快照与别名检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/MeasuredLoopHeapPostTest.kt)

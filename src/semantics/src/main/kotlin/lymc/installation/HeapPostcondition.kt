@@ -465,10 +465,34 @@ internal class ReachedHeap(
     fun inheritedProof(goal: LymTerm): LymTerm? = if (inherited.isEmpty()) null else packages.findProof(goal)
 }
 
+/** Both exit claims and loop invariants can need a field and the
+ * allocation it selects. Freeze the latter at the actual call site. */
+internal fun framedHeapReads(
+    fixed: List<HeapObservationValue?>, current: (HeapObservationReader) -> LymTerm?,
+): List<HeapObservationReader> {
+    return fixed.mapNotNull { item ->
+        when (item) {
+            is HeapObservationValue.Reached -> item.reader
+            is HeapObservationValue.Selected -> {
+                val value = when (val input = fixed[item.source]) {
+                    is HeapObservationValue.Saved -> input.value
+                    is HeapObservationValue.Reached -> current(input.reader)
+                    else -> null
+                } ?: return@mapNotNull null
+                item.reader.map { it.instantiateArguments(listOf(value)) }
+            }
+            else -> null
+        }
+    }
+}
+
 /** A predicate over its bound arguments, saved observations and observations at the supplied heap. */
 internal class HeapStatePredicate(
     private val proposition: LymTerm, private val inputs: List<LymTerm>, private val observations: List<HeapObservationValue>,
 ) {
+    fun framedReads(current: (HeapObservationReader) -> LymTerm?): List<HeapObservationReader> =
+        framedHeapReads(observations, current)
+
     private val telescopeSize = inputs.size + observations.size
     /** Saved inputs have no binder. A selected binder supplies the allocation when opened. */
     val observedPlaces: List<CompletionObjectPlace?> get() = observations.filterNot { it is HeapObservationValue.Saved }

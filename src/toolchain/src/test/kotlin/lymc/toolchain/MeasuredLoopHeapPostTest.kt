@@ -11,6 +11,55 @@ import org.junit.jupiter.api.io.TempDir
 class MeasuredLoopHeapPostTest {
     @TempDir lateinit var root: Path
 
+    @Test fun loopOnlyObservationsUseTheCallersActualIterationForFrames() {
+        val file = Files.createDirectories(root.resolve("visits")).resolve("Visit.lym")
+        val program = """
+            package visits
+            import lym.core.*
+            import lym.math.nat.order.*
+            import lym.collections.array.*
+
+            public class Counter(var n: Nat)
+            public fun traverse<A: Type,m: Size>(src: MutableArray<A,m>,c: Counter,n: Nat,
+                visit: fun(state: Counter,a: MutableArray<A,m>): Unit #nothrow #terminating
+                    #reads {a,state.n} #modifies {state.n}): Unit #nothrow #terminating {
+                ghost val before = src.snapshot()
+                var k = n
+                while (true)
+                    #invariant { src.snapshot() == before }
+                    #decreases { k } {
+                    ghost val oldK = k
+                    when (k) {
+                        case Zero => { break }
+                        case Succ(previous) => {
+                            visit(c,src)
+                            visit(c,src)
+                            k = previous
+                            check { Lt<k,oldK> } by proof { @exact(ltSucc(previous)) }
+                            continue
+                        }
+                    }
+                }
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("visits.snapshot")
+        val input = CompilationSession().use { compiler ->
+            Files.writeString(file, program)
+            val digest = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            Files.writeString(file, program.replace("#modifies {state.n}", "#modifies {state.n,a}"))
+            val failure = assertFailsWith<IllegalArgumentException> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "establish the heap invariant")
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { compiler ->
+            val entry = compiler.checkLibraryFor("visits.traverse").selectExport("visits.traverse")
+            val replay = entry.owner.replayDependencies(entry.name)
+            assertContains(replay.certificates.keys, entry.name.child("\$termination"))
+            assertTrue(replay.axioms.isEmpty())
+        }
+    }
+
     @Test fun observingAnAssignmentRetainsEarlierProofsAndFrozenInputsInTheirOwnScope() {
         val file = Files.createDirectories(root.resolve("positions")).resolve("First.lym")
         val program = """

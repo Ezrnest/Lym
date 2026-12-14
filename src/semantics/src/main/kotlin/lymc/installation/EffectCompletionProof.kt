@@ -321,6 +321,7 @@ private fun completionClauses(
 internal fun effectCompletionGoal(
     kernel: LymKernel, linkedWorkers: CheckedLinkedWorkers, accessor: (LName) -> LName, supplied: LymTerm?,
     admissions: NominalCompletionAdmissions, recordCalledPost: (SirHeapPost) -> Unit,
+    recordFrame: (CheckedAccessPolicy) -> Unit,
     heapPosts: Pair<List<IndexedValue<SirHeapPost>>, HeapObservationLayouts>? = null,
     heapLayouts: HeapObservationLayouts? = heapPosts?.second, savePoint: SaveCompletionPoint? = null,
     includeReturnedPosition: Boolean = false, runProof: RunProof = RunProof.Completion,
@@ -390,7 +391,7 @@ internal fun effectCompletionGoal(
                     }) put(liveRegistryProjection, accessor(liveRegistryProjection))
             } else emptyMap()
             return linkedCompletionGoal(kernel, linkedWorkers, accessor, heapAccessors, admissions, ownObjects, callObjects,
-                recordCalledPost, heapPosts, heapLayouts, savePoint, includeReturnedPosition, runProof, virtualAdmissions, jointValues,
+                recordCalledPost, recordFrame, heapPosts, heapLayouts, savePoint, includeReturnedPosition, runProof, virtualAdmissions, jointValues,
                 callbackPolicies)
         }
     }
@@ -420,7 +421,7 @@ internal fun effectCompletionGoal(
 private fun linkedCompletionGoal(
     kernel: LymKernel, linkedWorkers: CheckedLinkedWorkers, accessor: (LName) -> LName, heapAccessors: Map<LName, LName>,
     admissions: NominalCompletionAdmissions, ownObjects: CompletionObjectSignature,
-    callObjects: Map<LName, CompletionObjectSignature>, recordCalledPost: (SirHeapPost) -> Unit,
+    callObjects: Map<LName, CompletionObjectSignature>, recordCalledPost: (SirHeapPost) -> Unit, recordFrame: (CheckedAccessPolicy) -> Unit,
     heapPosts: Pair<List<IndexedValue<SirHeapPost>>, HeapObservationLayouts>?,
     heapLayouts: HeapObservationLayouts?, savePoint: SaveCompletionPoint?, includeReturnedPosition: Boolean, runProof: RunProof,
     virtualAdmissions: List<CheckedNominalAdmission>,
@@ -487,12 +488,15 @@ private fun linkedCompletionGoal(
     // A value-only conclusion can use a callee's exit observation. Its
     // frame belongs to the invocation even when the final goal is pure.
     fun SirHeapPost.readsExit() = observations.any { it.phase == SirHeapPhase.EXIT }
-    val needsFrames = heapPosts?.first?.any { it.value.readsExit() } == true
+    // Even a procedure with no postcondition may need its callback
+    // to preserve a snapshot for the next iteration.
+    val needsFrames = body.proofPoints.hasHeapInvariant || heapPosts?.first?.any { it.value.readsExit() } == true
     val frameAccess = if (!observingCalls) emptySet() else targets.filterTo(linkedSetOf()) { target ->
         val callee = linkedWorkers.callee(target.target)
         if (!needsFrames && posts[target]?.claims?.any { it.readsExit() } != true) return@filterTo false
         callee.callbackPolicies.isEmpty() && callee.accessPolicy?.contract?.modifies != null
     }
+    for (target in frameAccess) recordFrame(checkNotNull(linkedWorkers.callee(target.target).accessPolicy))
     val calls = LinkedWorkerCalls.prepare(body.context, linkedWorkers, requirements, accessor, factoryCompletion = factoryLaws,
         directAccess = frameAccess, observeNormal = observeNormal) { scope, reference, _ ->
         returnedClosures[reference.instance]?.let { returned ->
@@ -513,6 +517,7 @@ private fun linkedCompletionGoal(
             val frame = callbackPolicies[index]?.takeIf {
                 (needsFrames || observingCalls && shape.observesHeap) && it.contract.modifies != null
             }?.let { policy ->
+                recordFrame(policy)
                 CallbackAccess(prepared, linkedWorkers, calls, index, policy).also {
                     prepared = prepared.extend("callbackAccess", it.law)
                 }
@@ -1530,13 +1535,16 @@ private sealed interface CompletionDemand {
 
     fun at(machine: CompletionMachine, result: LymTerm): RequiredCompletion = RequiredCompletion(this, post(machine, result))
 
-    fun framedReads(current: (HeapObservationReader) -> LymTerm?): List<HeapObservationReader> = when (this) {
+    fun framedReads(
+        current: (HeapObservationReader) -> LymTerm?, atRound: (LoopHeapInvariant, LymTerm) -> HeapStatePredicate,
+    ): List<HeapObservationReader> = when (this) {
         is Observed -> contracts.flatMap { it.value.framedReads(current) }
-        is Continue -> tail.demand.framedReads(current)
-        is EnterCleanup -> tail.demand.framedReads(current)
-        is ResumeCleanup -> tail.demand.framedReads(current)
-        is Iteration -> invariant?.exit?.demand?.framedReads(current).orEmpty()
-        is MeasuredIteration -> exit.demand.framedReads(current)
+        is Continue -> tail.demand.framedReads(current, atRound)
+        is EnterCleanup -> tail.demand.framedReads(current, atRound)
+        is ResumeCleanup -> tail.demand.framedReads(current, atRound)
+        is Iteration -> invariant?.exit?.demand?.framedReads(current, atRound).orEmpty()
+        is MeasuredIteration -> exit.demand.framedReads(current, atRound) +
+            heapInvariant?.let { atRound(it, this.current).framedReads(current) }.orEmpty()
         else -> emptyList()
     }
 }
@@ -2974,11 +2982,11 @@ private class EffectCompletionProof(
         val entryHeap = heapAt(machine, before)
         val system = machine.parameters.first()
         val known by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, before.facts, includeLocalProofs = true) }
-        val readers = target.demand.framedReads { reader ->
+        val readers = target.demand.framedReads({ reader ->
             val owner = knownPosition(scope, before, reader.place) ?: return@framedReads null
             reader.afterWrites(kernel, scope, universe, entryHeap, owner, before.projectionChanges) { known }?.value
                 ?: reader.observe(universe, entryHeap, owner.position)
-        }.toMutableList()
+        }) { heap, packet -> loopHeapContract(scope, machine, heap, packet) }.toMutableList()
         if (posts != null && observation != null) {
             for (input in posts.claims.flatMap { it.observations }.distinct()) {
                 if (input.phase != SirHeapPhase.EXIT) continue

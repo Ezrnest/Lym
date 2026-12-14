@@ -4327,7 +4327,7 @@ class InstallationTransaction internal constructor(
         }, ::observedIndexedObject, references::add, ::findRecordAccessor, admissions)
         val name = sir.name.child("\$heapPost\$$index")
         val goal = effectCompletionGoal(proofKernel, linkedWorkers, effectArgumentAccessor(references), supplied, admissions,
-            recordCalledPost = heapPostReferenceRecorder(references),
+            recordCalledPost = heapPostReferenceRecorder(references), recordFrame = { recordAccessReferences(references, it) },
             heapPosts = listOf(IndexedValue(index, claim)) to layouts, includeReturnedPosition = claim.observesResult,
             runProof = RunProof.Exit, ownContract = contract, callbackPolicies = callbackPolicies)
         return installEffectCertificate(name, goal.context, goal.proposition, references, supplied,
@@ -4391,7 +4391,7 @@ class InstallationTransaction internal constructor(
         for ((_, claim) in heapClaims) checkReferences(claim.proposition)
         for ((_, claim) in valueClaims) checkReferences(claim.proposition)
         val goal = effectCompletionGoal(proofKernel, linkedWorkers, accessor, saved, admissions,
-            recordCalledPost = heapPostReferenceRecorder(references),
+            recordCalledPost = heapPostReferenceRecorder(references), recordFrame = { recordAccessReferences(references, it) },
             heapPosts = heapClaims.takeIf { it.isNotEmpty() }?.let { it to checkNotNull(layouts) },
             heapLayouts = layouts, savePoint = savePoint, includeReturnedPosition = heapClaims.isNotEmpty(),
             virtualAdmissions = virtualAdmissions, ownContract = contract, valuePosts = valueClaims, callbackPolicies = callbackPolicies)
@@ -4676,6 +4676,17 @@ class InstallationTransaction internal constructor(
         return tails.asReversed()
     }
 
+    private fun recordAccessReferences(references: MutableSet<LName>, known: CheckedAccessPolicy) {
+        for (address in known.addressTerms) references.addAll(termDependencies(address, null))
+        for (field in known.fields.values) {
+            references.addAll(termDependencies(field.addressAccessor, field.key))
+            references.addAll(termDependencies(field.type, null))
+        }
+        if ((known.contract.reads.orEmpty() + known.contract.modifies.orEmpty()).any { it.selector != null }) {
+            references.addAll(nominalArraySlotAddressReferences)
+        }
+    }
+
     private fun certifyDataAccess(
         proofKernel: LymKernel, linkedWorkers: CheckedLinkedWorkers, policy: CheckedAccessPolicy,
         compilerReferences: Set<LName>, supplied: LymTerm?, callbackPolicies: Map<Int, CheckedAccessPolicy>,
@@ -4700,16 +4711,7 @@ class InstallationTransaction internal constructor(
             val policies = listOf(policy) + callbackPolicies.values +
                 linkedWorkers.callees.values.flatMap { listOfNotNull(it.accessPolicy) + it.callbackPolicies.values } +
                 virtual.values.map { it.policy }
-            for (known in policies) {
-                for (address in known.addressTerms) references.addAll(termDependencies(address, null))
-                for (field in known.fields.values) {
-                    references.addAll(termDependencies(field.addressAccessor, field.key))
-                    references.addAll(termDependencies(field.type, null))
-                }
-                if ((known.contract.reads.orEmpty() + known.contract.modifies.orEmpty()).any { it.selector != null }) {
-                    references.addAll(nominalArraySlotAddressReferences)
-                }
-            }
+            for (known in policies) recordAccessReferences(references, known)
             val accessor = effectArgumentAccessor(references)
             val forwardedCallbacks = linkedWorkers.body.registeredCalls.keys.any { linkedWorkers.callee(it.target).callbackPolicies.isNotEmpty() }
             val invoked = linkedWorkers.body.calls.callbackInvocations.values.mapNotNull { it.parameter }.toSet()

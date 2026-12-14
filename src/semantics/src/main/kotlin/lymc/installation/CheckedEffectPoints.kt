@@ -500,7 +500,9 @@ internal class CheckedEffectPoints(
     private val proofDirectives = IdentityHashMap(proofDirectives)
     private val staticFacts = IdentityHashMap(staticFacts)
 
-    val hasHeapProof: Boolean get() = proofDirectives.isNotEmpty() || points.values.any { step ->
+    val hasHeapProof: Boolean get() = proofDirectives.isNotEmpty() || hasHeapInvariant
+
+    val hasHeapInvariant: Boolean get() = points.values.any { step ->
         ((step as? EffectProofStep.Bind)?.loop as? EffectProofLoop.Measured)?.heapInvariant != null
     }
 
