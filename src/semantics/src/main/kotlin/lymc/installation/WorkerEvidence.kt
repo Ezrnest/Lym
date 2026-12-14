@@ -3,6 +3,7 @@ package lymc.installation
 import lymc.core.CoreKernelException
 import lymc.core.CoreTransparency
 import lymc.core.DeclarationShape
+import lymc.core.LDeclaration
 import lymc.core.LDeclarationKind
 import lymc.core.LInductiveClass
 import lymc.core.LName
@@ -24,7 +25,12 @@ class VerifiedWorkerEvidence internal constructor(
     val implementation: List<WorkerDeclaration>,
 )
 
-class WorkerMember internal constructor(val owner: LName, val exported: Boolean)
+/** Classified at the boundary of the untrusted submission. The installed declaration
+ * kind and the actual reachable set are checked separately before any proof counts. */
+class WorkerSelection(
+    val regenerate: Set<LName>, val declaredLayouts: Set<LName>, val families: Set<LName>,
+    val staticParameters: Map<LName, Int>, val definitions: Set<LName>, val theorems: Set<LName>,
+)
 
 /** Constructor order, visibility and erasure are observable even when the worker only
  * builds one case. Obtain the telescope from the checked family, never from a match site. */
@@ -57,10 +63,12 @@ class WorkerFamily internal constructor(
 
 class WorkerDeclaration internal constructor(
     val name: LName, val universes: List<Int>, val type: LymTerm, val value: LymTerm?, val transparency: CoreTransparency,
-    val sourceLayout: NominalClassRecipe?, val member: WorkerMember?, val family: WorkerFamily?,
+    val role: Role, val exported: Boolean, val sourceLayout: NominalClassRecipe?, val memberOwner: LName?, val family: WorkerFamily?,
     /** Ordered registration, recorded once on the first member of each checked group. */
     val recursiveGroup: List<LName>?,
-)
+) {
+    enum class Role { ENTRY, PROGRAM, EFFECT, THEOREM, DEFINITION, AXIOM, GENERATED }
+}
 
 /** A generated descriptor or getter can be used without naming the class. Follow the
  * same layout edges for selection and for the dependency paths reported after replay. */
@@ -118,7 +126,7 @@ internal fun LymEnvironment.workerDeclarations(
 ): List<WorkerDeclaration> {
     val pending = ArrayDeque(workers.sorted())
     val local = sortedMapOf<LName, DeclarationShape>()
-    val members = mutableMapOf<LName, WorkerMember>()
+    val members = mutableMapOf<LName, LName>()
     local[entry.name] = entry
     pending.addAll(termDependencies(entry.type, entry.value))
     while (pending.isNotEmpty()) {
@@ -128,7 +136,7 @@ internal fun LymEnvironment.workerDeclarations(
         local[name] = declaration
         val program = programs[name]
         (program?.nominalOwner ?: effects[name]?.nominalOwner)?.let { owner ->
-            members[name] = WorkerMember(owner, name in exports)
+            members[name] = owner
             pending.add(owner)
         }
         pending.addAll(types.references(name))
@@ -136,11 +144,44 @@ internal fun LymEnvironment.workerDeclarations(
         if (declaration.kind == LDeclarationKind.CHECKED_THEOREM) pending.addAll(declaration.proofDependencies)
         else pending.addAll(termDependencies(declaration.type, declaration.value))
     }
-    val memberOwners = members.values.mapTo(hashSetOf()) { it.owner }
+    val memberOwners = members.values.toSet()
     return local.map { (name, declaration) ->
         val group = (effects[name] as? CheckedEffectProgram)?.recursiveGroup?.members
+        val role = when {
+            name == entry.name -> WorkerDeclaration.Role.ENTRY
+            name in programs -> WorkerDeclaration.Role.PROGRAM
+            name in effects -> WorkerDeclaration.Role.EFFECT
+            else -> when ((declaration as LDeclaration).kind) {
+                LDeclarationKind.CHECKED_THEOREM -> WorkerDeclaration.Role.THEOREM
+                LDeclarationKind.CHECKED_DEFINITION -> WorkerDeclaration.Role.DEFINITION
+                LDeclarationKind.KERNEL_DECLARATION -> WorkerDeclaration.Role.GENERATED
+                LDeclarationKind.TRUSTED_AXIOM -> WorkerDeclaration.Role.AXIOM
+                else -> throw CoreKernelException("unchecked local worker declaration '$name'")
+            }
+        }
         WorkerDeclaration(name, declaration.universeParameters, declaration.type, declaration.value ?: certificates[name],
-            declaration.transparency, types.sourceRecipe(name, memberOwners), members[name], types.family(name),
+            declaration.transparency, role, name in exports, types.sourceRecipe(name, memberOwners), members[name], types.family(name),
             group?.takeIf { it.first() == name })
+    }
+}
+
+/** Match the local theorem or equation to its actual publication. A hidden implementation
+ * may be new to the verifier, but it may not override a published signature or equation. */
+internal fun LymEnvironment.checkWorkerLogic(selection: WorkerSelection, implementation: List<WorkerDeclaration>) {
+    if (selection.theorems.isEmpty() && selection.definitions.isEmpty()) return
+    val byName = implementation.associateBy { it.name }
+    for (name in selection.theorems + selection.definitions) {
+        val checked = byName[name] ?: throw CoreKernelException("unrelated worker logic '$name'")
+        val theorem = name in selection.theorems
+        val expected = if (theorem) WorkerDeclaration.Role.THEOREM else WorkerDeclaration.Role.DEFINITION
+        if (checked.role != expected || checked.value == null) throw CoreKernelException("invalid worker logic '$name'")
+        val signature = lookup(name)
+        if (signature == null && !checked.exported) continue
+        val roleMatches = if (theorem) signature?.kind == LDeclarationKind.IMPORTED_THEOREM
+            else signature?.kind == LDeclarationKind.IMPORTED_DEFINITION || signature?.kind == LDeclarationKind.CHECKED_DEFINITION
+        if (signature == null || !roleMatches || checked.universes != signature.universeParameters ||
+            !checked.type.sameStructure(signature.type) || signature.value?.sameStructure(checked.value) == false) {
+            throw CoreKernelException("worker logic '$name' differs from the publication")
+        }
     }
 }

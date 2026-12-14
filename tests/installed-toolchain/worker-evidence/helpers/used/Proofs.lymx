@@ -1,0 +1,12 @@
+package used
+
+import lym.core.*
+import lym.math.nat.plus
+import lym.program.linking.*
+import nested.*
+
+public theorem prepared(n: Nat, base: Nat):
+    (entry(n).prepare)(plus(base, 0)) == (entry(n).prepare)(base) by proof {
+    @rewrite(removeZero(base))
+    @exact(refl)
+}

@@ -339,6 +339,21 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版 `--profile --case families --case members --case layouts --jobs 3` 一次运行用时 18.25 秒，三项均通过。安装目录摘要 `43dfc3ed623c616aacc1452b2fea51caa644c9df2c6d986b0bc3eaf085a8769d`。`families` 的证明和实现附件分别为 15,900 和 44,947 字节。客户首次检查、原会话复查、新进程恢复各用 1,326、2、1,357 毫秒，分别定型 1、0、0 条声明。移走源码、库和缓存后的完整复核用时 2.40 秒，峰值 RSS 399 MiB，未留下公理或不透明依赖。
 
+### 定理与实现共用的证据
+
+[提供方](../../../tests/installed-toolchain/worker-evidence/helpers/nested/Proofs.lym)用 `removeZero(n)` 满足私有程序 `increment(n)` 的静态前提。这条定理用到私有类型别名、命题定义和引理。[客户](../../../tests/installed-toolchain/worker-evidence/helpers/used/Proofs.lymx)用同一定理改写准备过程的位置。复核器在没有源码、库和缓存的独立进程中检查四种组合。
+
+| 在客户证明之外提交的材料 | 仍需核对的定理 | 仍需核对的实现 |
+| --- | --- | --- |
+| 无 | `nested.removeZero` | `nested.caller`，只见入口类型 |
+| 仅定理 | 无 | `nested.caller`，只见入口类型 |
+| 仅实现 | 无，已核验实现所用的原定理 | 无 |
+| 定理与实现 | 无，另交的定理也须通过核验 | 无 |
+
+[补证回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)拒绝把定理换成同型定义、删去私有依赖、加入无关证明、把本地公理当作证明提交，或者在正确实现之外再交错误的同名证明。两条可独立通过的不同证明若改变了工作体的依赖，也不能互换发布摘要。
+
+安装版 `--profile --case helpers --case measured --case members --jobs 3` 一次运行用时 24.35 秒，三项均通过。安装目录摘要 `2e1ea917a3f7036c9fa4fac9bc3019d2d1cf35c9988af0125b5efba5b37f697b`。客户证明、提供方定理和实现附件分别为 11,423、9,549、12,811 字节。客户首次检查、原会话复查、新进程恢复各用 1,424、2、1,352 毫秒，分别定型 1、0、0 条声明。客户证明加实现附件的完整复核用时 1.79 秒，峰值 RSS 460 MiB，无公理或不透明依赖。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

@@ -115,7 +115,7 @@ def worker_case(checker, record, *, profile=False):
                      workers=[worker], paths=[entry])
 
 
-def implementation_case(folder, provider_path, client_path, target, rejections, provider_rejections=()):
+def implementation_case(folder, provider_path, client_path, target, rejections, provider_rejections=(), shared=()):
     project = IMPLEMENTATIONS / folder
 
     def verify(checker, record, *, profile=False):
@@ -125,13 +125,22 @@ def implementation_case(folder, provider_path, client_path, target, rejections, 
                 provider, owner = issuer.publish("nested", project, [provider_path])
                 check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, provider_rejections)
                 worker = issuer.export_worker("nested.caller", provider, owner)
+                for proof in shared:
+                    issuer.export(proof, provider, owner)
                 shutil.rmtree(issuer.directory / "provider")
                 client = issuer.sources(project, "client", [client_path], issuer.libraries)
                 check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, rejections)
                 issuer.export(target, client)
             entry = f"dependency {target} -> nested.entry -> {worker}.$linkedEntry"
-            audit.reject("missingImplementation", target, [], f"unverified worker implementations: [{worker}]")
-            audit.verify("completeEvidence", target, required_workers=[worker], workers=[worker], paths=[entry])
+            if shared:
+                opaque = [f"{worker}.$linkedEntry"]
+                audit.verify("clientOnly", target, pending=dict.fromkeys(shared, owner), required_workers=[worker],
+                             definitions=opaque, paths=[entry, *(f"dependency {target} -> {t}" for t in sorted(shared))])
+                audit.verify("proofOnly", target, shared, verified=shared, required_workers=[worker],
+                             definitions=opaque, paths=[entry])
+                audit.verify("both", target, shared, verified=shared, required_workers=[worker], workers=[worker], paths=[entry])
+            audit.reject("missingImplementation", target, shared, f"unverified worker implementations: [{worker}]")
+            audit.verify("completeEvidence", target, verified=shared, required_workers=[worker], workers=[worker], paths=[entry])
     return verify
 
 
@@ -305,6 +314,11 @@ CASES = {
     ], provider_rejections=[
         ("wrongIndex", "left(k, allowed)", "left(n, allowed)", ["does not return (nested.Vec k"]),
     ]),
+    "helpers": implementation_case("helpers", "nested/Proofs.lym", "used/Proofs.lymx", "used.prepared", [
+        ("wrongPreparation", "plus(base, 0)", "plus(base, 1)", ["rewrite"]),
+    ], provider_rejections=[
+        ("badHelper", "plusZeroRight(n)", "refl", ["type mismatch"]),
+    ], shared=["nested.removeZero"]),
     "subgroup": subgroup_case,
     "category": category_case,
     "recursion": recursion_case,

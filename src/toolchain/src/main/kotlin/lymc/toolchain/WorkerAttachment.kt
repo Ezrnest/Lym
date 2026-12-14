@@ -22,6 +22,7 @@ import lymc.installation.PublishedModuleInterface
 import lymc.installation.PublishedNominalClass
 import lymc.installation.VerifiedTheoremEvidence
 import lymc.installation.WorkerDeclaration
+import lymc.installation.WorkerSelection
 
 internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
     ArtifactIdentity.build("published linked computation") {
@@ -29,6 +30,10 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
         count(declarations.size)
         for (declaration in declarations) {
             text(declaration.name.value)
+            // A proof, a compile-time equation and a program with equal Core terms
+            // have different checking obligations. Preserve the role chosen by the issuer.
+            text(declaration.role.name)
+            flag(declaration.exported)
             text(declaration.transparency.name)
             count(declaration.universes.size)
             declaration.universes.forEach(::count)
@@ -77,15 +82,13 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
         }
         // A method's receiver grants access to the owner's private fields. The same
         // terms submitted as a top-level function must not bind to that method.
-        val members = declarations.filter { it.member != null }
+        val members = declarations.filter { it.memberOwner != null }
         if (members.isNotEmpty()) {
             text("nominal members")
             count(members.size)
             for (method in members) {
-                val member = checkNotNull(method.member)
                 text(method.name.value)
-                text(member.owner.value)
-                flag(member.exported)
+                text(checkNotNull(method.memberOwner).value)
             }
         }
         // The layout also commits to field visibility and storage, which need
@@ -162,6 +165,10 @@ internal data class WorkerAttachment(
             val candidate = step.candidate
             val recognized = when (candidate) {
                 is DeclarationCandidate.MemberProgram -> programAllowed(candidate)
+                is DeclarationCandidate.Definition -> candidate.replayName != target && !candidate.declaration.trusted &&
+                    candidate.declaration.value != null && candidate.callSignature?.tacticReferenceParameters == null
+                is DeclarationCandidate.Theorem -> candidate.replayName != target && !candidate.declaration.trusted &&
+                    candidate.declaration.value != null
                 is DeclarationCandidate.Inductive -> candidate.replayName != target
                 is DeclarationCandidate.MutualInductives -> candidate.families.size > 1 &&
                     candidate.families.none { it.replayName == target } &&
@@ -199,24 +206,28 @@ internal data class WorkerAttachment(
     fun verify(owner: CheckedModule, surface: PublishedModuleInterface): VerifiedTheoremEvidence {
         val identity = surface.workerIdentities[target] ?: throw LogicInputError("missing worker identity for '$target'")
         val issued = surface.effects.single { it.name == target }
-        val declared = steps.mapNotNullTo(hashSetOf()) {
-            (it.candidate as? DeclarationCandidate.NominalClass)?.takeIf { layout -> layout.exported }?.name
+        val declared = hashSetOf<LName>()
+        val families = hashSetOf<LName>()
+        val definitions = hashSetOf<LName>()
+        val theorems = hashSetOf<LName>()
+        for (step in steps) when (val input = step.candidate) {
+            is DeclarationCandidate.NominalClass -> if (input.exported) declared.add(input.name)
+            is DeclarationCandidate.Inductive -> families.add(input.replayName)
+            is DeclarationCandidate.MutualInductives -> input.families.mapTo(families) { it.replayName }
+            is DeclarationCandidate.Definition -> definitions.add(input.replayName)
+            is DeclarationCandidate.Theorem -> theorems.add(input.replayName)
+            else -> Unit
         }
-        val families = buildSet {
-            for (step in steps) when (val input = step.candidate) {
-                is DeclarationCandidate.Inductive -> add(input.replayName)
-                is DeclarationCandidate.MutualInductives -> input.families.mapTo(this) { it.replayName }
-                else -> Unit
-            }
-        }
+        val selection = WorkerSelection(publicLayouts.keys, declared, families, constructorParameters, definitions, theorems)
         val layouts = publicLayouts.entries.groupBy({ it.value }, { it.key })
         val checked = try {
-            owner.verifyWorkerEvidence(target, publicLayouts.keys, declared, families, constructorParameters) { regenerate ->
+            owner.verifyWorkerEvidence(target, selection) { regenerate ->
                 steps.forEachSubmission { step, group ->
                     layouts[step.declaration]?.forEach(regenerate)
                     if (group != null) replayRecursiveGroup(group)
                     else when (val input = step.candidate) {
-                        is DeclarationCandidate.Inductive, is DeclarationCandidate.MutualInductives -> installCandidate(input)
+                        is DeclarationCandidate.Inductive, is DeclarationCandidate.MutualInductives,
+                        is DeclarationCandidate.Definition, is DeclarationCandidate.Theorem -> installCandidate(input)
                         is DeclarationCandidate.EffectProgram -> replayEffect(input, checkNotNull(step.effectProofs))
                         is DeclarationCandidate.Program -> program(input.sir, input.definition, input.certificate,
                             input.exported, input.exportEquation)

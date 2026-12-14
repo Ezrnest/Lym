@@ -297,9 +297,12 @@ class ProofAuditTest {
             public theorem retained(a: Cell,b: Cell): entry(a,b) == entry(a,b) by proof { @exact(refl) }
         """.trimIndent())
         val target = export("used.retained", clientInputs(client, library, publication))
-        Files.writeString(source, declaration.replace("private fun helper(x: Nat)", "private type Scratch = Nat\nprivate fun helper(x: Scratch)"))
+        Files.writeString(source, declaration.replace("package nested", "trusted package nested")
+            .replace("public fun leaf", "private axiom assurance(n: Nat): n == n\n" +
+                "private fun guarded(n: Nat): Nat #nothrow #requires static (valid: n == n) = n\npublic fun leaf")
+            .replace("= helper(c.value)", "= guarded(3) using (valid = assurance(3))"))
         val changed = publish("nested", listOf(source), library)
-        assertContains(maintain(export + changed + inputs, 1), "Scratch")
+        assertContains(maintain(export + changed + inputs, 1), "assurance")
         assertEquals(hash, ArtifactIdentity.file(worker).hex)
         listOf(client, source, library).forEach(Files::delete)
         fun check(expected: Int) = maintain(listOf("verify-proof", target.target, target.file.toString(), target.digest,
@@ -327,6 +330,8 @@ class ProofAuditTest {
         val dependency = LogicLibraryInput(library, publication)
         private val target = export("used.$theorem", clientInputs(client, library, publication))
 
+        fun providerProof(name: String): Proof = export(name, inputs + listOf("--publication", publication))
+
         private fun issue(pin: String): WorkerAttachment {
             maintain(command + pin + inputs)
             return WorkerAttachment.read(ProofInput(worker, ArtifactIdentity.file(worker).hex))
@@ -346,15 +351,16 @@ class ProofAuditTest {
             return issue(pin).copy(publication = selected.publication)
         }
 
-        fun verifyInIsolation() {
+        fun verifyInIsolation(): String {
             listOf(client, source, library).forEach(Files::delete)
-            assertContains(check(selected, 0), "verifiedWorker ${selected.target} publication=$publication")
+            return check(selected, 0).also { assertContains(it, "verifiedWorker ${selected.target} publication=$publication") }
         }
 
-        fun check(attachment: WorkerAttachment, expected: Int = 1): String {
+        fun check(attachment: WorkerAttachment, expected: Int = 1, supplement: Proof? = null): String {
             Files.write(worker, attachment.encode())
+            val extra = supplement?.let { listOf("--with-proof", it.file.toString(), it.digest) }.orEmpty()
             return maintain(listOf("verify-proof", target.target, target.file.toString(), target.digest,
-                "--complete", "--with-worker", worker.toString(), ArtifactIdentity.file(worker).hex), expected)
+                "--complete", "--with-worker", worker.toString(), ArtifactIdentity.file(worker).hex) + extra, expected)
         }
     }
 
@@ -531,6 +537,54 @@ class ProofAuditTest {
             stamp.inductive.type, emptyList()), false, emptySet(), emptyMap())
         assertContains(fixture.check(selected.copy(steps = selected.steps + ModuleReplayStep(0, selected.steps.size, unrelated))),
             "unrelated worker family")
+    }
+
+    @Test fun workerEvidenceReplaysSharedTheoremsAndTheirPrivateDefinitions() {
+        val fixture = WorkerFixture("helpers", "Proofs.lym", "Proofs.lymx", "prepared")
+        val selected = fixture.selected
+        val proofs = selected.steps.mapNotNull { it.candidate as? DeclarationCandidate.Theorem }
+        val definitions = selected.steps.mapNotNull { it.candidate as? DeclarationCandidate.Definition }
+        assertEquals(2, definitions.size)
+        assertEquals(2, proofs.size)
+        val alias = definitions.single { it.typeAlias }
+        val privateProof = proofs.single { !it.exported }
+        val publicProof = proofs.single { it.exported }
+        assertEquals(LName("nested.removeZero"), publicProof.replayName)
+        val supplement = fixture.providerProof("nested.removeZero")
+        fixture.rejectSource(fixture.original.replace("plusZeroRight(n)", "refl"), "type mismatch")
+        val anotherProof = fixture.altered(fixture.original.replace("@exact(preserves(n))", "@exact(plusZeroRight(n))"))
+        val result = fixture.verifyInIsolation()
+        assertContains(result, "verified=[nested.removeZero, used.prepared]")
+        assertContains(result, "axioms=[]")
+        val record = ProofAttachment.read(ProofInput(supplement.file, supplement.digest))
+        val forged = record.copy(evidence = record.evidence.map {
+            if (it.name == publicProof.replayName) it.copy(value = LymTerm.Const(LName("lym.core.Nat"))) else it
+        }).encode()
+        Files.write(supplement.file, forged)
+        // Even when the worker already supplied this proof, the additional copy must be checked.
+        val invalidCopy = supplement.copy(digest = ArtifactIdentity.content(forged).hex)
+        assertContains(fixture.check(selected, supplement = invalidCopy), "type mismatch")
+        fun replace(before: DeclarationCandidate, after: DeclarationCandidate?) =
+            selected.copy(steps = selected.steps.mapNotNull { step ->
+                if (step.candidate === before) after?.let { step.copy(candidate = it) } else step
+            }.mapIndexed { i, step -> step.copy(declaration = i) })
+        assertContains(fixture.check(anotherProof), "worker implementation differs")
+        assertContains(fixture.check(replace(alias, null)), "Count")
+        assertContains(fixture.check(replace(privateProof, null)), "preserves")
+        assertContains(fixture.check(replace(publicProof, null)), "removeZero")
+        val wrongProof = privateProof.copy(declaration = privateProof.declaration.copy(value = LymTerm.Const(LName("lym.core.Nat"))))
+        assertContains(fixture.check(replace(privateProof, wrongProof)), "type mismatch")
+        val fakeAxiom = publicProof.declaration.copy(value = null, trusted = true)
+        assertContains(assertFailsWith<LogicInputError> {
+            replace(publicProof, DeclarationCandidate.Definition(fakeAxiom, exported = true)).encode()
+        }.message.orEmpty(), "invalid worker declaration")
+        val equation = DeclarationCandidate.Definition(publicProof.declaration, exported = true)
+        assertContains(fixture.check(replace(publicProof, equation)), "worker logic 'nested.removeZero' differs")
+        val hiddenEquation = DeclarationCandidate.Definition(privateProof.declaration, exported = false)
+        assertContains(fixture.check(replace(privateProof, hiddenEquation)), "worker implementation differs")
+        val extra = privateProof.copy(declaration = privateProof.declaration.copy(name = LName("nested.unrelated")))
+        assertContains(fixture.check(selected.copy(steps = selected.steps + ModuleReplayStep(0, selected.steps.size, extra))),
+            "unrelated worker logic")
     }
 
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {

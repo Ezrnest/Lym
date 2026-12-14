@@ -163,13 +163,13 @@ class ProofAudit:
         self.record(stage, **{stage: diagnostic})
 
     def verify(self, stage, name, additions=(), *, pending=None, verified=(), package=(), actual=(), claims=None,
-               paths=None, required_workers=(), workers=()):
+               paths=None, required_workers=(), workers=(), definitions=()):
         # The issuer's source, libraries and cache must already have been deleted. Each run gets a new JVM.
         pending, claims = pending or {}, claims or {}
         if not set(workers).issubset(required_workers):
             raise ValueError(f"unexpected worker submission for {name}")
         missing = set(required_workers).difference(workers)
-        command = self.command(name, additions, not (pending or missing), workers)
+        command = self.command(name, additions, not (pending or missing or definitions), workers)
         lines = self.run(stage, self.maintenance, command, self.receiver, self.environment)
         rules = [line for line in lines if line.startswith("kernelRules=[")]
         if len(rules) != 1 or rules == ["kernelRules=[]"] or self.rules is not None and rules != self.rules:
@@ -180,7 +180,7 @@ class ProofAudit:
             f"verified proof {name} publication={self.files[name]['publication']}",
             f"verified={names({name, *verified})}", f"opaque={names(pending)}",
             *(f"opaque {entry} publication={pending[entry]}" for entry in sorted(pending)),
-            "opaqueDefinitions=[]",
+            f"opaqueDefinitions={names(definitions)}",
             *(f"pendingWorker {entry} publication={self.worker_files[entry]['publication']}" for entry in sorted(missing)),
             *(f"verifiedWorker {entry} publication={self.worker_files[entry]['publication']}" for entry in sorted(workers)),
             f"packageAxioms={names(package)}", f"axioms={names(actual)}",
@@ -189,9 +189,12 @@ class ProofAudit:
         ]
         dependency_lines = [line for line in lines if line.startswith("dependency ")]
         endpoints = [line.split(" -> ")[-1] for line in dependency_lines]
+        # A linked computation with only a published type can be both an opaque
+        # definition and a pending worker. Its dependency path is unique.
+        required_endpoints = {*pending, *actual, *definitions, *(f"{w}.$linkedEntry" for w in required_workers)}
         if (lines != [*expected, *dependency_lines, *rules]
-                or sorted(endpoints) != sorted([*pending, *actual, *(f"{w}.$linkedEntry" for w in required_workers)])
+                or sorted(endpoints) != sorted(required_endpoints)
                 or any(not line.startswith(f"dependency {name} -> ") for line in dependency_lines)
                 or paths is not None and dependency_lines != paths):
-            raise RuntimeError(f"unexpected {stage} proof audit: {lines}")
+            raise RuntimeError(f"unexpected {stage} proof audit: {[line for line in lines if line not in rules]}")
         self.record(stage, **{stage: lines})

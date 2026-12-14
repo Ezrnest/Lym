@@ -903,8 +903,7 @@ class CheckedModule private constructor(
      * selected public layouts and declared imports are available before checking the private inputs.
      * Build the computation from the new dispatch image, never from the imported observation. */
     fun verifyWorkerEvidence(
-        target: LName, regenerate: Set<LName>, declaredLayouts: Set<LName>, families: Set<LName>,
-        staticParameters: Map<LName, Int>, install: InstallationTransaction.((LName) -> Unit) -> Unit,
+        target: LName, selection: WorkerSelection, install: InstallationTransaction.((LName) -> Unit) -> Unit,
     ): VerifiedWorkerEvidence {
         val symbol = target.child("\$linkedEntry")
         val entry = checked.environment.lookup(symbol)
@@ -915,6 +914,8 @@ class CheckedModule private constructor(
         // Regenerate the provider's layouts. Importing the provider itself here would also
         // import the very effect contract and public observation that are being checked.
         val visibleImports = interfaceImports
+        val regenerate = selection.regenerate
+        val declaredLayouts = selection.declaredLayouts
         val publicLayouts = regenerate + declaredLayouts
         if (regenerate.any { it in declaredLayouts } || publicLayouts.any { it !in exports || it !in nominalClasses }) {
             throw CoreKernelException("unknown public worker layout for '$target'")
@@ -930,8 +931,8 @@ class CheckedModule private constructor(
                 }
             }
             if (layouts.isNotEmpty()) throw CoreKernelException("missing worker layout '${layouts.keys.first()}'")
-            for (family in families) registerConstructorParameters(family, staticParameters)
-            if (constructorParameters != staticParameters) throw CoreKernelException("invalid worker constructor parameters")
+            for (family in selection.families) registerConstructorParameters(family, selection.staticParameters)
+            if (constructorParameters != selection.staticParameters) throw CoreKernelException("invalid worker constructor parameters")
         }
         val program = replay.effectPrograms[target] as? CheckedEffectProgram
             ?: throw CoreKernelException("missing worker implementation for '$target'")
@@ -952,7 +953,7 @@ class CheckedModule private constructor(
         val implementation = replay.workerDeclarations(target, rebuilt.declaration)
         val included = implementation.mapTo(hashSetOf()) { it.name }
         val required = implementation.mapNotNull { it.family }
-        if (required.mapTo(hashSetOf()) { it.family.name } != families) {
+        if (required.mapTo(hashSetOf()) { it.family.name } != selection.families) {
             throw CoreKernelException("missing or unrelated worker family for '$target'")
         }
         for (family in required) {
@@ -964,7 +965,9 @@ class CheckedModule private constructor(
         if (replay.programs.keys.any { it !in included }) {
             throw CoreKernelException("unrelated worker helper for '$target'")
         }
-        if ((closure + replay.programs.keys).any { (it in replay.exports) != (it in exports) }) {
+        checked.environment.checkWorkerLogic(selection, implementation)
+        val authored = closure + replay.programs.keys + selection.theorems + selection.definitions
+        if (authored.any { (it in replay.exports) != (it in exports) }) {
             throw CoreKernelException("worker implementation differs from the publication for '$target': declaration visibility")
         }
         for (name in replay.nominalClasses.keys) {
@@ -975,8 +978,8 @@ class CheckedModule private constructor(
         }
         val surface = replay.publicationInterface()
         val signature = surface.effects.single { it.name == target }
-        val proofs = replay.certificates.keys.intersect(included)
-        val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + proofs, replay.workerTypes)
+        val obligations = replay.certificates.keys.intersect(included) - selection.theorems
+        val dependencies = replay.checked.environment.evidenceReport(target, selection.theorems, closure + obligations, replay.workerTypes)
         return VerifiedWorkerEvidence(signature, surface.nominalClasses.filter { it.name in declaredLayouts },
             dependencies, implementation)
     }
