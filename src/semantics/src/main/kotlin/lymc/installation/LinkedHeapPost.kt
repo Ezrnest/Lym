@@ -80,7 +80,7 @@ internal class HeapEntryReads(
         values: List<LymTerm>, observations: List<LymTerm>, objects: Map<SirHeapReceiver.Parameter, CompletionObject>,
         changes: List<CompletedProjectionChange>, facts: List<LymTerm>, available: List<CompletionObject>,
         claims: List<SirHeapPost>, law: LymTerm,
-    ): LymTerm {
+    ): LymTerm? {
         val known by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, facts, includeLocalProofs = true) }
         val equations = reads(kernel, scope, world, rank, heap, values, observations, objects).map { read ->
             if (kernel.isDefEq(scope, read.type, read.actual, read.packet)) {
@@ -98,7 +98,7 @@ internal class HeapEntryReads(
             val reads = claims.flatMap { claim ->
                 claim.observations.filter { it.phase == SirHeapPhase.ENTRY && ObservedReceiver.from(claim, it) == path }
             }.map { it.projection }.distinct()
-            selection.read(path).apply(available, changes, { known }, current, reads)
+            selection.read(path).apply(available, changes, { known }, current, reads) ?: return null
         }
     }
 }

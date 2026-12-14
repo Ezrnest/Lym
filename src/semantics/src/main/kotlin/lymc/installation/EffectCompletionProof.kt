@@ -2515,14 +2515,18 @@ private class EffectCompletionProof(
     ): List<LymTerm> = if (known.isEmpty()) emptyList() else listOf(allocationReadinessProof(machine.parameters.first(),
         machine.levels.first(), heapAt(machine, before), known.values.toList(), LymTerm.Const(truth), LymTerm.Const(truth.child("intro"))))
 
+    /** Without a position for an entry selection the call law is
+     * unavailable. A partial exit proof may proceed with no observation. */
     private fun enterCall(
         scope: CoreContext, machine: CompletionMachine, before: CompletionState, known: Map<SirHeapReceiver.Parameter, CompletionObject>,
         post: CompletionCallPosts?, arguments: EffectCallPacketArguments, law: LymTerm, values: List<LymTerm> = arguments.values,
-    ): LymTerm {
+    ): LymTerm? {
         if (post == null) return callReadiness(machine, before, known).fold(law, LymTerm::App)
         val admitted = known.values.fold(law) { current, at -> LymTerm.App(LymTerm.App(current, at.position), at.declaration) }
         return post.entry.apply(kernel, scope, machine.parameters.first(), machine.levels.first(), heapAt(machine, before.value),
             values, arguments.observations, known, before.projectionChanges, before.facts, before.objects, post.claims, admitted)
+            ?: if (machine.runProof == RunProof.Exit) null else
+                reject("selected call needs the current heap position of the reference in its entry field")
     }
 
     private fun callOpenFields(
@@ -2715,8 +2719,9 @@ private class EffectCompletionProof(
         val known = callPositions(scope, machine, before, name, call.dataArguments)
         val fields = if (post == null) callOpenFields(scope, machine, before, name, call.dataArguments) else emptyList()
         val law = listOf(before.value, growthFor(scope, machine, before)).fold(checkNotNull(call.lawAtEntry), LymTerm::App)
-        val finished = fields.fold(enterCall(scope, machine, before, known, post, invocation.checked.arguments, law, call.dataArguments),
-            LymTerm::App)
+        val entered = enterCall(scope, machine, before, known, post, invocation.checked.arguments, law, call.dataArguments)
+            ?: return proveUnconstrainedExit(scope, machine, result, program, before, target)
+        val finished = fields.fold(entered, LymTerm::App)
         val observation = callObservation(scope, machine, name, invocation.checked, finished, post, known)
         val predicate = observation?.predicate ?: CompletionDemand.Finish.post(machine, result)
         val completion = applyConstant(machine.runProof.rule(invokeCompletion, invokeExit), listOf(machine.levels.first()),
@@ -2744,7 +2749,9 @@ private class EffectCompletionProof(
         val operands = if (post == null) listOf(call.argument) else args.workerOperands
         val fields = if (post == null) callOpenFields(scope, machine, before, reference.instance.target, args.values) else emptyList()
         val law = (operands + listOf(before.value, growth)).fold(call.law, LymTerm::App)
-        val worker = fields.fold(enterCall(scope, machine, before, known, post, args, law), LymTerm::App)
+        val entered = enterCall(scope, machine, before, known, post, args, law)
+            ?: return proveUnconstrainedExit(scope, machine, result, program, before, target)
+        val worker = fields.fold(entered, LymTerm::App)
         val observed = callObservation(scope, machine, reference.instance.target,
             CheckedCallOperands(args, result, null), worker, post, known)
         val predicate = observed?.predicate ?: CompletionDemand.Finish.post(machine, result)
@@ -2760,19 +2767,18 @@ private class EffectCompletionProof(
         val actual = laws.invocation.actual(scope, site, checkNotNull(argumentAccessor))
         val growth = growthFor(scope, machine, before)
         val law = laws.exit
-        val completed: LymTerm
-        val observation: ObservedCallExit?
-        if (law == null) {
-            check(machine.runProof == RunProof.Exit)
-            completed = machine.apply(unconstrainedExitPost, listOf(result, program, before.value))
-            observation = null
-        } else {
-            val known = callPositions(scope, machine, before, "callback", actual.values, law.objects.entries)
-            val registered = listOf(before.value, growth).fold(law.invocation.apply(scope, actual), LymTerm::App)
-            completed = enterCall(scope, machine, before, known, law.posts, actual, registered)
-            val returned = law.objects.result?.let { callResultPosition(scope, machine, it, result) }
-            observation = observedExit(scope, machine, completed, law.posts, known, returned)
+        val entered = law?.let {
+            val known = callPositions(scope, machine, before, "callback", actual.values, it.objects.entries)
+            val registered = listOf(before.value, growth).fold(it.invocation.apply(scope, actual), LymTerm::App)
+            val completed = enterCall(scope, machine, before, known, it.posts, actual, registered) ?: return@let null
+            val returned = it.objects.result?.let { shape -> callResultPosition(scope, machine, shape, result) }
+            completed to observedExit(scope, machine, completed, it.posts, known, returned)
         }
+        val completed = entered?.first ?: run {
+            check(machine.runProof == RunProof.Exit)
+            machine.apply(unconstrainedExitPost, listOf(result, program, before.value))
+        }
+        val observation = entered?.second
         val framed = laws.frame?.let { frame ->
             val terms = frame.policy.boundary.at(machine.levels.first(), machine.parameters.first(),
                 actual.values, emptyList(), actual.generics)
@@ -2827,7 +2833,9 @@ private class EffectCompletionProof(
             virtualCallAdmissions(scope, machine, before, call.reference, invocation.actualArguments)
         } else emptyList()
         val law = (lawArguments + listOf(before.value, growth) + virtual).fold(call.law, LymTerm::App)
-        val completed = fields.fold(enterCall(scope, machine, before, known, post, checked.arguments, law), LymTerm::App)
+        val entered = enterCall(scope, machine, before, known, post, checked.arguments, law)
+            ?: return compose(machine.apply(unconstrainedExitPost, listOf(result, program, before.value)), null)
+        val completed = fields.fold(entered, LymTerm::App)
         return compose(completed, callObservation(scope, machine, target.target, checked, completed, post, known))
     }
 

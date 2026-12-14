@@ -71,7 +71,7 @@ internal class EntrySelections(
         fun apply(
             available: List<CompletionObject>, changes: List<CompletedProjectionChange>, facts: () -> ExitObservationProofs,
             law: LymTerm, fields: List<SirHeapProjection>,
-        ): LymTerm {
+        ): LymTerm? {
             fun rewrite(proof: LymTerm, update: ObservedHeapEquality): LymTerm {
                 val statement = kernel.infer(scope, proof)
                 val body = statement.abstractOccurrences(update.actual) ?: return proof
@@ -82,7 +82,7 @@ internal class EntrySelections(
             val direct = findCompletionObject(kernel, scope, place, available)
             val update = if (direct == null) reader.afterWrites(kernel, scope, rank, heap, owner, changes, facts) else null
             val known = direct ?: update?.let { findCompletionObject(kernel, scope, at(it.value), available) }
-                ?: throw CoreKernelException("selected call needs the current heap position of the reference in its entry field")
+                ?: return null
             val established = if (update == null) law else rewrite(law, update)
             var applied: LymTerm = LymTerm.App(LymTerm.App(established, known.position), known.declaration)
             if (changes.isEmpty() || fields.isEmpty()) return applied

@@ -67,6 +67,48 @@ class NominalObservationTest {
         public fun stored(c: Box<Nat>,value: Nat): Unit #nothrow #ensures { c.current == value } = put(c,value)
     """.trimIndent()
 
+    @Test fun anUnwitnessedSelectionProvidesNoCompletionOrExitFacts() {
+        val file = root.resolve("views").createDirectories().resolve("Packet.lym")
+        val program = """
+            package views
+            import lym.core.*
+            import lym.collections.array.*
+            public class Packet(var data: MutableArray<Nat,3>,var count: Nat) {
+                public ghost val values: Array<Nat,3> = this.data.snapshot()
+                public fun touch(): Unit #nothrow #terminating
+                    #ensures { this.values == old(this.values) }
+                    #ensures { this.count == 1 } {
+                    this.count = 1
+                }
+            }
+            public fun set(c: Packet): Unit #nothrow
+                #ensures { c.count == Nat.Succ(old(c.count)) } {
+                val n = c.count
+                c.touch()
+                c.count = Nat.Succ(n)
+            }
+
+            public fun established(c: Packet): Unit #nothrow #terminating
+                #ensures { c.values == old(c.values) }
+                #ensures { c.count == 1 } = c.touch()
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(program)
+            val checked = session.check(listOf(file), listOf(root)).selectExport("views.set")
+            assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            for ((bad, reason) in listOf(
+                program.replace("c.count == Nat.Succ(old(c.count))", "c.count == 1")
+                    .replace("c.count = Nat.Succ(n)", "") to "#ensures",
+                program.replaceFirst("fun set(c: Packet): Unit #nothrow", "fun set(c: Packet): Unit #nothrow #terminating") to
+                    "current heap position",
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), reason)
+            }
+        }
+    }
+
     @Test fun anAccessFramePreservesTheCurrentProjectionOnBothExits() {
         val file = root.resolve("kept").createDirectories().resolve("Box.lym")
         val program = """
