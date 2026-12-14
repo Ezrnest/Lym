@@ -165,6 +165,80 @@ private fun gather<A: Type,n: Size>(src: MutableArray<Option<A>,n>,count: Size):
     return items
 }
 
+private fun shiftRight<A: Type,n: Size>(data: MutableArray<Option<A>,n>,top: Index<n>,i: Size): Index<n>
+    #nothrow #terminating
+    #reads {data} #modifies {data}
+    #ensures { natLe(i.toNat,top.value.toNat) ->
+        And<result.value == i,gap(old(data.snapshot()),data.snapshot(),result.value.toNat,top.value.toNat)> } {
+    ghost val before = data.snapshot()
+    var index: Index<n> = top
+    check { Lt<top.value.toNat,n.toNat> } by proof { @exact(top.valid) }
+    var remaining: Nat = top.value.toNat
+    check { gap(before,before,remaining,top.value.toNat) } by proof { @exact(gapStart(before,top.value.toNat)) }
+    check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,remaining) } by proof { @intro(p) @exact(p) }
+    while (true)
+        #invariant { gap(before,data.snapshot(),remaining,top.value.toNat) }
+        #invariant { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,remaining) }
+        #invariant { Lt<remaining,n.toNat> }
+        #decreases { remaining } {
+        ghost val prior = remaining
+        ghost val current = data.snapshot()
+        when (remaining) {
+            case Zero => {
+                val inside = check { Lt<Nat.Zero,n.toNat> } by proof { @assumption() }
+                val started = check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,Nat.Zero) } by proof { @assumption() }
+                val moved = check { gap(before,current,Nat.Zero,top.value.toNat) } by proof { @assumption() }
+                val position = Index<n>(Size(Nat.Zero),inside)
+                check { natLe(i.toNat,top.value.toNat) -> And<position.value == i,gap(before,current,position.value.toNat,top.value.toNat)> } by proof {
+                    @exact(stopRight(before,current,i,Nat.Zero,top.value.toNat,inside,moved,started,leZero(i.toNat)))
+                }
+                index = position
+                break
+            }
+            case Succ(previous) => {
+                if (i <= Size(previous)) {
+                    val test = check { sizeLessEqual(i,Size(previous)) == true } by proof { @assumption() }
+                    val low = check { natLe(i.toNat,previous) } by proof { @exact(natLeBoolTrue(i.toNat,previous,test)) }
+                    check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,previous) } by proof {
+                        @exact(stepLimit(i.toNat,top.value.toNat,previous,low))
+                    }
+                    val outside = check { Lt<Nat.Succ(previous),n.toNat> } by proof { @assumption() }
+                    val inside = check { Lt<previous,n.toNat> } by proof {
+                        @exact(natLeOfSucc(Nat.Succ(previous),n.toNat,outside))
+                    }
+                    val from = Index<n>(Size(previous),inside)
+                    val to = Index<n>(Size(Nat.Succ(previous)),outside)
+                    val value = data.getIndexed(from)
+                    val saw = check { value == current.getIndexed(from) } by proof { @assumption() }
+                    val moved = check { gap(before,current,Nat.Succ(previous),top.value.toNat) } by proof { @assumption() }
+                    data.setIndexed(to,value)
+                    check { gap(before,current.updatedIndexed(to,value),previous,top.value.toNat) } by proof {
+                        @exact(moveRight(before,current,previous,top.value.toNat,inside,outside,value,saw,moved))
+                    }
+                    remaining = previous
+                    check { Lt<remaining,prior> } by proof { @exact(ltSucc(previous)) }
+                    continue
+                } else {
+                    val test = check { sizeLessEqual(i,Size(previous)) == false } by proof { @assumption() }
+                    val stop = check { natLe(Nat.Succ(previous),i.toNat) } by proof {
+                        @exact(natLeBoolFalseLt(i.toNat,previous,test))
+                    }
+                    val inside = check { Lt<Nat.Succ(previous),n.toNat> } by proof { @assumption() }
+                    val started = check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,Nat.Succ(previous)) } by proof { @assumption() }
+                    val moved = check { gap(before,current,Nat.Succ(previous),top.value.toNat) } by proof { @assumption() }
+                    val position = Index<n>(Size(Nat.Succ(previous)),inside)
+                    check { natLe(i.toNat,top.value.toNat) -> And<position.value == i,gap(before,current,position.value.toNat,top.value.toNat)> } by proof {
+                        @exact(stopRight(before,current,i,Nat.Succ(previous),top.value.toNat,inside,moved,started,stop))
+                    }
+                    index = position
+                    break
+                }
+            }
+        }
+    }
+    return index
+}
+
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
     public ghost val allocation: Storage<A> = this.backing
     public ghost val length: Size = this.count
@@ -350,19 +424,55 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         } else { throw RuntimeException("inconsistent capacity") }
     }
 
-    public fun insert(i: Size, element: A): Unit
+    public fun insert(i: Size, element: A): Unit #terminating
         #requires { valid: natLe(i.toNat,this.length.toNat) } else throw RuntimeException("insertion point out of range")
-        #ensures { this.length == old(this.length) + 1 } {
+        #ensures { this.length == old(this.length) + 1 }
+        #ensures { old(this.dense) -> this.dense }
+        #ensures { this.at(i) == Option.some<A>(element) }
+        #ensures { insertsElement(old(this.contents),old(this.length),i,element,this.contents) }
+        #ensures { listSize(this.contents) == Nat.Succ(listSize(old(this.contents))) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures throws { this.contents == old(this.contents) } {
+        ghost val length = this.length
+        val within = check { natLe(i.toNat,length.toNat) } by proof { @assumption() }
         val n = this.count
-        this.reserve(n + 1)
-        val data = this.backing.slots
-        var k: Size = n
-        while (k > i) {
-            lym.collections.array.set(data,k,lym.collections.array.get(data,k - 1))
-            k = k - 1
-        }
-        lym.collections.array.set(data,i,Option.some<A>(element))
-        this.count = n + 1
+        ghost val initial = this.contents
+        val same = check { n == length } by proof { @assumption() }
+        val allowed = check { natLe(i.toNat,n.toNat) } by proof { @rewrite(same) @exact(within) }
+        val next = n + 1
+        this.reserve(next)
+        val store = this.backing
+        val slots = store.slots
+        if (n < store.capacity) {
+            val fit = check { sizeLess(n,store.capacity) == true } by proof { @assumption() }
+            val room = check { Lt<n.toNat,store.capacity.toNat> } by proof {
+                @exact(natLeBoolTrue(Nat.Succ(n.toNat),store.capacity.toNat,fit))
+            }
+            ghost val before = slots.snapshot()
+            val preserved = check { prefixValues(before,n.toNat) == initial } by proof { @assumption() }
+            val point = shiftRight(slots,Index<store.capacity>(n,room),i)
+            ghost val shifted = slots.snapshot()
+            val done = check { natLe(i.toNat,n.toNat) ->
+                And<point.value == i,gap(before,shifted,point.value.toNat,n.toNat)> } by proof { @assumption() }
+            slots.setIndexed(point,Option.some<A>(element))
+            ghost val out = prefixValues(shifted.updatedIndexed(point,Option.some<A>(element)),next.toNat)
+            val split = check { Split(prefixValues(before,i.toNat),prefixValues(before,n.toNat),out,element) } by proof {
+                @exact(filledRight(before,shifted,n,i,element,point,allowed)(done))
+            }
+            check { liveElement(shifted.updatedIndexed(point,Option.some<A>(element)),next,i) == Option.some<A>(element) } by proof {
+                @exact(writtenRight(before,shifted,n,i,element,point,allowed)(done))
+            }
+            check { insertsElement(initial,n,i,element,out) } by proof {
+                @rewriteBack(preserved)
+                @exact(splitInsertion(before,n,i,element,out,allowed,split))
+            }
+            val longer = check { listSize(out) == Nat.Succ(listSize(initial)) } by proof {
+                @rewriteBack(preserved)
+                @exact(splitGrowth(prefixValues(before,i.toNat),prefixValues(before,n.toNat),out,element,split))
+            }
+            check { complete(initial,n) -> complete(out,next) } by proof { @exact(grewComplete(initial,n,out,longer)) }
+            this.count = next
+        } else { throw RuntimeException("inconsistent capacity") }
     }
 
     public fun removeAt(i: Size): A

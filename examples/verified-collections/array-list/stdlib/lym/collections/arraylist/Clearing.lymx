@@ -29,8 +29,7 @@ internal theorem extendRelease<A: Type,n: Size>(xs: Array<Option<A>,n>,k: Nat,en
         }
         case Decidable.isFalse(diff) => {
             @rewrite(otherSlot(xs,k,valid,Option.none<A>,i,diff))
-            @exact(seen(i)(natLeBeforeSuccessor(Nat.Succ(k),i,low,
-                { eq -> diff(natSuccInjective(k,i,eq)) }))(high))
+            @exact(seen(i)(strictlyBefore(k,i,low,diff))(high))
         }
     }
 }

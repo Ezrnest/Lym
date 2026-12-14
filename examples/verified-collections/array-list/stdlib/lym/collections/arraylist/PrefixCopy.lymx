@@ -29,7 +29,7 @@ private theorem ordered<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,fi
     }
 }
 
-private theorem strictlyBefore(k: Nat,i: Nat,order: natLe(k,i),different: Not<k == i>): Lt<k,i> by proof {
+internal theorem strictlyBefore(k: Nat,i: Nat,order: natLe(k,i),different: Not<k == i>): Lt<k,i> by proof {
     @exact(natLeBeforeSuccessor(Nat.Succ(k),i,order,{ equal -> different(natSuccInjective(k,i,equal)) }))
 }
 

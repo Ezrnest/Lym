@@ -26,7 +26,7 @@ check { sum == 63 }
 
 `copyPrefix` 已在两个不同长度的数组上证明终止、无异常、读写上界、源快照保持及[前缀复制](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)。反向与正向循环在回边上都须证明实际堆满足区间命题。[序列模型](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Contents.lymx)已将逐槽复制证明转为前缀序列相等。`reserve` 在正常与异常出口均证明 `this.contents == old(this.contents)`，独立客户通过别名转发该保证。`reserve` 和 `add` 已证明终止。`add` 的正常后件将实际写后的序列与入口序列追加一个元素联系起来，异常后件保持内容和长度。客户 `appendTwice` 经过别名验证两次尾插的顺序，第二次失败时第一次的结果仍可见。所有前缀的逻辑序列长度都不超过计数。每个下标的实际读写次数仍需单独证明。
 
-[有效前缀定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)已证明 `dense` 等价于所有有效槽都已占用。此时长度不超过容量，且每个下标对应同一个公开序列元素。构造器建立 `dense`，尾插与单点替换正常返回时保持它。独立客户从空表构造、追加、替换到读回单元素序列，全程只用公开后件与模型定理。其余修改路径仍须分别证明保持性。
+[有效前缀定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)已证明 `dense` 等价于所有有效槽都已占用。此时长度不超过容量，且每个下标对应同一个公开序列元素。构造器建立 `dense`，尾插、插入和单点替换正常返回时保持它。独立客户从空表构造、追加、替换到读回单元素序列，全程只用公开后件与模型定理。其余修改路径仍须分别证明保持性。
 
 [定长缓冲区示例](../../../examples/program-contracts/buffer/buffers/Buffer.lym)已用私有数组字段验证了槽位写入、整个数组的更新等式和计数器更新。[独立客户](../../../examples/program-contracts/buffer/bufferclient/Main.lym)能够为任意元素类型和长度证明同下标写后读，回调只能访问公开观察选定的范围。[双数组用例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)核验同一对象上两个数组字段与计数器交错更新时彼此保持。
 
@@ -57,6 +57,8 @@ check { sum == 63 }
 例如自身追加需要先确定输入的有效长度和内容关系。遍历的上界不能随目标增长。证明可使用入口模型，实现可在证明原前缀保持后复用它，无需为逻辑上的 `old` 额外复制输入。
 
 [下标读取](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Positions.lymx)和[单点替换](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Replacement.lymx)已经连接实际的 `get`、`set` 与入口序列。两个方法都证明终止。客户通过别名证明了同位置写后读，且不需要知道存储表示。把槽位下标等同于序列下标时仍显式要求入口序列长度等于逻辑计数。写范围目前约束到入口数组，进一步缩小到单槽需要在入口证明该下标也在物理范围内。
+
+`insert` 的[右移证明](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Gap.lymx)同时跟踪未改写的前缀和已经右移一格的后缀。实际写入新元素后，序列长度加一。在入口 `dense` 下，[内容后件](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Insertion.lymx)恰为取前 `i` 项，接上新元素和剩余各项。正常返回还保证 `at(i)` 读回所写的值。函数体抛出时保持长度和内容。
 
 `clear` 保持存储身份，归零长度并建立空序列和 `dense`。它还[逐步证明旧的有效区间全部释放](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Clearing.lymx)。释放命题直接观察物理槽位，不能从零长度推出。若遍历期间的重入保护或容量检查拒绝操作，长度和内容不变。
 

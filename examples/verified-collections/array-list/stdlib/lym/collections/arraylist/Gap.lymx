@@ -1,0 +1,180 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+import lym.collections.array.*
+import lym.collections.listAppend
+import lym.collections.listAppendNilRight
+import lym.collections.listAppendAssoc
+
+// Inserting into xs and removing from ys share the very same relation.
+// Below i both arrays agree. Starting at i, element j of xs occurs at j+1
+// in ys. No constraint is imposed on the item in the gap itself.
+internal ghost fun gap<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,i: Nat,end: Nat): Prop #transparent =
+    And<(j: Nat) -> Lt<j,i> -> slot(ys,j) == slot(xs,j),
+        (j: Nat) -> natLe(i,j) -> Lt<j,end> -> slot(ys,Nat.Succ(j)) == slot(xs,j)>
+
+internal theorem separate(i: Nat,j: Nat,before: Lt<i,j>): Not<i == j> by proof {
+    @intro(same)
+    @exact(natLeSuccIrreflexive(i,transport({ k: Nat -> Lt<i,k> },j,i,eqSym(i,j,same),before)))
+}
+
+internal theorem meet(i: Nat,j: Nat,left: natLe(i,j),right: natLe(j,i)): i == j by proof {
+    when (natDecidableEq(i,j)) {
+        case Decidable.isTrue(same) => @exact(same)
+        case Decidable.isFalse(diff) => {
+            @have(impossible, False) {
+                @exact(natLeSuccIrreflexive(i,natLeTransitive(Nat.Succ(i),j,i,strictlyBefore(i,j,left,diff),right)))
+            }
+            when (impossible) {}
+        }
+    }
+}
+
+internal theorem gapStart<A: Type,n: Size>(xs: Array<Option<A>,n>,end: Nat): gap(xs,xs,end,end) by proof {
+    @have(tail, (j: Nat) -> natLe(end,j) -> Lt<j,end> -> slot(xs,Nat.Succ(j)) == slot(xs,j)) {
+        @intro(j) @intro(low) @intro(high)
+        @have(absurd, False) { @exact(natLeSuccIrreflexive(j,natLeTransitive(Nat.Succ(j),end,j,high,low))) }
+        when (absurd) {}
+    }
+    @have(head, (j: Nat) -> Lt<j,end> -> slot(xs,j) == slot(xs,j)) {
+        @intro(j) @intro(below) @exact(refl)
+    }
+    @exact(And(head,tail))
+}
+
+internal theorem gapPrefix<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,i: Nat,end: Nat,
+    moved: gap(xs,ys,i,end)): prefixValues(ys,i) == prefixValues(xs,i) by proof {
+    @destruct(moved,And(head,_))
+    @exact(sameValues(xs,ys,i,head))
+}
+
+internal theorem fillCell<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Nat,valid: Lt<i,n.toNat>,x: Option<A>):
+    slot(xs.updatedIndexed(Index<n>(Size(i),valid),x),i) == x by proof {
+    @rewrite(slotRead(xs.updatedIndexed(Index<n>(Size(i),valid),x),i,valid))
+    @exact(getUpdatedSame(xs,Index<n>(Size(i),valid),x))
+}
+
+internal theorem moveRight<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,k: Nat,end: Nat,
+    inside: Lt<k,n.toNat>,outside: Lt<Nat.Succ(k),n.toNat>,x: Option<A>,
+    saw: x == ys.getIndexed(Index<n>(Size(k),inside)),moved: gap(xs,ys,Nat.Succ(k),end)):
+    gap(xs,ys.updatedIndexed(Index<n>(Size(Nat.Succ(k)),outside),x),k,end) by proof {
+    @destruct(moved,And(head,tail))
+    @have(front, (j: Nat) -> Lt<j,k> ->
+        slot(ys.updatedIndexed(Index<n>(Size(Nat.Succ(k)),outside),x),j) == slot(xs,j)) {
+        @intro(j) @intro(below)
+        @have(prior, Lt<j,Nat.Succ(k)>) { @exact(natLeStep(Nat.Succ(j),k,below)) }
+        @rewrite(otherSlot(ys,Nat.Succ(k),outside,x,j,{ eq -> separate(j,Nat.Succ(k),prior)(eqSym(Nat.Succ(k),j,eq)) }))
+        @exact(head(j)(prior))
+    }
+    @have(back, (j: Nat) -> natLe(k,j) -> Lt<j,end> ->
+        slot(ys.updatedIndexed(Index<n>(Size(Nat.Succ(k)),outside),x),Nat.Succ(j)) == slot(xs,j)) {
+        @intro(j) @intro(low) @intro(high)
+        when (natDecidableEq(k,j)) {
+            case Decidable.isTrue(same) => {
+                @rewriteBack(same)
+                @rewrite(fillCell(ys,Nat.Succ(k),outside,x))
+                @rewrite(saw)
+                @rewriteBack(slotRead(ys,k,inside))
+                @exact(head(k)(ltSucc(k)))
+            }
+            case Decidable.isFalse(diff) => {
+                @rewrite(otherSlot(ys,Nat.Succ(k),outside,x,Nat.Succ(j),{ eq -> diff(natSuccInjective(k,j,eq)) }))
+                @exact(tail(j)(strictlyBefore(k,j,low,diff))(high))
+            }
+        }
+    }
+    @exact(And(front,back))
+}
+
+internal theorem fillGap<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,i: Nat,end: Nat,
+    valid: Lt<i,n.toNat>,x: A,moved: gap(xs,ys,i,end)):
+    gap(xs,ys.updatedIndexed(Index<n>(Size(i),valid),Option.some<A>(x)),i,end) by proof {
+    @destruct(moved,And(head,tail))
+    @have(front, (j: Nat) -> Lt<j,i> ->
+        slot(ys.updatedIndexed(Index<n>(Size(i),valid),Option.some<A>(x)),j) == slot(xs,j)) {
+        @intro(j) @intro(below)
+        @rewrite(otherSlot(ys,i,valid,Option.some<A>(x),j,{ eq -> separate(j,i,below)(eqSym(i,j,eq)) }))
+        @exact(head(j)(below))
+    }
+    @have(back, (j: Nat) -> natLe(i,j) -> Lt<j,end> ->
+        slot(ys.updatedIndexed(Index<n>(Size(i),valid),Option.some<A>(x)),Nat.Succ(j)) == slot(xs,j)) {
+        @intro(j) @intro(low) @intro(high)
+        @rewrite(otherSlot(ys,i,valid,Option.some<A>(x),Nat.Succ(j),separate(i,Nat.Succ(j),low)))
+        @exact(tail(j)(low)(high))
+    }
+    @exact(And(front,back))
+}
+
+internal type Split<A: Type>(head: List<A>,xs: List<A>,ys: List<A>,x: A) =
+    Exists<List<A>,{ tail: List<A> -> And<xs == listAppend(head,tail),ys == listAppend(head,List.cons<A>(x,tail))> }>
+
+internal theorem splitAtEnd<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,end: Nat,x: A,
+    moved: gap(xs,ys,end,end),written: slot(ys,end) == Option.some<A>(x)):
+    Split(prefixValues(xs,end),prefixValues(xs,end),prefixValues(ys,Nat.Succ(end)),x) by proof {
+    @have(grew, prefixValues(ys,Nat.Succ(end)) == listAppend(prefixValues(xs,end),List.cons<A>(x,List.nil<A>))) {
+        @rewrite(prefixStep(ys,end))
+        @rewrite(gapPrefix(xs,ys,end,end,moved))
+        @rewrite(written)
+        @exact(refl)
+    }
+    @exact(Exists(List.nil<A>,And(eqSym(listAppend(prefixValues(xs,end),List.nil<A>),prefixValues(xs,end),
+        listAppendNilRight(prefixValues(xs,end))),grew)))
+}
+
+internal theorem extendSplit<A: Type>(head: List<A>,xs: List<A>,ys: List<A>,x: A,entry: Option<A>,
+    split: Split(head,xs,ys,x)): Split(head,includeSlot(xs,entry),includeSlot(ys,entry),x) by proof {
+    when (entry) {
+        case Option.none => @exact(split)
+        case Option.some(y) => {
+            @destruct(split,Exists(tail,And(left,right)))
+            @have(small, listAppend(xs,List.cons<A>(y,List.nil<A>)) ==
+                listAppend(head,listAppend(tail,List.cons<A>(y,List.nil<A>)))) {
+                @rewrite(left)
+                @exact(listAppendAssoc(head,tail,List.cons<A>(y,List.nil<A>)))
+            }
+            @have(large, listAppend(ys,List.cons<A>(y,List.nil<A>)) ==
+                listAppend(head,List.cons<A>(x,listAppend(tail,List.cons<A>(y,List.nil<A>))))) {
+                @rewrite(right)
+                @exact(listAppendAssoc(head,List.cons<A>(x,tail),List.cons<A>(y,List.nil<A>)))
+            }
+            @exact(Exists(listAppend(tail,List.cons<A>(y,List.nil<A>)),And(small,large)))
+        }
+    }
+}
+
+internal theorem gapSplit<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,end: Nat,x: A):
+    (i: Nat) -> natLe(i,end) -> gap(xs,ys,i,end) -> slot(ys,i) == Option.some<A>(x) ->
+    Split(prefixValues(xs,i),prefixValues(xs,end),prefixValues(ys,Nat.Succ(end)),x) by proof {
+    @induct(end) {
+        case Nat.Zero => {
+            @intro(i) @intro(valid)
+            @rewrite(natLeZeroEq(i,valid))
+            @exact(splitAtEnd(xs,ys,Nat.Zero,x))
+        }
+        case Nat.Succ(k) with ih => {
+            @intro(i) @intro(valid)
+            when (natDecidableEq(i,Nat.Succ(k))) {
+                case Decidable.isTrue(same) => {
+                    @rewrite(same)
+                    @exact(splitAtEnd(xs,ys,Nat.Succ(k),x))
+                }
+                case Decidable.isFalse(diff) => {
+                    @intro(moved) @intro(written)
+                    @destruct(moved,And(head,tail))
+                    @have(earlier, natLe(i,k)) { @exact(natLeBeforeSuccessor(i,k,valid,diff)) }
+                    @have(prior, gap(xs,ys,i,k)) {
+                        @exact(And(head,{ j, lo, hi -> tail(j)(lo)(natLeStep(Nat.Succ(j),k,hi)) }))
+                    }
+                    @rewrite(prefixStep(xs,k))
+                    @rewrite(prefixStep(ys,Nat.Succ(k)))
+                    @rewrite(tail(k)(earlier)(ltSucc(k)))
+                    @exact(extendSplit(prefixValues(xs,i),prefixValues(xs,k),prefixValues(ys,Nat.Succ(k)),x,
+                        slot(xs,k),ih(i,earlier,prior,written)))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,13 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+import lym.collections.listAppend
+
+// Inserting at the front need not append to the end of a nonempty sequence.
+public fun wrongEnd<A: Type>(xs: ArrayList<A>,x: A): Unit #terminating
+    #ensures { old(xs.dense) -> xs.contents == listAppend(old(xs.contents),List.cons<A>(x,List.nil<A>)) } {
+    val alias = xs
+    alias.insert(0,x)
+}
+
+public fun main(): Unit = Unit.unit

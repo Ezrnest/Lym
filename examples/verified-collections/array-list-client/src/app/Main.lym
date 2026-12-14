@@ -4,6 +4,10 @@ import lym.core.*
 import lym.logic.*
 import lym.collections.listAppend
 import lym.collections.listSize
+import lym.collections.listTake
+import lym.collections.listDrop
+import lym.collections.listTakeZero
+import lym.collections.listDropZero
 import lym.collections.optionSomeInjective
 import lym.math.nat.*
 import lym.math.nat.compare.*
@@ -63,13 +67,37 @@ private fun saveAndAdd<A: Type>(xs: ArrayList<A>,x: A): List<A> #terminating
     return saved
 }
 
-private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size
+private fun prepend<A: Type>(xs: ArrayList<A>,x: A): Unit #terminating
+    #ensures { xs.length == old(xs.length) + 1 }
+    #ensures { xs.at(0) == Option.some<A>(x) }
+    #ensures { old(xs.dense) -> xs.dense }
+    #ensures { old(xs.dense) -> xs.contents == List.cons<A>(x,old(xs.contents)) }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.contents == old(xs.contents) } {
+    ghost val before = xs.contents
+    ghost val n = xs.length
+    val alias = xs
+    alias.insert(0,x)
+    ghost val after = xs.contents
+    val changed = check { insertsElement(before,n,0,x,after) } by proof { @assumption() }
+    val sequence = check { complete(before,n) -> after == listAppend(listTake(before,Nat.Zero),
+        List.cons<A>(x,listDrop(before,Nat.Zero))) } by proof { @exact(changed) }
+    check { complete(before,n) -> after == List.cons<A>(x,before) } by proof {
+        @intro(full)
+        @rewrite(sequence(full))
+        @rewrite(listTakeZero(before))
+        @rewrite(listDropZero(before))
+        @exact(refl)
+    }
+}
+
+private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size #terminating
     #ensures { natLe(listSize(old(xs.contents)),old(xs.length).toNat) }
     #ensures { xs.length == (old(xs.length) + 1) + 1 }
     #ensures { result == xs.length } {
     val alias = xs
     xs.add(x)
-    alias.insert(0,y)
+    prepend(alias,y)
     return xs.size()
 }
 

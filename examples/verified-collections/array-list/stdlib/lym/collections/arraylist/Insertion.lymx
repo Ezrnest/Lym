@@ -1,0 +1,170 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.plus
+import lym.math.nat.plusSuccRight
+import lym.collections.array.*
+import lym.collections.listAppend
+import lym.collections.listTake
+import lym.collections.listDrop
+import lym.collections.listTakeZero
+import lym.collections.listDropZero
+import lym.collections.listSize
+import lym.collections.listSizeAppend
+
+public ghost fun inserted<A: Type>(items: List<A>,i: Nat,x: A): List<A> #transparent =
+    listAppend(listTake(items,i),List.cons<A>(x,listDrop(items,i)))
+
+public ghost fun insertsElement<A: Type>(items: List<A>,length: Size,i: Size,x: A,out: List<A>): Prop #transparent =
+    complete(items,length) -> out == inserted(items,i.toNat,x)
+
+internal theorem takePrefix<A: Type>(head: List<A>,tail: List<A>):
+    listTake(listAppend(head,tail),listSize(head)) == head by proof {
+    @induct(head) {
+        case List.nil => {
+            @exact(listTakeZero(tail))
+        }
+        case List.cons(x,rest) with ih => { @rewrite(ih) @exact(refl) }
+    }
+}
+
+internal theorem dropPrefix<A: Type>(head: List<A>,tail: List<A>):
+    listDrop(listAppend(head,tail),listSize(head)) == tail by proof {
+    @induct(head) {
+        case List.nil => @exact(listDropZero(tail))
+        case List.cons(x,rest) with ih => @exact(ih)
+    }
+}
+
+internal theorem splitGrowth<A: Type>(head: List<A>,xs: List<A>,ys: List<A>,x: A,split: Split(head,xs,ys,x)):
+    listSize(ys) == Nat.Succ(listSize(xs)) by proof {
+    @destruct(split,Exists(tail,And(left,right)))
+    @rewrite(right)
+    @rewrite(left)
+    @rewrite(listSizeAppend(head,List.cons<A>(x,tail)))
+    @rewrite(listSizeAppend(head,tail))
+    @exact(plusSuccRight(listSize(head),listSize(tail)))
+}
+
+internal theorem splitInsert<A: Type>(head: List<A>,xs: List<A>,ys: List<A>,x: A,split: Split(head,xs,ys,x)):
+    ys == inserted(xs,listSize(head),x) by proof {
+    @destruct(split,Exists(tail,And(left,right)))
+    @rewrite(right)
+    @rewrite(left)
+    @have(same, listAppend(head,List.cons<A>(x,tail)) == listAppend(listTake(listAppend(head,tail),listSize(head)),
+        List.cons<A>(x,listDrop(listAppend(head,tail),listSize(head))))) {
+        @rewrite(takePrefix(head,tail))
+        @rewrite(dropPrefix(head,tail))
+        @exact(refl)
+    }
+    @exact(same)
+}
+
+internal theorem shorterDense<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Nat,i: Nat,
+    valid: natLe(i,count),dense: listSize(prefixValues(xs,count)) == count):
+    listSize(prefixValues(xs,i)) == i by proof {
+    @exact(denseSize(xs,i,{ j,low -> fullSlots(xs,count,dense,j,natLeTransitive(Nat.Succ(j),i,count,low,valid)) }))
+}
+
+internal theorem splitInsertion<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Size,i: Size,x: A,out: List<A>,
+    valid: natLe(i.toNat,count.toNat),split: Split(prefixValues(xs,i.toNat),prefixValues(xs,count.toNat),out,x)):
+    insertsElement(prefixValues(xs,count.toNat),count,i,x,out) by proof {
+    @intro(full)
+    @have(position, listSize(prefixValues(xs,i.toNat)) == i.toNat) {
+        @exact(shorterDense(xs,count.toNat,i.toNat,valid,full))
+    }
+    @rewriteBack(position)
+    @exact(splitInsert(prefixValues(xs,i.toNat),prefixValues(xs,count.toNat),out,x,split))
+}
+
+internal theorem insertedGap<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,count: Size,i: Size,x: A):
+    (inside: Lt<i.toNat,n.toNat>) -> natLe(i.toNat,count.toNat) -> gap(xs,ys,i.toNat,count.toNat) ->
+    Split(prefixValues(xs,i.toNat),prefixValues(xs,count.toNat),
+        prefixValues(ys.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),(count + 1).toNat),x) by proof {
+    when (i) {
+        case Size(j) => {
+            @intro(inside) @intro(valid) @intro(moved)
+            @rewriteBack(sizeNext(count))
+            @exact(gapSplit(xs,ys.updatedIndexed(Index<n>(Size(j),inside),Option.some<A>(x)),count.toNat,x,j,valid,
+                fillGap(xs,ys,j,count.toNat,inside,x,moved),fillCell(ys,j,inside,Option.some<A>(x))))
+        }
+    }
+}
+
+public theorem grewComplete<A: Type>(items: List<A>,count: Size,out: List<A>,
+    longer: listSize(out) == Nat.Succ(listSize(items))):
+    complete(items,count) -> complete(out,count + 1) by proof {
+    @intro(full)
+    @have(prior, listSize(items) == count.toNat) { @exact(full) }
+    @have(next, listSize(out) == (count + 1).toNat) {
+        @rewrite(longer)
+        @rewrite(prior)
+        @rewriteBack(sizeNext(count))
+        @exact(refl)
+    }
+    @exact(next)
+}
+
+internal theorem withinNext(i: Size,count: Size,valid: natLe(i.toNat,count.toNat)):
+    Lt<i.toNat,(count + 1).toNat> by proof {
+    @rewriteBack(sizeNext(count))
+    @exact(valid)
+}
+
+internal theorem stepLimit(i: Nat,count: Nat,k: Nat,valid: natLe(i,k)):
+    natLe(i,count) -> natLe(i,k) by proof {
+    @intro(entry)
+    @exact(valid)
+}
+
+internal theorem rebuilt(i: Size): Size(i.toNat) == i by proof {
+    when (i) { case Size(p) => @exact(refl) }
+}
+
+internal theorem stopRight<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,i: Size,
+    k: Nat,end: Nat,inside: Lt<k,n.toNat>,moved: gap(xs,ys,k,end),
+    started: natLe(i.toNat,end) -> natLe(i.toNat,k),stop: natLe(k,i.toNat)):
+    natLe(i.toNat,end) -> And<Index<n>(Size(k),inside).value == i,gap(xs,ys,k,end)> by proof {
+    @intro(entry)
+    @have(at, k == i.toNat) { @exact(meet(k,i.toNat,stop,started(entry))) }
+    @have(same, Size(k) == i) {
+        @rewrite(at)
+        @exact(rebuilt(i))
+    }
+    @exact(And(same,moved))
+}
+
+internal theorem filledRight<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,count: Size,i: Size,x: A,
+    point: Index<n>,valid: natLe(i.toNat,count.toNat)):
+    (natLe(i.toNat,count.toNat) -> And<point.value == i,gap(xs,ys,point.value.toNat,count.toNat)>) ->
+    Split(prefixValues(xs,i.toNat),prefixValues(xs,count.toNat),
+        prefixValues(ys.updatedIndexed(point,Option.some<A>(x)),(count + 1).toNat),x) by proof {
+    when (point) {
+        case Index(j,inside) => {
+            @intro(done)
+            @destruct(done(valid),And(same,moved))
+            @have(stopped, j == i) { @exact(same) }
+            @have(bound, natLe(j.toNat,count.toNat)) { @rewrite(stopped) @exact(valid) }
+            @rewriteBack(stopped)
+            @exact(insertedGap(xs,ys,count,j,x)(inside)(bound)(moved))
+        }
+    }
+}
+
+internal theorem writtenRight<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,count: Size,i: Size,x: A,
+    point: Index<n>,valid: natLe(i.toNat,count.toNat)):
+    (natLe(i.toNat,count.toNat) -> And<point.value == i,gap(xs,ys,point.value.toNat,count.toNat)>) ->
+    liveElement(ys.updatedIndexed(point,Option.some<A>(x)),count + 1,i) == Option.some<A>(x) by proof {
+    when (point) {
+        case Index(j,inside) => {
+            @intro(done)
+            @destruct(done(valid),And(same,_))
+            @have(stopped, j == i) { @exact(same) }
+            @have(bound, natLe(j.toNat,count.toNat)) { @rewrite(stopped) @exact(valid) }
+            @rewriteBack(stopped)
+            @exact(wroteCell(ys,count + 1,j,x)(inside)(withinNext(j,count,bound)))
+        }
+    }
+}
