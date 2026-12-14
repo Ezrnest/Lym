@@ -3773,6 +3773,7 @@ class InstallationTransaction internal constructor(
             indexedSlotAt = { context, type -> findNominalArraySlot(context, null, type) }, indexedAt = ::findIndexedObject,
             guardProjectionAt = ::findGuardProjection,
             access = access, nominalAt = ::findNominalClass,
+            invariantReentry = InvariantReentry.plan(memberOwner, sir),
             peerProtection = group?.protections.orEmpty(),
             proofObservationFieldAt = { context, field, type -> findObservedField(context, field, type, memberOwner) },
             entryObservationFieldAt = { context, field, type ->

@@ -546,6 +546,7 @@ internal fun checkEffectProgramCorrespondence(
     guardProjectionAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
     access: SirDeclaredAccess? = null,
     nominalAt: (LName) -> CheckedNominalClass? = { null },
+    invariantReentry: InvariantReentry? = null,
     peerProtection: Map<LName, List<Int>> = emptyMap(),
     proofObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     entryObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
@@ -1209,7 +1210,8 @@ internal fun checkEffectProgramCorrespondence(
                 reject("block $index changes the incoming reply type")
             }
             replyOrigin = scopeSize
-            val facts = if (block.proofDirectives.isEmpty()) emptyList() else buildList {
+            val restore = invariantReentry?.obligations(block.end, lexicalSize(scopeSize)).orEmpty()
+            val facts = if (block.proofDirectives.isEmpty() && restore.isEmpty()) emptyList() else buildList {
                 val heap = block.proofDirectives.mapNotNull { directive -> when (directive) {
                     is SirEffectProofDirective.Freeze -> {
                         if (directive.id < 0 || !freezeIds.add(directive.id)) reject("heap proof changes a frozen observation's identity")
@@ -1223,7 +1225,13 @@ internal fun checkEffectProgramCorrespondence(
                         null
                     }
                 } }
-                if (heap.isNotEmpty()) proofDirectives[programPoint] = heap
+                val required = restore.map { (name, predicate) -> checkHeapPredicate(scope, predicate).copy(invariant = name) }
+                if (heap.isNotEmpty() || required.isNotEmpty()) {
+                    val previous = proofDirectives.put(programPoint, heap + required)
+                    if (invariantReentry != null && previous != null && previous != heap + required) {
+                        reject("a shared program point changes its class invariant obligations")
+                    }
+                }
             }
             val previousFacts = staticFacts.putIfAbsent(programPoint, facts)
             if (previousFacts != null && previousFacts != facts) {

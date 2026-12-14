@@ -127,6 +127,45 @@ class NominalInvariantTest {
         }
     }
 
+    @Test fun everyReachedPathMustBeRepairedBeforeTheObserverEvenIfTheExitIsRepaired() {
+        val file = root.resolve("observe").createDirectories().resolve("Call.lym")
+        val partial = """
+            package observe
+            import lym.core.*
+            public class PairCell(private var left: Nat, private var right: Nat) {
+                public #invariant aligned { this.left == this.right }
+                public fun current(): Nat #terminating #nothrow = this.left
+                public fun put(n: Nat, b: Bool, f: fun(): Nat #nothrow #terminating): Nat #nothrow {
+                    this.left = n
+                    if (b) { this.right = n }
+                    val r = f()
+                    this.left = r
+                    this.right = r
+                    return r
+                }
+            }
+            public fun run(): Nat #nothrow {
+                val c = PairCell(0,0)
+                return c.put(7, true, { -> c.current() })
+            }
+        """.trimIndent()
+        val repaired = partial.replace("this.right = n }", "this.right = n } else { this.left = 1; this.right = 1 }")
+        val snapshot = root.resolve("observe.snapshot")
+        val digest = CompilationSession().use { compiler ->
+            for (bad in listOf(partial, repaired.replace("this.right = 1", "this.right = 0"))) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "restore open class invariant 'aligned' before observation")
+            }
+            file.writeText(repaired)
+            val checked = compiler.check(listOf(file), listOf(root)).selectExport("observe.PairCell.put")
+            assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { it.checkLibraryFor("observe.run") }
+    }
+
     @Test fun changingAPropertyIntoAnInvariantInvalidatesUncheckedAllocations() {
         val file = root.resolve("raw").createDirectories().resolve("Cell.lym")
         file.writeText("""

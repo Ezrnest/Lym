@@ -1812,7 +1812,9 @@ private class EffectCompletionProof(
                 is CheckedEffectProofDirective.Assert -> {
                     val values = proofHeapValues(scope, machine, state, directive.predicate.inputs)
                     val goal = directive.predicate.predicate.applyKnownLambdas(values.map { it.value })
-                    val prove = { heapProofPhase("prove the heap assertion") {
+                    val obligation = directive.invariant?.let { "restore open class invariant '$it' before observation" }
+                        ?: "prove the heap assertion"
+                    val prove = { heapProofPhase(obligation) {
                         proveHeapAssertion(scope, machine.levels.first(), state, values, directive, goal)
                     } }
                     val save = checkNotNull(savePoint)

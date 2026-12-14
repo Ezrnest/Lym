@@ -70,7 +70,9 @@ internal fun List<CheckedEffectStaticFact>.underBinders(count: Int): List<Checke
 
 internal sealed interface CheckedEffectProofDirective {
     data class Freeze(val id: Int, val observation: CheckedProofHeapObservation) : CheckedEffectProofDirective
-    data class Assert(val predicate: CheckedProofHeapPredicate, val proof: SirHeapAssertionProof) : CheckedEffectProofDirective
+    data class Assert(
+        val predicate: CheckedProofHeapPredicate, val proof: SirHeapAssertionProof, val invariant: String? = null,
+    ) : CheckedEffectProofDirective
 
     fun map(transform: (LymTerm) -> LymTerm): CheckedEffectProofDirective = when (this) {
         is Freeze -> copy(observation = observation.map(transform))
