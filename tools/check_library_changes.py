@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/heuristi
 TARGET = "client.pick"
 
 
-def publish_version(issuer, stage, source, text, export=None):
+def publish_version(issuer, stage, source, text, export=None, *, label=None):
     """Reuse the original provider path so private names cannot change just because of a move."""
     original = issuer.directory / "versions"
     path = original / source
@@ -21,7 +21,7 @@ def publish_version(issuer, stage, source, text, export=None):
     owner = source.split("/")[0]
     inputs, pin = issuer.publish(owner, original, [source], stage, archive=stage)
     if export:
-        issuer.export(export, inputs, pin)
+        issuer.export(export, inputs, pin, label=label)
     shutil.rmtree(issuer.directory / "provider")
     shutil.rmtree(original)
     return tuple(issuer.libraries[-2:]), pin
@@ -31,16 +31,87 @@ def selection(libraries, flag="--library"):
     return [arg for path, digest in libraries for arg in (flag, path, digest)]
 
 
-def session(issuer, client, stage, env, initial, replacement=(), reject=None):
-    audit = issuer.audit
-    args = ["check-session", "--proof", TARGET, *selection(initial), *selection(replacement, "--next-library"), *client]
-    report = json.loads("\n".join(audit.run(stage, audit.maintenance, args, issuer.directory, env, rejection=reject)))
-    for result in report.values():
-        for diagnostic in result["diagnostics"]:
-            if diagnostic["span"]:
-                diagnostic["span"].pop("sourcePath", None)
-    audit.record(stage, **{stage: report})
-    return report
+class Customer:
+    """Check one fixed theorem before and after each separate replacement."""
+
+    def __init__(self, issuer, inputs, target, declarations):
+        self.issuer, self.inputs, self.target = issuer, inputs, target
+        self.source = Path(inputs[-1])
+        self.digest = digest_of(self.source)
+        self.cold = (declarations, 0)
+        issuer.audit.record("customer", customerSha256=self.digest)
+
+    def session(self, stage, env, initial, replacement=(), reject=None):
+        audit = self.issuer.audit
+        args = ["check-session", "--proof", self.target, *selection(initial),
+                *selection(replacement, "--next-library"), *self.inputs]
+        lines = audit.run(stage, audit.maintenance, args, self.issuer.directory, env, rejection=reject)
+        report = json.loads("\n".join(lines))
+        for result in report.values():
+            for diagnostic in result["diagnostics"]:
+                if diagnostic["span"]:
+                    diagnostic["span"].pop("sourcePath", None)
+        audit.record(stage, **{stage: report})
+        return report
+
+    def checked(self, result, opaque, libraries, mode, work=(0, 0)):
+        module, = (m for m in result["moduleChecks"] if m["module"] == "client")
+        if (not result["passed"] or not module[mode] or module["artifactFallback"] is not None
+                or (module["elaborationAttempts"], module["replayedProofGroups"]) != work):
+            raise RuntimeError(f"unexpected {mode} work in {self.target}: {module}")
+        if {p["sha256"] for p in result["trustedInterfacePublications"]} != {digest for _, digest in libraries}:
+            raise RuntimeError(f"did not check the selected libraries for {self.target}")
+        proof = result["proofReplay"]
+        if (proof["target"] != self.target or proof["opaque"] != sorted(opaque)
+                or proof["axioms"] or proof["certificates"] != 1):
+            raise RuntimeError(f"unexpected replay for {self.target}: {proof}")
+        return {key: result[key] for key in ("packages", "kernelRules", "trustSummary",
+                                             "trustedInterfacePublications", "proofReplay")}
+
+    def exercise(self, stage, before, after, *, initial=(), changed=None, work=None, rejection=None):
+        reason = rejection[0] if rejection else None
+        if before == after or (work is None) != bool(rejection):
+            raise ValueError(f"{stage} needs a changed selection and either expected work or a rejection")
+        with tempfile.TemporaryDirectory(prefix="lym-edit-") as directory:
+            state = isolated_environment(Path(directory))
+            edit = self.session(stage, state, before, after, reason)
+            first = self.checked(edit["first"], initial, before, "rebuilt", self.cold)
+            if first != self.checked(edit["repeat"], initial, before, "reused"):
+                raise RuntimeError(f"unstable check before {stage}")
+            restore = self.session(stage + ".restore", state, after, reject=reason)
+            if reason:
+                original = self.session(stage + ".original", state, before)
+                if first != self.checked(original["first"], initial, before, "restored"):
+                    raise RuntimeError("the failed edit damaged the original selection")
+        with tempfile.TemporaryDirectory(prefix="lym-clean-") as directory:
+            clean = self.session(stage + ".clean", isolated_environment(Path(directory)), after, reject=reason)
+        if digest_of(self.source) != self.digest:
+            raise RuntimeError("the customer changed across library selections")
+        if reason:
+            self.check_failure(stage, rejection[1], edit["replaced"], restore, clean)
+            return
+        selected = initial if changed is None else changed
+        result = self.checked(edit["replaced"], selected, after, "rebuilt", work)
+        for report, mode, expected in ((restore, "restored", (0, 0)), (clean, "rebuilt", self.cold)):
+            if (result != self.checked(report["first"], selected, after, mode, expected)
+                    or result != self.checked(report["repeat"], selected, after, "reused")):
+                raise RuntimeError(f"session, cache and clean rebuild disagree for {stage}")
+        if first["proofReplay"]["typeSha256"] != result["proofReplay"]["typeSha256"]:
+            raise RuntimeError(f"the theorem changed during {stage}")
+        for key in ("packages", "kernelRules", "trustSummary"):
+            if first[key] != result[key]:
+                raise RuntimeError(f"unexpected change to {key} during {stage}")
+        return result["proofReplay"]
+
+    def check_failure(self, stage, marker, replaced, restore, clean):
+        start = self.source.read_text().index(marker)
+        if "repeat" in restore or "repeat" in clean:
+            raise RuntimeError(f"retried a failed check during {stage}")
+        for result in (replaced, restore["first"], clean["first"]):
+            if (result["passed"] or "proofReplay" in result or len(result["diagnostics"]) != 1
+                    or result["diagnostics"] != replaced["diagnostics"]
+                    or result["diagnostics"][0]["span"]["startOffset"] != start):
+                raise RuntimeError(f"inconsistent failure at {marker} during {stage}: {result['diagnostics']}")
 
 
 def publish_inputs(issuer):
@@ -76,77 +147,53 @@ def publish_inputs(issuer):
     }
 
 
-def compare_result(result, rule, libraries, mode, attempts, groups):
-    if rule is None:
-        if result["passed"] or "proofReplay" in result or len(result["diagnostics"]) != 1:
-            raise RuntimeError(f"expected a failed attempt with no replayed theorem: {result}")
-        return result["diagnostics"]
-    work, = (m for m in result["moduleChecks"] if m["module"] == "client")
-    if (not result["passed"] or not work[mode] or work["artifactFallback"] is not None
-            or work["elaborationAttempts"] != attempts or work["replayedProofGroups"] != groups):
-        raise RuntimeError(f"unexpected {mode} work in {rule}: {work}")
-    if {p["sha256"] for p in result["trustedInterfacePublications"]} != {digest for _, digest in libraries}:
-        raise RuntimeError(f"did not check the selected libraries for {rule}")
-    proof = result["proofReplay"]
-    if proof["target"] != TARGET or proof["opaque"] != [rule] or proof["axioms"] or proof["certificates"] != 1:
-        raise RuntimeError(f"unexpected replay for {rule}: {proof}")
-    return {key: result[key] for key in ("packages", "kernelRules", "trustSummary",
-                                         "trustedInterfacePublications", "proofReplay")}
-
-
-def exercise(issuer, client, stage, before, after, first_rule, next_rule):
-    reason = None if next_rule else ["candidate rejected by updated strategy"]
-    with tempfile.TemporaryDirectory(prefix="lym-edit-") as directory:
-        state = isolated_environment(Path(directory))
-        edit = session(issuer, client, stage, state, before, after, reason)
-        # Another process must restore the changed proof, or fail again at the same source span.
-        restore = session(issuer, client, stage + ".restore", state, after, reject=reason)
-        if reason:
-            original = session(issuer, client, stage + ".original", state, before)
-            if (compare_result(original["first"], first_rule, before, "restored", 0, 0)
-                    != compare_result(edit["first"], first_rule, before, "rebuilt", 2, 0)):
-                raise RuntimeError("the failed edit damaged the original selection")
-    with tempfile.TemporaryDirectory(prefix="lym-clean-") as directory:
-        clean = session(issuer, client, stage + ".clean", isolated_environment(Path(directory)), after, reject=reason)
-
-    first = compare_result(edit["first"], first_rule, before, "rebuilt", 2, 0)
-    if first != compare_result(edit["repeat"], first_rule, before, "reused", 0, 0):
-        raise RuntimeError(f"unstable check before {stage}")
-    # The unrelated direct proof remains eligible for checked group replay. The tactic is rerun.
-    changed = compare_result(edit["replaced"], next_rule, after, "rebuilt", 1, 1)
-    if (changed != compare_result(restore["first"], next_rule, after, "restored", 0, 0)
-            or changed != compare_result(clean["first"], next_rule, after, "rebuilt", 2, 0)):
-        raise RuntimeError(f"session, cache and clean rebuild disagree for {stage}")
-    if reason:
-        start = Path(client[-1]).read_text().index("@useBoth")
-        if changed[0]["span"]["startOffset"] != start or "repeat" in restore or "repeat" in clean:
-            raise RuntimeError(f"failure was not localized to the updated strategy: {changed}")
-    else:
-        for report in (restore, clean):
-            if changed != compare_result(report["repeat"], next_rule, after, "reused", 0, 0):
-                raise RuntimeError(f"unstable repeated check after {stage}")
-        if first["proofReplay"]["typeSha256"] != changed["proofReplay"]["typeSha256"]:
-            raise RuntimeError(f"the theorem changed during {stage}")
-        for key in ("packages", "kernelRules", "trustSummary"):
-            if first[key] != changed[key]:
-                raise RuntimeError(f"unexpected change to {key} during {stage}")
-
-
 def replacement_case(checker, record, *, profile=False):
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
         audit = ProofAudit(checker, record, Path(temporary), profile=profile)
         with audit.issue() as issuer:
             pin, baseline, edits = publish_inputs(issuer)
             client = issuer.sources(ROOT, "client", ["client/Pick.lymx"])
-            source = Path(client[-1])
-            digest = digest_of(source)
+            customer = Customer(issuer, client, TARGET, 2)
             issuer.export(TARGET, [*selection(baseline), *client])
-            for stage, edit in edits.items():
-                exercise(issuer, client, stage, *edit)
-                if digest_of(source) != digest:
-                    raise RuntimeError("the customer changed across library selections")
-            audit.record("changes", customerSha256=digest)
+            for stage, (before, after, first, last) in edits.items():
+                if last:
+                    customer.exercise(stage, before, after, initial=[first], changed=[last], work=(1, 1))
+                else:
+                    customer.exercise(stage, before, after, initial=[first],
+                                      rejection=(["candidate rejected by updated strategy"], "@useBoth"))
         # Even a new strategy that fails cannot invalidate the original, separately issued proof.
         audit.verify("clientOnly", TARGET, pending={"zero.atZero": pin})
         audit.reject("unselected", TARGET, ["one.atOne"], "unrelated proof for 'one.atOne'")
         audit.verify("completeEvidence", TARGET, ["zero.atZero"], verified=["zero.atZero"])
+
+
+def equation_case(checker, record, *, profile=False):
+    root, source = ROOT.parent / "library-changes", "operators/Image.lymx"
+    name, target = "operators.self", "client.evaluates"
+    text = (root / source).read_text()
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            original, pin = publish_version(issuer, "initial", source, text, name)
+            client = issuer.sources(root, "client", ["client/Image.lymx"])
+            customer = Customer(issuer, client, target, 3)
+            issuer.export(target, [*selection([original]), *client])
+            for stage, version, work in [
+                ("unread", text + "\npublic fun other(x: Bool): Bool #transparent = x\n", (0, 3)),
+                ("overload", text + "\npublic fun image(x: Bool): Bool #transparent = x\n", (2, 1)),
+                ("rewrite", text.replace("= n\n", "= if (true) n else 0\n"), (1, 2)),
+                ("different", text.replace("= n\n", "= 0\n"), None),
+                ("opaque", text.replace(" #transparent", ""), None),
+            ]:
+                other = stage == "overload"
+                replacement, identity = publish_version(issuer, stage + "Library", source, version,
+                                                         name if other else None, label="other.self" if other else None)
+                if pin == identity:
+                    raise RuntimeError(f"{stage} did not change the publication")
+                reject = (["type mismatch"], "public theorem evaluates") if not work else None
+                proof = customer.exercise(stage, [original], [replacement], initial=[name], work=work, rejection=reject)
+                if proof and "operators.image$overload" not in proof["type"]:
+                    raise RuntimeError("expected the selected declaration identity in the theorem")
+        audit.verify("clientOnly", target, pending={name: pin})
+        audit.reject("sameName", target, ["other.self"], "mismatched publication")
+        audit.verify("completeEvidence", target, [name], verified=[name])

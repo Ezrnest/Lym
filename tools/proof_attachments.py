@@ -60,8 +60,10 @@ class Issuer:
             with tempfile.TemporaryDirectory(prefix="lym-session-") as directory:
                 check_client(self.audit, inputs, self.directory, isolated_environment(Path(directory)), prefix)
 
-    def export(self, name, inputs, publication=None, *, support=False):
-        if name in self.audit.files or support and not publication:
+    def export(self, name, inputs, publication=None, *, support=False, label=None):
+        # A negative control can supply another publication's proof of the very same name.
+        key = label or name
+        if key in self.audit.files or support and not publication or label and not publication:
             raise ValueError(f"duplicate or unpinned support export for {name}")
         if self.audit.profile and not publication:
             if self.client_inputs is None:
@@ -74,7 +76,7 @@ class Issuer:
         pin = ["--publication", publication] if publication else []
         if support:
             pin.append("--support")
-        lines = self.audit.run(name, self.audit.maintenance, [
+        lines = self.audit.run(key, self.audit.maintenance, [
             "export-proof", name if support else name.split(".")[-1], "--output", str(path), *pin, *inputs,
         ], self.directory, self.environment)
         digest, owner = receipt(lines, "sha256"), receipt(lines, "publication")
@@ -82,9 +84,11 @@ class Issuer:
             raise RuntimeError(f"incorrect export identity for {name}: {lines}")
         if digest != digest_of(path):
             raise RuntimeError(f"incorrect proof digest for {name}")
-        self.audit.files[name] = {"publication": owner, "sha256": digest, "bytes": path.stat().st_size}
-        self.audit.proofs[name] = [str(path), digest]
-        self.audit.record(name, attachments=self.audit.files.copy())
+        self.audit.files[key] = {"publication": owner, "sha256": digest, "bytes": path.stat().st_size}
+        if label:
+            self.audit.files[key]["target"] = name
+        self.audit.proofs[key] = [str(path), digest]
+        self.audit.record(key, attachments=self.audit.files.copy())
 
     def reject_wrong_publication(self, name, inputs):
         path, digest = self.audit.proofs[name]

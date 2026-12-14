@@ -1,0 +1,10 @@
+package client
+
+import operators.image
+import operators.self
+
+public theorem untouched(n: Nat): n == n by proof { @exact(refl) }
+
+public theorem sameCall(n: Nat): image(n) == image(n) by proof { @exact(refl) }
+
+public theorem evaluates(n: Nat): image(n) == n by proof { @exact(self(n)) }
