@@ -369,7 +369,11 @@ private class CompletionHeap(
         val inputs = listOf(world, fieldType, heap, receiver, key, at)
         if (written == null) {
             val read = if (trackProjectionChanges) CompletedHeapRead(selected.projection(), known) else null
-            return CompletionHeapStep(term(readNominalField, world, heap, receiver, selected.view, key, at),
+            // Use the same typed projection as heap assertions. Both forms reduce
+            // to the very same field read in the checked atomic step.
+            val reply = read?.projection?.read(rank, heap, known.position)
+                ?: term(readNominalField, world, heap, receiver, selected.view, key, at)
+            return CompletionHeapStep(reply,
                 heap, applyConstant(readFieldStep, levels, inputs), objects, read = read)
         }
         val after = term(putNominalField, world, heap, receiver, selected.view, key, at, written)

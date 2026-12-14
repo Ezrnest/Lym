@@ -68,6 +68,8 @@ public class Vault(private var value: Nat) {
 
 别名、实参、数组元素和闭包捕获可引用同一对象。写入只更新实际接收者的目标字段，其他别名随即观察到更新。绑定方法保存本次求值得到的接收者，之后的调用在该对象上执行。`#reads` 和 `#modifies` 分别约束读取和写入。对象发布由独立的非逃逸契约约束。 [对象字段的读写范围](08-effects-purity-termination.md#87-对象字段的读写范围) · [非逃逸契约的限制](08-effects-purity-termination.md#89-非逃逸契约)
 
+当 `sameRef(x,y)` 判定为真时，可以证明同一堆上 `x` 和 `y` 的同一字段读数相等。如果字段是一份带容量和数组的记录，先证明两份记录相等，随后可以用位置唯一性比较按该容量取得的两次数组观察。换成另一个字段、另一个下标或写入之后的堆，都要另证保持性。[同址读取与反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
+
 只含主构造可变字段的封闭类可在字段类型中引用自身的引用类型，例如 `class Node(var next: Option<Node>)`。修改该字段可形成环。多个结果字段可以引用同一对象。命令行按退出时的运行字段作树形展示，遇到环时报告展示失败。 [环形链表程序](../../examples/program-contracts/ring/rings/Nodes.lym)
 
 ### 随堆变化的逻辑属性

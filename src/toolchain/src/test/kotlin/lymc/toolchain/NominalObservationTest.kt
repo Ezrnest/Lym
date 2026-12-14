@@ -111,6 +111,59 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun matchingAddressesTransportTheReadButNotItsHeapOrField() {
+        val file = root.resolve("store").createDirectories().resolve("Source.lym")
+        val program = """
+            package store
+            import lym.core.*
+            import lym.collections.array.*
+
+            public inductive class Record<A: Type>(n: Size, data: MutableArray<A,n>): Type
+            public class Source<A: Type>(var record: Record<A>,var revision: Nat,var previous: Nat) {
+                public ghost val first: Option<A> = this.record.data.snapshot().getOrNone(0)
+            }
+            public fun observe<A: Type>(x: Source<A>,y: Source<A>): Nat #terminating
+                #ensures { x.first == old(x.first) }
+                #ensures { y.first == old(y.first) }
+                #ensures { result == old(y.revision) } {
+                if (sameRef(x,y)) {
+                    check { x.record == y.record } by proof { @assumption() }
+                    val a = x.record
+                    val b = y.record
+                    val first = a.data
+                    val second = b.data
+                    ghost val before = first.snapshot()
+                    ghost val after = second.snapshot()
+                    check { before.getOrNone(0) == after.getOrNone(0) } by proof { @assumption() }
+                    return x.revision
+                }
+                throw RuntimeException("apart")
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("store.snapshot")
+        val input = CompilationSession().use { session ->
+            file.writeText(program)
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for ((bad, required) in listOf(
+                program.replace("sameRef(x,y)", "sameRef(x,x)") to "heap assertion",
+                program.replace("after.getOrNone(0)", "after.getOrNone(1)") to "heap assertion",
+                program.replace("return x.revision", "return x.previous") to "#ensures",
+                program.replace("return x.revision", "y.revision = 0\n        return x.revision") to "#ensures",
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), required)
+            }
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { compiler ->
+            val observe = compiler.checkLibraryFor("store.observe").selectExport("store.observe")
+            observe.owner.replay(observe.name)
+            assertEquals(emptySet(), observe.owner.replayDependencies(observe.name).axioms)
+        }
+    }
+
     @Test fun anActualNormalReceiptDischargesOnlyTheCalleeFailurePath() {
         val file = root.resolve("store").createDirectories().resolve("Box.lym")
         val program = """

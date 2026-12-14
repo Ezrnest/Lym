@@ -46,7 +46,8 @@ internal val addressSeparationReferences = setOf(ReferenceIdentity.comparison, n
 
 internal val exitObservationReferences = setOf(LName("lym.program.semantics.valueExit"),
     LName("lym.logic.falseElimProp"), truth, truth.child("intro"), and, andIntro, andLeft, andRight,
-    guardedTrue, guardedFalse, EffectRegionResult.family.child("rec"), CorePrelude.EQ_REFL, eqSym, eqTrans, transport, alternative, leftCase, rightCase)
+    guardedTrue, guardedFalse, addressEqualSound, positionUnique, aliasPositionType,
+    EffectRegionResult.family.child("rec"), CorePrelude.EQ_REFL, eqSym, eqTrans, transport, alternative, leftCase, rightCase)
 
 internal data class ExitObservation(val ok: LymTerm, val failed: LymTerm) {
     fun predicate(error: LymTerm, result: LymTerm, universe: CoreLevel): LymTerm =
@@ -155,6 +156,13 @@ internal class ExitObservationProofs(
 
         fun split(candidate: Candidate) {
             val application = candidate.type.constantApplication() ?: return
+            if (application.first.name == CorePrelude.EQ && application.second.size == 3 &&
+                application.second.last() == LymTerm.Const(CorePrelude.BOOL.child("true"))) {
+                val (first, second) = referenceIdentityOperands(application.second[1]) ?: return
+                val proof = applyConstant(addressEqualSound, emptyList(), listOf(first, second, candidate.proof))
+                add(proof, CorePrelude.eqType(LymTerm.Const(CorePrelude.NAT), first, second))
+                return
+            }
             val (left, right) = application.andOperands() ?: return splitConditional(candidate, application)
             val arguments = listOf(left, right, candidate.proof)
             add(applyConstant(andLeft, emptyList(), arguments), left)?.let(::split)
@@ -294,6 +302,7 @@ internal class ExitObservationProofs(
         }
         val proof = search(goal, shape) { specialized } ?: specialized ?: (if (atomic) specializeFact(goal) else null)
             ?: (if (atomic) applicationEquality(goal) else null)
+            ?: (if (atomic) aliasEquality(goal) else null)
             ?: reached.measured.firstNotNullOfOrNull { proveMeasuredValueBridge(kernel, scope, goal, it) }
         previous.add(Answer(goal, proof))
         return proof
@@ -483,6 +492,24 @@ internal class ExitObservationProofs(
         return null
     }
 
+    private fun aliasEquality(goal: LymTerm): LymTerm? {
+        val (head, terms) = reduce(goal).constantApplication() ?: return null
+        if (head.name != CorePrelude.EQ || terms.size != 3 || head.levels.size != 1) return null
+        val (type, left, right) = terms
+        val reader = AliasObservation(kernel, scope, head.levels.single(), type, left, right)
+        if (!reader.applicable) return null
+        for (equation in equations()) {
+            val (equality, operands) = checkNotNull(equation.type.constantApplication())
+            val level = equality.levels.singleOrNull() ?: continue
+            val (domain, from, to) = operands
+            if (from is LymTerm.Const || to is LymTerm.Const || from == to) continue
+            reader.across(domain, level, from, to, equation.proof)?.let { return it }
+            val reverse = applyConstant(eqSym, listOf(level), operands + equation.proof)
+            reader.across(domain, level, to, from, reverse)?.let { return it }
+        }
+        return null
+    }
+
     private fun equations(): List<Candidate> {
         val equality = Shape(LymTerm.Const::class.java, CorePrelude.EQ, 3)
         return reached.byShape[equality].orEmpty() +
@@ -513,7 +540,7 @@ internal class ExitObservationProofs(
             target = next
         }
         if (substitutions.isEmpty()) return null
-        val evidence = search(target, shape(target)) ?: return null
+        val evidence = search(target, shape(target)) ?: aliasEquality(target) ?: return null
         return substitutions.asReversed().fold(evidence) { proof, rewrite ->
             val reverse = applyConstant(eqSym, listOf(rewrite.universe),
                 listOf(rewrite.type, rewrite.from, rewrite.to, rewrite.evidence))
