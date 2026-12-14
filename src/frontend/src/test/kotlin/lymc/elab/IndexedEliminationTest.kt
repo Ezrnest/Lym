@@ -681,6 +681,59 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun transportedConstructorTagsRemainDisjointWithArbitraryPositions() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+
+            public inductive class Stage: Type { case off: Stage; case on: Stage }
+            public inductive class Code<t: Stage>: Type {
+                case wait: Code<Stage.off>
+                case stop: Code<Stage.on>
+                case go(n: Stage): Code<Stage.on>
+            }
+            public inductive class Slot<t: Stage, c: Code<t>>: Type {
+                case hold: Slot<Stage.off, Code.wait>
+                case done: Slot<Stage.on, Code.stop>
+                case left(i: Stage): Slot<Stage.on, Code.go(i)>
+                case right(i: Stage): Slot<Stage.on, Code.go(i)>
+            }
+            public inductive class Packet<t: Stage, c: Code<t>, s: Slot<t,c>>: Type {
+                case a: Packet<Stage.off, Code.wait, Slot.hold>
+                case b: Packet<Stage.on, Code.stop, Slot.done>
+                case l(i: Stage): Packet<Stage.on, Code.go(i), Slot.left(i)>
+                case r(i: Stage, x: Stage): Packet<Stage.on, Code.go(i), Slot.right(i)>
+            }
+            public fun extract<n: Stage>(p: Packet<Stage.on, Code.go(n), Slot.right(n)>): Stage #transparent =
+                when (p) { case Packet.r(i,x) => x }
+            public theorem saved(n: Stage, x: Stage): extract<n>(Packet.r(n,x)) == x by proof { @exact(refl) }
+            public theorem atRight<n: Stage>(goal: Prop, ok: goal, p: Packet<Stage.on, Code.go(n), Slot.right(n)>):
+                goal by proof { @induct(p) { case Packet.r(i, x) => @exact(ok) } }
+        """
+        check(source)
+        val part = source.substringBefore("public theorem saved")
+        check(part.replace("extract<n: Stage>", "fixed").replace("go(n), Slot.right(n)>", "go(Stage.on), Slot.right(Stage.on)>"))
+        val skipped = assertFailsWith<LogicDiagnostic> {
+            check(part.replace("case r(i:", "case extra(j: Stage): Packet<Stage.on, Code.go(j), Slot.right(j)>\n                case r(i:"))
+        }
+        assertContains(skipped.message.orEmpty(), "missing constructor case 'lym.core.Packet.extra'")
+        val explicit = assertFailsWith<LogicDiagnostic> {
+            check(part.replace("case Packet.r(i,x)", "case Packet.l(j) => j\n                    case Packet.r(i,x)"))
+        }
+        assertContains(explicit.message.orEmpty(), "case 'lym.core.Packet.l' is unreachable")
+        val partial = assertFailsWith<LogicDiagnostic> {
+            check(part.replace("extract<n: Stage>", "extract<n: Stage, s: Slot<Stage.on, Code.go(n)>>")
+                .replace("go(n), Slot.right(n)>", "go(n), s>"))
+        }
+        assertContains(partial.message.orEmpty(), "missing constructor case 'lym.core.Packet.l'")
+    }
+
+    @Test
     fun aPairOfEqualWrittenTagsStillTransportsAlongTwoDifferentSlots() {
         val source = """
             package lym.core

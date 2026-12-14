@@ -20,6 +20,8 @@ import lymc.core.succ
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.elab.proof.Equality
+import lymc.elab.proof.IndexGuard
+import lymc.elab.proof.constructorGuard
 
 internal data class FixedIndexResult(val body: LymTerm, val proofs: List<LymTerm>)
 
@@ -40,11 +42,10 @@ internal class FixedIndexMotive(
             written.indices.none { j -> i != j && written[i].sameStructure(written[j]) }
     }
 
-    private data class Equation(val type: LymTerm, val proof: LymTerm)
-
-    private fun equations(scope: CoreContext): List<Equation> = buildList {
+    private fun guards(scope: CoreContext): List<IndexGuard> = buildList {
         var local = scope
-        fun bind(guard: Equation) {
+        val dependent = mutableListOf<Int>()
+        fun bind(guard: IndexGuard) {
             add(guard)
             local = local.extend(null, guard.type)
         }
@@ -64,9 +65,21 @@ internal class FixedIndexMotive(
             val type = if (kernel.isTypeDefEq(local, actual, lifted) &&
                 kernel.isTypeDefEq(local, kernel.infer(local, endpoint), lifted)) {
                 CorePrelude.eqType(lifted, index, endpoint, level)
-            } else dependentEquation(local, i, index, actual, endpoint, level, proof, this)
-            if (type != null) bind(Equation(type, proof))
+            } else {
+                if (original !is LymTerm.BVar) dependent.add(i)
+                dependentEquation(local, i, index, actual, endpoint, level, proof, this)
+            }
+            if (type != null) bind(IndexGuard(type, proof))
             else carrierEquations(local, index, actual, endpoint, level, proof, this)?.forEach(::bind)
+        }
+        // These predicates depend on the indices alone. Check them in that
+        // telescope and only then put them after the transported equalities.
+        for (i in dependent) {
+            val index = bound(written.size - i)
+            val guard = constructorGuard(kernel, outer, written[i], scope, index, visible) ?: continue
+            kernel.checkTerm(scope, guard.type, prop())
+            kernel.checkTerm(outer, guard.proof, guard.type.instantiateArguments(written + subject))
+            add(guard.copy(type = guard.type.weaken(size)))
         }
     }
 
@@ -75,7 +88,7 @@ internal class FixedIndexMotive(
      * the general equation and its reflexive application must typecheck. */
     private fun dependentEquation(
         scope: CoreContext, position: Int, index: LymTerm, carrier: LymTerm, endpoint: LymTerm,
-        level: CoreLevel, proof: LymTerm, earlier: List<Equation>,
+        level: CoreLevel, proof: LymTerm, earlier: List<IndexGuard>,
     ): LymTerm? {
         fun checked(candidate: LymTerm): LymTerm? = try {
             kernel.checkTerm(scope, candidate, carrier)
@@ -117,8 +130,8 @@ internal class FixedIndexMotive(
      * original indices both guards must be witnessed by reflexivity. */
     private fun carrierEquations(
         scope: CoreContext, index: LymTerm, carrier: LymTerm, endpoint: LymTerm, level: CoreLevel,
-        proof: LymTerm, earlier: List<Equation>,
-    ): List<Equation>? {
+        proof: LymTerm, earlier: List<IndexGuard>,
+    ): List<IndexGuard>? {
         if (!visible(CorePrelude.EQ_REC)) return null
         val sort = LymTerm.Sort(level)
         val actual = kernel.infer(scope, endpoint)
@@ -135,7 +148,7 @@ internal class FixedIndexMotive(
             kernel.checkTerm(outer, same, guard.instantiateArguments(inputs))
             kernel.checkTerm(scope.extend(null, guard), comparison, prop())
             kernel.checkTerm(outer, proof, comparison.instantiateArguments(inputs + same))
-            listOf(Equation(guard, same), Equation(comparison, proof))
+            listOf(IndexGuard(guard, same), IndexGuard(comparison, proof))
         } catch (error: CoreKernelException) {
             if (error.missingDeclaration != null) throw error
             null
@@ -144,8 +157,8 @@ internal class FixedIndexMotive(
 
     fun build(scope: CoreContext, binders: List<CoreBinding>): FixedIndexResult? {
         check(scope.size == outer.size + arity && binders.size == arity)
-        val equations = equations(scope)
-        if (equations.isEmpty()) return null
+        val guards = guards(scope)
+        if (guards.isEmpty()) return null
         val replacements = buildList {
             add(subject to bound(0))
             for (i in unique) add(written[i] to bound(written.size - i))
@@ -179,10 +192,10 @@ internal class FixedIndexMotive(
             ?: (if (indexed.size > projections.size) specialize(indexed) else null)
             ?: (if (constructors.size > indexed.size) specialize(constructors) else null)
             ?: return null
-        val guarded = equations.foldRight(result.weaken(equations.size)) { equation, body ->
-            LymTerm.Pi(equation.type, body)
+        val guarded = guards.foldRight(result.weaken(guards.size)) { guard, body ->
+            LymTerm.Pi(guard.type, body)
         }
-        return FixedIndexResult(guarded, equations.map { it.proof })
+        return FixedIndexResult(guarded, guards.map { it.proof })
     }
 
     private data class Projection(

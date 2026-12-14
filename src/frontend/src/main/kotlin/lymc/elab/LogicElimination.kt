@@ -1691,7 +1691,9 @@ internal class LogicElimination(
                     for (position in guardStart until parameterStart) {
                         val evidence = bound(scope.bindings.lastIndex - position)
                         scope = scope.withFact(evidence)
-                        val contradiction = contradictEquality(scope, kernel.infer(scope.context, evidence), evidence) ?: continue
+                        val type = kernel.whnf(scope.context, kernel.infer(scope.context, evidence))
+                        val contradiction = if (type == CorePrelude.falseType()) evidence
+                            else contradictEquality(scope, type, evidence) ?: continue
                         if (explicit != null) throw LogicDiagnostic(span, "constructor case '${constructor.constructorName}' is unreachable")
                         impossible = CaseBody.Impossible(eliminateFalse(scope, expected, contradiction))
                         break

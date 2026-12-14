@@ -45,6 +45,12 @@
 
 分支若已确定前两项恰为 `Stage.on, Code.go`，这个搬运可以归约。此时 `Slot.left` 与 `Slot.right` 的互斥性可排除前者。[四层回归](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)还让最后两种情况都使用 `Seal.stamped`，通过它们所带的两个互斥标签区分。若同一位置又增加一个符合全部索引的构造器，仍须写出它的分支。
 
+### 分支中的编号
+
+输入可能同时指定 `Code.go(n)` 和 `Slot.right(n)`。若一个分支给出 `Code.go(i)` 和 `Slot.left(i)`，其中 `i` 是分支新引入的编号，沿载体等式的搬运未必能归约。此时可以直接在 `Slot<t,c>` 的任意实例上检查构造器。
+
+[构造器判别](../../src/frontend/src/main/kotlin/lymc/elab/proof/ConstructorDisjointness.kt)用该族可见的消去器构造一个命题。它在 `right` 上给出可自反证明的命题，在其他构造器上给出 `False`。这个前提只依赖新索引。检查器将原索引代回，核验自反证明，再把前提放在等式之后。进入 `left` 分支时，前提本身就给出了所需的矛盾。另一个同样使用 `right` 的分支仍须覆盖，不能据此把两个编号视为相等。
+
 ## 索引本身也有索引
 
 [帧](../../tests/installed-toolchain/indexed/frame/Frame.lymx)的阶段 `s` 决定帧头类型 `Header<s>`。在 [second](../../tests/installed-toolchain/indexed/client/Frame.lymx) 中，具体帧头为 `Header.pair(left, right)`，返回类型是 `Piece<A, right>`。帧头的消去器需要同时绑定阶段和帧头。先传入统一参数，按消去器的实际签名引入新索引和新帧头，再把剩余的参数及返回类型一起抽象。消去器应用于原阶段和帧头后，数据分支可以在自己的两个字段 `i,j` 上计算返回类型 `Piece<A, j>`。
