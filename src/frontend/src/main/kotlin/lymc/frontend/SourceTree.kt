@@ -63,6 +63,7 @@ private fun FunDecl.freeze(): FunDecl = copy(
     decreases = decreases?.let { it.copy(expr = it.expr.freeze()) },
     wellFoundedDecrease = wellFoundedDecrease?.let { it.copy(relation = it.relation.freeze(), witness = it.witness.freeze()) },
     body = body?.freeze(),
+    effects = effects?.freeze(),
     reads = reads?.freeze(),
     modifies = modifies?.freeze(),
     noEscape = noEscape.toPersistentList(),
@@ -108,7 +109,7 @@ private fun TypeAst.freeze(): TypeAst = when (this) {
         parameterGroupSizes = parameterGroupSizes.toPersistentList())
     is TypeAst.Callable -> copy(modifiers = modifiers.toPersistentSet(), params = params.frozen { it.freeze() },
         result = result.freeze(), throwsTypes = throwsTypes.frozen { it.freeze() },
-        reads = reads?.freeze(), modifies = modifies?.freeze(), requirements = requirements.frozen { it.freeze() },
+        effects = effects?.freeze(), reads = reads?.freeze(), modifies = modifies?.freeze(), requirements = requirements.frozen { it.freeze() },
         ensures = ensures.frozen { it.freeze() }, exceptional = exceptional?.freeze(), noEscape = noEscape.toPersistentList())
     is TypeAst.Operator -> copy(left = left?.freeze(), right = right.freeze())
     is TypeAst.Equality -> copy(left = left.freeze(), right = right.freeze())

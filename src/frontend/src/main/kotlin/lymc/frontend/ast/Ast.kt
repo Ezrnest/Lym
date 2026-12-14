@@ -86,6 +86,7 @@ sealed interface CallableSpec {
     val modifiers: Set<FunModifier>
     val noThrow: Boolean
     val throwsTypes: List<TypeAst>?
+    val effects: Expr?
     val reads: FootprintClause?
     val modifies: FootprintClause?
     val noEscape: List<NoEscapeClause>
@@ -96,7 +97,8 @@ sealed interface CallableSpec {
     val requiresNoThrow: Boolean get() = isGhost || FunModifier.TOTAL in modifiers || noThrow
     val isTotal: Boolean get() = isPure && requiresTermination && requiresNoThrow
     /** An explicit empty range is binding. A wildcard imposes no upper bound. */
-    val hasAccessBound: Boolean get() = reads?.places != null || modifies?.places != null
+    val hasAccessBound: Boolean get() = effects != null || reads?.places != null || modifies?.places != null
+    val hasAccessClause: Boolean get() = effects != null || reads != null || modifies != null
 }
 
 data class FunDecl(
@@ -136,6 +138,7 @@ data class FunDecl(
     val coercionRoles: Set<CoercionRole> = emptySet(),
     /** Authored value arities, including the first group. Empty for single-list declarations. */
     val parameterGroupSizes: List<Int> = emptyList(),
+    override val effects: Expr? = null,
 ) : Decl, CallableSpec {
     val hasFinalGroupContract: Boolean get() = contracts.isNotEmpty() || hasAccessBound || requiresTermination
     val hasDecreaseClause: Boolean get() = decreases != null || wellFoundedDecrease != null
@@ -527,6 +530,7 @@ sealed interface TypeAst {
         val exceptional: ExceptionalEnsures? = null,
         override val noEscape: List<NoEscapeClause> = emptyList(),
         val requirements: List<Requires> = emptyList(),
+        override val effects: Expr? = null,
     ) : TypeAst, CallableSpec
     /** An authored operator. Its operands may themselves contain binders or type applications. */
     data class Operator(val left: TypeAst?, val op: String, val right: TypeAst, override val span: SourceSpan) : TypeAst
@@ -883,7 +887,7 @@ fun TypeAst.render(): String = when (this) {
         append(params.joinToString(", ", "fun(", "): ") {
             (if (it.isGhost) "ghost " else "") + if (it.name == "_") it.type.render() else "${it.name}: ${it.type.render()}"
         })
-        val hasSuffix = modifiers.isNotEmpty() || noThrow || throwsTypes.isNotEmpty() || reads != null || modifies != null ||
+        val hasSuffix = modifiers.isNotEmpty() || noThrow || throwsTypes.isNotEmpty() || hasAccessClause ||
             requirements.isNotEmpty() || ensures.isNotEmpty() || exceptional != null || noEscape.isNotEmpty()
         val renderedResult = result.render()
         if (hasSuffix && result.endsWithCallable()) append('(').append(renderedResult).append(')')
@@ -892,6 +896,7 @@ fun TypeAst.render(): String = when (this) {
         if (noThrow) append(" #nothrow")
         if (throwsTypes.size == 1) append(" #throws ").append(throwsTypes.single().render())
         if (throwsTypes.size > 1) append(throwsTypes.joinToString(", ", " #throws { ", " }", transform = TypeAst::render))
+        effects?.let { append(" #effects(").append(it.render()).append(')') }
         for ((keyword, clause) in listOf("reads" to reads, "modifies" to modifies)) {
             if (clause == null) continue
             append(" #").append(keyword).append(' ')

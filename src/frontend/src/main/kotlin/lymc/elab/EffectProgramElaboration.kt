@@ -50,7 +50,6 @@ import lymc.frontend.ast.Exits
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.ExprStmt
 import lymc.frontend.ast.FieldAssignStmt
-import lymc.frontend.ast.FootprintClause
 import lymc.frontend.ast.ForStmt
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ast.Param
@@ -112,7 +111,6 @@ import lymc.sir.RuntimeGuardCallee
 import lymc.sir.RuntimeGuardObservation
 import lymc.sir.RuntimeGuardSite
 import lymc.sir.RuntimeFailureOperand
-import lymc.sir.SirAccessPath
 import lymc.sir.SirCleanupTransfers
 import lymc.sir.EffectCore
 import lymc.sir.SirDeclaredAccess
@@ -879,14 +877,12 @@ internal fun elaborateEffectBody(
     fun checkedField(scope: LogicScope, receiver: LymTerm, member: String): NominalFieldOperand? =
         resolveNominalField(kernel, scope, receiver, member, nominalField)
 
-    fun declaredPlaces(clause: FootprintClause?, keyword: String): List<SirAccessPath>? =
-        clause?.places?.flatMap {
-            declaredAccessPaths(it, keyword, sourceParameters, typeCount until typeCount + parameterTypes.size,
-                kernel.typeQueries(), nominalField, nominalArraySlot, terms)
-        }?.distinct()
-
-    val reads = declaredPlaces(declaration.reads, "reads")
-    val modifies = declaredPlaces(declaration.modifies, "modifies")
+    val bounds = declaration.accessBounds(sourceParameters, terms, kernel.typeQueries()) { place, keyword ->
+        declaredAccessPaths(place, keyword, sourceParameters, typeCount until typeCount + parameterTypes.size,
+            kernel.typeQueries(), nominalField, nominalArraySlot, terms)
+    }
+    val reads = bounds.reads
+    val modifies = bounds.modifies
     val protected = declaration.noEscape.map { clause ->
         val position = declaration.params.indexOfFirst { it.name == clause.parameter }
         if (position !in parameterTypes.indices) {

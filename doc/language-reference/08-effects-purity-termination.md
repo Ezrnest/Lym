@@ -388,6 +388,32 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 函数直接写入字段时，检查器也可以依据实际堆请求及位置证据，证明该次写入范围外的对象字段保持。保存的字段值来自该次读取所在的堆。若先分配对象或写入其他字段，检查器可以沿执行中的保持证据证明这次读取仍等于入口时的值。 [共同执行的字段访问](../implementation/checked-core-execution.md#认证与显示)
 
+### 组合读写范围
+
+`#effects(E)` 为一次调用同时指定读取和写入上界。同一组再写 `#reads`、`#modifies` 或第二个 `#effects` 会报告冲突。异常、终止和非逃逸保证仍需分别声明。
+
+```lym
+import lym.core.*
+import lym.program.semantics.*
+
+public ghost fun transfer<S: Type>(a: Footprint<S>, b: Footprint<S>): Effect<S> #transparent =
+    joinEffects(readEffect(a),writeEffect(b))
+
+public class Cell(var left: Nat, var right: Nat)
+public fun transferCell(c: Cell): Nat #nothrow #terminating
+    #effects(transfer([c.left],[c.right])) {
+    val n = c.left
+    c.right = n
+    return n
+}
+```
+
+这次调用可以读 `c.left`，可以写 `c.right`。改写 `c.left` 或读取 `c.right` 都会被拒绝。`#effects` 的构造器实参中，方括号列出入口时确定的实际位置，例如 `[c]`、`[a.value,b.value]` 或 `[box.store.xs[0..<3]]`。它们和单独书写的读写范围使用相同的接收者、字段、数组和下标检查。每次回调在当次入口重新确定位置。
+
+[效果库](../../prelude/lym/program/semantics/Effect.lymx)用同一个世界 `S` 中的两个位置谓词表示 `Effect<S>`。`readEffect`、`writeEffect` 和 `editEffect` 分别允许读、写和读写。`emptyEffect()` 两项均为空。`readEffect(allPlaces())` 允许任意读取，禁止写已有位置。`joinEffects` 对两个上界分别取并。`EffectWithin` 表示逐项包含，`effectsJoinWithin` 等定理可用于证明某个合并的上界仍在给定范围内。
+
+[签名检查](../../src/frontend/src/main/kotlin/lymc/elab/DeclaredAccessBounds.kt)在任意世界和任意地址上检查两个谓词。当前支持能展开为给定位置的并集、空集或全集的表达式。无法从公开定义确定范围时报告缺少哪一项上界。交集与差集仍可用于独立的逻辑证明。发布接口只需保留已确定的范围，客户调用时无须生成位置列表或执行规格函数。[手写与组合对照](../../tests/fixtures/program-contracts/surface/EffectBounds.lym) · [独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+
 ### 回调与覆写的访问范围
 
 回调类型也可声明范围，例如 `fun(target: Cell, n: Nat): Unit #terminating #nothrow #reads {} #modifies { target.value }`。在类型中命名形参，或引用定义处稳定绑定的对象。返回带范围的回调类型时，用括号括起回调类型。检查器按回调的范围检查函数体，在调用时把范围中的形参换成实际对象。

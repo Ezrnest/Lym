@@ -223,7 +223,7 @@ private fun elaborateObjectMember(
 private fun checkInterfaceMethod(method: FunDecl) {
     val totalSignature = method.modifiers.isEmpty() && !method.noThrow || method.isTotal &&
         method.modifiers.all { it == FunModifier.PURE || it == FunModifier.TERMINATING || it == FunModifier.TOTAL }
-    if (!totalSignature || method.contracts.isNotEmpty() || method.reads != null || method.modifies != null ||
+    if (!totalSignature || method.contracts.isNotEmpty() || method.hasAccessClause ||
         method.throwsTypes != null || method.noThrowProof != null || method.hasDecreaseClause || method.noEscape.isNotEmpty() ||
         method.operatorSpec != null || method.intrinsic != null || method.decisionFor != null || method.tacticAnnotation != null ||
         method.transparent || method.coercionRoles.isNotEmpty() || method.params.any { it.isContext || it.isGhost }) {

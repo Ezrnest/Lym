@@ -832,10 +832,18 @@ internal class NormalExitProof(
             val any = anyValue(outcome)
             try {
                 return compose(any, applyConstant(linkedConditionAlways, rank, callParameters + captured.call))
-            } catch (_: CoreKernelException) {
+            } catch (unproved: CoreKernelException) {
+                // A handled exception may have no normal-exit premise. Do not mask
+                // the continuation's failed obligation by seeking a nonexistent law.
                 proveSignedObservation(captured.site, captured.call, captured.reply) { _, observation, law ->
                     compose(observation, law)
                 }?.let { return it }
+                val named = (captured.site as? EffectProofInvocation.Named)?.instance
+                if (!signedValuePosts && (policy == null || conditional?.closesCalls == true) && named != null &&
+                    registry?.hasRegisteredLaw(named) == false) {
+                    throw CoreKernelException("cannot prove the continuation for every allowed exit of '${named.target}': " +
+                        unproved.message).also { it.initCause(unproved) }
+                }
                 val normal = closedInvocation(captured.site, captured.call, captured.reply)
                     ?: prove(scope, system, error, captured.reply, EffectProofCode.structural(captured.call), registry)
                 return compose(normalObservation(error, captured.reply).predicate(error, captured.reply, universe), normal)

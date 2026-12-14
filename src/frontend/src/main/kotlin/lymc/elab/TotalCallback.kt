@@ -22,7 +22,7 @@ internal fun LogicTerms.totalCallbackType(
 ): LymTerm {
     if (ast.params.isEmpty() || ast.params.any { it.isContext || it.isGhost } ||
         ast.exceptional != null || ast.throwsTypes.isNotEmpty() ||
-        ast.reads != null || ast.modifies != null || ast.noEscape.isNotEmpty()) {
+        ast.hasAccessClause || ast.noEscape.isNotEmpty()) {
         throw LogicDiagnostic(ast.span, "a total callback needs ordinary parameters and value postconditions")
     }
     ast.requirements.firstOrNull { !it.isStatic }?.let {

@@ -221,6 +221,7 @@ private class SignatureTypes(private val owner: String?, private val references:
             fun placeKey(place: Expr): String = when (place) {
                 is Expr.Name -> local[place.value] ?: place.value
                 is Expr.Field -> "${placeKey(place.target)}.${place.name}"
+                is Expr.ListLiteral -> place.elements.joinToString(",", "[", "]", transform = ::placeKey)
                 is Expr.Index -> "${placeKey(place.target)}[${placeKey(place.index)}]"
                 is Expr.Range -> "${placeKey(place.start)}..<${placeKey(place.end)}"
                 is Expr.Call -> placeKey(place.callee) + place.args.joinToString(",", "(", ")", transform = ::placeKey)
@@ -230,8 +231,11 @@ private class SignatureTypes(private val owner: String?, private val references:
             }
             fun range(clause: FootprintClause?) = clause?.places?.map(::placeKey)
                 ?.distinct()?.sorted()?.joinToString(",", "{", "}") ?: "*"
-            val access = if (type.reads?.places == null && type.modifies?.places == null) ""
-                else ";reads=${range(type.reads)};modifies=${range(type.modifies)}"
+            val access = when {
+                type.effects != null -> ";effects=${placeKey(type.effects)}"
+                type.hasAccessBound -> ";reads=${range(type.reads)};modifies=${range(type.modifies)}"
+                else -> ""
+            }
             val publication = if (type.noEscape.isEmpty()) "" else
                 type.noEscape.map { local[it.parameter] ?: it.parameter }.sorted().joinToString(",", ";noescape={", "}")
             "callable(${type.isPure};${type.requiresTermination};${type.requiresNoThrow};" +

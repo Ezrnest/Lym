@@ -524,20 +524,8 @@ class Parser private constructor(
         var transparent: SourceSpan? = null
         var receiverUniverse: LevelAst? = null
         var firstThrows: Token? = null
-        var reads: FootprintClause? = null
-        var modifies: FootprintClause? = null
+        val access = AccessClauses()
         val noEscape = mutableListOf<NoEscapeClause>()
-        fun footprint() {
-            val keyword = advanceSpecification()
-            val clause = parseFootprintClause(keyword)
-            if (keyword.text == "reads") {
-                if (reads != null) diagnostics.error("duplicate reads clause", clause.span)
-                else reads = clause
-            } else {
-                if (modifies != null) diagnostics.error("duplicate modifies clause", clause.span)
-                else modifies = clause
-            }
-        }
         val contracts = mutableListOf<Contract>()
         val protocol = ContractProtocol(diagnostics)
         var decreases: DecreaseClause? = null
@@ -549,8 +537,8 @@ class Parser private constructor(
                 if (!functionModifiers.add(guarantee)) diagnostics.error("duplicate ${token.text} modifier", token.span)
                 continue
             }
-            if (isFootprintStart()) {
-                footprint()
+            if (isAccessStart()) {
+                parseAccess(advanceSpecification(), access, callableType = false)
                 continue
             }
             if (isContractStart()) {
@@ -673,14 +661,31 @@ class Parser private constructor(
             intrinsic = intrinsic,
             decisionFor = decisionFor,
             proofBody = proofBody,
-            reads = reads,
-            modifies = modifies,
+            effects = access.effects,
+            reads = access.reads,
+            modifies = access.modifies,
             noEscape = noEscape,
         )
         return if (groups.isEmpty()) declaration else declaration.withParameterGroups(groups, diagnostics)
     }
 
-    private fun parseFootprintClause(keyword: Token, callableType: Boolean = false): FootprintClause {
+    private fun parseAccess(keyword: Token, access: AccessClauses, callableType: Boolean) {
+        val conflict = access.conflict(keyword.text)
+        if (conflict != null) diagnostics.error("duplicate ${keyword.text} clause, first bound at $conflict", keyword.span)
+        if (keyword.text == "effects") {
+            expectSymbol("(")
+            val value = parseExpression()
+            expectSymbol(")")
+            if (conflict == null) access.effects = value
+        } else {
+            val clause = parseFootprintClause(keyword, callableType)
+            if (conflict == null) {
+                if (keyword.text == "reads") access.reads = clause else access.modifies = clause
+            }
+        }
+    }
+
+    private fun parseFootprintClause(keyword: Token, callableType: Boolean): FootprintClause {
         if (checkSymbol("*")) {
             val end = advance().span.end
             if (!callableType && checkSymbol(",")) diagnostics.error("'*' must be the entire ${keyword.text} footprint", current().span)
@@ -1151,7 +1156,7 @@ class Parser private constructor(
         val body = function.body
         if (body == null || function.modifiers.any { it != FunModifier.GHOST && it != FunModifier.TOTAL } || function.typeParams.isNotEmpty() ||
             function.parameterGroupSizes.isNotEmpty() || function.params.isEmpty() || function.params.any { it.isContext } ||
-            function.contracts.isNotEmpty() || function.reads != null || function.modifies != null ||
+            function.contracts.isNotEmpty() || function.hasAccessClause ||
             function.hasDecreaseClause || function.throwsTypes != null || function.noThrow || function.tacticAnnotation != null ||
             function.noEscape.isNotEmpty() || function.coercionRoles.isNotEmpty() || function.decisionFor != null ||
             function.intrinsic != null || method.isOpen || method.isOverride || method.isAbstract) {
@@ -2526,7 +2531,7 @@ class Parser private constructor(
             return TypeAst.Error(fallbackSpan)
         }
         return TypeParser(tokens, diagnostics, fallbackSpan, operatorSyntax, ::parseCallablePredicate,
-            ::parseCallableClause, ::parseCallableFootprint).parse()
+            ::parseCallableClause, ::parseCallableAccess).parse()
     }
 
     private fun embeddedParser(tokens: List<Token>): Parser {
@@ -2536,10 +2541,11 @@ class Parser private constructor(
 
     private fun parseCallablePredicate(tokens: List<Token>): Expr = embeddedParser(tokens).parseBracedExpr()
 
-    private fun parseCallableFootprint(keyword: Token, tokens: List<Token>): Pair<FootprintClause, Int> {
+    private fun parseCallableAccess(keyword: Token, tokens: List<Token>, access: AccessClauses): Int {
         val parser = embeddedParser(tokens)
-        parser.advance() // Footprint keyword, already resolved by the type parser.
-        return parser.parseFootprintClause(keyword, callableType = true) to parser.index
+        parser.advance() // Access keyword, already resolved by the type parser.
+        parser.parseAccess(keyword, access, callableType = true)
+        return parser.index
     }
 
     private fun parseCallableClause(
@@ -2668,7 +2674,7 @@ class Parser private constructor(
 
     private fun isContractStart(): Boolean = specificationName()?.text in contractSpecifications
 
-    private fun isFootprintStart(): Boolean = specificationName()?.text in footprintKeywords
+    private fun isAccessStart(): Boolean = specificationName()?.text in accessKeywords
 
     private fun isDecreaseStart(): Boolean =
         specificationName()?.text == "decreases" && peek(2).isSymbol("{")
@@ -2842,13 +2848,27 @@ class Parser private constructor(
     }
 }
 
-private val footprintKeywords = setOf("reads", "modifies")
+private val accessKeywords = setOf("reads", "modifies", "effects")
+
+/** #effects supplies both upper bounds, including an explicit wildcard. */
+private class AccessClauses {
+    var effects: Expr? = null
+    var reads: FootprintClause? = null
+    var modifies: FootprintClause? = null
+
+    fun conflict(keyword: String): SourceSpan? = effects?.span ?: when (keyword) {
+        "reads" -> reads?.span
+        "modifies" -> modifies?.span
+        else -> reads?.span ?: modifies?.span
+    }
+}
+
 private val callableTypeSpecifications = setOf("nothrow", "throws", "ensures", "noescape")
 
 private fun isNamedSpecification(name: Token?, following: Token?): Boolean {
     if (name == null || name.kind != TokenKind.IDENT) return false
     if (name.text == "satisfies") return true
-    if (callableModifier(name) != null || name.text in callableTypeSpecifications || name.text in footprintKeywords ||
+    if (callableModifier(name) != null || name.text in callableTypeSpecifications || name.text in accessKeywords ||
         name.text in setOf("requires", "invariant", "decreases", "transparent", "receiverUniverse")) return false
     return following?.text in setOf("(", ".", "<")
 }
@@ -2887,7 +2907,7 @@ private class TypeParser(
     private val operatorSyntax: OperatorSyntax,
     private val parseCallablePredicate: (List<Token>) -> Expr,
     private val parseCallableClause: (List<Token>, List<Param>, ContractProtocol) -> Pair<List<Contract>, Int>,
-    private val parseCallableFootprint: (Token, List<Token>) -> Pair<FootprintClause, Int>,
+    private val parseCallableAccess: (Token, List<Token>, AccessClauses) -> Int,
 ) {
     private var index = 0
 
@@ -3042,7 +3062,7 @@ private class TypeParser(
         var nothrow = false
         var throwsSpan: SourceSpan? = null
         val errors = mutableListOf<TypeAst>()
-        val footprints = linkedMapOf<String, FootprintClause>()
+        val access = AccessClauses()
         val requirements = mutableListOf<Requires>()
         val protocol = ContractProtocol(diagnostics)
         val ensures = mutableListOf<Ensures>()
@@ -3059,7 +3079,7 @@ private class TypeParser(
                 continue
             }
             val guarantee = callableModifier(next)
-            if (guarantee == null && next.text !in footprintKeywords && next.text !in callableTypeSpecifications) break
+            if (guarantee == null && next.text !in accessKeywords && next.text !in callableTypeSpecifications) break
             advance()
             val keyword = advance().withSpecificationPrefix(prefix)
             if (guarantee != null) {
@@ -3095,12 +3115,8 @@ private class TypeParser(
                 }
                 continue
             }
-            if (keyword.text in footprintKeywords) {
-                val (clause, consumed) = parseCallableFootprint(keyword, tokens.subList(index - 1, tokens.size))
-                index += consumed - 1
-                if (footprints.putIfAbsent(keyword.text, clause) != null) {
-                    diagnostics.error("duplicate '${keyword.text}' clause", keyword.span)
-                }
+            if (keyword.text in accessKeywords) {
+                index += parseCallableAccess(keyword, tokens.subList(index - 1, tokens.size), access) - 1
             } else {
                 val onThrow = peek()?.let { it.kind == TokenKind.IDENT && it.text == "throws" } == true
                 if (onThrow) advance()
@@ -3139,7 +3155,7 @@ private class TypeParser(
         }
         val end = tokens.getOrNull(index - 1)?.span?.end ?: result.span.end
         val callable = TypeAst.Callable(modifiers, parameters, result, errors, nothrow, SourceSpan(first.span.start, end),
-            reads = footprints["reads"], modifies = footprints["modifies"], ensures = ensures, exceptional = exceptional,
+            effects = access.effects, reads = access.reads, modifies = access.modifies, ensures = ensures, exceptional = exceptional,
             noEscape = noEscape, requirements = requirements)
         return callable.withParameterGroups(groups, diagnostics)
     }
@@ -3198,7 +3214,7 @@ private class TypeParser(
                 params += Param(
                     name = param.text,
                     type = TypeParser(typeTokens, diagnostics, span, operatorSyntax,
-                        parseCallablePredicate, parseCallableClause, parseCallableFootprint).parse(),
+                        parseCallablePredicate, parseCallableClause, parseCallableAccess).parse(),
                     isGhost = false,
                     span = span,
                 )

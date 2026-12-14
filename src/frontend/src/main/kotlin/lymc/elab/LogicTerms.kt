@@ -32,6 +32,7 @@ import lymc.sir.CallbackGuards
 import lymc.sir.CallbackHeapContract
 import lymc.sir.EffectCallbackType
 import lymc.sir.NominalObservationOperand
+import lymc.sir.SirAccessPath
 import lymc.sir.SirHeapPhase
 import lymc.sir.SirHeapReceiver
 import lymc.sir.SirHeapProjection
@@ -2497,23 +2498,22 @@ internal class LogicTerms(
         }
         val contract = CallbackGuards.withInputs(guarded, observations)
         val terminating = FunModifier.TERMINATING in ast.modifiers
-        val index = if (!ast.hasAccessBound && !terminating && ast.noEscape.isEmpty()) contract else {
-            fun location(place: Expr, write: Boolean, tail: LymTerm): LymTerm {
-                val paths = declaredAccessPaths(place, if (write) "modifies" else "reads", authored, authored.bindings.indices,
-                    kernel, nominalField, nominalArraySlot, this)
-                return paths.foldRight(tail) { path, rest ->
-                    val receiver = authored.valueAt(path.parameter)
-                    val domain = kernel.infer(authored.context, receiver)
-                    CallbackBounds.place(rank(authored.context, domain, place.span), domain, receiver, write, path, rest) {
-                        val value = authored.valueAt(it)
-                        kernel.infer(authored.context, value) to value
-                    }
+        val access = ast.accessBounds(authored, this, kernel) { place, keyword ->
+            declaredAccessPaths(place, keyword, authored, authored.bindings.indices, kernel, nominalField, nominalArraySlot, this)
+        }
+        val index = if (access.reads == null && access.modifies == null && !terminating && ast.noEscape.isEmpty()) contract else {
+            fun location(path: SirAccessPath, write: Boolean, tail: LymTerm): LymTerm {
+                val receiver = authored.valueAt(path.parameter)
+                val domain = kernel.infer(authored.context, receiver)
+                return CallbackBounds.place(rank(authored.context, domain, ast.span), domain, receiver, write, path, tail) {
+                    val value = authored.valueAt(it)
+                    kernel.infer(authored.context, value) to value
                 }
             }
-            val writes = ast.modifies?.places.orEmpty().foldRight(CallbackBounds.end as LymTerm) { place, tail ->
-                location(place, true, tail)
+            val writes = access.modifies.orEmpty().foldRight(CallbackBounds.end as LymTerm) { path, tail ->
+                location(path, true, tail)
             }
-            val places = ast.reads?.places.orEmpty().foldRight(writes) { place, tail -> location(place, false, tail) }
+            val places = access.reads.orEmpty().foldRight(writes) { path, tail -> location(path, false, tail) }
             val protected = ast.noEscape.foldRight(places) { clause, tail ->
                 val receiver = authored.local(clause.parameter)
                     ?.takeIf { authored.localPosition(it) != null && !authored.isGhostLocal(clause.parameter) }
@@ -2524,7 +2524,7 @@ internal class LogicTerms(
                 }
                 CallbackBounds.protect(rank(authored.context, domain, clause.span), domain, receiver, tail)
             }
-            val bounds = CallbackBounds.encode(ast.reads?.places != null, ast.modifies?.places != null, terminating, protected)
+            val bounds = CallbackBounds.encode(access.reads != null, access.modifies != null, terminating, protected)
             CallbackBounds.withBounds(contract, authored.pi(bounds, scope.bindings.size))
         }
         return EffectCallbackType.callable(parameters.zip(ranks), carried?.type ?: reply, resultRank, index, requirements, observations) {

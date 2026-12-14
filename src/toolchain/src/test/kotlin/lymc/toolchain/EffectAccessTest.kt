@@ -31,6 +31,79 @@ import org.junit.jupiter.api.io.TempDir
 class EffectAccessTest {
     @TempDir lateinit var root: Path
 
+    @Test fun projectedEffectChecksEveryEntryPathAndBothExitKinds() {
+        val src = root.resolve("bounds").createDirectories().resolve("Library.lym")
+        val source = Files.readString(Path.of("../../tests/fixtures/program-contracts/surface/EffectBounds.lym"))
+        val snapshot = root.resolve("bounds.snapshot")
+        CompilationSession().use { session ->
+            src.writeText(source)
+            val digest = session.writeLocalBuildSnapshot(listOf(src), listOf(root), snapshot)
+            Files.delete(src)
+            val valid = LogicLibraryInput.localSnapshot(snapshot, digest)
+            CompilationSession(listOf(valid)).use { restored ->
+                restored.checkLibraryFor("bounds.transferCell")
+                val module = PublishedLogicLibrary.read(valid).contents.modules.getValue("bounds")
+                fun policy(name: String): SirDeclaredAccess {
+                    val function = module.functionName("bounds.$name")
+                    val step = module.steps.single { it.candidate.replayName == function }
+                    return assertNotNull(assertIs<DeclarationCandidate.EffectProgram>(step.candidate).access)
+                }
+                val manual = policy("same")
+                val selected = policy("transferCell")
+                assertEquals(manual.reads, selected.reads)
+                assertEquals(manual.modifies, selected.modifies)
+                assertEquals(emptyList(), policy("nothing").reads)
+                assertEquals(emptyList(), policy("nothing").modifies)
+                assertNull(policy("observe").reads)
+                assertEquals(emptyList(), policy("observe").modifies)
+            }
+            for (bad in listOf(
+                source.replaceFirst("c.right = n", "c.left = n"),
+                source.replaceFirst("val n = c.left", "val n = c.right"),
+                source.replace("c.right = 5", "c.left = 5"),
+                source.replace("editEffect([c])", "readEffect([c])"),
+                source.replace("editEffect([c])", "editEffect(footprintDifference([c],[c.right]))"),
+                source.replace("transfer([c.left],[c.right])", "transfer([c.missing],[c.right])"),
+                source.replace("readEffect(a),transfer(a,b)", "readEffect(b),transfer(a,b)"),
+            )) {
+                src.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(src), listOf(root)) }
+            }
+        }
+    }
+
+    @Test fun combinedEffectsResolveIndexedPlacesInTheSameFrozenRecord() {
+        val source = """
+            package slots
+            import lym.collections.array.*
+            import lym.program.semantics.*
+
+            public inductive class Buffers(xs: MutableArray<Nat,3>,ys: MutableArray<Nat,3>)
+            public class Container(var store: Buffers)
+            public fun set(box: Container,i: Index<3>,x: Nat): Unit #nothrow
+                #effects(joinEffects(readEffect([box.store]),editEffect([box.store.xs[i]]))) {
+                box.store.xs.setIndexed(i,x)
+            }
+            public fun use(box: Container,i: Index<3>,x: Nat): Unit #nothrow
+                #effects(Effect([box.store,box.store.xs[0..<3]],[box.store.xs[0..<3]])) {
+                set(box,i,x)
+            }
+        """.trimIndent()
+        val src = file("slots/Set.lym", source)
+        CompilationSession().use { session ->
+            fun checkSource() = session.check(listOf(src), listOf(root))
+            checkSource()
+            for (bad in listOf(
+                source.replace("xs[0..<3]", "ys[0..<3]"),
+                source.replace("[box.store,box.store.xs", "[box.store.xs"),
+                source.replace("xs[0..<3]", "xs[0..<2]"),
+            )) {
+                src.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { checkSource() }
+            }
+        }
+    }
+
     @Test fun theArraySelectedFromAFrozenRecordRetainsItsAddressAtCallbackBinding() {
         val providerRoot = root.resolve("provider")
         val provider = file("provider/api/Apply.lym", """

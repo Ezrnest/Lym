@@ -374,6 +374,59 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { assertEquals("[1, 41, 1, 42, 0, 1, 29]", it.display()) }
     }
 
+    @Test fun publishedEffectsSelectTheSameAccessBoundsWithoutRuntimeArguments() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("bounds").createDirectories().resolve("Library.lym")
+        Files.copy(Path.of("../../tests/fixtures/program-contracts/surface/EffectBounds.lym"), provider)
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("bounds.jar"),
+            listOf("bounds.transferCell", "bounds.apply", "bounds.same", "bounds.nothing", "bounds.observe", "bounds.raise"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        val source = """
+            package use
+            import lym.core.*
+            import bounds.*
+            public fun forward(c: Cell, op: Put): Nat #nothrow #terminating
+                #effects(transfer([c.left],[c.right])) = op(c)
+            public fun entry(x: Nat): List<Nat> #nothrow {
+                val c = Cell(x,1)
+                val put: Put = transferCell
+                val a = apply(c,put)
+                val b = c.right
+                val stop = try { raise(c) } catch {
+                    case caught: Failed => caught.code
+                    case other: RuntimeException => 99
+                }
+                val observed = observe(c,{ v -> v.right })
+                val out = forward(c,same)
+                return [a,b,stop,observed,out,c.right,nothing(x)]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { session ->
+            client.writeText(source)
+            val checked = session.check(listOf(client), listOf(clientRoot))
+            // The public exception bound also permits other RuntimeExceptions.
+            client.writeText(source.replace("case other: RuntimeException => 99", ""))
+            val failure = assertFailsWith<lymc.elab.LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
+            assertContains(failure.message.orEmpty(), "every allowed exit of 'bounds.raise")
+            for (bad in listOf(
+                source.replace("[c.right]", "[c.left]"),
+                source.replace("{ v -> v.right }", "{ v -> { v.left = 0; v.right } }"),
+                source.replace("val put: Put = transferCell", "val put: Put = { v -> { v.left = 0; v.left } }"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<lymc.elab.LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[23, 23, 17, 5, 23, 23, 23]", runtime.display(23)) }
+    }
+
     @Test fun publishedEntryFragmentsKeepTheOrderAndTheFailureOfTheSelectedView() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("guards").createDirectories().resolve("Library.lym")

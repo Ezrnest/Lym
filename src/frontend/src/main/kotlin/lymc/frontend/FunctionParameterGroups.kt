@@ -100,7 +100,7 @@ private fun groupedPi(groups: List<ParameterGroup>, result: TypeAst, diagnostics
 }
 
 internal fun TypeAst.Callable.withParameterGroups(groups: List<ParameterGroup>, diagnostics: DiagnosticBag): TypeAst {
-    val plain = throwsTypes.isEmpty() && reads == null && modifies == null && noEscape.isEmpty() &&
+    val plain = throwsTypes.isEmpty() && !hasAccessClause && noEscape.isEmpty() &&
         requirements.isEmpty() && ensures.isEmpty() && exceptional == null
     if (plain && isTotal) return totalFunctionType(groups, result, diagnostics)
     checkGroupNames(groups, diagnostics)

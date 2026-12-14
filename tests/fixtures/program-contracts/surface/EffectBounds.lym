@@ -1,0 +1,36 @@
+package bounds
+
+import lym.core.*
+import lym.program.semantics.*
+
+public ghost fun transfer<S: Type>(a: Footprint<S>, b: Footprint<S>): Effect<S> #transparent =
+    joinEffects(readEffect(a),writeEffect(b))
+
+public theorem transferReads<S: Type>(a: Footprint<S>, b: Footprint<S>):
+    EffectWithin<S,readEffect(a),transfer(a,b)> by proof {
+    @exact(effectsJoinLeft(readEffect(a),writeEffect(b)))
+}
+
+public class Cell(var left: Nat, var right: Nat)
+public fun transferCell(c: Cell): Nat #nothrow #terminating
+    #effects(transfer([c.left],[c.right])) {
+    val n = c.left
+    c.right = n
+    return n
+}
+public type Put = fun(c: Cell): Nat #nothrow #terminating #effects(transfer([c.left],[c.right]))
+public fun apply(c: Cell, f: Put): Nat #nothrow #terminating #effects(editEffect([c])) = f(c)
+
+public fun same(c: Cell): Nat #nothrow #terminating #reads { c.left } #modifies { c.right } {
+    val n = c.left
+    c.right = n
+    return n
+}
+public fun nothing(x: Nat): Nat #nothrow #effects(emptyEffect()) = x
+public type Read = fun(c: Cell): Nat #nothrow #effects(readEffect(allPlaces()))
+public fun observe(c: Cell, f: Read): Nat #nothrow #modifies {} = f(c)
+public class Failed(var code: Nat): RuntimeException("stop")
+public fun raise(c: Cell): Nat #throws Failed #effects(writeEffect([c.right])) {
+    c.right = 5
+    throw Failed(17)
+}

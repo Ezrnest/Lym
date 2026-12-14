@@ -228,6 +228,7 @@ internal fun TypeAst.visitHeapObservationSyntax(shadowed: Set<String>, visit: (H
             }
             ensures.forEach { it.expr.visitHeapObservationSyntax(locals + "result", visit) }
             exceptional?.expr?.visitHeapObservationSyntax(locals + "error", visit)
+            effects?.visitHeapObservationSyntax(locals, visit)
             reads?.places?.forEach { it.visitHeapObservationSyntax(locals, visit) }
             modifies?.places?.forEach { it.visitHeapObservationSyntax(locals, visit) }
         }
