@@ -49,6 +49,48 @@ class JvmScopedInstanceTest {
         }
     }
 
+    @Test fun parentProjectionsAndBuilderPremisesUseTheSameSavedReceiver() {
+        val source = root.resolve("parents").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package parents
+            import lym.core.*
+            import lym.math.nat.plus
+            public interface Seed<A: Type> { context val item: A }
+            public interface Wrap<A: Type>: Seed<A> { context val other: Seed<A> }
+            public interface Outer<A: Type>: Wrap<A> as selected {}
+            public interface Copy<A: Type> { context val stored: A }
+            public fun save<A: Type>(context value: Seed<A>): Copy<A> #total = Copy.mk<A>(value.item)
+            public fun read(context value: Seed<Nat>): Nat #total = value.item
+            private class Counter(var n: Nat)
+            private fun next(cell: Counter): Outer<Nat> #nothrow {
+                val value = cell.n
+                cell.n = Nat.Succ(value)
+                return Outer.mk<Nat>(Wrap.mk<Nat>(Seed.mk<Nat>(value), Seed.mk<Nat>(cell.n)))
+            }
+            private fun add(cell: Counter, context value: Seed<Nat>, context copy: Copy<Nat>): Nat #nothrow {
+                cell.n = plus(cell.n, plus(value.item, copy.stored))
+                return cell.n
+            }
+            public fun entry(n: Nat): Pair<Nat, Nat> #nothrow {
+                val cell = Counter(n)
+                return withContext(from = next(cell), instance save) {
+                    val before = read()
+                    val after = add(cell)
+                    Pair<Nat, Nat>(before, after)
+                }
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("parents.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("parents.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("(7, 22)", runtime.display(7))
+            assertEquals("(0, 1)", runtime.display(0))
+        }
+    }
+
     @Test fun nestedBuildersUseTheSavedInputAcrossPureAndEffectCalls() {
         val source = root.resolve("dictionary").createDirectories().resolve("Entry.lym")
         source.writeText("""

@@ -4,6 +4,7 @@ import lymc.artifact.format
 import lymc.core.LName
 import lymc.core.UncheckedRecordClass
 import lymc.elab.DeclarationCandidate
+import lymc.elab.DeclarationShape
 import lymc.elab.LogicSymbol
 import lymc.elab.ReceiverMember
 import lymc.elab.ReceiverMemberKind
@@ -110,9 +111,11 @@ internal fun DeclarationCandidate.Inductive.optionalNestedRecursorName(): LName?
     }
 }
 
-/** Use the installed authored binders to check the labels clients will use for named calls. */
-internal fun PublishedLogicModule.validateEffectParameterNames(module: CheckedModule) {
+/** Source metadata must describe the installed fields and authored binders. */
+internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) {
+    val parents = mutableSetOf<LName>()
     for (file in files) for (declaration in file.declarations) for (symbol in declaration) {
+        if (symbol.sourceShape == DeclarationShape.Parent) parents.add(symbol.name)
         val signature = module.effectInterfaceOf(symbol.name)
         if (signature == null) {
             format(!symbol.effectGroupWorker, "missing checked effect worker for '${symbol.name}'")
@@ -124,6 +127,7 @@ internal fun PublishedLogicModule.validateEffectParameterNames(module: CheckedMo
         format(symbol.parameterNames == signature.parameterNames,
             "parameter names of '${symbol.name}' differ from its checked effect signature")
     }
+    format(module.supportsRecordParents(parents), "invalid record parent roles in '${module.name}'")
 }
 
 private fun DeclarationCandidate.memberNames(): Set<LName> = when (this) {

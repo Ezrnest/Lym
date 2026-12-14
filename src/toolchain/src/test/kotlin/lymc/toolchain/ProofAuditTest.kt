@@ -348,10 +348,12 @@ class ProofAuditTest {
         val inputs = clientInputs(client, library, digest)
         val reuse = export("client.reuse", inputs)
         val inverse = export("client.multiplyInverse", inputs)
+        val inherited = export("client.inheritedParent", inputs)
         Files.delete(client)
         Files.delete(library)
         checkDependency(reuse, law)
         assertReport(verify(inverse, complete = true), "", inverse.target)
+        assertReport(verify(inherited, complete = true), "", inherited.target)
     }
 
     @Test fun foldProofNeedsOnlyTheMatchingPublicationAndNoStrategyImplementation() {

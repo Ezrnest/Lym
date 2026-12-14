@@ -200,7 +200,7 @@ internal object LogicLibraryCodec {
     }
 }
 
-private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE }
+private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT }
 private enum class ShapeTag { NONE, PARAMETER, APPLIED, FUNCTION, PROGRAM }
 private const val maxShapeDepth = 256
 private const val maxShapeChildren = 1_000_000
@@ -233,6 +233,7 @@ internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> U
     }
     when (this) {
         null -> tag(DeclarationTag.NONE.ordinal)
+        DeclarationShape.Parent -> tag(DeclarationTag.PARENT.ordinal)
         is DeclarationShape.Function -> {
             tag(DeclarationTag.FUNCTION.ordinal)
             number(groupCount)
@@ -270,6 +271,7 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
     fun type() = read(0) ?: throw java.io.IOException("missing source type for '$name'")
     return when (readTag(DeclarationTag.entries)) {
         DeclarationTag.NONE -> null
+        DeclarationTag.PARENT -> DeclarationShape.Parent
         DeclarationTag.ALIAS -> DeclarationShape.Alias(type())
         DeclarationTag.VALUE -> DeclarationShape.Value(type())
         DeclarationTag.FUNCTION -> {

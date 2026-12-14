@@ -1,0 +1,191 @@
+package lymc.toolchain
+
+import java.nio.file.Files
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import lymc.artifact.ArtifactIdentity
+import lymc.core.LName
+import lymc.elab.DeclarationShape
+import lymc.elab.LogicDiagnostic
+
+internal class ContextParentTest : ReplayCacheFixture() {
+    private val roots get() = listOf(root.resolve("sources"))
+    private val base = """
+        package api
+        public interface Tag<A: Type> { context val key: A }
+        public interface Wrapper<A: Type>: Tag<A> { context val other: Tag<A> }
+        public interface Child<A: Type>: Wrapper<A> as chosen {}
+        public fun read(context t: Tag<Nat>): Nat #transparent = t.key
+        public fun fetch(): Child<Nat> #transparent =
+            Child.mk<Nat>(Wrapper.mk<Nat>(Tag.mk<Nat>(5), Tag.mk<Nat>(8)))
+    """.trimIndent()
+
+    private fun publish(): LogicLibraryInput {
+        val file = source("api/Tags.lymx", base)
+        val library = root.resolve("tags.lymlib")
+        val publication = CompilationSession().use { it.publishInterface(listOf(file), roots, library, "api") }
+        Files.delete(file)
+        return LogicLibraryInput(library, publication.sha256)
+    }
+
+    @Test fun onlyVisibleRolesParticipateAfterPublicationAndAliasing() {
+        val input = publish()
+        val path = source("client/Read.lymx", "")
+        clientSession(listOf(input)).use { session ->
+            fun check(imports: String) {
+                path.writeText("""
+                    package client
+                    import api.read
+                    import api.fetch
+                    $imports
+                    public fun selected(): Nat #transparent = withContext(fetch()) { read() }
+                    public theorem choice(): selected() == 5 by proof { @exact(refl) }
+                """.trimIndent())
+                session.check(listOf(path), roots).selectExport("client.choice").owner.replay(LName("client.choice"))
+            }
+            val outer = "import api.Child.chosen as first"
+            val inner = "import api.Wrapper.parent as second"
+            check("$outer\n$inner")
+            for (imports in listOf("", inner, outer, "$outer\nimport api.Wrapper.other as second")) {
+                assertContains(assertFailsWith<LogicDiagnostic> { check(imports) }.message.orEmpty(), "missing lexical context")
+            }
+            check("import api.*")
+        }
+    }
+
+    @Test fun exactThenParentsThenBuildersAtEachDepthAndAllPathsHaveEqualRank() {
+        val input = publish()
+        val path = source("client/Check.lymx", "")
+        val prefix = """
+            package client
+            import api.*
+            public interface Both<A: Type>: Tag<A> as direct, Child<A> as deep {}
+            public fun other(context w: Wrapper<Nat>): Tag<Nat> #transparent = w.other
+            public fun fallback(): Tag<Nat> #transparent = Tag.mk<Nat>(11)
+            public fun inherited(context t: Tag<Nat>, c: Child<Nat>): Nat #transparent =
+                withContext(c, instance fallback) { read() }
+            public fun exact(t: Tag<Nat>, c: Child<Nat>): Nat #transparent =
+                withContext(c, instance fallback, t) { read() }
+            public fun built(c: Child<Nat>): Nat #transparent =
+                withContext(c) { withContext(instance other) { read() } }
+            public theorem inner(c: Child<Nat>, t: Tag<Nat>): inherited(t, c) == c.chosen.parent.key by proof { @exact(refl) }
+            public theorem innerExact(c: Child<Nat>, t: Tag<Nat>): exact(t, c) == t.key by proof { @exact(refl) }
+            public theorem innerRule(c: Child<Nat>): built(c) == c.chosen.other.key by proof { @exact(refl) }
+            public fun explicit(b: Both<Nat>): Nat #transparent = withContext(b) { read(b.direct) }
+            public fun merged(c: Child<Nat>): Nat #transparent =
+                withContext(b = Both.mk<Nat>(c.chosen.parent, c)) { read() }
+            public theorem same(c: Child<Nat>): merged(c) == c.chosen.parent.key by proof { @exact(refl) }
+        """.trimIndent()
+        clientSession(listOf(input)).use { session ->
+            fun check(extra: String) {
+                path.writeText("$prefix\n$extra")
+                val checked = session.check(listOf(path), roots)
+                for (name in listOf("inner", "innerExact", "innerRule", "same")) {
+                    checked.selectExport("client.$name").owner.replay(LName("client.$name"))
+                }
+            }
+            check("")
+            for (entries in listOf("pair = b, instance fallback", "instance fallback, pair = b")) {
+                val failure = assertFailsWith<LogicDiagnostic> {
+                    check("public fun conflict(context t: Tag<Nat>, b: Both<Nat>): Nat = withContext($entries) { read() }")
+                }
+                for (part in listOf("ambiguous lexical context", "pair.direct", "pair.deep.chosen.parent")) {
+                    assertContains(failure.message.orEmpty(), part)
+                }
+            }
+            check("")
+        }
+    }
+
+    @Test fun aLaterRoleUsesTheEarlierProjectionOfThisVeryReceiver() {
+        val file = source("client/Dependent.lymx", """
+            package client
+            public interface Key { context val n: Nat }
+            public interface Entry<key: Key> { context val item: Nat }
+            public interface Index: Key as key, Entry<key> as entry {}
+            public fun lookup(key: Key, context entry: Entry<key>): Nat #transparent = entry.item
+            public fun found(index: Index): Nat #transparent = withContext(index) { lookup(index.key) }
+            public theorem result(index: Index): found(index) == index.entry.item by proof { @exact(refl) }
+        """)
+        val checked = compileClient(file)
+        checked.selectExport("client.result").owner.replay(LName("client.result"))
+        Files.writeString(file, Files.readString(file) +
+            "\npublic fun wrong(first: Index, second: Index): Nat = withContext(first) { lookup(second.key) }")
+        val failure = assertFailsWith<LogicDiagnostic> { compileClient(file) }
+        assertContains(failure.message.orEmpty(), "missing lexical context")
+        assertContains(failure.message.orEmpty(), "client.Entry")
+    }
+
+    @Test fun replayDistinguishesAParentFromAnOrdinaryFieldWithTheSameTypeAndName() {
+        val declarations = source("api/Tags.lymx", base)
+        val customer = source("client/Read.lymx", """
+            package client
+            import api.*
+            public fun value(c: Child<Nat>): Nat #transparent = withContext(c) { read() }
+            public theorem law(): value(fetch()) == 5 by proof { @exact(refl) }
+        """)
+        fun compileBoth() = compileClient(declarations, customer)
+        compileBoth()
+        assertEquals(setOf("client", "api"), compileBoth().restoredModules.toSet())
+        declarations.writeText(base.replace(": Tag<A> {", " { context val parent: Tag<A>"))
+        val failure = assertFailsWith<LogicDiagnostic> { compileBoth() }
+        val clean = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(declarations, customer), roots) }
+        }
+        assertContains(failure.message.orEmpty(), "missing lexical context")
+        assertEquals(clean.message, failure.message)
+        declarations.writeText(base)
+        compileBoth().selectExport("client.law").owner.replay(LName("client.law"))
+    }
+
+    @Test fun aLongerPathCannotBeSilentlyDroppedInFavorOfAnOuterBinding() {
+        val file = source("chain/Test.lymx", "")
+        val prefix = buildString {
+            appendLine("package chain")
+            appendLine("public interface Link0 { context val n: Nat }")
+            for (index in 1..33) appendLine("public interface Link$index: Link${index - 1} {}")
+            appendLine("public fun read(context v: Link0): Nat #transparent = v.n")
+        }
+        clientSession().use { session ->
+            fun check(length: Int) {
+                file.writeText(prefix + "public fun run(context other: Link0, path: Link$length): Nat = " +
+                    "withContext(start = path) { read() }")
+                session.check(listOf(file), roots)
+            }
+            check(32)
+            val error = assertFailsWith<LogicDiagnostic> { check(33) }
+            assertContains(error.message.orEmpty(), "budget exhausted (parent depth 32)")
+            assertContains(error.message.orEmpty(), "start.parent")
+        }
+    }
+
+    @Test fun parentMetadataRequiresLeadingRecordFieldsEvenOnARehashedInterface() {
+        val contents = PublishedLogicLibrary.read(publish()).contents
+        val api = contents.modules.getValue("api")
+        val pkg = api.packages.getValue("api")
+        val file = pkg.files.single()
+        val path = source("client/Read.lymx", "package client\nimport api.*")
+        for (invalid in listOf("Tag.key", "Wrapper.other", "read")) {
+            val target = file.declarations.flatten().single { it.sourceSpelling == invalid }
+            val declarations = file.declarations.map { slot -> slot.map { symbol ->
+                when {
+                    symbol.name == LName("api.Wrapper.parent") -> symbol.copy(sourceShape = null)
+                    symbol === target -> symbol.copy(sourceShape = DeclarationShape.Parent)
+                    else -> symbol
+                }
+            } }
+            val changed = pkg.copy(files = listOf(file.copy(declarations = declarations)))
+            val module = api.copy(packages = mapOf("api" to changed))
+            val library = root.resolve("changed.lymlib")
+            Files.write(library, LogicLibraryCodec.encode(contents.copy(modules = mapOf("api" to module))))
+            val input = LogicLibraryInput(library, ArtifactIdentity.file(library).hex)
+            val failure = assertFailsWith<LogicInputError>(invalid) {
+                CompilationSession(listOf(input)).use { it.check(listOf(path), roots) }
+            }
+            assertContains(failure.message.orEmpty(), "invalid record parent roles")
+        }
+    }
+}

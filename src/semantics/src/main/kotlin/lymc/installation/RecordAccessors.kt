@@ -12,6 +12,25 @@ import lymc.core.isTypeBinding
 import lymc.sir.RecordFieldBinding
 import lymc.sir.RuntimeDecisionProjection
 
+/** Recheck the declared parent fields under the original parameters and all earlier fields.
+ * A field of a generic type A is not a parent just because some caller instantiated A with a record. */
+internal fun LymKernel.hasRecordPrefix(record: LRecordClass, count: Int): Boolean {
+    var scope = CoreContext.empty
+    var type = record.constructors.single().type
+    repeat(record.parameterCount + count) { index ->
+        val binder = type as? LymTerm.Pi ?: return false
+        if (index >= record.parameterCount) {
+            val domain = whnf(scope, binder.domain)
+            val (head, arguments) = domain.constantApplication() ?: return false
+            val parent = environment.lookupInductive(head.name) as? LRecordClass ?: return false
+            if (arguments.size != parent.parameterCount || isProposition(scope, domain)) return false
+        }
+        scope = scope.extend(null, binder.domain)
+        type = binder.codomain
+    }
+    return true
+}
+
 /** Reconstruct one ordinary projection from the actual receiver and the signed accessor. */
 internal fun LymKernel.runtimeDecisionProjection(
     scope: CoreContext, accessor: LName, receiver: LymTerm, findAccessor: (LName) -> RecordFieldBinding?,

@@ -6,7 +6,7 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 - 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、`context val` 和依赖前序字段的规律。`.parent` 读取构造时提供的实际值。[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)要求后者依赖前者时显式提供类型实参。[语言参考](../../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
 - [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已用 `Semigroup` 父记录、单位元和实际运算的单位律定义 `Monoid`。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)在同一词法层显式选择两个实例，折叠 `[2,3]` 分别得到 `5` 和 `6`。省略实参应报告歧义。v0.1.0 在父记录和 `context val` 上的旧报错仅说明当时的限制。
-- 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口父字段可以显式传递，也可以通过本层启用的受检函数取得。自动接口父投影和输出参数仍待实现。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
+- 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口已支持父投影查找和显式启用的函数。输出参数仍待实现。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
 
 ## 代数库的下一步
 
@@ -33,11 +33,19 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 3. 客户只导入公开接口，核对抽象路径、复用幺半群定理并重放证明。若移去必要的公开方程后只能对具体构造值使用 `refl`，这一设计尚未达标。
 4. 同型字段只有在声明指定时共享。半环的加法和乘法各自保留角色，即使两者的载体与字典类型相同。构造冲突与调用时有多个等优候选须在不同位置报告。
 
+## 自动父投影
+
+[环客户](../../../tests/installed-toolchain/polynomial/client/Ring.lymx)只写 `withContext(r) { withUnit(x) }` 即可取得 `r.semiring.parent`。实际应用与从加法群显式取得的应用由 `refl` 闭合。安装版移走两端源码和完整库后，`client.inheritedParent` 单凭 81,094 字节的附件通过完整复核，无待证定理和公理。这次代数项目的八份附件及策略检查共用时 44.61 秒。
+
+[父投影回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)核对逐段导入、别名、依赖于首个父值的第二个角色、不同长度的等优路径以及查找的深度限制。把父角色改写成同名同型的普通字段后，恢复旧缓存也会报告缺少字典。重算摘要不能让普通函数、未确定类型的字段或不连续的父字段通过接口检查。
+
+[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)让取字典的表达式从计数器读 `n` 并递增一次。纯函数、带状态的调用和构造函数的前提都沿同一条两级父路径使用原值。输入 7 和 0 时，返回值与最后的计数分别为 `(7, 22)` 和 `(0, 1)`。
+
 ## 从词法上下文构造实例
 
 [实例查找](../../../src/frontend/src/main/kotlin/lymc/elab/InstanceSearch.kt)支持 `withContext(instance f)`。规则为本层显式启用的纯全函数，结果记录决定泛型和层级，前提为普通记录上下文参数。函数的前置条件、输出参数和结果对前提值的依赖都不在这一范围。[语言参考](../../language-reference/13-formal-declarations.md#1385-字典实参的解析)
 
-[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)从同一抽象环沿两条规则链构造加法字典。客户只写 `withUnit(x)`，证明用另一条路径取得的单位律。换成乘法规则后，调用处列出两条冲突路径。另在同一会话中修改透明投影，把原来定义相等的两个候选改成不同值，歧义诊断与干净重建一致。取消启用或恢复原投影后重新通过。
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)把抽象环存在普通字段里，从该字段沿两条规则链构造加法字典。客户只写 `withUnit(x)`，证明用另一条路径取得的单位律。换成乘法规则后，调用处列出两条冲突路径。另在同一会话中修改透明投影，把原来定义相等的两个候选改成不同值，歧义诊断与干净重建一致。取消启用或恢复原投影后重新通过。
 
 [JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)先从可变计数器读取并递增一次。两个构造前提都使用已保存的值，一个保留它，一个取其后继。纯调用与带效果调用分别使用这两部分，输入 `7` 和 `0` 时得到 `(14, 16)` 和 `(0, 2)`。临时绑定经程序对应检查和擦除核验。
 

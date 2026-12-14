@@ -498,6 +498,22 @@ class CheckedModule private constructor(
         return family.nestedRecursor?.recursorName == member || family is LRecordClass && member in family.projectionNames
     }
 
+    /** A source package may offer only an initial sequence of checked record values as parent roles. */
+    fun supportsRecordParents(projections: Set<LName>): Boolean {
+        if (projections.isEmpty()) return true
+        val groups = projections.groupBy { name ->
+            val field = recordAccessors[name] ?: return false
+            if (field.projection != name || field.isGhost) return false
+            field.family
+        }
+        val kernel = checked.copy()
+        return groups.all { (owner, fields) ->
+            val record = kernel.environment.lookupInductive(owner) as? LRecordClass ?: return false
+            record.projectionNames.take(fields.size).all { it in projections } &&
+                kernel.hasRecordPrefix(record, fields.size)
+        }
+    }
+
     fun nominalClassOf(name: LName): CheckedNominalClass? =
         nominalClasses[name]?.takeIf { name in exports }
 

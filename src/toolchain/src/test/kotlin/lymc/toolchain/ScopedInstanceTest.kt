@@ -28,6 +28,7 @@ class ScopedInstanceTest {
 
         val clientRoot = root.resolve("consumer")
         val file = clientRoot.resolve("customer").createDirectories().resolve("Use.lymx")
+        val rules = "instance ringSemiring, instance ringGroup, instance semiringAddition, instance groupAddition"
         val source = """
             package customer
             import lym.core.*
@@ -35,9 +36,11 @@ class ScopedInstanceTest {
             universe u
 
             public fun small<A: Type>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
+            public interface Source<A: Type u> { context val ring: Ring<A> }
+            public fun unwrap<A: Type u>(context stored: Source<A>): Ring<A> #transparent = stored.ring
 
             public fun addZero<A: Type u>(r: Ring<A>, x: A): A #transparent =
-                withContext(r, instance ringSemiring, instance ringGroup, instance semiringAddition, instance groupAddition) {
+                withContext(Source.mk<A>(r), instance unwrap, $rules) {
                     withUnit(x)
                 }
 
@@ -53,16 +56,16 @@ class ScopedInstanceTest {
             }
 
             public fun preferInner<A: Type u>(context m: Monoid<A>, s: Semiring<A>, x: A): A #transparent =
-                withContext(s, instance semiringProduct) { withUnit(x) }
+                withContext(s) { withContext(instance semiringProduct) { withUnit(x) } }
 
             public theorem innerLaw<A: Type u>(s: Semiring<A>, x: A):
                 preferInner(s.parent, s, x) == withUnit(s.multiplication, x) by proof { @exact(refl) }
 
             public ghost fun wide<A: Type 1>(s: Semiring<A>, x: A): A =
-                withContext(s, instance small, instance semiringProduct) { withUnit(x) }
+                withContext(s) { withContext(instance small, instance semiringProduct) { withUnit(x) } }
 
             public ghost fun explicit<A: Type u>(s: Semiring<A>, x: A): A =
-                withContext(s, instance semiringAddition, instance semiringProduct) { withUnit(s.parent, x) }
+                withContext(s) { withContext(instance semiringAddition, instance semiringProduct) { withUnit(s.parent, x) } }
         """.trimIndent()
         CompilationSession(listOf(input)).use { compiler ->
             fun check(text: String): CheckedCompilation {
@@ -70,6 +73,7 @@ class ScopedInstanceTest {
                 return compiler.check(listOf(file), listOf(clientRoot))
             }
             fun reject(before: String, after: String, vararg reasons: String) {
+                assertContains(source, before)
                 val invalid = source.replace(before, after)
                 val failure = assertFailsWith<LogicDiagnostic> { check(invalid) }
                 for (reason in reasons) assertContains(failure.message.orEmpty(), reason)
@@ -84,9 +88,9 @@ class ScopedInstanceTest {
             }
             reject("instance groupAddition", "instance semiringProduct",
                 "ambiguous lexical context", "algebra.semiringAddition", "algebra.semiringProduct", "algebra.ringSemiring")
-            reject("r, instance ringSemiring, instance ringGroup, ", "r, ",
+            reject("instance ringSemiring, instance ringGroup,", "",
                 "missing lexical context", "algebra.semiringAddition", "algebra.Semiring")
-            reject("r, instance ringSemiring, instance ringGroup, instance semiringAddition, instance groupAddition", "r",
+            reject(", $rules", "",
                 "missing lexical context", "algebra.Monoid")
             check(source)
         }

@@ -72,9 +72,9 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[索引归纳](../tests/installed-toolchain/indexed)、[多项式正规化](../tests/installed-toolchain/polynomial)和[有限集](../tests/installed-toolchain/finite)共十个项目，导出五十四份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[索引归纳](../tests/installed-toolchain/indexed)、[多项式正规化](../tests/installed-toolchain/polynomial)和[有限集](../tests/installed-toolchain/finite)共十个项目，导出五十五份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
 
-`polynomial` 分别发布策略与代数库，检查十二次 `@ring` 调用及四个反例。`sharedParents` 和 `roundTrip` 单独核对共享父路径和从父结构重建原值的证明。抽象与自然数客户的平方展开式都只需补入 `algebra.agree`、`algebra.normalizedAdd`、`algebra.normalizedMul`。每次补入一份时核对剩余依赖和已复核引理，共享的插入排序引理在最终报告中只出现一次。
+`polynomial` 分别发布策略与代数库，检查十二次 `@ring` 调用及四个反例。`sharedParents`、`inheritedParent` 和 `roundTrip` 单独核对共享父路径、自动取得加法字典和从父结构重建原值的证明。抽象与自然数客户的平方展开式都只需补入 `algebra.agree`、`algebra.normalizedAdd`、`algebra.normalizedMul`。每次补入一份时核对剩余依赖和已复核引理，共享的插入排序引理在最终报告中只出现一次。
 
 `nestedTree` 还分别发布多动机策略和两种索引的互归纳族。`byChildren` 直接从子树列表的归纳假设证明节点数不变，`fromLeft` 与 `fromRight` 分别从两个族开始归纳。三份附件都须在无策略实现时独立完整复核。错误的伴随动机须指出对应的族。
 

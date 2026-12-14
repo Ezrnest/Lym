@@ -9,6 +9,12 @@ universe u
 public theorem shared<A: Type u>(r: Ring<A>):
     asSemiring(r).parent == asAddGroup(r).parent by proof { @exact(refl) }
 
+public fun inherited<A: Type u>(r: Ring<A>, x: A): A #transparent =
+    withContext(r) { withUnit(x) }
+
+public theorem inheritedParent<A: Type u>(r: Ring<A>, x: A):
+    inherited(r, x) == withUnit(asAddGroup(r).parent, x) by proof { @exact(refl) }
+
 public theorem reuse<A: Type u>(r: Ring<A>, x: A):
     withUnit(asSemiring(r).parent, x) == x by proof {
     @exact(unitLaw(asAddGroup(r).parent, x))

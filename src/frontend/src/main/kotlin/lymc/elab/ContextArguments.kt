@@ -56,6 +56,9 @@ internal sealed class ContextEvidence(val term: LymTerm, val shape: SourceShape?
     class Parent(val position: Int, val source: LymTerm, val target: LymTerm, term: LymTerm, shape: SourceShape?) :
         ContextEvidence(term, shape, ContextMatch.PARENT)
 
+    class Projected(val receiver: ContextEvidence, val projection: ResolvedProjection) :
+        ContextEvidence(projection.apply(receiver.term), null, ContextMatch.PARENT)
+
     class Instance(
         val prefix: ResolvedApplication, val premises: List<ContextEvidence>, shape: SourceShape?,
     ) : ContextEvidence(premises.fold(prefix.term()) { head, input -> LymTerm.App(head, input.term) },
@@ -67,6 +70,10 @@ internal sealed class ContextEvidence(val term: LymTerm, val shape: SourceShape?
             is Local -> return PureValue(SirValue.Local(position), term.weaken(added()))
             is Parent -> PureValue(SirValue.NominalUpcast(SirValue.Local(position), source.weaken(added()), target.weaken(added())),
                 term.weaken(added()))
+            is Projected -> {
+                val input = receiver.materialize(added, retain)
+                projection.weaken(added()).programValue(input)
+            }
             is Instance -> {
                 val inputs = premises.map { it.materialize(added, retain) to added() }
                 val depth = added()

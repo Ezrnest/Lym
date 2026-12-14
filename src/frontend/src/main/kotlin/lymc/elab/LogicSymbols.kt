@@ -25,7 +25,7 @@ data class ReceiverMember(
     val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY
 }
 
-/** The declaration boundary determines where preconditions are discharged, even when the result is callable. */
+/** Source distinctions that cannot be recovered from a checked term's type. */
 sealed interface DeclarationShape {
     data class Function(val type: SourceShape.Function, val groupCount: Int = 1) : DeclarationShape {
         val parameterGroups = if (groupCount == 1) emptyList() else type.groupWidths().take(groupCount)
@@ -33,6 +33,7 @@ sealed interface DeclarationShape {
     }
     data class Alias(val type: SourceShape) : DeclarationShape
     data class Value(val type: SourceShape) : DeclarationShape
+    data object Parent : DeclarationShape
 }
 
 interface ShapedSymbol {
@@ -296,9 +297,10 @@ private fun logicSymbols(
                     is UnsupportedFormalMember -> null
                 }
             }
-            for ((field, fieldVisibility) in fields) {
+            for ((index, entry) in fields.withIndex()) {
+                val (field, fieldVisibility) = entry
                 add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
-                    checkedFamilyMemberOf = name))
+                    checkedFamilyMemberOf = name, sourceShape = if (index < decl.parents.size) DeclarationShape.Parent else null))
             }
             add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,
                 parameterNames = decl.typeParams.map { it.name } + fields.map { it.first }))

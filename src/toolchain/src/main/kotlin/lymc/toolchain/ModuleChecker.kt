@@ -549,7 +549,7 @@ internal class ModuleChecker(
             projection?.surface, externalInterfaces, interfaceImports)
         if (!capture.publicOnly) {
             claim.validateScope(plan.scopes, visibleExports(dependencies.values))
-            claim.validateEffectParameterNames(module)
+            claim.validateSourceBindings(module)
         }
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })
     }
@@ -656,12 +656,12 @@ internal class ModuleChecker(
                 claim.validateInterfaceSymbols()
                 installation.installInterface(name, modules, visibleExports(visibleImports.values) + implicitCoreReferences,
                     scopes.values.flatMapTo(linkedSetOf()) { it.publicNames }, surface, checkpoint, publication = publicIdentity.hex)
-                    .also(claim::validateEffectParameterNames)
+                    .also(claim::validateSourceBindings)
             } else {
                 claim.validateScope(scopes, visibleExports(dependencies.values))
                 installModule(name, modules, scopes.values, checkpoint, decisionReexports(exports, scopes)) { sessions ->
                     replaySteps(sessions, claim.steps)
-                }.also(claim::validateEffectParameterNames)
+                }.also(claim::validateSourceBindings)
             }
         } catch (failure: IOException) {
             library.reject("invalid scope for '$name' (${failure.message})")

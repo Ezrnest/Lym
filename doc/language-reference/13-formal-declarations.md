@@ -177,7 +177,7 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 `context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。参数所需的类型先根据接收者、已写实参和适用的结果约束求解。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
 
-对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑经受检类的父视图转换可取得所需类型的对象引用，最后考虑本层显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
+对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑沿接口父记录投影或受检类的父视图转换取得的值，最后考虑本层显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
 
 ### 13.8.2 Formal interface 与 formal object
 
@@ -224,6 +224,18 @@ public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.
 
 构造 `Ring.mk<A>(s, inverseLaws(g))` 时，`g.parent` 必须和 `s.parent` 定义相等。若还须借助一条命题等式，调用方需要先显式搬运相应证据。两个角色各自存储完整字典时，编译器不会按同名字段推断共享关系。 [客户示例](../../tests/installed-toolchain/polynomial/client/Ring.lymx)
 
+查找省略的 `context` 参数时，可以沿可见的父角色连续投影。下例从 `r` 取得 `r.semiring.parent`。半环另有一个同型的普通字段 `multiplication`，它不会自动参与。需要乘法时可直接写 `withUnit(r.semiring.multiplication, x)`。
+
+```lym source=../../tests/installed-toolchain/polynomial/client/Ring.lymx
+public fun inherited<A: Type u>(r: Ring<A>, x: A): A #transparent =
+    withContext(r) { withUnit(x) }
+
+public theorem inheritedParent<A: Type u>(r: Ring<A>, x: A):
+    inherited(r, x) == withUnit(asAddGroup(r).parent, x) by proof { @exact(refl) }
+```
+
+每一步都使用实际接收者，其类型可以依赖同一接收者的早先字段。普通字段即使取名 `parent` 也不产生父角色。同一层的所有父路径同级，较短的路径没有优先权。结果定义相等时合并，冲突时诊断列出来源及路径。[跨包回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)
+
 `object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明，已经初始化的 `context val` 也为后续成员提供词法候选。`.mk` 按同一字段顺序构造字典。
 
 ### 13.8.3 withContext scope
@@ -255,11 +267,11 @@ public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #trans
 public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.parent
 ```
 
-[客户](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)写下 `withContext(r, instance ringSemiring, instance ringGroup, instance semiringAddition, instance groupAddition) { withUnit(x) }`。从 `r` 构造的两条加法路径定义相等，可以合并。若将 `groupAddition` 改为 `semiringProduct`，则报出两条不同路径。同层直接提供的值优先于规则，内层可用的规则优先于外层直接值。只有缺少匹配结果或前提时，才继续尝试其他规则或外层。
+[构造规则回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)把 `r` 保存在普通字段里，在同一层显式启用 `unwrap`、`ringSemiring`、`ringGroup`、`semiringAddition` 和 `groupAddition`。从 `unwrap` 的结果构造的两条加法路径定义相等，可以合并。若将 `groupAddition` 改为 `semiringProduct`，则报出两条不同路径。同层直接提供的值优先于规则，内层可用的规则优先于外层直接值。只有缺少匹配结果或前提时，才继续尝试其他规则或外层。
 
 如果一个前提有多个定义不等的等优候选，且后续前提依赖这个值，查找在此报告歧义。不能用某个候选试探后续前提，再据此改选外层字典。例见[子群与同态](../roadmap/v0.1.1/math-library.md#子群同态与转换)。
 
-一次省略实参的查找最多同时保留 32 个目标，最多试探 256 次结果记录族相符的规则。重复活动目标按类型定义相等判定。循环和超出额度均中止查找。离开块后恢复原有规则。单独为命题条件选择 `Decidable` 仍按原有判定规则处理。 [隐式参数与受控转换](16-elaboration.md#1621-隐式参数与受控转换)
+一次省略实参的查找最多同时保留 32 个目标。每条父投影路径最长为 32 步，每步投影及每次试探结果记录族相符的规则各占一次额度，合计至多 256 次。重复活动目标按类型定义相等判定。循环和超出额度均中止查找。离开块后恢复原有规则。单独为命题条件选择 `Decidable` 仍按原有判定规则处理。 [隐式参数与受控转换](16-elaboration.md#1621-隐式参数与受控转换)
 
 ## 13.9 Operator
 

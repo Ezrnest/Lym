@@ -985,7 +985,16 @@ internal class LogicTerms(
 
     fun resolveContext(scope: LogicScope, type: LymTerm, span: SourceSpan, ghost: Boolean = false): LexicalContextResolution =
         LexicalContextSearch(scope, kernel, span, grouping, { source, target -> nominalUpcast(scope.context, source, target) },
-            ghost, scope.instanceRules).resolve(type)
+            ghost, scope.instanceRules) { record ->
+            val parents = record.projectionNames.mapNotNull { name ->
+                if (name !in visibleNames || sourceBindings[name]?.sourceShape != DeclarationShape.Parent) null
+                else checkedAccessor(name)?.takeUnless { it.isGhost }
+                    ?: throw LogicDiagnostic(span, "parent '$name' has no checked value accessor")
+            }
+            // Both the empty and non-empty lookup depend on this record's visible parent roles.
+            onLookup("parents of ${record.name}", span, listOf(record.name) + parents.map { it.projection })
+            parents
+        }.resolve(type)
 
     private fun contextValue(
         scope: LogicScope, expected: LymTerm?, span: SourceSpan, trial: CallTrial?, ghost: Boolean,

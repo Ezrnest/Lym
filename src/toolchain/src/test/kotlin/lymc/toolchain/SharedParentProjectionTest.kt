@@ -36,7 +36,8 @@ class SharedParentProjectionTest {
             }
 
             val checked = check(client)
-            for (name in listOf("client.shared", "client.addZeroLaw", "client.multiplyInverse", "client.compute", "client.roundTrip")) {
+            for (name in listOf("client.shared", "client.inheritedParent", "client.addZeroLaw",
+                "client.multiplyInverse", "client.compute", "client.roundTrip")) {
                 val theorem = checked.selectExport(name)
                 val conversion = theorem.owner.replayDependencies(theorem.name)
                 assertEquals(emptySet(), conversion.opaqueTheorems)
@@ -101,7 +102,7 @@ class SharedParentProjectionTest {
             assertContains(ambiguous.message.orEmpty(), "ambiguous lexical context")
             assertContains(ambiguous.message.orEmpty(), "addition")
             assertContains(ambiguous.message.orEmpty(), "multiplication")
-            assertEquals(omitted.lines().indexOfFirst { "withUnit(x)" in it } + 1, ambiguous.span.start.line)
+            assertEquals(omitted.lines().indexOfFirst { "withUnit(addition, withUnit(x))" in it } + 1, ambiguous.span.start.line)
         }
     }
 
