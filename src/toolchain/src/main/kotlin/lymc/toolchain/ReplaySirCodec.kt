@@ -234,7 +234,7 @@ private fun ReplayReader.loopRefinement(hasFrozenLayout: Boolean): SirLoopRefine
     return SirLoopRefinement(proposition, initial, frozen)
 }
 
-internal fun ReplayWriter.sirEffectFunction(function: SirEffectFunction, hasRequirements: Boolean) {
+internal fun ReplayWriter.sirEffectFunction(function: SirEffectFunction) {
     name(function.name)
     values(function.arguments.typeParameters) { parameter ->
         writeString(parameter.nameHint)
@@ -242,7 +242,7 @@ internal fun ReplayWriter.sirEffectFunction(function: SirEffectFunction, hasRequ
     }
     values(function.parameterTypes, ::term)
     term(function.returnType)
-    if (hasRequirements) values(function.arguments.requirements) { effectRequirement ->
+    values(function.arguments.requirements) { effectRequirement ->
         requirement(effectRequirement.callRequirement)
         term(effectRequirement.proposition)
     }
@@ -659,14 +659,12 @@ private fun ReplayReader.readLocalState(operation: String): List<SirValue.Local>
     format(it.isNotEmpty(), "stateful $operation needs carried values")
 }
 
-internal fun ReplayReader.sirEffectFunction(carrier: LymTerm?, coreCarrier: LymTerm?, hasRequirements: Boolean, pure: Boolean): SirEffectFunction {
+internal fun ReplayReader.sirEffectFunction(carrier: LymTerm?, coreCarrier: LymTerm?, pure: Boolean): SirEffectFunction {
     val name = name()
     val typeParameters = values { CoreBinding(readString(), term()) }
     val parameters = values(::term)
     val result = term()
-    val requirements = if (!hasRequirements) emptyList() else values { EffectRequirement(requirement(), term()) }.also {
-        format(it.isNotEmpty(), "effect program requirement list is empty")
-    }
+    val requirements = values { EffectRequirement(requirement(), term()) }
     val contextParameters = values(::index)
     val universeParameters = values(::index)
     val parameterSorts = universes()

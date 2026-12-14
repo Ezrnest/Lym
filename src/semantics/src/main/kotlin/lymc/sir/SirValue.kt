@@ -10,7 +10,11 @@ import lymc.core.LymTerm
 import lymc.signature.NominalFieldName
 
 /** A source field identity and its ordinary checked computation. */
-data class RecordFieldBinding(val family: LName, val projection: LName, val accessor: LName, val isGhost: Boolean = false)
+data class RecordFieldBinding(val family: LName, val projection: LName, val accessor: LName, val isGhost: Boolean = false) {
+    companion object {
+        internal fun accessorName(projection: LName): LName = projection.child("\$accessor")
+    }
+}
 
 /** A projection from the actual receiver through a signed ordinary accessor. */
 data class RuntimeDecisionProjection(

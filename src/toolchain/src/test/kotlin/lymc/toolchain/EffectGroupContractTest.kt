@@ -17,6 +17,77 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun dependentCallbackRepliesKeepTheSelectedIndexAcrossAnInterface() {
+        val provider = root.resolve("indexed").createDirectories().resolve("Box.lym")
+        provider.writeText("""
+            package indexed
+            public inductive class Box<k: Nat>(value: Nat): Type
+            public type Wrap = fun(n: Nat, other: Nat): Box<n> #nothrow #requires static (valid: n == other)
+            private fun box(payload: Nat)(k: Nat, m: Nat): Box<k> #nothrow
+                #requires static (agree: k == m) = Box<k>(payload)
+            public fun make(payload: Nat): Wrap #nothrow = box(payload)
+        """.trimIndent())
+        val header = root.resolve("indexed.lymi")
+        val publication = CompilationSession().use { it.publishInterface(listOf(provider), listOf(root), header) }
+        Files.delete(provider)
+        val client = root.resolve("client").createDirectories().resolve("Entry.lym")
+        val source = """
+            package client
+            import indexed.*
+            public fun entry(payload: Nat, n: Nat, m: Nat): Box<n> #nothrow
+                #requires static (agree: n == m) = make(payload)(n, m) using (valid = agree)
+        """.trimIndent()
+        CompilationSession(listOf(LogicLibraryInput(header, publication.sha256))).use { session ->
+            client.writeText(source)
+            val entry = session.check(listOf(client), listOf(root)).selectExport("client.entry")
+            assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            client.writeText(source.replace("Box<n>", "Box<payload>"))
+            val mismatch = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
+            assertContains(mismatch.message.orEmpty(), "type mismatch")
+            client.writeText(source.replace(" #requires static (agree: n == m)", "").replace(" using (valid = agree)", ""))
+            val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
+            assertContains(missing.message.orEmpty(), "missing static evidence for precondition 'valid'")
+        }
+    }
+
+    @Test fun laterCallbackPremisesCanUseEarlierEvidenceAfterReorderingAndReplay() {
+        val file = root.resolve("chained").createDirectories().resolve("Call.lym")
+        val source = """
+            package chained
+            public type Read = fun(x: Nat, y: Nat): Nat #nothrow
+                #requires static (agree: x == y) #requires static (zero: y == 0)
+                #requires static (coherent: agree == agree)
+            public type Reordered = fun(a: Nat, b: Nat): Nat #nothrow
+                #requires static (z: b == 0) #requires static (p: a == b)
+                #requires static (valid: p == p)
+            private fun checked(a: Nat, b: Nat): Nat #nothrow
+                #requires static (same: a == b) #requires static (stable: same == same) = a
+            private fun invoke(f: Reordered, n: Nat, m: Nat): Nat #nothrow
+                #requires static (same: n == m) #requires static (zero: m == 0)
+                #requires static (stable: same == same) =
+                f(n, m) using (valid = stable, p = same, z = zero)
+            public fun entry(): Nat #nothrow {
+                val read: Read = checked
+                return invoke(read, 0, 0)
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("chained.snapshot")
+        val input = CompilationSession().use { session ->
+            file.writeText(source)
+            val id = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            file.writeText(source.replace("valid = stable", "valid = zero"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            file.writeText(source.replace("coherent: agree == agree", "coherent: zero == zero"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            LogicLibraryInput.localSnapshot(snapshot, id)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { session ->
+            val entry = session.checkLibraryFor("chained.entry").selectExport("chained.entry")
+            assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+        }
+    }
+
     @Test fun functionReferencesAndLambdasMustJustifyTheSameEntryConditions() {
         val file = root.resolve("entries").createDirectories().resolve("Entries.lym")
         val source = """

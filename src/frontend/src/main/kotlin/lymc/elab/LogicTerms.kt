@@ -254,7 +254,8 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, CorePrelude.NOTHING,
-    EffectValueRefinement.family, EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
+    EffectValueRefinement.family, EffectValueRefinement.family.child("property"), EffectValueRefinement.family.child("value"),
+    EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
     textFamily, textConstructor, characterFamily, characterConstructor, CorePrelude.INT, nonNegativeInteger, negativeSuccessorInteger,
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.UINT16),
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.INT32),
@@ -2232,15 +2233,7 @@ internal class LogicTerms(
             throw LogicDiagnostic(it.span, "a callback type needs a static precondition (#requires static)")
         }
         val requirements = bindRequirements(ast.requirements, authored, parameters.size, ghost = false)
-            .clauses.mapIndexed { index, clause ->
-                if (clause.proposition.withoutInnerBinders(index) == null) {
-                    throw LogicDiagnostic(ast.requirements[index].span, "a callback precondition cannot depend on an earlier proof")
-                }
-                EffectRequirement(clause.declaration, clause.proposition)
-            }
-        if (requirements.isNotEmpty() && result.withoutInnerBinders(parameters.size) == null) {
-            throw LogicDiagnostic(ast.result.span, "a callback with static preconditions needs a result independent of its arguments")
-        }
+            .clauses.map { EffectRequirement(it.declaration, it.proposition) }
 
         val bound = if (ast.noThrow) LymTerm.Const(CorePrelude.NOTHING) else {
             val errors = declaredExceptions(ast.throwsTypes, authored, exceptionClass).filter {

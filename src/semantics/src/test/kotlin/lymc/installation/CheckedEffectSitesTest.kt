@@ -47,7 +47,7 @@ class CheckedEffectSitesTest {
         assertFailsWith<CoreKernelException> {
             builder.record(site, first.copy(escapingType = LymTerm.Const(LName("example.Error"))))
         }
-        val calls = builder.finish(emptyMap(), emptyMap())
+        val calls = builder.finish(methods = emptyMap(), callbacks = emptyMap(), adapters = emptyMap())
         assertEquals(mapOf(0 to 1), calls.direct(site)?.nominalParameterOrigins)
         assertSame(CheckedMethodBinding.Direct, calls.bindings[method])
         assertNull(calls.bindings[method.copy()])

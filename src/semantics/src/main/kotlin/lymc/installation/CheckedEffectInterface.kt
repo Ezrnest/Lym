@@ -215,7 +215,7 @@ internal fun checkedCallbackShape(
         context = context.extend(family.nameHint, family.domain)
         shape = read(context, family.body) ?: return null
     }
-    for (parent in parents.asReversed()) shape = parent.withResult(shape.handleType())
+    for (parent in parents.asReversed()) shape = parent.withResult(shape.handleType()) ?: return null
     return shape
 }
 

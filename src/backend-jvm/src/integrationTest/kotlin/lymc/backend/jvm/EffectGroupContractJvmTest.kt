@@ -14,6 +14,32 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun staticCallbackEvidencePreservesTheResultIndexAndRuntimePayload() {
+        val file = root.resolve("indexedcallback").createDirectories().resolve("Entry.lym")
+        file.writeText("""
+            package indexedcallback
+            import lym.core.*
+            private inductive class Box<k: Nat>(value: Nat): Type
+            private type Wrap = fun(payload: Nat, index: Nat, mirror: Nat): Box<index>
+                #nothrow #requires static (valid: index == mirror)
+                #requires static (stable: valid == valid)
+            private fun pack(value: Nat, n: Nat, m: Nat): Box<n> #nothrow
+                #requires static (agree: n == m) #requires static (ok: agree == agree) = Box<n>(value)
+            private fun apply(f: Wrap, n: Nat, value: Nat): Box<n> #nothrow = f(value, n, n)
+            public fun entry(n: Nat): Nat #nothrow {
+                val wrap: Wrap = pack
+                val box = apply(wrap, n, Nat.Succ(n))
+                return box.value
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("indexedcallback.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("indexedcallback.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("10", runtime.display(9)) }
+    }
+
     @Test fun staticEvidenceIsErasedFromCapturedCallbackArguments() {
         val file = root.resolve("verified").createDirectories().resolve("Entry.lym")
         file.writeText("""

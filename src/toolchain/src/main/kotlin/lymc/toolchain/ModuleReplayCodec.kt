@@ -135,7 +135,7 @@ internal val DeclarationCandidate.replayName: LName get() = when (this) {
 /** Encodes installation inputs, including the untrusted proof terms to recheck. */
 internal object ModuleReplayCodec {
     const val maxBytes = 64 * 1024 * 1024
-    internal const val formatVersion = 60
+    internal const val formatVersion = 61
     private val terms = CoreTermCodec(CoreTermLimits(bytes = maxBytes))
 
     fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = terms::encode)
@@ -293,13 +293,13 @@ private fun ReplayReader.effectWorkerProofs(pure: Boolean, terminating: Boolean)
 private enum class CandidateTag {
     DEFINITION, THEOREM, INDUCTIVE, PROGRAM, NOMINAL_CLASS, EFFECT_PROGRAM,
     INDEXED_EFFECT_ACCESS, RANGED_EFFECT_ACCESS,
-    EFFECT_REQUIREMENTS, PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
+    PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
     TERMINATING_EFFECT_PROGRAM, QUOTIENT, PROGRAM_VALUE, NOMINAL_REFERENCE_PROTOCOL,
     MUTUAL_INDUCTIVES,
 }
 
 private val effectBodyTags = setOf(CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS,
-    CandidateTag.RANGED_EFFECT_ACCESS, CandidateTag.EFFECT_REQUIREMENTS)
+    CandidateTag.RANGED_EFFECT_ACCESS)
 private val effectWorkerTags = effectBodyTags + setOf(CandidateTag.PURE_EFFECT_PROGRAM, CandidateTag.PARTIAL_LOOP_EFFECT_PROGRAM)
 private val effectCandidateTags = effectWorkerTags + CandidateTag.TERMINATING_EFFECT_PROGRAM
 
@@ -404,7 +404,6 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate, proofs: MutableL
 private fun ReplayWriter.effectCandidate(value: DeclarationCandidate.EffectProgram) {
     val paths = value.access?.let { it.reads.orEmpty() + it.modifies.orEmpty() }.orEmpty()
     val tag = when {
-        value.sir.arguments.requirements.isNotEmpty() -> CandidateTag.EFFECT_REQUIREMENTS
         paths.any { it.selector is SirAccessSelector.Range } -> CandidateTag.RANGED_EFFECT_ACCESS
         paths.any { it.selector != null } -> CandidateTag.INDEXED_EFFECT_ACCESS
         else -> CandidateTag.EFFECT_PROGRAM
@@ -419,7 +418,7 @@ private fun ReplayWriter.effectCandidate(value: DeclarationCandidate.EffectProgr
     writeBoolean(value.noThrow)
     optional(value.access) { declaredAccess(it, tag) }
     values(value.postconditions, ::effectPost)
-    sirEffectFunction(value.sir, tag == CandidateTag.EFFECT_REQUIREMENTS)
+    sirEffectFunction(value.sir)
     if (value.loopWorkers.isNotEmpty()) values(value.loopWorkers) { worker ->
         writeInt(worker.ordinal)
         term(worker.iteration)
@@ -427,7 +426,7 @@ private fun ReplayWriter.effectCandidate(value: DeclarationCandidate.EffectProgr
     values(value.literalWorkers) { worker ->
         declaration(worker.definition)
         optional(worker.sir.errorType, ::term)
-        sirEffectFunction(worker.sir, hasRequirements = false)
+        sirEffectFunction(worker.sir)
         values(worker.loopWorkers) { local ->
             writeInt(local.ordinal)
             term(local.iteration)
@@ -489,7 +488,7 @@ private fun ReplayReader.candidate(proofs: ((LName) -> LymTerm?)?): DeclarationC
             DeclarationCandidate.NominalClass(owner, recipe, exported, members)
         }
         CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS, CandidateTag.RANGED_EFFECT_ACCESS,
-        CandidateTag.EFFECT_REQUIREMENTS, CandidateTag.PURE_EFFECT_PROGRAM, CandidateTag.PARTIAL_LOOP_EFFECT_PROGRAM,
+        CandidateTag.PURE_EFFECT_PROGRAM, CandidateTag.PARTIAL_LOOP_EFFECT_PROGRAM,
         CandidateTag.TERMINATING_EFFECT_PROGRAM ->
             effectCandidate(exported, tag)
         CandidateTag.PROGRAM -> programCandidate(exported, proofs)
@@ -529,14 +528,14 @@ private fun ReplayReader.effectCandidate(exported: Boolean, encoding: CandidateT
     val noThrow = flag()
     val access = optional { declaredAccess(tag) }
     val postconditions = values(::effectPost)
-    val sir = sirEffectFunction(carrier, coreCarrier, tag == CandidateTag.EFFECT_REQUIREMENTS, pure)
+    val sir = sirEffectFunction(carrier, coreCarrier, pure)
     val loopWorkers = if (hasLoopWorkers) values { PartialLoopWorkerCandidate(index(), term()) }.also { workers ->
         format(workers.isNotEmpty(), "partial loop declaration has no worker bodies")
         format(workers.map { it.ordinal }.toSet().size == workers.size, "duplicate partial loop worker ordinal in module replay")
     } else emptyList()
     val literals = values {
         val definition = declaration()
-        val worker = sirEffectFunction(optional(::term), null, hasRequirements = false, pure = false)
+        val worker = sirEffectFunction(optional(::term), null, pure = false)
         val loops = values { PartialLoopWorkerCandidate(index(), term()) }
         EffectLiteralWorkerCandidate(worker, definition, loops)
     }
@@ -552,7 +551,7 @@ private fun ReplayWriter.declaredAccess(access: SirDeclaredAccess, tag: Candidat
         if (tag == CandidateTag.INDEXED_EFFECT_ACCESS) {
             optional((path.selector as? SirAccessSelector.Index)?.parameter, ::writeInt)
         }
-        if (tag == CandidateTag.RANGED_EFFECT_ACCESS || tag == CandidateTag.EFFECT_REQUIREMENTS) optional(path.selector) { selector ->
+        if (tag == CandidateTag.RANGED_EFFECT_ACCESS) optional(path.selector) { selector ->
             writeBoolean(selector is SirAccessSelector.Range)
             when (selector) {
                 is SirAccessSelector.Index -> writeInt(selector.parameter)
@@ -573,7 +572,7 @@ private fun ReplayReader.declaredAccess(tag: CandidateTag): SirDeclaredAccess {
         val fields = values(::nominalField)
         val selector = when (tag) {
             CandidateTag.INDEXED_EFFECT_ACCESS -> optional { SirAccessSelector.Index(index()) }
-            CandidateTag.RANGED_EFFECT_ACCESS, CandidateTag.EFFECT_REQUIREMENTS -> optional {
+            CandidateTag.RANGED_EFFECT_ACCESS -> optional {
                 if (flag()) SirAccessSelector.Range(accessBound(), accessBound()) else SirAccessSelector.Index(index())
             }
             else -> null
@@ -605,8 +604,8 @@ private fun ReplayWriter.accessPlace(place: ParameterField) {
 
 private fun ReplayReader.accessPlace() = ParameterField(index(), nominalField())
 
-internal fun ReplayWriter.interfaceAccess(access: SirDeclaredAccess) = declaredAccess(access, CandidateTag.EFFECT_REQUIREMENTS)
-internal fun ReplayReader.interfaceAccess(): SirDeclaredAccess = declaredAccess(CandidateTag.EFFECT_REQUIREMENTS)
+internal fun ReplayWriter.interfaceAccess(access: SirDeclaredAccess) = declaredAccess(access, CandidateTag.RANGED_EFFECT_ACCESS)
+internal fun ReplayReader.interfaceAccess(): SirDeclaredAccess = declaredAccess(CandidateTag.RANGED_EFFECT_ACCESS)
 
 private enum class EffectPostTag { FIELD, VALUE, HEAP, RAISED }
 

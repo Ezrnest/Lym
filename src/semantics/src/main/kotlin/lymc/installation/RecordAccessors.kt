@@ -70,7 +70,7 @@ internal fun installRecordAccessors(record: LRecordClass, kernel: LymKernel, gho
         val branch = fields.foldRight(bound(fields.lastIndex - index), LymTerm::Lam)
         val recursorHead: LymTerm = LymTerm.Const(recursor.recursorName, recursorLevels)
         val computation = (parameterValues + listOf(motive, branch)).fold(recursorHead, LymTerm::App)
-        val name = projection.child("\$accessor")
+        val name = RecordFieldBinding.accessorName(projection)
         kernel.checkDeclaration(UncheckedDeclaration(name,
             parameters.foldRight(LymTerm.Pi("self", owner, result), LymTerm::Pi),
             parameters.foldRight(computation, LymTerm::Lam), universeParameters = record.universeParameters))

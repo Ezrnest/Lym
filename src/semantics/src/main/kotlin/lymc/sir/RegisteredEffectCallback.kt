@@ -78,7 +78,7 @@ class RegisteredEffectCallback private constructor(
     }
 
     internal fun invocationShape(accessor: (LName) -> LName, errorType: LymTerm): EffectCallbackType.Shape =
-        EffectCallbackType.Shape(packet, authored.family(accessor), resultUniverse, errorType)
+        authored.shape(accessor, errorType)
 
     private fun nameType(operands: List<LymTerm>): LymTerm =
         apply(EffectCore.registeredName, operands.take(4) + operands.last())

@@ -32,15 +32,42 @@ import lymc.sir.CallableContract
 import lymc.sir.CallableGuarantees
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectCallOperands
+import lymc.sir.EffectCallbackType
 import lymc.sir.EffectEntryObservation
 import lymc.sir.EffectEntryPath
 import lymc.sir.EffectRequirement
 import lymc.sir.EffectValuePacket
 import lymc.sir.NominalFieldOperand
+import lymc.sir.RecordFieldBinding
 import lymc.sir.SirHeapProjection
 import lymc.sir.withoutVirtualReceiver
 
 class EffectPacketCorrespondenceTest {
+    @Test fun callbackRepliesOpenOnlyDataProjectionsAndPreserveTheAmbientScope() {
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val parameters = listOf("x", "y").map { CoreBinding(it, nat) to level(0) }
+        fun stable(goal: LymTerm, proof: LymTerm) = CorePrelude.eqType(goal, proof, proof, level(0))
+        // The telescope is outer, x, y, agrees, stable. The reply adds its own local binder.
+        val agrees = CorePrelude.eqType(nat, bound(1), bound(2))
+        val requirements = listOf(EffectRequirement("agrees", agrees),
+            EffectRequirement("stable", stable(agrees.weaken(1), bound(0))))
+        fun reply(outer: LymTerm, x: LymTerm, y: LymTerm) =
+            LymTerm.Pi("local", CorePrelude.eqType(nat, x, outer), LymTerm.App(LymTerm.Const(LName("fixture.Box")), y.weaken(1)))
+        val signature = EffectCallbackType.Signature(parameters, reply(bound(2), bound(1), bound(0)), level(0), requirements)
+        val accessor = RecordFieldBinding.Companion::accessorName
+        val recovered = assertNotNull(EffectCallbackType.shape(signature.handleType(accessor)))
+        assertEquals(requirements, recovered.requirements)
+        val zero = LymTerm.Const(CorePrelude.ZERO)
+        val specialized = recovered.instantiate(listOf(zero))
+        val goal = CorePrelude.eqType(nat, bound(1), zero)
+        assertEquals(stable(goal.weaken(1), bound(0)), specialized.requirements.last().proposition)
+        assertEquals(reply(zero, bound(2), bound(0)), specialized.resultFor(listOf(bound(2), bound(0))))
+
+        val fields = specialized.weaken(1).unpack(bound(0), accessor)
+        val hidden = stable(CorePrelude.eqType(nat, fields.first(), zero), fields[2])
+        assertNull(specialized.withResult(LymTerm.Pi("hidden", hidden, nat)))
+    }
+
     @Test fun anAppliedSlotResultKeepsItsOuterElementTypeAndInnerValueIndex() {
         val stored = LymTerm.Const(LName("fixture.Stored"))
         fun result(type: LymTerm, index: LymTerm) = LymTerm.App(LymTerm.App(stored, type), index)
