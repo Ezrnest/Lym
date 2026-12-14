@@ -3,8 +3,6 @@ package lym.collections.treemap
 import lym.core.*
 import lym.logic.And
 
-public inductive class Entry<K: Type,V: Type>(key: K, value: V): Type
-
 private class Node<K: Type,V: Type>(
     var key: K, var item: V, var red: Bool, var parent: Option<Node<K,V>>,
     var left: Option<Node<K,V>>, var right: Option<Node<K,V>>
@@ -337,16 +335,6 @@ private fun adjacent<K: Type,V: Type>(x: Node<K,V>, forward: Bool): Link<K,V> {
         upper = p.parent
     }
     return upper
-}
-
-public fun sizeAfterPut<V: Type>(n: Size, previous: Option<V>): Size #total #transparent = when (previous) {
-    case Option.none => n + 1
-    case Option.some(v) => n
-}
-
-public fun sizeAfterRemove<V: Type>(n: Size, previous: Option<V>): Size #total #transparent = when (previous) {
-    case Option.none => n
-    case Option.some(v) => n - 1
 }
 
 public class TreeMap<K: Type,V: Type>(private var storage: Storage<K,V>, private var count: Size) {

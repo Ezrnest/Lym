@@ -1,0 +1,466 @@
+package lym.collections.treemap
+
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.collections.listSize
+
+public inductive class Entry<K: Type,V: Type>(key: K, value: V): Type
+
+// The customer sees the entries in strictly increasing order. The
+// specification stops at the first key not strictly before the request.
+public ghost fun earlier<K,V>(o: Order<K>, k: K, xs: List<Entry<K,V>>): Prop #transparent = when (xs) {
+    case List.nil => True
+    case List.cons(x,tail) => And<o(k,x.key) == true,earlier(o,k,tail)>
+}
+
+public ghost fun increasing<K,V>(o: Order<K>, xs: List<Entry<K,V>>): Prop #transparent = when (xs) {
+    case List.nil => True
+    case List.cons(x,tail) => And<earlier(o,x.key,tail),increasing(o,tail)>
+}
+
+private ghost fun presentValue<V>(lower: Bool, higher: Bool, v: V, rest: Option<V>): Option<V>
+    #transparent = if (lower) Option.none<V> else if (higher) rest else Option.some<V>(v)
+
+public ghost fun binding<K,V>(o: Order<K>, k: K, xs: List<Entry<K,V>>): Option<V> #transparent = when (xs) {
+    case List.nil => Option.none<V>
+    case List.cons(x,tail) => presentValue(o(k,x.key),o(x.key,k),x.value,binding(o,k,tail))
+}
+
+// On a hit, keep the old representative key. Do not equate references
+// merely because their immutable projections compare equal.
+public ghost fun place<K,V>(k: K, w: Option<V>, tail: List<Entry<K,V>>): List<Entry<K,V>> #transparent = when (w) {
+    case Option.none => tail
+    case Option.some(v) => List.cons<Entry<K,V>>(Entry<K,V>(k,v),tail)
+}
+
+private ghost fun replaceValue<K,V>(lower: Bool, higher: Bool, k: K, w: Option<V>,
+    x: Entry<K,V>, xs: List<Entry<K,V>>, rest: List<Entry<K,V>>): List<Entry<K,V>> #transparent =
+    if (lower) place(k,w,List.cons(x,xs)) else if (higher) List.cons(x,rest) else place(x.key,w,xs)
+
+public ghost fun revised<K,V>(o: Order<K>, k: K, w: Option<V>, xs: List<Entry<K,V>>): List<Entry<K,V>>
+    #transparent = when (xs) {
+    case List.nil => place(k,w,List.nil<Entry<K,V>>)
+    case List.cons(x,tail) => replaceValue(o(k,x.key),o(x.key,k),k,w,x,tail,revised(o,k,w,tail))
+}
+
+public type Change<K: Type,V: Type>(o: Order<K>, k: K, w: Option<V>, xs: List<Entry<K,V>>,
+    oldValue: Option<V>, ys: List<Entry<K,V>>) =
+    And<oldValue == binding(o,k,xs),ys == revised(o,k,w,xs)>
+
+private theorem atHead<K,V>(o: Order<K>, k: K, w: Option<V>, x: Entry<K,V>, xs: List<Entry<K,V>>,
+    lower: Bool, higher: Bool, lo: o(k,x.key) == lower, hi: o(x.key,k) == higher):
+    Change<K,V>(o,k,w,List.cons(x,xs),
+        presentValue(lower,higher,x.value,binding(o,k,xs)),
+        replaceValue(lower,higher,k,w,x,xs,revised(o,k,w,xs))) by proof {
+    @rewriteBack(lo)
+    @rewriteBack(hi)
+    @exact(And(eqRefl(binding(o,k,List.cons(x,xs))),eqRefl(revised(o,k,w,List.cons(x,xs)))))
+}
+
+public theorem startBefore<K,V>(o: Order<K>, k: K, w: Option<V>, x: Entry<K,V>, xs: List<Entry<K,V>>,
+    lo: o(k,x.key) == true):
+    Change<K,V>(o,k,w,List.cons(x,xs),Option.none<V>,place(k,w,List.cons(x,xs))) by proof {
+    @exact(atHead(o,k,w,x,xs,true,o(x.key,k),lo,eqRefl(o(x.key,k))))
+}
+
+public theorem changeExisting<K,V>(o: Order<K>, k: K, w: Option<V>, x: Entry<K,V>, xs: List<Entry<K,V>>,
+    lo: o(k,x.key) == false, hi: o(x.key,k) == false):
+    Change<K,V>(o,k,w,List.cons(x,xs),Option.some(x.value),place(x.key,w,xs)) by proof {
+    @exact(atHead(o,k,w,x,xs,false,false,lo,hi))
+}
+
+public theorem skipEarlier<K,V>(o: Order<K>, laws: lawful(o), k: K, w: Option<V>, x: Entry<K,V>,
+    xs: List<Entry<K,V>>, v: Option<V>, ys: List<Entry<K,V>>,
+    hi: o(x.key,k) == true, rest: Change<K,V>(o,k,w,xs,v,ys)):
+    Change<K,V>(o,k,w,List.cons(x,xs),v,List.cons(x,ys)) by proof {
+    @rewrite(rest.left)
+    @rewrite(rest.right)
+    @exact(atHead(o,k,w,x,xs,false,true,asymmetric(o,laws,x.key,k,hi),hi))
+}
+
+public fun sizeAfterPut<V: Type>(n: Size, previous: Option<V>): Size #transparent = when (previous) {
+    case Option.none => n + 1
+    case Option.some(v) => n
+}
+
+public fun sizeAfterRemove<V: Type>(n: Size, previous: Option<V>): Size #transparent = when (previous) {
+    case Option.none => n
+    case Option.some(v) => n - 1
+}
+
+public fun sizeAfterChange<V: Type>(n: Size,w: Option<V>,v: Option<V>): Size #transparent = when (w) {
+    case Option.none => sizeAfterRemove(n,v)
+    case Option.some(item) => sizeAfterPut(n,v)
+}
+
+// A hit on removal also certifies that the old size was positive.
+private inductive class Count<V: Type,w: Option<V>,v: Option<V>,n: Nat,m: Nat>: Prop {
+    case miss<n: Nat>: Count<V,Option.none<V>,Option.none<V>,n,n>
+    case add<n: Nat>(x: V): Count<V,Option.some(x),Option.none<V>,n,Succ(n)>
+    case drop<n: Nat>(y: V): Count<V,Option.none<V>,Option.some(y),Succ(n),n>
+    case update<n: Nat>(x: V,y: V): Count<V,Option.some(x),Option.some(y),Succ(n),Succ(n)>
+}
+
+private theorem nextCount<V: Type,w: Option<V>,v: Option<V>,n: Nat,m: Nat>(
+    step: Count<V,w,v,n,m>): Count<V,w,v,Succ(n),Succ(m)> by proof {
+    @induct(step) {
+        case Count.miss(k) => @exact(Count.miss<V,Succ(k)>)
+        case Count.add(k,x) => @exact(Count.add<V,Succ(k)>(x))
+        case Count.drop(k,y) => @exact(Count.drop<V,Succ(k)>(y))
+        case Count.update(k,x,y) => @exact(Count.update<V,Succ(k)>(x,y))
+    }
+}
+
+private theorem toSize<V: Type,w: Option<V>,v: Option<V>,n: Nat,m: Nat>(
+    step: Count<V,w,v,n,m>): sizeAfterChange(Size(n),w,v) == Size(m) by proof {
+    @induct(step) {
+        case Count.miss(k) => @exact(refl)
+        case Count.add(k,x) => {
+            @exact(congrArg({ s: Nat -> Size(s) },plus(k,1),Succ(k),plusComm(k,1)))
+        }
+        case Count.drop(k,y) => @exact(refl)
+        case Count.update(k,x,y) => @exact(refl)
+    }
+}
+
+private theorem newCount<K,V>(k: K, w: Option<V>, xs: List<Entry<K,V>>):
+    Count<V,w,Option.none<V>,listSize(xs),listSize(place(k,w,xs))> by proof {
+    when (w) {
+        case Option.none => @exact(Count.miss<V,listSize(xs)>)
+        case Option.some(v) => @exact(Count.add<V,listSize(xs)>(v))
+    }
+}
+
+private theorem hitCount<K,V>(x: Entry<K,V>,w: Option<V>,xs: List<Entry<K,V>>):
+    Count<V,w,Option.some(x.value),Succ(listSize(xs)),listSize(place(x.key,w,xs))> by proof {
+    when (w) {
+        case Option.none => @exact(Count.drop<V,listSize(xs)>(x.value))
+        case Option.some(v) => @exact(Count.update<V,listSize(xs)>(v,x.value))
+    }
+}
+
+private theorem compareCount<K,V>(o: Order<K>, k: K, w: Option<V>, x: Entry<K,V>, xs: List<Entry<K,V>>,
+    lo: Bool, hi: Bool, prior: Count<V,w,binding(o,k,xs),listSize(xs),listSize(revised(o,k,w,xs))>):
+    Count<V,w,presentValue(lo,hi,x.value,binding(o,k,xs)),Succ(listSize(xs)),
+        listSize(replaceValue(lo,hi,k,w,x,xs,revised(o,k,w,xs)))> by proof {
+    when (lo) {
+        case true => @exact(newCount(k,w,List.cons(x,xs)))
+        case false => {
+            when (hi) {
+                case true => @exact(nextCount(prior))
+                case false => @exact(hitCount(x,w,xs))
+            }
+        }
+    }
+}
+
+private theorem counts<K,V>(o: Order<K>, k: K, w: Option<V>, xs: List<Entry<K,V>>):
+    Count<V,w,binding(o,k,xs),listSize(xs),listSize(revised(o,k,w,xs))> by proof {
+    @induct(xs) {
+        case List.nil => @exact(newCount(k,w,List.nil<Entry<K,V>>))
+        case List.cons(x,tail) with ih => @exact(compareCount(o,k,w,x,tail,o(k,x.key),o(x.key,k),ih))
+    }
+}
+
+public theorem revisedSize<K,V>(o: Order<K>, k: K, w: Option<V>, xs: List<Entry<K,V>>):
+    sizeAfterChange(Size(listSize(xs)),w,binding(o,k,xs)) == Size(listSize(revised(o,k,w,xs))) by proof {
+    @exact(toSize(counts(o,k,w,xs)))
+}
+
+private theorem lowerAll<K,V>(o: Order<K>,laws: lawful(o),i: K,j: K,xs: List<Entry<K,V>>,ij: o(i,j) == true):
+    earlier(o,j,xs) -> earlier(o,i,xs) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(_h) @exact(True.intro) }
+        case List.cons(x,tail) with ih => {
+            @intro(h)
+            @exact(And(laws.transitive(i,j,x.key,ij,h.left),ih(h.right)))
+        }
+    }
+}
+
+private theorem lowerPlace<K,V>(o: Order<K>,i: K,k: K,w: Option<V>,xs: List<Entry<K,V>>,
+    ik: o(i,k) == true,below: earlier(o,i,xs)): earlier(o,i,place(k,w,xs)) by proof {
+    when (w) {
+        case Option.none => @exact(below)
+        case Option.some(v) => @exact(And(ik,below))
+    }
+}
+
+private theorem lowerStep<K,V>(o: Order<K>,i: K,k: K,w: Option<V>,x: Entry<K,V>,xs: List<Entry<K,V>>,
+    ik: o(i,k) == true,below: earlier(o,i,List.cons(x,xs)),
+    rest: earlier(o,i,revised(o,k,w,xs)),lo: Bool,hi: Bool):
+    earlier(o,i,replaceValue(lo,hi,k,w,x,xs,revised(o,k,w,xs))) by proof {
+    when (lo) {
+        case true => @exact(lowerPlace(o,i,k,w,List.cons(x,xs),ik,below))
+        case false => {
+            when (hi) {
+                case true => @exact(And(below.left,rest))
+                case false => @exact(lowerPlace(o,i,x.key,w,xs,below.left,below.right))
+            }
+        }
+    }
+}
+
+private theorem stillEarlier<K,V>(o: Order<K>,i: K,k: K,w: Option<V>,xs: List<Entry<K,V>>,ik: o(i,k) == true):
+    earlier(o,i,xs) -> earlier(o,i,revised(o,k,w,xs)) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(h) @exact(lowerPlace(o,i,k,w,List.nil<Entry<K,V>>,ik,h)) }
+        case List.cons(x,tail) with ih => {
+            @intro(h)
+            @exact(lowerStep(o,i,k,w,x,tail,ik,h,ih(h.right),o(k,x.key),o(x.key,k)))
+        }
+    }
+}
+
+private theorem orderedPlace<K,V>(o: Order<K>,k: K,w: Option<V>,xs: List<Entry<K,V>>,
+    less: earlier(o,k,xs),sorted: increasing(o,xs)): increasing(o,place(k,w,xs)) by proof {
+    when (w) {
+        case Option.none => @exact(sorted)
+        case Option.some(v) => @exact(And(less,sorted))
+    }
+}
+
+private theorem orderedStep<K,V>(o: Order<K>, laws: lawful(o), k: K, w: Option<V>, x: Entry<K,V>, xs: List<Entry<K,V>>,
+    sorted: increasing(o,List.cons(x,xs)),rest: increasing(o,revised(o,k,w,xs)),lo: Bool,hi: Bool):
+    o(k,x.key) == lo -> o(x.key,k) == hi ->
+    increasing(o,replaceValue(lo,hi,k,w,x,xs,revised(o,k,w,xs))) by proof {
+    when (lo) {
+        case true => {
+            @intro(kx) @intro(xk)
+            @exact(orderedPlace(o,k,w,List.cons(x,xs),
+                And(kx,lowerAll(o,laws,k,x.key,xs,kx,sorted.left)),sorted))
+        }
+        case false => {
+            when (hi) {
+                case true => {
+                    @intro(kx) @intro(xk)
+                    @exact(And(stillEarlier(o,x.key,k,w,xs,xk,sorted.left),rest))
+                }
+                case false => {
+                    @intro(kx) @intro(xk)
+                    @exact(orderedPlace(o,x.key,w,xs,sorted.left,sorted.right))
+                }
+            }
+        }
+    }
+}
+
+public theorem revisedOrder<K,V>(o: Order<K>, laws: lawful(o), k: K, w: Option<V>, xs: List<Entry<K,V>>):
+    increasing(o,xs) -> increasing(o,revised(o,k,w,xs)) by proof {
+    @induct(xs) {
+        case List.nil => {
+            @intro(sorted)
+            @exact(orderedPlace(o,k,w,List.nil<Entry<K,V>>,True.intro,sorted))
+        }
+        case List.cons(x,tail) with ih => {
+            @intro(sorted)
+            @exact(orderedStep(o,laws,k,w,x,tail,sorted,ih(sorted.right),o(k,x.key),o(x.key,k),
+                eqRefl(o(k,x.key)),eqRefl(o(x.key,k))))
+        }
+    }
+}
+
+// Equivalent keys take identical branches even when their representations
+// differ. The list law itself does not need an ordering premise here.
+private theorem sameStep<K,V>(o: Order<K>,laws: lawful(o),p: K,q: K,x: Entry<K,V>,tail: List<Entry<K,V>>,
+    eq: equivalent(o,p,q),rest: binding(o,p,tail) == binding(o,q,tail)):
+    presentValue(o(p,x.key),o(x.key,p),x.value,binding(o,p,tail)) ==
+        presentValue(o(q,x.key),o(x.key,q),x.value,binding(o,q,tail)) by proof {
+    @rewrite(sameBranch(o,laws,p,q,x.key,eq).left)
+    @rewrite(sameBranch(o,laws,p,q,x.key,eq).right)
+    @rewrite(rest)
+    @exact(refl)
+}
+
+public theorem sameBinding<K,V>(o: Order<K>,laws: lawful(o),p: K,q: K,xs: List<Entry<K,V>>,eq: equivalent(o,p,q)):
+    binding(o,p,xs) == binding(o,q,xs) by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(x,tail) with ih => @exact(sameStep(o,laws,p,q,x,tail,eq,ih))
+    }
+}
+
+private theorem absentBefore<K,V>(o: Order<K>,k: K,xs: List<Entry<K,V>>):
+    earlier(o,k,xs) -> binding(o,k,xs) == Option.none<V> by proof {
+    when (xs) {
+        case List.nil => { @intro(_h) @exact(refl) }
+        case List.cons(x,tail) => {
+            @intro(h)
+            @exact(eqSym(Option.none<V>,binding(o,k,List.cons(x,tail)),startBefore(o,k,Option.none<V>,x,tail,h.left).left))
+        }
+    }
+}
+
+private theorem placedBinding<K,V>(o: Order<K>,laws: lawful(o),x: K,w: Option<V>,xs: List<Entry<K,V>>,
+    below: earlier(o,x,xs)): binding(o,x,place(x,w,xs)) == w by proof {
+    when (w) {
+        case Option.none => @exact(absentBefore(o,x,xs,below))
+        case Option.some(v) => {
+            @exact(eqSym(Option.some<V>(v),binding(o,x,List.cons(Entry<K,V>(x,v),xs)),
+                changeExisting(o,x,Option.none<V>,Entry<K,V>(x,v),xs,laws.irreflexive(x),laws.irreflexive(x)).left))
+        }
+    }
+}
+
+private theorem lookupAfter<K,V>(o: Order<K>,laws: lawful(o),k: K,x: Entry<K,V>,xs: List<Entry<K,V>>,
+    hi: o(x.key,k) == true): binding(o,k,List.cons(x,xs)) == binding(o,k,xs) by proof {
+    @exact(eqSym(binding(o,k,xs),binding(o,k,List.cons(x,xs)),
+        atHead(o,k,Option.none<V>,x,xs,false,true,asymmetric(o,laws,x.key,k,hi),hi).left))
+}
+
+private theorem changedStep<K,V>(o: Order<K>,laws: lawful(o),k: K,w: Option<V>,x: Entry<K,V>,xs: List<Entry<K,V>>,
+    below: earlier(o,x.key,xs), rest: binding(o,k,revised(o,k,w,xs)) == w,lo: Bool,hi: Bool):
+    o(k,x.key) == lo -> o(x.key,k) == hi ->
+    binding(o,k,replaceValue(lo,hi,k,w,x,xs,revised(o,k,w,xs))) == w by proof {
+    when (lo) {
+        case true => {
+            @intro(kx) @intro(xk)
+            @exact(placedBinding(o,laws,k,w,List.cons(x,xs),And(kx,lowerAll(o,laws,k,x.key,xs,kx,below))))
+        }
+        case false => {
+            when (hi) {
+                case true => {
+                    @intro(kx) @intro(xk)
+                    @exact(eqTrans(binding(o,k,List.cons(x,revised(o,k,w,xs))),binding(o,k,revised(o,k,w,xs)),w,
+                        lookupAfter(o,laws,k,x,revised(o,k,w,xs),xk),rest))
+                }
+                case false => {
+                    @intro(kx) @intro(xk)
+                    @exact(eqTrans(binding(o,k,place(x.key,w,xs)),binding(o,x.key,place(x.key,w,xs)),w,
+                        sameBinding(o,laws,k,x.key,place(x.key,w,xs),And(kx,xk)),placedBinding(o,laws,x.key,w,xs,below)))
+                }
+            }
+        }
+    }
+}
+
+public theorem revisedBinding<K,V>(o: Order<K>,laws: lawful(o),k: K,w: Option<V>,xs: List<Entry<K,V>>):
+    increasing(o,xs) -> binding(o,k,revised(o,k,w,xs)) == w by proof {
+    @induct(xs) {
+        case List.nil => {
+            @intro(sorted)
+            @exact(placedBinding(o,laws,k,w,List.nil<Entry<K,V>>,True.intro))
+        }
+        case List.cons(x,tail) with ih => {
+            @intro(sorted)
+            @exact(changedStep(o,laws,k,w,x,tail,sorted.left,ih(sorted.right),o(k,x.key),o(x.key,k),
+                eqRefl(o(k,x.key)),eqRefl(o(x.key,k))))
+        }
+    }
+}
+
+private theorem otherHead<K,V>(o: Order<K>,laws: lawful(o),q: K,x: Entry<K,V>,tail: List<Entry<K,V>>,
+    below: earlier(o,x.key,tail),other: equivalent(o,q,x.key) -> False,lo: Bool,hi: Bool):
+    o(q,x.key) == lo -> o(x.key,q) == hi ->
+    presentValue(lo,hi,x.value,binding(o,q,tail)) == binding(o,q,tail) by proof {
+    when (lo) {
+        case true => {
+            @intro(qx) @intro(xq)
+            @exact(eqSym(binding(o,q,tail),Option.none<V>,
+                absentBefore(o,q,tail,lowerAll(o,laws,q,x.key,tail,qx,below))))
+        }
+        case false => {
+            when (hi) {
+                case true => { @intro(qx) @intro(xq) @exact(refl) }
+                case false => {
+                    @intro(qx) @intro(xq)
+                    @have(impossible, False) { @exact(other(And(qx,xq))) }
+                    when (impossible) {}
+                }
+            }
+        }
+    }
+}
+
+private theorem otherPlace<K,V>(o: Order<K>,laws: lawful(o),q: K,k: K,w: Option<V>,xs: List<Entry<K,V>>,
+    below: earlier(o,k,xs),other: equivalent(o,q,k) -> False):
+    binding(o,q,place(k,w,xs)) == binding(o,q,xs) by proof {
+    when (w) {
+        case Option.none => @exact(refl)
+        case Option.some(v) => {
+            @exact(otherHead(o,laws,q,Entry<K,V>(k,v),xs,below,other,
+                o(q,k),o(k,q),eqRefl(o(q,k)),eqRefl(o(k,q))))
+        }
+    }
+}
+
+private theorem otherStep<K,V>(o: Order<K>,laws: lawful(o),q: K,k: K,w: Option<V>,x: Entry<K,V>,xs: List<Entry<K,V>>,
+    other: equivalent(o,q,k) -> False, below: earlier(o,x.key,xs),
+    rest: binding(o,q,revised(o,k,w,xs)) == binding(o,q,xs),lo: Bool,hi: Bool):
+    o(k,x.key) == lo -> o(x.key,k) == hi ->
+    binding(o,q,replaceValue(lo,hi,k,w,x,xs,revised(o,k,w,xs))) == binding(o,q,List.cons(x,xs)) by proof {
+    when (lo) {
+        case true => {
+            @intro(kx) @intro(xk)
+            @exact(otherPlace(o,laws,q,k,w,List.cons(x,xs),And(kx,lowerAll(o,laws,k,x.key,xs,kx,below)),other))
+        }
+        case false => {
+            when (hi) {
+                case true => {
+                    @intro(kx) @intro(xk)
+                    @exact(congrArg({ z: Option<V> -> presentValue(o(q,x.key),o(x.key,q),x.value,z) },
+                        binding(o,q,revised(o,k,w,xs)),binding(o,q,xs),rest))
+                }
+                case false => {
+                    @intro(kx) @intro(xk)
+                    @have(different, equivalent(o,q,x.key) -> False) {
+                        @exact({ qx -> other(equivalentKeysTrans(o,laws,q,x.key,k,qx,And(xk,kx))) })
+                    }
+                    @exact(eqTrans(binding(o,q,place(x.key,w,xs)),binding(o,q,xs),binding(o,q,List.cons(x,xs)),
+                        otherPlace(o,laws,q,x.key,w,xs,below,different),
+                        eqSym(binding(o,q,List.cons(x,xs)),binding(o,q,xs),otherHead(o,laws,q,x,xs,below,different,
+                            o(q,x.key),o(x.key,q),eqRefl(o(q,x.key)),eqRefl(o(x.key,q))))))
+                }
+            }
+        }
+    }
+}
+
+public theorem otherBinding<K,V>(o: Order<K>,laws: lawful(o),q: K,k: K,w: Option<V>,xs: List<Entry<K,V>>,
+    other: equivalent(o,q,k) -> False):
+    increasing(o,xs) -> binding(o,q,revised(o,k,w,xs)) == binding(o,q,xs) by proof {
+    @induct(xs) {
+        case List.nil => {
+            @intro(sorted)
+            @exact(otherPlace(o,laws,q,k,w,List.nil<Entry<K,V>>,True.intro,other))
+        }
+        case List.cons(x,tail) with ih => {
+            @intro(sorted)
+            @exact(otherStep(o,laws,q,k,w,x,tail,other,sorted.left,ih(sorted.right),o(k,x.key),o(x.key,k),
+                eqRefl(o(k,x.key)),eqRefl(o(x.key,k))))
+        }
+    }
+}
+
+private theorem unchangedStep<K,V>(o: Order<K>,k: K,x: Entry<K,V>,tail: List<Entry<K,V>>,
+    rest: binding(o,k,tail) == Option.none<V> -> revised(o,k,Option.none<V>,tail) == tail,lo: Bool,hi: Bool):
+    presentValue(lo,hi,x.value,binding(o,k,tail)) == Option.none<V> ->
+    replaceValue(lo,hi,k,Option.none<V>,x,tail,revised(o,k,Option.none<V>,tail)) == List.cons(x,tail) by proof {
+    when (lo) {
+        case true => { @intro(_h) @exact(refl) }
+        case false => {
+            when (hi) {
+                case true => {
+                    @intro(h)
+                    @exact(congrArg({ ys: List<Entry<K,V>> -> List.cons(x,ys) },revised(o,k,Option.none<V>,tail),tail,rest(h)))
+                }
+                case false => {
+                    @intro(h)
+                    @have(impossible,Option.some<V>(x.value) == Option.none<V>) { @exact(h) }
+                    when (impossible) {}
+                }
+            }
+        }
+    }
+}
+
+public theorem removeMissing<K,V>(o: Order<K>,k: K,xs: List<Entry<K,V>>):
+    binding(o,k,xs) == Option.none<V> -> revised(o,k,Option.none<V>,xs) == xs by proof {
+    @induct(xs) {
+        case List.nil => { @intro(_h) @exact(refl) }
+        case List.cons(x,tail) with ih => @exact(unchangedStep(o,k,x,tail,ih,o(k,x.key),o(x.key,k)))
+    }
+}

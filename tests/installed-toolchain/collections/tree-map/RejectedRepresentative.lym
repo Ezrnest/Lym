@@ -1,0 +1,14 @@
+package app
+import lym.collections.treemap.*
+import lym.core.*
+import lym.math.nat.order.*
+
+private inductive class Badge(id: Nat, serial: Nat): Type
+
+private theorem storedRepresentative():
+    revised<Badge,Nat>(projectOrder<Badge,Nat>({ x -> x.id },natLess),Badge(4,76),Option.some<Nat>(20),
+        [Entry<Badge,Nat>(Badge(4,75),10)]) == [Entry<Badge,Nat>(Badge(4,76),20)] by proof {
+    @exact(refl)
+}
+
+public fun main(): Nat #nothrow = 1

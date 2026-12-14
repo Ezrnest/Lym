@@ -32,6 +32,8 @@ private #invariant balance { redBlack(root) }
 
 **已实现的纯比较器**　[顺序协议](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Order.lymx)用 `lawful(before)` 约束实际函数，工厂显式收取该函数的证据。通过严格先于和补关系的传递性，已证不可比的键构成等价类，且对任意支点的比较结果一致。客户覆盖升序、捕获方向、按不可变编号投影三种构造，检查错配顺序证明和读可变开关两种反例。[分库检查](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TreeOrderJvmTest.kt)分别发布树和比较器，移走两份源码，再由第三方把比较器保存到局部值、传入工厂并执行两种方向的遍历。方法使用建树时保存的同一函数，独立 JVM 探针仍只传一个比较函数。实际堆上等价键的查找定理、可抛错比较器的协议仍待核验。
 
+**序列模型的公开定理**　[映射规律](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Mapping.lymx)按实际比较器证明了 `sameBinding`、`revisedBinding`、`otherBinding`、`removeMissing`、`revisedOrder` 和 `revisedSize`。前四项分别是等价键查询一致、更新后目标查询、其他等价类保持和缺失删除不变。后两项给出严格顺序保持和大小公式。独立客户还检查了相同编号但不同序号的具体代表键。这些定理的自变量是条目序列。要用于可变树，还需要实际操作交还相应序列后件。
+
 映射按实际比较器定义的键等价关系解释。比较为相等的两个键查询同一绑定。比较器须给出等价类上的全序规律，查找和更新使用同一份顺序证据。若遍历暴露具体的代表键，公开契约还要说明等价键覆盖时保留哪个代表，不能仅凭比较相等推出对象身份相同。
 
 用 [`ghost fun` 构造比较器协议](custom-contracts.md#片段和协议)，把一次调用的结果与指定顺序关联，再用库定理证明跨多次比较的全序规律。另行核验比较器的读写与重入限制。验收时用同一键类型的升序、降序实例，拒绝把其中一份满足证明交给另一实例。

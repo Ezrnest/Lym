@@ -13,6 +13,31 @@ private fun read(tree: TreeMap<Nat,Nat>, key: Nat): Nat = when (tree.get(key)) {
 private class Log(var keys: List<Nat>, var count: Nat)
 private inductive class Badge(id: Nat, serial: Nat): Type
 
+// These deductions use the published laws without inspecting any nodes.
+private theorem equivalentUpdate<K: Type,V: Type>(o: Order<K>, laws: lawful(o), k: K, q: K,
+    w: Option<V>, xs: List<Entry<K,V>>, sorted: increasing(o,xs), eq: equivalent(o,q,k)):
+    binding(o,q,revised(o,k,w,xs)) == w by proof {
+    @exact(eqTrans(binding(o,q,revised(o,k,w,xs)),binding(o,k,revised(o,k,w,xs)),w,
+        sameBinding(o,laws,q,k,revised(o,k,w,xs),eq),revisedBinding(o,laws,k,w,xs,sorted)))
+}
+
+private theorem storedRepresentative():
+    revised<Badge,Nat>(projectOrder<Badge,Nat>({ x -> x.id },natLess),Badge(4,76),Option.some<Nat>(20),
+        [Entry<Badge,Nat>(Badge(4,75),10)]) == [Entry<Badge,Nat>(Badge(4,75),20)] by proof {
+    @exact(refl)
+}
+
+private theorem pointUpdates<K: Type,V: Type>(o: Order<K>, laws: lawful(o), k: K, q: K,
+    v: V, xs: List<Entry<K,V>>, sorted: increasing(o,xs), apart: equivalent(o,q,k) -> False):
+    binding(o,q,revised(o,k,Option.none<V>,revised(o,k,Option.some(v),xs))) == binding(o,q,xs) by proof {
+    @exact({
+        val added = revised(o,k,Option.some(v),xs)
+        eqTrans(binding(o,q,revised(o,k,Option.none<V>,added)),binding(o,q,added),binding(o,q,xs),
+            otherBinding(o,laws,q,k,Option.none<V>,added,apart,revisedOrder(o,laws,k,Option.some(v),xs,sorted)),
+            otherBinding(o,laws,q,k,Option.some(v),xs,apart,sorted))
+    })
+}
+
 private fun fromOption(item: Option<Nat>): Nat #nothrow = when (item) {
     case Option.some(n) => n
     case Option.none => 0
