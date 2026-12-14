@@ -3833,6 +3833,7 @@ class InstallationTransaction internal constructor(
             invariantReentry = InvariantReentry.plan(memberOwner, sir),
             peerProtection = group?.protections.orEmpty(),
             proofObservationFieldAt = { context, field, type -> findObservedField(context, field, type, memberOwner) },
+            selectedIndexedAt = ::observedIndexedObject,
             entryObservationFieldAt = { context, field, type ->
                 findObservedField(context, field, type, memberOwner.takeUnless { exported })
             },

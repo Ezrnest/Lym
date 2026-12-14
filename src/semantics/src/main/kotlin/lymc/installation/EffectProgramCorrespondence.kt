@@ -552,6 +552,7 @@ internal fun checkEffectProgramCorrespondence(
     invariantReentry: InvariantReentry? = null,
     peerProtection: Map<LName, List<Int>> = emptyMap(),
     proofObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
+    selectedIndexedAt: (CoreContext, LymTerm) -> IndexedObjectOperand? = indexedAt,
     entryObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     ghostParametersOf: (LName) -> Set<Int>,
     loopWorkers: List<PartialLoopWorkerCandidate> = emptyList(),
@@ -583,7 +584,10 @@ internal fun checkEffectProgramCorrespondence(
     fun reject(reason: String): Nothing =
         throw CoreKernelException("program correspondence for '${sir.name}': $reason")
 
-    val observationLayouts = HeapObservationLayouts(proofObservationFieldAt, indexedAt, recordAccessor = recordAccessor)
+    val observationLayouts = HeapObservationLayouts(proofObservationFieldAt, indexedAt)
+    // Only paths through a checked property may use the owner's indexed
+    // layout without a source import. Direct heap reads keep source visibility.
+    val selectedLayouts = HeapObservationLayouts(proofObservationFieldAt, selectedIndexedAt, recordAccessor = recordAccessor)
     val needsEntryFields = purePrograms.values.any { it.signature.observedFields.isNotEmpty() } ||
         callees.values.any { it.arguments.entryObservations.isNotEmpty() } ||
         directCalls.values.any { it.arguments.entryObservations.isNotEmpty() } ||
@@ -1123,8 +1127,8 @@ internal fun checkEffectProgramCorrespondence(
             return CheckedProofHeapObservation(receiver, observation.projection) to observed
         }
         fun imageType(at: CoreContext, field: LymTerm, projections: List<LName>): LymTerm {
-            val value = observationLayouts.select(kernel, at, SirHeapReceiver.Parameter(0, projections), field)
-            return observationLayouts.type(at, SirHeapProjection.IndexedContents, kernel.infer(at, value))
+            val value = selectedLayouts.select(kernel, at, SirHeapReceiver.Parameter(0, projections), field)
+            return selectedLayouts.type(at, SirHeapProjection.IndexedContents, kernel.infer(at, value))
         }
         fun checkHeapPredicate(
             at: CoreContext, predicate: SirHeapPredicate, proof: SirHeapAssertionProof = SirHeapAssertionProof.Search,

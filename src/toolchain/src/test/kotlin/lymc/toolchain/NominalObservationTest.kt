@@ -321,7 +321,11 @@ class NominalObservationTest {
             import lym.collections.array.*
             public fun independent<A: Type>(c: Container<A>): Unit #nothrow #terminating
                 #reads {c.contents} #modifies {}
-                #ensures { c.contents == old(c.contents) } = c.touch()
+                #ensures { c.contents == old(c.contents) } {
+                ghost val initial = c.contents
+                c.touch()
+                check { c.contents == initial } by proof { @assumption() }
+            }
             public fun install<A: Type>(c: Container<A>, next: Storage<A>): Unit #nothrow #terminating
                 #ensures { c.contents == Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot())) } = c.switchTo(next)
             public fun again<A: Type>(n: Size,src: MutableArray<A,n>,spare: MutableArray<A,n>): Container<A> #nothrow #terminating

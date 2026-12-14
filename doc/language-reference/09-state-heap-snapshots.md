@@ -123,7 +123,7 @@ public class Box<A: Type>(private var data: MutableArray<A,3>) {
 
 `#reads {this.contents}` 包含确定数组所需的字段和入口时选中的数组。写范围同样按入口确定。这里的范围覆盖整个数组，单槽更新的精确效果由后件给出。属性没有运行字段或读取方法，后件中的快照也不要求复制数组。[别名、回调与字节码](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
 
-若存储记录同时保存长度和数组，可以通过[逻辑选择函数](10-contracts.md#程序回调的读写和终止保证)取得数组，在属性里把长度和快照装入同一个依赖记录。每次观察都在同一个堆上确定长度和数组。替换存储后，出口观察会读新数组，只有独立的复制或保持证明才能说明内容相同。公开接口保留选取方式和类型依赖。客户只用这个属性描述读写范围和后件时，无需另行导入底层数组模块。直接书写数组类型或读写私有字段仍须通过原有的可见性检查。[依赖记录、替换与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
+若存储记录同时保存长度和数组，可以通过[逻辑选择函数](10-contracts.md#程序回调的读写和终止保证)取得数组，在属性里把长度和快照装入同一个依赖记录。每次观察都在同一个堆上确定长度和数组。替换存储后，出口观察会读新数组，只有独立的复制或保持证明才能说明内容相同。公开接口保留选取方式和类型依赖。客户只用这个属性描述读写范围、后件和局部断言时，无需另行导入底层数组模块。直接书写数组类型或读写私有字段仍须通过原有的可见性检查。[依赖记录、替换与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
 
 在调用 `makeMutableArray` 这类承诺 `#modifies {}` 的函数时，调用方可以分别证明旧对象的字段和它指向的数组内容保持。这些证明保留调用前的实际值。例如在调用前已改写一个槽位，返回或抛出后保持的是更新后的数组。若允许写入该数组，单靠访问范围无法证明同一结论。[两种出口与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt) · [投影保持定理](../../prelude/lym/program/semantics/callable/ReturnedObjectFrame.lymx)
 
