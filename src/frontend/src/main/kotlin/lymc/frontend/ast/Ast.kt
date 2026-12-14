@@ -779,6 +779,7 @@ sealed interface ProofStmt {
         override val span: SourceSpan,
     ) : ProofStmt {
         val args: List<Expr> get() = call.args
+        val isBuiltin: Boolean get() = name in builtinProofActionNames
     }
 
     data class When(

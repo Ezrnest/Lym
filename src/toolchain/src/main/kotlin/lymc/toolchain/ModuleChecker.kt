@@ -919,7 +919,7 @@ internal class ModuleChecker(
                         recovered
                     } else {
                         val read = proofSource?.takeUnless { declaration is FunDecl }?.let {
-                            ProofGroupReads(elab, it, ::ownedByPinnedPrelude)
+                            ProofGroupReads(elab, it, proofGroupInputs)
                         }
                         val onEquationRead = read?.let { it::equation }
                             ?: current?.let { observations?.equationObserver(declaration.span, it) }
@@ -967,7 +967,7 @@ internal class ModuleChecker(
                     replayEffect(candidate, checkNotNull(group.step.effectProofs))
                     group.step.copy(candidate = candidate)
                 } else {
-                    if (!reads.matches(group.step, this, elab, ::ownedByPinnedPrelude)) return@declaration null
+                    if (!reads.matches(group.step, this, elab, proofGroupInputs)) return@declaration null
                     installCandidate(group.step.candidate)
                     group.step
                 }
@@ -982,7 +982,9 @@ internal class ModuleChecker(
             null
         }
 
-    private fun ownedByPinnedPrelude(name: LName): Boolean = complete.getValue("<prelude>").module.ownsDeclaration(name)
+    private val proofGroupInputs by lazy(LazyThreadSafetyMode.NONE) {
+        ProofGroupInputs(complete.getValue("<prelude>").module, libraries.values)
+    }
 
     private fun InstallationTransaction.replaySteps(
         sessions: List<InstallationFileScope>, steps: List<ModuleReplayStep>, resourceOrigins: List<String> = emptyList(),

@@ -5,6 +5,7 @@ import java.io.DataOutputStream
 import java.io.IOException
 import lymc.artifact.ArtifactIdentity
 import lymc.artifact.BoundedBytes
+import lymc.artifact.CoreInterfaceCodec
 import lymc.artifact.CoreTermCodec
 import lymc.artifact.CoreTermLimits
 import lymc.artifact.format
@@ -29,6 +30,7 @@ import lymc.frontend.ast.ProofStmt
 import lymc.frontend.ast.TopValDecl
 import lymc.frontend.ast.TypeAliasDecl
 import lymc.frontend.ast.TypeAst
+import lymc.installation.CheckedModule
 import lymc.installation.InstallationTransaction
 
 /** Checked proof inputs for one source declaration. Effects always re-elaborate before trying the saved proofs. */
@@ -97,7 +99,7 @@ private fun ProofStmt.directLogicalStep(): Boolean {
         "exact" -> args.singleOrNull()?.directLogicalTerm() == true
         "solve", "apply", "assumption", "rewrite", "rewriteBack", "simp", "simpOnly" ->
             args.all { it is Expr.Name && it.directLogicalTerm() }
-        else -> false
+        else -> !isBuiltin && call.directLogicalTerm()
     }
 }
 
@@ -121,10 +123,31 @@ private fun TypeAst.directLogicalType(): Boolean = when (this) {
     else -> false
 }
 
+/** The checked implementation for one entry includes the private definitions it can execute.
+ * Hash that section once per request, independently of other entries from the same publication.
+ */
+internal class ProofGroupInputs(val prelude: CheckedModule, libraries: Collection<PublishedLogicLibrary>) {
+    private val implementations by lazy(LazyThreadSafetyMode.NONE) {
+        libraries.distinct().flatMap { it.contents.modules.values }
+            .flatMap { it.surface?.tacticImplementations.orEmpty().entries }
+            .groupBy({ it.key }, { it.value })
+    }
+    private val identities = mutableMapOf<LName, ArtifactIdentity>()
+
+    fun tactic(name: LName): ArtifactIdentity? = identities.getOrPut(name) {
+        val entries = implementations[name]?.singleOrNull() ?: return null
+        try {
+            ArtifactIdentity.content(CoreInterfaceCodec().encode(entries))
+        } catch (_: IOException) {
+            return null
+        }
+    }
+}
+
 /** A candidate-selection callback is reusable only when it was a direct lexical lookup. */
 internal class ProofGroupReads(
     private val elaborator: SourceElaborator, private val source: ArtifactIdentity,
-    private val inPrelude: (LName) -> Boolean,
+    private val inputs: ProofGroupInputs,
 ) {
     private val lookups = linkedSetOf<String>()
     private val equations = linkedSetOf<LName>()
@@ -143,15 +166,15 @@ internal class ProofGroupReads(
     fun finish(transaction: InstallationTransaction, step: ModuleReplayStep): ProofGroupReplay? {
         if (!complete) return null
         val queries = ProofGroupQueries(lookups.toList(), equations.toList(), visibility.toList())
-        val reads = queries.readIdentity(transaction, elaborator, step, inPrelude) ?: return null
+        val reads = queries.readIdentity(transaction, elaborator, step, inputs) ?: return null
         return ProofGroupReplay(source, step, ProofGroupDependencies(queries, reads))
     }
 }
 
 internal fun ProofGroupDependencies.matches(
     step: ModuleReplayStep,
-    transaction: InstallationTransaction, elaborator: SourceElaborator, inPrelude: (LName) -> Boolean,
-): Boolean = reads == queries.readIdentity(transaction, elaborator, step, inPrelude)
+    transaction: InstallationTransaction, elaborator: SourceElaborator, inputs: ProofGroupInputs,
+): Boolean = reads == queries.readIdentity(transaction, elaborator, step, inputs)
 
 private val groupTerms = CoreTermCodec(CoreTermLimits(bytes = ModuleReplayCodec.maxBytes))
 
@@ -167,7 +190,7 @@ private fun DeclarationCandidate.groupDeclaration(): UncheckedDeclaration? = whe
 
 private fun ProofGroupQueries.readIdentity(
     transaction: InstallationTransaction, elaborator: SourceElaborator, step: ModuleReplayStep,
-    inPrelude: (LName) -> Boolean,
+    inputs: ProofGroupInputs,
 ): ArtifactIdentity? {
     val declaration = step.candidate.groupDeclaration() ?: return null
     val kernel = transaction.queryKernel()
@@ -181,7 +204,7 @@ private fun ProofGroupQueries.readIdentity(
     while (pending.isNotEmpty()) {
         val name = pending.removeFirst()
         // The group key already fixes the complete checked Prelude, including its generated declarations.
-        if (!dependencies.add(name) || inPrelude(name)) continue
+        if (!dependencies.add(name) || inputs.prelude.ownsDeclaration(name)) continue
         val checked = environment.lookup(name)
         if (checked == null) {
             val members = transaction.queryRuleGroup(name) ?: return null
@@ -208,6 +231,12 @@ private fun ProofGroupQueries.readIdentity(
         val axioms = environment.trustedAxiomsOf(name).sorted()
         pending.addAll(axioms)
         val callable = transaction.queryCallable(name)
+        val tactic = if (callable?.tacticReferenceParameters != null) {
+            if (callable.contextParameters.isNotEmpty()) return null
+            val implementation = transaction.queryTacticImplementation(name) ?: return null
+            pending.addAll(implementation.externalReferences.sorted())
+            inputs.tactic(name) ?: return null
+        } else null
         signatures.add(ArtifactIdentity.build("v0.43 theorem dependency") {
             text(name.value)
             text(checked.kind.name)
@@ -241,6 +270,7 @@ private fun ProofGroupQueries.readIdentity(
                 val tacticReferences = callable.tacticReferenceParameters
                 flag(tacticReferences != null)
                 if (tacticReferences != null) {
+                    hash(checkNotNull(tactic))
                     count(tacticReferences.size)
                     tacticReferences.forEach(::count)
                 }

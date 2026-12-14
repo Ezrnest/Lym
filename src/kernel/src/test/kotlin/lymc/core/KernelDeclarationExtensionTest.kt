@@ -159,6 +159,33 @@ class KernelDeclarationExtensionTest {
         assertFailsWith<CoreKernelException> { kernel.infer(empty, application) }
     }
 
+    @Test fun aCompileTimeImplementationReportsOnlyEquationsFromTheCallingEnvironment() {
+        val kernel = LymKernel.create()
+        val setting = LName("Options.setting")
+        val helper = LName("Strategy.helper")
+        val entry = LName("Strategy.pick")
+        kernel.checkDeclaration(UncheckedDeclaration(setting, type(0), prop()))
+        kernel.finishModule(emptyList(), listOf(setting), emptySequence())
+        kernel.installImportedSignature(CoreInterfaceEntry.Signature(entry, type(0), emptyList(), false, emptySet()))
+        val implementation = kernel.checkCoreImplementation(listOf(
+            CoreInterfaceEntry.Definition(UncheckedDeclaration(helper, type(0), LymTerm.Const(setting))),
+            CoreInterfaceEntry.Definition(UncheckedDeclaration(entry, type(0), LymTerm.Const(helper))),
+        ), setOf(entry))
+        val reads = mutableSetOf<LName>()
+        val outside = mutableSetOf<LName>()
+        kernel.observeSourceEquations(outside::add, includeLocal = false) {
+            kernel.observeSourceEquations(reads::add, includeLocal = true) {
+                val queries = kernel.typeQueries().implementationQueries(implementation)
+                assertEquals(prop(), queries.whnf(empty, LymTerm.Const(entry)))
+                assertEquals(setOf(setting), reads)
+            }
+            assertEquals(setOf(setting), outside)
+        }
+        assertNull(kernel.environment.lookup(helper))
+        assertFalse(kernel.hasVisibleEquation(entry))
+        assertEquals(LymTerm.Const(entry), kernel.whnf(empty, LymTerm.Const(entry)))
+    }
+
     @Test fun implementationOrdersPrivateAliasesBetweenFamiliesWithoutExportingThem() {
         val kernel = LymKernel.create()
         val leaf = LName("Impl.Leaf")

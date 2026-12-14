@@ -54,7 +54,6 @@ import lymc.frontend.TacticTrace
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.ProofBlock
 import lymc.frontend.ast.ProofStmt
-import lymc.frontend.ast.builtinProofActionNames
 import lymc.frontend.ast.proofArgumentPattern
 
 internal data class SourceTacticCall(
@@ -149,7 +148,7 @@ internal class LogicProofScripts(
                 }
                 continue
             }
-            if (action.caseBlock != null || (action.body != null && action.name in builtinProofActionNames &&
+            if (action.caseBlock != null || (action.body != null && action.isBuiltin &&
                     action.name != "have" && action.name != "first" && action.name != "onGoal" && action.name != "unreachable")) {
                 throw LogicDiagnostic(action.span, "@${action.name} does not accept a proof block here")
             }
@@ -275,7 +274,7 @@ internal class LogicProofScripts(
                     }
                 }
                 else -> {
-                    if (action.name in builtinProofActionNames) throw LogicDiagnostic(action.span, "unsupported proof action @${action.name}")
+                    if (action.isBuiltin) throw LogicDiagnostic(action.span, "unsupported proof action @${action.name}")
                     executeSourceTactic(action, state, execution, evaluator, depth)
                 }
             }

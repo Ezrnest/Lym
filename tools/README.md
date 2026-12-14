@@ -101,7 +101,7 @@ provider=examples/program-contracts/user-proofs/provider
 
 通过 `--case privateProofs` 核对使用[私有归纳类型](../tests/installed-toolchain/private-proofs)的定理。提供方的记录、别名、递归函数和互归纳证明只在复核该定理时安装。两个客户目标先各自报告待补定理，再用同一份补证通过完整检查。
 
-通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
+通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改未调用的策略入口、改变私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
 
 通过 `--case solve` 固定[显式搜索客户](../tests/installed-toolchain/heuristic/client/Solve.lymx)，只替换两个规则包之一。检查未启用组、失配候选签名、成员顺序、撤去和补回唯一匹配项对三条证明的影响。[搜索与重查](../doc/roadmap/v0.1.1/acceptance.md#显式搜索的候选依赖)
 

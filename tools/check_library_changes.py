@@ -143,6 +143,8 @@ def publish_inputs(issuer):
     normal, _ = publish_version(issuer, "strategy", search, strategy)
     no_match, _ = publish_version(issuer, "noMatch", zero, laws.replace("reflexive, atZero", "reflexive"))
     unused, _ = publish_version(issuer, "reserve", zero, laws + "\npublic rulegroup unused { atZero }\n")
+    separate, _ = publish_version(issuer, "otherEntry", search, strategy.replace(
+        "search([group])", "ProofPlan.sequence([ProofAction.solve(group)])"))
     # Keep both public tactic entry points unchanged. Only the private choice of which plan to try changes.
     last, _ = publish_version(issuer, "preferLast", search, strategy.replace(
         "case List.cons(first, rest) => List.cons(attempt(first), alternatives(rest))",
@@ -160,6 +162,7 @@ def publish_inputs(issuer):
     return pin, baseline, {
         "grow": ((no_match, other, normal), baseline, "one.atOne", "zero.atZero"),
         "inactive": (baseline, (unused, other, normal), "zero.atZero", "zero.atZero"),
+        "inactiveTactic": (baseline, (original, other, separate), "zero.atZero", "zero.atZero"),
         "strategyEdit": (baseline, (original, other, last), "zero.atZero", "one.atOne"),
         "reject": (baseline, (original, other, refuse), "zero.atZero", None),
     }
@@ -175,7 +178,8 @@ def replacement_case(checker, record, *, profile=False):
             issuer.export(TARGET, [*selection(baseline), *client])
             for stage, (before, after, first, last) in edits.items():
                 if last:
-                    customer.exercise(stage, before, after, initial=[first], changed=[last], replayed=["client.unchanged"])
+                    replayed = customer.names if stage in ("inactive", "inactiveTactic") else ["client.unchanged"]
+                    customer.exercise(stage, before, after, initial=[first], changed=[last], replayed=replayed)
                 else:
                     customer.exercise(stage, before, after, initial=[first], replayed=["client.unchanged"],
                                       rejection=(["candidate rejected by updated strategy"], "@useBoth"))

@@ -98,6 +98,8 @@ class LymKernel private constructor(
         }
     }
     private var unfoldingTrace: UnfoldingTrace? = null
+    // Equations installed only in a compile-time implementation are not source reads.
+    private var implementationEquations: Set<LName> = emptySet()
 
     private fun unfoldableDefinition(name: LName): LDeclaration? {
         if (name in sealedDefinitions) return null
@@ -180,6 +182,7 @@ class LymKernel private constructor(
 
     private fun recordEquation(name: LName) {
         var trace = unfoldingTrace?.active()
+        if (trace != null && name in implementationEquations) return
         while (trace != null) {
             if (trace.allDefinitions || name in exportedEquations) trace.record?.invoke(name)
             trace = trace.parent?.active()
@@ -252,6 +255,7 @@ class LymKernel private constructor(
             it.exportedEquations = exportedEquations
             it.theoremScopes = theoremScopes
             it.unfoldingTrace = unfoldingTrace?.active()
+            it.implementationEquations = implementationEquations
         }
 
     fun typeQueries(): CoreTypeQueries = CoreTypeQueries(this)
@@ -587,7 +591,12 @@ class LymKernel private constructor(
         staged.sealedDefinitions = implementation.delta.declarations.keys.fold(staged.sealedDefinitions) { sealed, name ->
             sealed.remove(name)
         }
-        staged.unfoldingTrace = null
+        // Keep the caller's trace for public helpers and closed configuration arguments.
+        // The entire private implementation is pinned separately by its consumer.
+        if (staged.unfoldingTrace != null) {
+            val local = implementation.delta.declarations.keys
+            staged.implementationEquations = if (implementationEquations.isEmpty()) local else implementationEquations + local
+        }
         return staged.typeQueries()
     }
 

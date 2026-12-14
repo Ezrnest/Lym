@@ -10,6 +10,8 @@
 
 直接逻辑类型和项组成的定理可以逐条恢复。显式 `@solve` 和 `@apply` 读取当前词法层的有序候选，局部假设由原文确定。读到规则组还需记录组身份、成员顺序和每个成员的签名，连同失败的尝试展开过的方程一起核对。只看成品证书中的定理会漏掉原先未匹配、换库后能更早命中的候选。未启用的另一个组不会单独使该记录失效。
 
+直接调用已发布的 `@tactic` 时，记录选中入口的受检实现段，包含可执行的私有定义及其对外引用。其余入口不参与摘要。策略执行期间继续记录实际展开的公开方程，包括客户传入的闭合配置和策略自行读取的默认值。实现段内部的名字不进入客户的读取记录。局部证据参数由原文固定。尚未覆盖的调用形式（如使用上下文参数、附带证明块或没有独立实现段）回到源码检查。[策略实现和配置回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedTacticReplayTest.kt)
+
 检查策略和 Prelude 由外层身份固定。无法复现查询、涉及尚未记录的上下文或依赖未覆盖的归纳声明时，按源码重查。恢复成功仍须把原证明交给当前环境重新核验。[依赖记录](../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofGroupReplay.kt) · [有序搜索与方程变化](../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleGroupTest.kt)
 
 `@rewrite`、`@rewriteBack`、`@simpOnly` 及 `@simp` 还可能按完整身份查询可见性。例如 `@simp()` 要求当前文件能看到 `lym.logic.iffRefl` 才能闭合自反的 `Iff`。这些查询按实际询问的名字记录可见与不可见两种结果，保留别名下的同一声明可以重放，撤掉唯一的重导出会触发重查。[简化和重导出](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedSimplificationTest.kt)
