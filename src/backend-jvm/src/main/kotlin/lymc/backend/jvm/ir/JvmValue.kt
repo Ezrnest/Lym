@@ -731,7 +731,9 @@ internal class JvmReturnExpressionTypes(
             require(receiver != null && layouts.parentChain(receiver.layout).any { it == value.layout }) {
                 "JVM stable projection has the wrong nominal receiver"
             }
-            requireNotNull(layouts.getOrNull(value.layout)?.stableFields?.getOrNull(value.slot)) {
+            val owner = layouts[value.layout]
+            if (owner.readsNativeMessage(value.slot)) JvmValueType.Scalar.TEXT
+            else requireNotNull(owner.stableFields.getOrNull(value.slot)) {
                 "unknown JVM stable field slot"
             }.type.resultType()
         }

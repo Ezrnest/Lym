@@ -686,10 +686,10 @@ private fun lowerEffectFunction(
                         val read = source.stableFieldOf(end) ?: reject("no checked stable field read '${value.field.spelling}'")
                         val _ = layout(read.owner)
                         val owner = layout(read.storageOwner)
-                        val field = owner.stableFields.getOrNull(read.storageSlot)
+                        val field = owner.stableFieldType(read.storageSlot)
                             ?: reject("unsupported stable field slot '${value.field.spelling}'")
                         val receiver = value.receiver as? SirValue.Local ?: reject("stable field needs a retained receiver")
-                        val target = newBinding(field.type)
+                        val target = newBinding(field)
                         instructions += MirEffectInstruction.Bind(target,
                             MirValue.ReadStableField(owner.nominal, read.storageSlot, local(receiver, slots)))
                         SourceSlot.Retained(target)

@@ -1197,11 +1197,11 @@ class CheckedEffectMir private constructor(
                                 val read = source.stableFieldOf(end) ?: reject("missing installed stable field at block $index")
                                 verifyLayout(read.owner)
                                 val owner = read.storageOwner.mirIdentity()
-                                val field = layouts.getValue(owner).stableFields.getOrNull(read.storageSlot)
+                                val field = layouts.getValue(owner).stableFieldType(read.storageSlot)
                                     ?: reject("missing stable field layout at block $index")
                                 val binding = if (instructions.hasNext()) instructions.next() as? MirEffectInstruction.Bind else null
                                 val projection = binding?.value as? MirValue.ReadStableField
-                                if (binding == null || binding.target.type != field.type || projection == null ||
+                                if (binding == null || binding.target.type != field || projection == null ||
                                     projection.owner != owner || projection.slot != read.storageSlot ||
                                     !sameValue(end, value.receiver, projection.receiver)) {
                                     reject("changed stable field read or receiver at block $index")

@@ -381,6 +381,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 客户或提供方擅自把异常类型改成 `Nothing`、客户更换入口实参、递归未下降、写错正常或异常字段都会失败。[附件回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)另查用公开签名代替父类初始化、把传给父类的消息改成常量再换回原发布标识。两种改动均被拒绝。
 
+[JVM 执行](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)以 0、1、2、5、10、23 各运行两种出口。计数都等于传入的自然数。正常路径返回真、`"ok"` 和已写入的真值。异常路径的 `sameRef(caught, issue)` 都为真，读得原消息 `"stopped"` 和抛出前写入的假值。[另一个回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmExceptionMessageTest.kt)从子类和纯函数的父类参数读取同一消息，核对空字符串及调用者传入的非空字符串。
+
 ### 带度量分支的依赖返回
 
 [依赖返回](../../../tests/fixtures/program-contracts/surface/MeasuredPeerReturns.lym)和[共享计数器](../../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)两个原例都以 `left(n)` 同度量调用后续成员，在 `right` 的后继分支以 `k` 调回。两者都保留静态布尔前提，结果长度由输入决定。安装版分别用 2.55、4.54 秒检查源码，未使用公理。

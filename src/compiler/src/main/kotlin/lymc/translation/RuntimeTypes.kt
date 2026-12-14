@@ -140,6 +140,11 @@ internal fun RuntimeNominalType.mirConstructorTypes(): List<MirEffectType>? =
 internal fun RuntimeNominalType.mirExceptionMessage(): MirExceptionMessage? {
     val builtin = builtinExceptionOf(name.value) ?: return null
     val messageSlot = if (builtin.parent == null) {
+        val message = declaration.stable?.fields?.singleOrNull()
+        require(message != null && message.spelling == "message" && message.storageOwner == name &&
+            message.storageSlot == builtin.messageFieldSlot) {
+            "builtin exception '$name' needs its declared message projection"
+        }
         declaration.stableArguments.singleOrNull()
     } else {
         (parentConstructor?.singleOrNull() as? RuntimeParentArgument.Parameter)?.slot

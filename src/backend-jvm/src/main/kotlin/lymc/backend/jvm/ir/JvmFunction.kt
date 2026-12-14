@@ -186,6 +186,7 @@ internal class JvmNominalLayout(
         this.constructorParameters.indices.filter { it != message && it !in stable }
     })
     val nativeException: String? = builtinExceptionOf(owner)?.let { "java.lang.${it.sourceName}" }
+    fun readsNativeMessage(slot: Int): Boolean = builtinExceptionOf(owner)?.messageFieldSlot == slot
     val constructorTakesExceptionMessage: Boolean get() = nativeException != null || exceptionMessage is JvmExceptionMessage.Argument
 
     fun argumentSlotForField(fieldSlot: Int): Int = mutableArguments[fieldSlot]

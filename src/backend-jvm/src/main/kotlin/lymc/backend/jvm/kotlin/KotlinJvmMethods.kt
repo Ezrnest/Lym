@@ -395,7 +395,11 @@ internal class KotlinValues(
             }
             is JvmValue.ConstructRecord -> "${typeName(type)}(${fields.joinToString { render(it, depth) }})"
             is JvmValue.ReadRecordField -> "(${render(receiver, depth)}).f$slot"
-            is JvmValue.ReadStableField -> "(${render(receiver, depth)}).${nominalLayouts.nominalPropertyName(layout, slot, stable = true)}"
+            is JvmValue.ReadStableField -> {
+                val target = "(${render(receiver, depth)})"
+                if (nominalLayouts[layout].readsNativeMessage(slot)) "kotlin.checkNotNull($target.message)"
+                else "$target.${nominalLayouts.nominalPropertyName(layout, slot, stable = true)}"
+            }
             // The checked JVM hierarchy admits the receiver at every use of its parent view.
             is JvmValue.NominalUpcast -> return@with render(receiver, depth, returning)
             is JvmValue.ToErased -> "(${render(this.value, depth)} as kotlin.Any)"

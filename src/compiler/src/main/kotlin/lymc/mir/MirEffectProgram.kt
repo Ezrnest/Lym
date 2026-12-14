@@ -124,7 +124,7 @@ internal fun MirValue.ReadStableField.fieldType(
     require(layouts.hasAncestor(nominal, owner)) {
         "MIR stable projection needs a receiver of the declaring class"
     }
-    return requireNotNull(layouts[owner]?.stableFields?.getOrNull(slot)) { "MIR stable projection has no declared field slot" }.type
+    return requireNotNull(layouts[owner]?.stableFieldType(slot)) { "MIR stable projection has no declared field slot" }
 }
 
 internal fun MirValue.NominalUpcast.resultType(
@@ -202,6 +202,12 @@ class MirNominalLayout(
     })
     val constructorParameters: List<MirEffectType>
     val mutableArguments: List<Int>
+
+    /** Inherited reads use the original declaring class and its local slot.
+     * The native message has no extra field in the generated subclass. */
+    internal fun stableFieldType(slot: Int): MirEffectType? =
+        if (builtinExceptionOf(nominal.owner)?.messageFieldSlot == slot) MirEffectType.Data(MirBuiltinScalars.textType)
+        else stableFields.getOrNull(slot)?.type
 
     init {
         builtinExceptionOf(nominal.owner)?.let { builtin ->
@@ -331,6 +337,7 @@ enum class MirBuiltinException(
     ARRAY_INDEX_OUT_OF_BOUNDS_EXCEPTION("ArrayIndexOutOfBoundsException", INDEX_OUT_OF_BOUNDS_EXCEPTION);
 
     val owner: String = "lym.core.$sourceName"
+    val messageFieldSlot: Int? = if (parent == null) 0 else null
 }
 
 fun builtinExceptionOf(owner: String): MirBuiltinException? = MirBuiltinException.entries.firstOrNull { it.owner == owner }

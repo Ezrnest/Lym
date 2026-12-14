@@ -12,6 +12,8 @@
 
 Kotlin 调用签名直接返回成功值。已绑定的 JVM 异常和业务异常以原对象抛出和处理。受检分支的结果只经过同一运行表示的转发便成为函数出口时，Kotlin 直接在分支内 `return` 或 `throw`。源码显式构造的 `Result` 仍可作为运行数据传递和匹配。结构化执行接口根据入口的核验结果报告成功值和异常对象。参考执行按受检核心的出口和实际后堆认证。
 
+[`Exception.message` 的存储](../../src/compiler/src/main/kotlin/lymc/translation/RuntimeTypes.kt)由标准异常类提供。中间表示保留最初声明该字段的类和该类内的字段序号。生成代码时从同一异常对象取消息，并检查它非空。子类在相同序号上可以有自己的字符串字段。把消息读取换成子类字段，在 [MIR 和 JVM 两层核验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmExceptionMessageTest.kt)都会失败。动态除数为零的处理器也读到原前提声明的 `division by zero`。
+
 筛选接收者重载时，前端只展开到参数绑定器，保留交给内核做定义相等检查的参数类型。程序回调签名内的类型标注使请求响应族在执行计划要求的层级上通过检查。
 
 异常接口使用工具链随附的 checked 支持库。`Exception` 与 `RuntimeException` 在默认作用域可见，其他异常类遵循普通导入规则。跨模块调用沿用依赖排序、可见性及 checked 前缀快照，快照保留已检查的函数定义及异常接口。即使函数体只返回常量，调用方也依据声明检查处理器。依赖改动后的调用按新接口检查。 [编译会话](compiler-sessions.md)

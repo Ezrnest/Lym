@@ -2722,6 +2722,24 @@ class JvmEffectValidationTest {
         }
     }
 
+    @Test fun relationalRecursionCatchesTheSameErrorAndPreservesEarlierWrites() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/exceptions/nested/Recover.lym")
+        val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        Files.delete(source)
+        val entry = assertNotNull(checked.effectExecutionEntry("nested.caller"))
+        val mir = lowerEffectToMir(entry)
+        val verified = CheckedEffectMir.verifyErasure(entry, mir)
+        val jar = root.resolve("recover.jar")
+        generateJvmFixture(verified).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10, 23)) {
+                assertEquals("($n, ((true, \"ok\"), true))", executable.display(n, false))
+                assertEquals("($n, ((true, \"stopped\"), false))", executable.display(n, true))
+            }
+        }
+    }
+
     @Test fun relationalRecursionRebuildsTheCursorAndWritesEveryReachedState() {
         val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
