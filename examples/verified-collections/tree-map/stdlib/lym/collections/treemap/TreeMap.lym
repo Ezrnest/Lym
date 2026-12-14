@@ -8,22 +8,32 @@ import lym.program.semantics.StateContract
 import lym.collections.listSize
 import lym.collections.Option.isSome
 
-public inductive class WalkPlan<K: Type,V: Type,S: Type>(
-    step: (S,Entry<K,V>) -> S,stops: (S,Entry<K,V>) -> Bool
+public inductive class VisitPlan<A: Type,S: Type>(
+    step: (S,A) -> S,stops: (S,A) -> Bool
 ): Type
 
 public ghost fun walkSig<K: Type,V: Type>(): Signature.{0} #transparent =
     Signature.{0}(Entry<K,V>,{ _: Entry<K,V> -> Unit })
 
-public ghost fun walkContract<K: Type,V: Type,S: Type>(plan: WalkPlan<K,V,S>,issue: RuntimeException):
+public ghost fun walkContract<K: Type,V: Type,S: Type>(plan: VisitPlan<Entry<K,V>,S>,issue: RuntimeException):
     StateContract<walkSig<K,V>(),S,RuntimeException> #transparent =
     StateContract<walkSig<K,V>(),S,RuntimeException>(
         { _ -> True },
         { x,s,_,next -> next == plan.step(s,x) ∧ plan.stops(s,x) == false },
         { x,s,err,next -> next == plan.step(s,x) ∧ err == issue ∧ plan.stops(s,x) == true })
 
+public ghost fun comparisonSig<K: Type>(): Signature.{0} #transparent =
+    Signature.{0}(Comparison<K>,{ q: Comparison<K> -> Verdict<K,q> })
+
+public ghost fun comparisonContract<K: Type,S: Type>(plan: VisitPlan<Comparison<K>,S>,issue: RuntimeException):
+    StateContract<comparisonSig<K>(),S,RuntimeException> #transparent =
+    StateContract<comparisonSig<K>(),S,RuntimeException>(
+        { _ -> True },
+        { q,s,_,next -> next == plan.step(s,q) ∧ plan.stops(s,q) == false },
+        { q,s,err,next -> next == plan.step(s,q) ∧ err == issue ∧ plan.stops(s,q) == true })
+
 // The failing call also commits its state transition.
-public ghost fun walk<K,V,S>(xs: List<Entry<K,V>>,initial: S,plan: WalkPlan<K,V,S>): Pair<S,Bool>
+public ghost fun walk<A,S>(xs: List<A>,initial: S,plan: VisitPlan<A,S>): Pair<S,Bool>
     #transparent = when (xs) {
     case List.nil => (initial,false)
     case List.cons(x,rest) => {
@@ -34,8 +44,8 @@ public ghost fun walk<K,V,S>(xs: List<Entry<K,V>>,initial: S,plan: WalkPlan<K,V,
 
 public class WalkState<S: Type>(var value: S)
 
-private theorem walkStopped<K,V,S>(xs: List<Entry<K,V>>,prev: S,plan: WalkPlan<K,V,S>,all: Pair<S,Bool>,
-    x: Entry<K,V>,tail: List<Entry<K,V>>,progress: all == walk(xs,prev,plan),
+private theorem walkStopped<A,S>(xs: List<A>,prev: S,plan: VisitPlan<A,S>,all: Pair<S,Bool>,
+    x: A,tail: List<A>,progress: all == walk(xs,prev,plan),
     edge: List.cons(x,tail) == xs,stop: plan.stops(prev,x) == true):
     all == (plan.step(prev,x),true) by proof {
     @have(value,walk(xs,prev,plan) ==
@@ -48,8 +58,8 @@ private theorem walkStopped<K,V,S>(xs: List<Entry<K,V>>,prev: S,plan: WalkPlan<K
     @exact(refl)
 }
 
-private theorem walkNext<K,V,S>(xs: List<Entry<K,V>>,prev: S,plan: WalkPlan<K,V,S>,all: Pair<S,Bool>,
-    x: Entry<K,V>,tail: List<Entry<K,V>>,progress: all == walk(xs,prev,plan),
+private theorem walkNext<A,S>(xs: List<A>,prev: S,plan: VisitPlan<A,S>,all: Pair<S,Bool>,
+    x: A,tail: List<A>,progress: all == walk(xs,prev,plan),
     edge: List.cons(x,tail) == xs,stop: plan.stops(prev,x) == false):
     all == walk(tail,plan.step(prev,x),plan) by proof {
     @have(value,walk(xs,prev,plan) ==
@@ -66,6 +76,7 @@ public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
     public ghost val order: Order<K> = indexOrder(this.state)
     public ghost val entries: List<Entry<K,V>> = indexRows(this.state)
     public ghost val length: Size = indexSize(this.state)
+    public ghost val comparisons: K -> List<Comparison<K>> = indexTests(this.state)
 
     public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.length) }
@@ -154,7 +165,7 @@ public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
     }
 
 
-    public fun forEachWith<S: Type,plan: WalkPlan<K,V,S>>(state: WalkState<S>,issue: RuntimeException,
+    public fun forEachWith<S: Type,plan: VisitPlan<Entry<K,V>,S>>(state: WalkState<S>,issue: RuntimeException,
         visit: fun(x: Entry<K,V>): Unit #terminating #throws RuntimeException
             #reads {state.value} #modifies {state.value}
             #satisfies(walkContract<K,V,S>(plan,issue), state = state.value)): Unit #terminating #throws RuntimeException
@@ -213,6 +224,97 @@ public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
                 }
             }
         }
+    }
+    public fun changeWith<S: Type,plan: VisitPlan<Comparison<K>,S>>(k: K,w: Option<V>,state: WalkState<S>,issue: RuntimeException,
+        test: fun(q: Comparison<K>): Verdict<K,q> #terminating #throws RuntimeException
+            #reads {state.value} #modifies {state.value}
+            #satisfies(comparisonContract<K,S>(plan,issue), state = state.value)): Option<V> #terminating #throws RuntimeException
+        #reads {this,state.value} #modifies {this,state.value}
+        #ensures { this.entries == revised(old(this.order),k,w,old(this.entries)) }
+        #ensures { result == binding(old(this.order),k,old(this.entries)) }
+        #ensures { this.order == old(this.order) }
+        #ensures { this.length == sizeAfterChange(old(this.length),w,result) }
+        #ensures { increasing(this.order,this.entries) }
+        #ensures { lawful(this.order) }
+        #ensures { this.length == Size(listSize(this.entries)) }
+        #ensures { walk(old(this.comparisons)(k),old(state.value),plan) == (state.value,false) }
+        #ensures throws { this.entries == old(this.entries) }
+        #ensures throws { this.order == old(this.order) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures throws { walk(old(this.comparisons)(k),old(state.value),plan) == (state.value,true) }
+        #ensures throws { error == issue } {
+        val s = this.state
+        ghost val initial = state.value
+        ghost val all = walk(testsFor(s,k),initial,plan)
+        var p = startSearch(s,k,w)
+        while (true)
+            #invariant { this.entries == indexRows(s) }
+            #invariant { this.order == indexOrder(s) }
+            #invariant { this.length == indexSize(s) }
+            #invariant { all == walk(pendingTests(p),state.value,plan) }
+            #decreases { listSize(pendingTests(p)) } {
+            ghost val prior = p
+            ghost val before = pendingTests(prior)
+            ghost val prev = state.value
+            val progress = check { all == walk(before,prev,plan) } by proof { @assumption() }
+            when (proposed(s,k,w,p)) {
+                case last: Prompt.ready(out) => {
+                    val got = check { proposed(s,k,w,p) == last } by proof { @assumption() }
+                    val end = check { last == Prompt.ready<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>>(out) } by proof {
+                        @assumption()
+                    }
+                    val done = check { List.nil<Comparison<K>> == before } by proof { @exact(searchEnd(s,k,w,prior,last,out,got,end)) }
+                    check { all == (prev,false) } by proof {
+                        @rewrite(progress) @rewriteBack(done) @exact(refl)
+                    }
+                    check { Change<K,V>(indexOrder(s),k,w,indexRows(s),out.prior,indexRows(out.current)) } by proof {
+                        @exact(out.changed)
+                    }
+                    check { indexOrder(out.current) == indexOrder(s) } by proof { @exact(out.same) }
+                    check { indexSize(out.current) == sizeAfterChange(indexSize(s),w,out.prior) } by proof { @exact(out.counted) }
+                    check { increasing(indexOrder(out.current),indexRows(out.current)) } by proof { @exact(indexSorted(out.current)) }
+                    check { lawful(indexOrder(out.current)) } by proof { @exact(indexLaws(out.current)) }
+                    check { indexSize(out.current) == Size(listSize(indexRows(out.current))) } by proof { @exact(indexMeasured(out.current)) }
+                    this.state = out.current
+                    return out.prior
+                }
+                case hit: Prompt.ask(q,next) => {
+                    val got = check { proposed(s,k,w,p) == hit } by proof { @assumption() }
+                    val asked = check { hit == Prompt.ask<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>>(q,next) } by proof {
+                        @assumption()
+                    }
+                    val d: Verdict<K,q> = try { test(q) } catch {
+                        case raised: RuntimeException => {
+                            val stop = check { plan.stops(prev,q) == true } by proof { @assumption() }
+                            ghost val rest = pendingTests(next.apply(compareKeys(q)))
+                            val edge = check { List.cons(q,rest) == before } by proof {
+                                @exact(searchStep(s,k,w,prior,hit,q,next,got,asked,compareKeys(q)))
+                            }
+                            check { all == (plan.step(prev,q),true) } by proof {
+                                @exact(walkStopped(before,prev,plan,all,q,rest,progress,edge,stop))
+                            }
+                            throw raised
+                        }
+                    }
+                    val more = check { plan.stops(prev,q) == false } by proof { @assumption() }
+                    ghost val rest = pendingTests(next.apply(d))
+                    val edge = check { List.cons(q,rest) == before } by proof {
+                        @exact(searchStep(s,k,w,prior,hit,q,next,got,asked,d))
+                    }
+                    check { all == walk(rest,plan.step(prev,q),plan) } by proof {
+                        @exact(walkNext(before,prev,plan,all,q,rest,progress,edge,more))
+                    }
+                    val proceed = next.apply
+                    p = proceed(d)
+                    check { Lt<listSize(rest),listSize(before)> } by proof {
+                        @rewriteBack(edge)
+                        @exact(ltSucc(listSize(rest)))
+                    }
+                    continue
+                }
+            }
+        }
+        return Option.none<V>
     }
 }
 

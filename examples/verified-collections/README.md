@@ -162,6 +162,14 @@ python3 tools/check_collections.py tree-map
 
 客户的 `stopFirst` 从两项入口证明返回原异常、日志只新增键 1、整个映射保持。`loggedFirst` 从空树和空日志构造该输入并证明返回 `[1]`。将值误记作键，或试图从回调经别名删除下一项，都在绑定时失败。
 
+### 允许中断的比较
+
+`changeWith<S,plan>(k,w,state,issue,test)` 与 `put` 和 `remove` 采用同一套修复操作。每次实际比较都把建树时的顺序、待查键和当前支点交给回调，返回的 `Verdict<K,q>` 必须证明该次请求 `q` 的方向。可调用 `compareKeys(q)` 取得这份结果。若要在比较中修改外部状态，须满足 `comparisonContract`。它与有序遍历共用 `VisitPlan` 和 `walk`，规定每次写入、是否继续和异常身份。
+
+`comparisons(k)` 是入口树上的逻辑请求序列。程序按需取得下一个支点，用返回结果决定路径，成功后一次装入新根。每个黑层最多两次请求，只进入一个孩子。`comparisonCost` 证明请求总数至多为黑高的两倍。抛错时保留该次写入，映射、顺序及大小不变。客户按访问逆序记日志，删除键 3 时在第二个支点 3 中断，得到 `[3,2]` 并读回旧值 30。编译器拒绝[对调比较实参](../../tests/installed-toolchain/collections/tree-map/RejectedComparisonOrder.lym)、[经别名读取树](../../tests/installed-toolchain/collections/tree-map/RejectedComparisonRead.lym)和[另抛新异常](../../tests/installed-toolchain/collections/tree-map/RejectedComparisonError.lym)。
+
+[JVM 计数](../../tests/installed-toolchain/collections/tree-map/Costs.java)在首、中、末三个键的路径上逐支点打断删除，核对根记录身份、写入次数和调用次数。正常路径根据回调实际索取的两个键计入一次或两次顺序判定。计数中未观察到重复搜索或为逻辑请求序列建立运行列表。搜索需要与路径长度成正比的临时闭包和请求对象。
+
 ### 原地更新的双向节点
 
 [另一种表示](tree-map/stdlib/lym/collections/treemap/Linked.lym)用 `linked<K,V>(before) using (laws)` 创建 `LinkedTreeMap`，保持已有节点的可变身份，单独检验原地写入和中间状态。
@@ -174,4 +182,4 @@ python3 tools/check_collections.py tree-map
 
 脚本在临时模块中把内部检查与实现放在同一文件。检查程序交叉枚举五个键的全部插入和删除排列，共 14,400 组。它独立遍历每次操作后的树，核对根色、键界、父边、红节点、黑高、键值和节点数。还检查两侧全黑树删除、四组 63 键单调序列和一组混合序列。断开父边、把根改红、删除黑叶后漏修黑高都应被检测。独立客户另用未插入测试代码的发布工件运行。
 
-双向链接的全树检查覆盖上述有限输入。带异常的比较器仍待完成。参见[验收目标](../../doc/roadmap/v0.1.2/tree-map.md)。
+双向链接的全树检查覆盖上述有限输入。参见[验收目标](../../doc/roadmap/v0.1.2/tree-map.md)。

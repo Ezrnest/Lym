@@ -171,6 +171,46 @@ public final class Costs {
         }
     }
 
+    private static void decisions(TreeMap tree, int n) {
+        var issue = new RuntimeException("interrupt compare");
+        for (int key : new int[]{0, n / 2, n - 1}) {
+            if (n == 0) break;
+            int length = 0;
+            // Replace by the same value to obtain the whole path. Interrupt a
+            // deletion at each possible pivot of that path, including the last.
+            for (int stop = -1; stop < length; stop++) {
+                start();
+                var state = new WalkState<Object>(0);
+                var original = tree.f0;
+                int[] charged = {0};
+                int limit = stop;
+                try {
+                    var previous = $Fns.changeWith(tree, key,
+                            limit < 0 ? new Option$some(~key) : Option$none.INSTANCE, state, issue, q -> {
+                        int index = (int) state.f0;
+                        require((int) q.f1 == key && comparisons == charged[0], "extra decision before pivot");
+                        require(tree.f0 == original && cells == 0 && nodeWrites == 0, "edit before decision");
+                        state.f0 = index + 1;
+                        if (index == limit) return new Result$err(issue);
+                        charged[0] += key < (int) q.f2 ? 1 : 2;
+                        return new Result$ok($Fns.compareKeys(q));
+                    });
+                    length = (int) state.f0;
+                    require(stop < 0 && (int) ((Option$some) previous).f0 == ~key, "missed interruption");
+                    require(length > 0 && length <= heightLimit(n), "unbounded decision path");
+                    path(n, true);
+                } catch (RuntimeException raised) {
+                    require(raised == issue && stop >= 0 && (int) state.f0 == stop + 1, "wrong decision prefix");
+                    require(tree.f0 == original && nodeWrites == 0 && cells == 0, "change after interruption");
+                    require(visited.size() <= heightLimit(n) / 2 && nodeReads <= 10 * heightLimit(n) / 2,
+                            "unbounded interrupted path");
+                }
+                require(comparisons == charged[0] && listCells == 0 && arrays == 0 && bulkCopies == 0,
+                        "duplicate decision or materialized route");
+            }
+        }
+    }
+
     private static void ranked(int n, boolean shuffled) {
         var keys = new ArrayList<Integer>();
         for (int i = 0; i < n; i++) keys.add(i);
@@ -209,6 +249,7 @@ public final class Costs {
                 maxPages = Math.max(maxPages, cells);
             }
         }
+        decisions(tree, n);
         visits(tree, n);
         start();
         var rows = $Fns.snapshot(tree);

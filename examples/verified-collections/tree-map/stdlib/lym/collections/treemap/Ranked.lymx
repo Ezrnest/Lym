@@ -722,3 +722,321 @@ internal fun agenda<K,V>(s: IndexState<K,V>): Agenda<Entry<K,V>>
     #ensures { pendingRows(result) == indexRows(s) } by proof { @exact(refl) } =
     Agenda.carry<Entry<K,V>>(indexRows(s),
         descend(s.data.page,Agenda.carry<Entry<K,V>>(List.nil<Entry<K,V>>,Trail.empty<Entry<K,V>>)))
+
+public inductive class Comparison<K: Type>(before: Order<K>,left: K,right: K): Type
+
+public inductive class Verdict<K: Type,q: Comparison<K>>: Type {
+    case less(lo: q.before(q.left,q.right) == true): Verdict<K,q>
+    case greater(lo: q.before(q.left,q.right) == false,hi: q.before(q.right,q.left) == true): Verdict<K,q>
+    case tied(lo: q.before(q.left,q.right) == false,hi: q.before(q.right,q.left) == false): Verdict<K,q>
+}
+
+public fun compareKeys<K>(q: Comparison<K>): Verdict<K,q> #transparent =
+    if (q.before(q.left,q.right)) Verdict.less<K,q>(check { q.before(q.left,q.right) == true } by proof { @assumption() })
+    else if (q.before(q.right,q.left))
+        Verdict.greater<K,q>(check { q.before(q.left,q.right) == false } by proof { @assumption() },
+            check { q.before(q.right,q.left) == true } by proof { @assumption() })
+    else Verdict.tied<K,q>(check { q.before(q.left,q.right) == false } by proof { @assumption() },
+        check { q.before(q.right,q.left) == false } by proof { @assumption() })
+
+internal inductive class ContinueWith<X: Type,Y: Type>(apply: X -> Y): Type
+
+internal inductive class Prompt<K: Type,A: Type,P: Type>: Type {
+    case ready(output: A): Prompt<K,A,P>
+    case ask(q: Comparison<K>,next: ContinueWith<Verdict<K,q>,P>): Prompt<K,A,P>
+}
+
+private ghost fun branchQuestions<K: Type,q: Comparison<K>>(
+    d: Verdict<K,q>,left: List<Comparison<K>>,right: List<Comparison<K>>): List<Comparison<K>> #transparent = when (d) {
+    case Verdict.less(lo) => left
+    case Verdict.greater(lo,hi) => right
+    case Verdict.tied(lo,hi) => List.nil<Comparison<K>>
+}
+
+private ghost fun choose<K>(q: Comparison<K>,left: List<Comparison<K>>,right: List<Comparison<K>>):
+    List<Comparison<K>> #transparent = List.cons(q,branchQuestions(compareKeys(q),left,right))
+
+private ghost fun routes<K: Type,V: Type,h: Nat,f: Segment<K,V>>(
+    o: Order<K>,k: K,t: Page<Entry<K,V>,h,f>): List<Comparison<K>> #transparent = when (t) {
+    case Page.leaf => List.nil<Comparison<K>>
+    case Page.two(n,a,b,l,x,r) => choose(Comparison(o,k,x.key),routes(o,k,l),routes(o,k,r))
+    case Page.three(n,a,b,c,l,x,m,y,r) =>
+        choose(Comparison(o,k,x.key),routes(o,k,l),choose(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r)))
+}
+
+internal inductive class SearchPoint<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>,A: Type>: Type {
+    private case finish(output: A): SearchPoint<K,V,o,k,w,A>
+    private case enter(ghost h: Nat,ghost f: Segment<K,V>,t: Page<Entry<K,V>,h,f>,resume: ContinueWith<ChangeSet<K,V,h,o,k,w,f>,A>):
+        SearchPoint<K,V,o,k,w,A>
+    private case second(ghost n: Nat,ghost a: Segment<K,V>,ghost b: Segment<K,V>,ghost c: Segment<K,V>,
+        l: Page<Entry<K,V>,n,a>,x: Entry<K,V>,m: Page<Entry<K,V>,n,b>,y: Entry<K,V>,r: Page<Entry<K,V>,n,c>,
+        resume: ContinueWith<ChangeSet<K,V,Succ(n),o,k,w,around(a,x,around(b,y,c))>,A>,
+        lo: o(k,x.key) == false,hi: o(x.key,k) == true): SearchPoint<K,V,o,k,w,A>
+}
+
+internal ghost fun pendingTests<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>,A: Type>(
+    p: SearchPoint<K,V,o,k,w,A>): List<Comparison<K>> #transparent = when (p) {
+    case SearchPoint.finish(output) => List.nil<Comparison<K>>
+    case SearchPoint.enter(h,f,t,resume) => routes(o,k,t)
+    case SearchPoint.second(n,a,b,c,l,x,m,y,r,resume,lo,hi) =>
+        choose(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r))
+}
+
+private type Next<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>,A: Type> =
+    Prompt<K,A,SearchPoint<K,V,o,k,w,A>>
+
+private fun enterPage<K: Type,V: Type,h: Nat,f: Segment<K,V>,A: Type>(
+    o: Order<K>,k: K,w: Option<V>,t: Page<Entry<K,V>,h,f>,resume: ContinueWith<ChangeSet<K,V,h,o,k,w,f>,A>):
+    Next<K,V,o,k,w,A> #transparent =
+    (when (t) motive (b,d,_) { ContinueWith<ChangeSet<K,V,b,o,k,w,d>,A> -> Next<K,V,o,k,w,A> } {
+        case Page.leaf => { done ->
+            Prompt.ready<K,A,SearchPoint<K,V,o,k,w,A>>(done.apply(newKey<K,V,o>(k,w)))
+        }
+        case Page.two(n,a,b,l,x,r) => { done ->
+            Prompt.ask<K,A,SearchPoint<K,V,o,k,w,A>>(Comparison<K>(o,k,x.key),ContinueWith({ answer -> when (answer) {
+                case Verdict.less(lo) => SearchPoint.enter<K,V,o,k,w,A>(n,a,l,ContinueWith({ d ->
+                    done.apply(ChangeSet<K,V,Succ(n),o,k,w,around(a,x,b)>(
+                        onLeft<K,V,o,k,w,a,b>(d.answer,x),left(d.edit,x,r)))
+                }))
+                case Verdict.greater(lo,hi) => SearchPoint.enter<K,V,o,k,w,A>(n,b,r,ContinueWith({ d ->
+                    done.apply(ChangeSet<K,V,Succ(n),o,k,w,around(a,x,b)>(
+                        onRight<K,V,o,k,w,a,b>(finite(l),x,d.answer),right(l,x,d.edit)))
+                }))
+                case Verdict.tied(lo,hi) => SearchPoint.finish<K,V,o,k,w,A>(done.apply(replaceAt<K,V,n,o,k,a,b>(w,l,x,r)))
+            } }))
+        }
+        case Page.three(n,a,b,c,l,x,m,y,r) => { done ->
+            Prompt.ask<K,A,SearchPoint<K,V,o,k,w,A>>(Comparison<K>(o,k,x.key),ContinueWith({ answer -> when (answer) {
+                case Verdict.less(lo) => SearchPoint.enter<K,V,o,k,w,A>(n,a,l,ContinueWith({ d ->
+                    done.apply(ChangeSet<K,V,Succ(n),o,k,w,around(a,x,around(b,y,c))>(
+                        onLeft<K,V,o,k,w,a,around(b,y,c)>(d.answer,x),first(d.edit,x,m,y,r)))
+                }))
+                case Verdict.greater(lo,hi) => SearchPoint.second<K,V,o,k,w,A>(n,a,b,c,l,x,m,y,r,done,lo,hi)
+                case Verdict.tied(lo,hi) => SearchPoint.finish<K,V,o,k,w,A>(done.apply(replaceFirst<K,V,n,o,k,a,b,c>(w,l,x,m,y,r)))
+            } }))
+        }
+    })(resume)
+
+internal fun request<K: Type,V: Type,A: Type>(o: Order<K>,k: K,w: Option<V>,p: SearchPoint<K,V,o,k,w,A>):
+    Next<K,V,o,k,w,A> #transparent = when (p) {
+    case SearchPoint.finish(output) => Prompt.ready<K,A,SearchPoint<K,V,o,k,w,A>>(output)
+    case SearchPoint.enter(h,f,t,resume) => enterPage(o,k,w,t,resume)
+    case SearchPoint.second(n,a,b,c,l,x,m,y,r,done,lower,higher) =>
+        Prompt.ask<K,A,SearchPoint<K,V,o,k,w,A>>(Comparison<K>(o,k,y.key),ContinueWith({ answer -> when (answer) {
+            case Verdict.less(lo) => SearchPoint.enter<K,V,o,k,w,A>(n,b,m,ContinueWith({ d ->
+                done.apply(ChangeSet<K,V,Succ(n),o,k,w,around(a,x,around(b,y,c))>(
+                    onRight<K,V,o,k,w,a,around(b,y,c)>(finite(l),x,onLeft<K,V,o,k,w,b,c>(d.answer,y)),
+                    middle(l,x,d.edit,y,r)))
+            }))
+            case Verdict.greater(lo,hi) => SearchPoint.enter<K,V,o,k,w,A>(n,c,r,ContinueWith({ d ->
+                done.apply(ChangeSet<K,V,Succ(n),o,k,w,around(a,x,around(b,y,c))>(
+                    onRight<K,V,o,k,w,a,around(b,y,c)>(finite(l),x,onRight<K,V,o,k,w,b,c>(finite(m),y,d.answer)),
+                    last(l,x,m,y,d.edit)))
+            }))
+            case Verdict.tied(lo,hi) => SearchPoint.finish<K,V,o,k,w,A>(done.apply(replaceLast<K,V,n,o,k,a,b,c>(w,l,x,m,y,r)))
+        } }))
+}
+
+private theorem clash(x: Bool,no: x == false,yes: x == true): False by proof {
+    @have(light,false == true) { @rewriteBack(no) @exact(yes) }
+    when (light) {}
+}
+
+private theorem uniqueVerdict<K>(q: Comparison<K>,a: Verdict<K,q>,b: Verdict<K,q>): a == b by proof {
+    when (a) {
+        case Verdict.less(lo) => {
+            when (b) {
+                case Verdict.less(other) => @exact(refl)
+                case Verdict.greater(other,hi) => { when (clash(q.before(q.left,q.right),other,lo)) {} }
+                case Verdict.tied(other,hi) => { when (clash(q.before(q.left,q.right),other,lo)) {} }
+            }
+        }
+        case Verdict.greater(lo,hi) => {
+            when (b) {
+                case Verdict.less(other) => { when (clash(q.before(q.left,q.right),lo,other)) {} }
+                case Verdict.greater(other,last) => @exact(refl)
+                case Verdict.tied(other,last) => { when (clash(q.before(q.right,q.left),last,hi)) {} }
+            }
+        }
+        case Verdict.tied(lo,hi) => {
+            when (b) {
+                case Verdict.less(other) => { when (clash(q.before(q.left,q.right),lo,other)) {} }
+                case Verdict.greater(other,last) => { when (clash(q.before(q.right,q.left),hi,last)) {} }
+                case Verdict.tied(other,last) => @exact(refl)
+            }
+        }
+    }
+}
+
+private theorem selected<K>(q: Comparison<K>,left: List<Comparison<K>>,right: List<Comparison<K>>,d: Verdict<K,q>):
+    List.cons(q,branchQuestions(d,left,right)) == choose(q,left,right) by proof {
+    @rewrite(uniqueVerdict(q,d,compareKeys(q)))
+    @exact(refl)
+}
+
+private ghost fun staged<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>,A: Type>(
+    r: Next<K,V,o,k,w,A>,xs: List<Comparison<K>>): Prop #transparent = when (r) {
+    case Prompt.ready(v) => List.nil<Comparison<K>> == xs
+    case Prompt.ask(q,next) => (d: Verdict<K,q>) -> List.cons(q,pendingTests(next.apply(d))) == xs
+}
+
+private theorem beginValid<K: Type,V: Type,h: Nat,f: Segment<K,V>,A: Type>(
+    o: Order<K>,k: K,w: Option<V>,t: Page<Entry<K,V>,h,f>):
+    (resume: ContinueWith<ChangeSet<K,V,h,o,k,w,f>,A>) -> staged(enterPage(o,k,w,t,resume),routes(o,k,t)) by proof {
+    @induct(t) {
+        case Page.leaf => { @intro(done) @exact(refl) }
+        case Page.two(n,a,b,l,x,r) with il,ir => {
+            @intro(done)
+            @intro(d)
+            when (d) {
+                case Verdict.less(lo) =>
+                    @exact(selected(Comparison(o,k,x.key),routes(o,k,l),routes(o,k,r),
+                        Verdict.less<K,Comparison(o,k,x.key)>(lo)))
+                case Verdict.greater(lo,hi) =>
+                    @exact(selected(Comparison(o,k,x.key),routes(o,k,l),routes(o,k,r),
+                        Verdict.greater<K,Comparison(o,k,x.key)>(lo,hi)))
+                case Verdict.tied(lo,hi) =>
+                    @exact(selected(Comparison(o,k,x.key),routes(o,k,l),routes(o,k,r),
+                        Verdict.tied<K,Comparison(o,k,x.key)>(lo,hi)))
+            }
+        }
+        case Page.three(n,a,b,c,l,x,m,y,r) with il,im,ir => {
+            @intro(done)
+            @intro(d)
+            when (d) {
+                case Verdict.less(lo) =>
+                    @exact(selected(Comparison(o,k,x.key),routes(o,k,l),choose(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r)),
+                        Verdict.less<K,Comparison(o,k,x.key)>(lo)))
+                case Verdict.greater(lo,hi) =>
+                    @exact(selected(Comparison(o,k,x.key),routes(o,k,l),choose(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r)),
+                        Verdict.greater<K,Comparison(o,k,x.key)>(lo,hi)))
+                case Verdict.tied(lo,hi) =>
+                    @exact(selected(Comparison(o,k,x.key),routes(o,k,l),choose(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r)),
+                        Verdict.tied<K,Comparison(o,k,x.key)>(lo,hi)))
+            }
+        }
+    }
+}
+
+private theorem validTest<K: Type,V: Type,A: Type>(o: Order<K>,k: K,w: Option<V>,p: SearchPoint<K,V,o,k,w,A>):
+    staged(request(o,k,w,p),pendingTests(p)) by proof {
+    when (p) {
+        case SearchPoint.finish(output) => @exact(refl)
+        case SearchPoint.enter(h,f,t,resume) => @exact(beginValid<K,V,h,f,A>(o,k,w,t,resume))
+        case SearchPoint.second(n,a,b,c,l,x,m,y,r,done,lower,higher) => {
+            @intro(d)
+            when (d) {
+                case Verdict.less(lo) =>
+                    @exact(selected(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r),
+                        Verdict.less<K,Comparison(o,k,y.key)>(lo)))
+                case Verdict.greater(lo,hi) =>
+                    @exact(selected(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r),
+                        Verdict.greater<K,Comparison(o,k,y.key)>(lo,hi)))
+                case Verdict.tied(lo,hi) =>
+                    @exact(selected(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r),
+                        Verdict.tied<K,Comparison(o,k,y.key)>(lo,hi)))
+            }
+        }
+    }
+}
+
+internal inductive class IndexChange<K: Type,V: Type,s: IndexState<K,V>,k: K,w: Option<V>>(
+    current: IndexState<K,V>,prior: Option<V>,
+    changed: Change<K,V>(indexOrder(s),k,w,indexRows(s),prior,indexRows(current)),
+    same: indexOrder(current) == indexOrder(s),
+    counted: indexSize(current) == sizeAfterChange(indexSize(s),w,prior)
+): Type
+
+internal type Point<K: Type,V: Type,s: IndexState<K,V>,k: K,w: Option<V>> =
+    SearchPoint<K,V,indexOrder(s),k,w,IndexChange<K,V,s,k,w>>
+
+public ghost fun testsFor<K,V>(s: IndexState<K,V>,k: K): List<Comparison<K>> #transparent =
+    routes(indexOrder(s),k,s.data.page)
+
+internal fun startSearch<K,V>(s: IndexState<K,V>,k: K,w: Option<V>): Point<K,V,s,k,w>
+    #ensures { pendingTests(result) == testsFor(s,k) } by proof { @exact(refl) } =
+    SearchPoint.enter<K,V,indexOrder(s),k,w,IndexChange<K,V,s,k,w>>(s.data.h,s.segment,s.data.page,ContinueWith({ delta ->
+        val d = delta.answer
+        val ok = d.correct(s.laws,List.nil<Entry<K,V>>,True.intro,s.sorted)
+        val next = IndexState.store<K,V>(s.order,sizeAfterChange(s.count,w,d.prior),d.after,finish(delta.edit),
+            s.laws,sortedChange(s,k,w,d.prior,d.after(List.nil<Entry<K,V>>),ok),
+            measuredChange(s,k,w,d.prior,d.after(List.nil<Entry<K,V>>),ok))
+        IndexChange<K,V,s,k,w>(next,d.prior,ok,eqRefl(indexOrder(s)),eqRefl(indexSize(next)))
+    }))
+
+internal fun proposed<K,V>(s: IndexState<K,V>,k: K,w: Option<V>,p: Point<K,V,s,k,w>):
+    Prompt<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>> #transparent =
+    request(s.order,k,w,p)
+
+internal theorem searchStep<K,V>(s: IndexState<K,V>,k: K,w: Option<V>,p: Point<K,V,s,k,w>,
+    seen: Prompt<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>>,
+    q: Comparison<K>,next: ContinueWith<Verdict<K,q>,Point<K,V,s,k,w>>,
+    read: proposed(s,k,w,p) == seen,
+    asked: seen == Prompt.ask<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>>(q,next)):
+    (d: Verdict<K,q>) -> List.cons(q,pendingTests(next.apply(d))) == pendingTests(p) by proof {
+    @have(got,staged<K,V,indexOrder(s),k,w,IndexChange<K,V,s,k,w>>(Prompt.ask<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>>(q,next),pendingTests(p))) {
+        @rewriteBack(asked)
+        @rewriteBack(read)
+        @exact(validTest<K,V,IndexChange<K,V,s,k,w>>(indexOrder(s),k,w,p))
+    }
+    @exact(got)
+}
+
+internal theorem searchEnd<K,V>(s: IndexState<K,V>,k: K,w: Option<V>,p: Point<K,V,s,k,w>,
+    seen: Prompt<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>>,out: IndexChange<K,V,s,k,w>,
+    read: proposed(s,k,w,p) == seen,
+    ended: seen == Prompt.ready<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>>(out)):
+    List.nil<Comparison<K>> == pendingTests(p) by proof {
+    @have(got,staged<K,V,indexOrder(s),k,w,IndexChange<K,V,s,k,w>>(Prompt.ready<K,IndexChange<K,V,s,k,w>,Point<K,V,s,k,w>>(out),pendingTests(p))) {
+        @rewriteBack(ended)
+        @rewriteBack(read)
+        @exact(validTest<K,V,IndexChange<K,V,s,k,w>>(indexOrder(s),k,w,p))
+    }
+    @exact(got)
+}
+
+public ghost fun indexTests<K,V>(s: IndexState<K,V>): K -> List<Comparison<K>> #transparent =
+    { k: K -> testsFor(s,k) }
+
+// A two-key page may inspect its second separator, but still follows
+// exactly one subtree. No cost is charged for ghost construction of routes.
+private theorem branchLength<K>(q: Comparison<K>,a: List<Comparison<K>>,b: List<Comparison<K>>,limit: Nat,
+    left: natLe(listSize(a),limit),right: natLe(listSize(b),limit),d: Verdict<K,q>):
+    natLe(listSize(branchQuestions(d,a,b)),limit) by proof {
+    when (d) {
+        case Verdict.less(lo) => @exact(left)
+        case Verdict.greater(lo,hi) => @exact(right)
+        case Verdict.tied(lo,hi) => @exact(leZero(limit))
+    }
+}
+
+private theorem chooseLength<K>(q: Comparison<K>,a: List<Comparison<K>>,b: List<Comparison<K>>,limit: Nat,
+    left: natLe(listSize(a),limit),right: natLe(listSize(b),limit)):
+    natLe(listSize(choose(q,a,b)),Succ(limit)) by proof {
+    @exact(branchLength(q,a,b,limit,left,right,compareKeys(q)))
+}
+
+private theorem routeLength<K: Type,V: Type,h: Nat,f: Segment<K,V>>(
+    o: Order<K>,k: K,t: Page<Entry<K,V>,h,f>): natLe(listSize(routes(o,k,t)),plus(h,h)) by proof {
+    @induct(t) {
+        case Page.leaf => @exact(leZero(0))
+        case Page.two(n,a,b,l,x,r) with il,ir => {
+            @rewrite(plusSuccRight(Succ(n),n))
+            @exact(natLeStep(listSize(choose(Comparison(o,k,x.key),routes(o,k,l),routes(o,k,r))),Succ(plus(n,n)),
+                chooseLength(Comparison(o,k,x.key),routes(o,k,l),routes(o,k,r),plus(n,n),il,ir)))
+        }
+        case Page.three(n,a,b,c,l,x,m,y,r) with il,im,ir => {
+            @rewrite(plusSuccRight(Succ(n),n))
+            @exact(chooseLength(Comparison(o,k,x.key),routes(o,k,l),
+                choose(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r)),Succ(plus(n,n)),
+                natLeStep(listSize(routes(o,k,l)),plus(n,n),il),
+                chooseLength(Comparison(o,k,y.key),routes(o,k,m),routes(o,k,r),plus(n,n),im,ir)))
+        }
+    }
+}
+
+private theorem comparisonCost<K,V>(s: IndexState<K,V>,k: K):
+    And<natLe(powerOfTwo(s.data.h),Succ(listSize(indexRows(s)))),
+        natLe(listSize(testsFor(s,k)),plus(s.data.h,s.data.h))> by proof {
+    @exact(And(installedHeight(s).left,routeLength(indexOrder(s),k,s.data.page)))
+}

@@ -128,6 +128,14 @@ Each cursor frame stores one pending binding and its right subtree. The stack is
 
 The client proves in `stopFirst` that a two-entry input yields the original exception, one new log key 1 and the same map. `loggedFirst` constructs that input and proves the result `[1]` from an initially empty map and log. Recording the value instead of the key and deleting the next entry through an alias are both rejected at binding.
 
+### Interruptible comparisons
+
+`changeWith<S,plan>(k,w,state,issue,test)` uses the repairs from `put` and `remove`. Every request passes the original order, search key and current pivot to the callback. Its result `Verdict<K,q>` must certify the direction for that request `q`. A callback can obtain this result with `compareKeys(q)`. The callback satisfies `comparisonContract` for its state, stopping decision and exception. Both comparisons and ordered visits use `VisitPlan` and `walk`.
+
+`comparisons(k)` describes the requests at method entry. Execution asks for one pivot at a time, follows the returned verdict and installs the new root once on success. Each black level asks at most two questions and follows one child. The proof `comparisonCost` bounds the length by twice the black height. Failure retains the last external write and preserves the map, order and size. The client's reverse log reads `[3,2]` when deletion of key 3 stops at the second pivot. The old value is still 30. Checks reject [swapped operands](../../tests/installed-toolchain/collections/tree-map/RejectedComparisonOrder.lym), [reading the tree through an alias](../../tests/installed-toolchain/collections/tree-map/RejectedComparisonRead.lym) and [throwing a different exception](../../tests/installed-toolchain/collections/tree-map/RejectedComparisonError.lym).
+
+The [JVM probe](../../tests/installed-toolchain/collections/tree-map/Costs.java) interrupts deletion at every pivot along the paths for the first, middle and last keys. It checks root identity, writes and calls. Each successful request accounts for one or two order tests on the supplied operands. The probe observed no duplicate search or runtime list for the logical sequence of requests. Temporary closures and request objects grow with path length.
+
 ### Linked nodes with in-place updates
 
 The [second representation](tree-map/stdlib/lym/collections/treemap/Linked.lym) uses `linked<K,V>(before) using (laws)` to create a `LinkedTreeMap`. It keeps mutable node identities and tests in-place writes and intermediate states separately.
@@ -138,4 +146,4 @@ Both rotation directions use one local helper. Deleting a node with two children
 
 A temporary module runs the internal checks in the same file as the implementation. All insertion and deletion orders on five keys give 14,400 combinations. A separate walk checks root color, key bounds, parent links, red nodes, black height, values and counts after each update. Further checks cover two all-black tree deletions, four monotone 63-key sequences and a mixed sequence. The checker must detect a missing parent link, a red root and a missing black level. The standalone client uses an independently published library without test code.
 
-Whole-tree checks on the linked representation cover these finite inputs. Throwing comparators remain open.
+Whole-tree checks on the linked representation cover these finite inputs.

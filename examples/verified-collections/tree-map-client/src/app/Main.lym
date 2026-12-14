@@ -240,8 +240,8 @@ private fun certified(): List<List<Nat>> #nothrow #terminating {
     [reached,[fromOption(v),if (hit) 1 else 0,fromOption(removed),fromOption(missing),measured(tree).toNat]]
 }
 
-private ghost fun record(stop: Bool): WalkPlan<Nat,Nat,List<Nat>> #transparent =
-    WalkPlan<Nat,Nat,List<Nat>>({ prior,x -> List.cons<Nat>(x.key,prior) },{ _,_ -> stop })
+private ghost fun record(stop: Bool): VisitPlan<Entry<Nat,Nat>,List<Nat>> #transparent =
+    VisitPlan<Entry<Nat,Nat>,List<Nat>>({ prior,x -> List.cons<Nat>(x.key,prior) },{ _,_ -> stop })
 
 private fun abort(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: RuntimeException):
     Unit #throws RuntimeException #terminating #reads {tree,log.value} #modifies {log.value}
@@ -342,5 +342,52 @@ private fun journal(): List<List<Nat>> #nothrow = try {
     [noKeys,[caught],first,keys,loggedFirst(),log.value]
 } catch { case err: RuntimeException => [[99]] }
 
+private ghost fun recordTest(stop: Nat): VisitPlan<Comparison<Nat>,List<Nat>> #transparent =
+    VisitPlan<Comparison<Nat>,List<Nat>>(
+        { prior,q -> List.cons<Nat>(q.right,prior) },{ _,q -> natEqual(q.right,stop) })
+
+private fun compareAndChange(tree: TreeMap<Nat,Nat>,k: Nat,w: Option<Nat>,log: WalkState<List<Nat>>,
+    stop: Nat,issue: RuntimeException): Option<Nat> #throws RuntimeException #terminating
+    #reads {tree,log.value} #modifies {tree,log.value}
+    #ensures { tree.entries == revised(old(tree.order),k,w,old(tree.entries)) }
+    #ensures { result == binding(old(tree.order),k,old(tree.entries)) }
+    #ensures { walk(old(tree.comparisons)(k),old(log.value),recordTest(stop)) == (log.value,false) }
+    #ensures throws { tree.entries == old(tree.entries) }
+    #ensures throws { tree.order == old(tree.order) }
+    #ensures throws { tree.length == old(tree.length) }
+    #ensures throws { walk(old(tree.comparisons)(k),old(log.value),recordTest(stop)) == (log.value,true) }
+    #ensures throws { error == issue } =
+    tree.changeWith<List<Nat>,recordTest(stop)>(k,w,log,issue,{ q -> {
+        log.value = List.cons<Nat>(q.right,log.value)
+        if (natEqual(q.right,stop)) { throw issue }
+        compareKeys(q)
+    } })
+
+private fun guarded(reverse: Bool): List<List<Nat>> #nothrow = try {
+    val tree = empty<Nat,Nat>({ a,b -> if (reverse) natLess(b,a) else natLess(a,b) }) using (
+        selectedOrder<Nat>(natLess,naturalOrder(),reverse))
+    val issue = RuntimeException("interrupt compare")
+    val log = WalkState<List<Nat>>(List.nil<Nat>)
+    compareAndChange(tree,3,Option.some<Nat>(30),log,0,issue)
+    compareAndChange(tree,1,Option.some<Nat>(10),log,0,issue)
+    compareAndChange(tree,2,Option.some<Nat>(20),log,0,issue)
+    val built = log.value
+    val alias = tree
+    log.value = List.nil<Nat>
+    val caught: Nat = try {
+        compareAndChange(alias,3,Option.none<Nat>,log,3,issue)
+        0
+    } catch { case err: RuntimeException => if (sameRef(err,issue)) 1 else 2 }
+    val failed = log.value
+    val left = fromOption(tree.get(3))
+    val size = tree.size().toNat
+    log.value = List.nil<Nat>
+    val changed = compareAndChange(tree,2,Option.some<Nat>(22),log,0,issue)
+    val dropped = compareAndChange(tree,3,Option.none<Nat>,log,0,issue);
+    [built,[caught,left,size],failed,log.value,
+        [fromOption(changed),fromOption(dropped),fromOption(tree.get(1)),fromOption(tree.get(2)),tree.size().toNat]]
+} catch { case err: RuntimeException => [[99]] }
+
 public fun main(): List<List<List<Nat>>> #nothrow =
-    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions(),lengths(),certified(),journal()]
+    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions(),lengths(),certified(),journal(),
+        guarded(false),guarded(true)]

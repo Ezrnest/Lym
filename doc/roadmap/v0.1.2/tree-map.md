@@ -32,7 +32,9 @@ private #invariant balance { redBlack(root) }
 
 ## 键与比较器
 
-**已实现的纯比较器**　[顺序协议](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Order.lymx)用 `lawful(before)` 约束实际函数，工厂显式收取该函数的证据。通过严格先于和补关系的传递性，已证不可比的键构成等价类，且对任意支点的比较结果一致。客户覆盖升序、捕获方向、按不可变编号投影三种构造，检查错配顺序证明和读可变开关两种反例。[分库检查](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TreeOrderJvmTest.kt)分别发布树和比较器，移走两份源码，再由第三方把比较器保存到局部值、传入工厂并执行两种方向的遍历。方法使用建树时保存的同一函数，独立 JVM 探针仍只传一个比较函数。`TreeMap.get` 的入口绑定可直接使用等价键定理。可抛错比较器的协议仍待核验。
+**已实现的纯比较器**　[顺序协议](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Order.lymx)用 `lawful(before)` 约束实际函数，工厂显式收取该函数的证据。通过严格先于和补关系的传递性，已证不可比的键构成等价类，且对任意支点的比较结果一致。客户覆盖升序、捕获方向、按不可变编号投影三种构造，检查错配顺序证明和读可变开关两种反例。[分库检查](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TreeOrderJvmTest.kt)分别发布树和比较器，移走两份源码，再由第三方把比较器保存到局部值、传入工厂并执行两种方向的遍历。方法使用建树时保存的同一函数，独立 JVM 探针仍只传一个比较函数。`TreeMap.get` 的入口绑定可直接使用等价键定理。
+
+**可抛错的比较器**　[`changeWith`](../../../examples/verified-collections/README.md#允许中断的比较) 让本次调用的 `Verdict<K,q>` 证明实际请求的方向。`comparisonContract` 和 `walk` 将比较器的每次写入、首个中断点及异常与入口搜索路径关联。搜索按返回值推进，直到所有比较成功才安装新根。抛错时保持原条目、顺序与计数。`comparisonCost` 将实际请求序列的长度限制在两倍黑高内。客户检查了升降序、覆盖、删除及中途失败。调换实参、经别名读取树或抛出不同异常都被拒绝。
 
 **序列模型的公开定理**　[映射规律](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Mapping.lymx)按实际比较器证明了 `sameBinding`、`revisedBinding`、`otherBinding`、`removeMissing`、`revisedOrder` 和 `revisedSize`。前四项分别是等价键查询一致、更新后目标查询、其他等价类保持和缺失删除不变。后两项给出严格顺序保持和大小公式。独立客户还检查了相同编号但不同序号的具体代表键。`TreeMap` 的更新方法交还入口绑定、修订后的序列、原顺序和大小后件，客户可直接使用上述定理。
 

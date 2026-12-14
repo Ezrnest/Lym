@@ -2,8 +2,8 @@ package app
 import lym.collections.treemap.*
 import lym.core.*
 
-private ghost fun keys(): WalkPlan<Nat,Nat,List<Nat>> #transparent =
-    WalkPlan<Nat,Nat,List<Nat>>({ prior,x -> List.cons<Nat>(x.key,prior) },{ _,_ -> true })
+private ghost fun keys(): VisitPlan<Entry<Nat,Nat>,List<Nat>> #transparent =
+    VisitPlan<Entry<Nat,Nat>,List<Nat>>({ prior,x -> List.cons<Nat>(x.key,prior) },{ _,_ -> true })
 
 public fun wrong(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: RuntimeException):
     Unit #throws RuntimeException =

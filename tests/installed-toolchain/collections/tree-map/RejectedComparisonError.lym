@@ -1,0 +1,18 @@
+package app
+import lym.collections.treemap.*
+import lym.core.*
+import lym.math.nat.compare.natEqual
+
+private ghost fun recordTest(stop: Nat): VisitPlan<Comparison<Nat>,List<Nat>> #transparent =
+    VisitPlan<Comparison<Nat>,List<Nat>>(
+        { prior,q -> List.cons<Nat>(q.right,prior) },{ _,q -> natEqual(q.right,stop) })
+
+private fun compareAndChange(tree: TreeMap<Nat,Nat>,k: Nat,w: Option<Nat>,log: WalkState<List<Nat>>,
+    stop: Nat,issue: RuntimeException): Option<Nat> #throws RuntimeException #terminating =
+    tree.changeWith<List<Nat>,recordTest(stop)>(k,w,log,issue,{ q -> {
+        log.value = List.cons<Nat>(q.right,log.value)
+        if (natEqual(q.right,stop)) { throw RuntimeException("replacement") }
+        compareKeys(q)
+    } })
+
+public fun main(): Unit #nothrow = Unit.unit
