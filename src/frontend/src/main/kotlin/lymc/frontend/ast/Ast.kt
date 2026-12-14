@@ -681,6 +681,8 @@ sealed interface Expr {
         val using: List<RequireArgument> = emptyList(), val gives: EnsuresBinding? = null,
         /** Empty for positional calls. Otherwise a null entry marks each positional operand. */
         val argumentNames: List<String?> = emptyList(),
+        /** A forwarding call introduced by callback binding must prove the implementation's entry. */
+        val isCallbackRefinement: Boolean = false,
     ) : Expr
     data class TypeApply(val callee: Expr, val args: List<TypeAst>, override val span: SourceSpan, val universeArgs: List<LevelAst>? = null) : Expr
     /** A type-syntax operand passed to expression elaboration without changing its binding structure. */

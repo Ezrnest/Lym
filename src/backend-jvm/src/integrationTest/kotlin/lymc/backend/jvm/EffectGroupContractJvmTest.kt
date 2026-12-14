@@ -61,7 +61,7 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals("37", runtime.display()) }
     }
 
-    @Test fun guardedCallbacksKeepTheCheckedExceptionBoundAndReceiverIdentity() {
+    @Test fun explicitGuardedCallbacksKeepTheCheckedExceptionBoundAndReceiverIdentity() {
         val source = root.resolve("narrow").createDirectories().resolve("Use.lym")
         source.writeText("""
             package narrow
@@ -82,14 +82,18 @@ class EffectGroupContractJvmTest {
                 if (fail) { throw Missing() }
                 return cell.value
             }
-            private fun bind(cell: Cell): Action #nothrow = choose(cell)
+            private fun bind(cell: Cell): Action #nothrow = { n, fail -> choose(cell)(n, fail) }
             private fun receiver(cell: Cell): Cell #nothrow {
                 cell.calls = Nat.Succ(cell.calls)
                 return cell
             }
-            private fun method(cell: Cell): Action #nothrow = receiver(cell).read
+            private fun method(cell: Cell): Action #nothrow {
+                val owner = receiver(cell)
+                return { n, fail -> owner.read(n, fail) }
+            }
             private fun savedMethod(cell: Cell): Action #nothrow {
-                val saved = receiver(cell).read
+                val owner = receiver(cell)
+                val saved: Action = { n, fail -> owner.read(n, fail) }
                 return saved
             }
             private fun run(f: Action, n: Nat, fail: Bool): Nat =
@@ -138,7 +142,7 @@ class EffectGroupContractJvmTest {
                 if (fail) { throw Missing() }
                 return cell.value
             }
-            private fun bind(cell: Cell): Action #nothrow = read(cell)
+            private fun bind(cell: Cell): Action #nothrow = { n, fail -> read(cell)(n, fail) }
             private fun run(f: Action, n: Nat, fail: Bool): Nat =
                 try { f(n, fail) } catch {
                     case caught: Missing => 81

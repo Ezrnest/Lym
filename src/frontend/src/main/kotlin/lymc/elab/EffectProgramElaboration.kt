@@ -3027,7 +3027,7 @@ internal fun elaborateEffectBody(
             }
             val instance = named?.registration?.instance ?: EffectCallInstance(virtual?.slot ?: invocation.name)
             val observations = telescope.entryObservations.takeIf { it.isNotEmpty() }?.let { paths ->
-                val static = requirements.none { it.callRequirement.runtime != null }
+                val static = call.isCallbackRefinement || requirements.none { it.callRequirement.runtime != null }
                 fun availableField(position: Int): LymTerm? {
                     if (!static) return null
                     val path = paths[position]
@@ -3051,7 +3051,7 @@ internal fun elaborateEffectBody(
             }
             val value = terms.withinCall {
                 terms.establishCallRequirements(RuntimeGuardCallee.Effect(instance), requirements.map { it.callRequirement },
-                    requirements.map { it.proposition }, publicArguments, call.using, call.span, { scope },
+                    requirements.map { it.proposition }, publicArguments, call, { scope },
                     guard = guardEvaluation, observations = observations) { established ->
                     val workerArguments = if (!checkVirtualEntry) established else {
                         for ((index, requirement) in requirements.withIndex()) {
@@ -3266,11 +3266,7 @@ internal fun elaborateEffectBody(
             }
             val needsEvidence = target.noThrow && (target.arguments.requirements.isNotEmpty() || view.requirements.isNotEmpty())
             if (groups != null || target.nominalOwner == null && (outcome != null || needsEvidence)) {
-                val parameters = view.parameterTypes.indices.map { index ->
-                    Param("\$argument$index", TypeAst.Hole(reference.span), false, reference.span)
-                }
-                val call = Expr.Call(reference, parameters.map { Expr.Name(it.name, reference.span) }, reference.span)
-                return bindLiteral(Expr.Lambda(parameters, call, reference.span), expected, binding)
+                return bindLiteral(callbackForwarder(reference, view.parameterTypes.size), expected, binding)
             }
             if (!target.noThrow || target.nominalOwner != null) {
                 throw LogicDiagnostic(reference.span, "'${target.name}' needs a checked #nothrow signature to bind as a callback")
@@ -3518,8 +3514,7 @@ internal fun elaborateEffectBody(
             val keepConstants = expected != null && literalTerms != null && prefix.arguments.any { it.isClosedNatural }
             if (keepConstants || !final || outcome != null || signature.nominalOwner != null || prefix.valueIndices.isNotEmpty() ||
                 signature.arguments.requirements.isNotEmpty() || !view?.requirements.isNullOrEmpty()) {
-                // Recheck static evidence for every admitted argument. Dynamic decisions
-                // use the heap on each invocation and must fit the callback's error bound.
+                // Recheck the implementation's entry for every argument admitted by the view.
                 if (expected == null) throw LogicUnsolved(span, "partial application needs a callback type")
                 val slots = prefix.arguments.map { if (it.isClosedNatural) null else capture(it) }
                 val adapter = EffectGroupAdapter(prefix, slots)

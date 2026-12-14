@@ -1878,20 +1878,29 @@ internal class LogicTerms(
     /** Each domain is open over the authored arguments, entry observations, and preceding proofs. */
     fun <T> establishCallRequirements(
         callee: RuntimeGuardCallee, requirements: List<CallRequirement>, domains: List<LymTerm>, arguments: List<PureValue>,
-        using: List<RequireArgument>, span: SourceSpan, scope: () -> LogicScope,
+        call: Expr.Call, scope: () -> LogicScope,
         guard: ProgramGuardEvaluation<T>?, observations: CallEntryObservationEvaluation? = null, finish: (List<PureValue>) -> T,
     ): T = establishCallRequirements(callee, requirements, domains, arguments,
-        requirementProofPositions(requirements, using), span, scope, guard, observations = observations, finish = finish)
+        requirementProofPositions(requirements, call.using), call.span, scope, guard, observations = observations,
+        refining = call.isCallbackRefinement, finish = finish)
 
     private fun <T> establishCallRequirements(
         callee: RuntimeGuardCallee, requirements: List<CallRequirement>, domains: List<LymTerm>, arguments: List<PureValue>,
         explicit: Map<Int, Expr>, span: SourceSpan, scope: () -> LogicScope,
         guard: ProgramGuardEvaluation<T>?, universeSubstitution: Map<Int, CoreLevel> = emptyMap(),
         observations: CallEntryObservationEvaluation? = null,
+        refining: Boolean = false,
         finish: (List<PureValue>) -> T,
     ): T {
         check(requirements.size == domains.size) { "a checked call needs one domain per precondition" }
-        val permitsRuntimeGuard = span.permitsLanguageExceptions
+        val permitsRuntimeGuard = !refining && span.permitsLanguageExceptions
+        fun rejectImplicitGuard(requirement: CallRequirement, index: Int) {
+            if (refining && !requirement.isStatic) {
+                throw LogicDiagnostic(span, "callback refinement cannot establish precondition " +
+                    "${requirement.displayName(index)} of '${callee.name}' from the public entry; " +
+                    "use an explicit lambda to run the check")
+            }
+        }
         val initialDepth = scope().bindings.size
         data class ReachedObservation(val value: PureValue, val depth: Int)
         val firstObservation = arguments.size
@@ -1928,6 +1937,7 @@ internal class LogicTerms(
             }
             val missing = needed.filterNot(current::containsKey)
             if (missing.isNotEmpty() && (written != null || requirement.runtime == null || guard == null || !permitsRuntimeGuard)) {
+                rejectImplicitGuard(requirement, index)
                 throw LogicDiagnostic(written?.span ?: span,
                     "precondition ${requirement.displayName(index)} of '${callee.name}' needs evidence about the current entry heap")
             }
@@ -1955,6 +1965,7 @@ internal class LogicTerms(
             }
             val runtime = requirement.runtime
             if (runtime == null || guard == null || !permitsRuntimeGuard) {
+                rejectImplicitGuard(requirement, index)
                 missingRequirement(callee.name.value, requirement, index, span, permitsRuntimeGuard)
             }
             val binding = runtime.atUniverses(universeSubstitution)

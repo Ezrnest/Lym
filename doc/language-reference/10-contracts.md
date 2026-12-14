@@ -180,13 +180,30 @@ fun run(x: Nat): Nat #nothrow {
 | 检查项 | 转为程序回调的条件 |
 | --- | --- |
 | 参数分组 | 已传入至少一组，剩余各组与目标类型逐组匹配。还剩两组时，应返回接受下一组的回调，不能合并为一次调用。 |
-| 前提 | 对目标签名允许的每次调用，须能用已捕获的实参、本次形参和目标签名提供的证据建立实现的静态前提。普通前提若需运行判定，判定失败必须符合目标异常上界。 |
+| 前提 | 对目标签名允许的每次调用，须能用已捕获的实参、本次形参和目标签名提供的证据建立实现的全部前提，包括普通前提。直接绑定不增加运行判定。 |
 | 参数与结果类型 | 可实例化类型参数和 `<n: Nat>` 这样的值索引参数。需要保留的索引须能在捕获的作用域中解释。回调结果可以依赖回调形参。 |
 | 异常 | 末组的[回调异常上界](08-effects-purity-termination.md#回调签名与异常上界)须覆盖函数声明的异常范围。即便函数体恰好没有抛出异常，也不能据此缩小公开上界。 |
 
 检查器保留同一捕获值的重复引用和直接传入的自然数字面量。例如，前提为 `a == 4` 时，前一组直接传入 `4` 可以保留证明所需的值。创建处的局部分支事实不会自动带入回调。
 
 原函数仍须证明自己的 `#ensures`。转换后，调用方按回调类型公开的前提传证，只能依赖该类型提供的保证。要直接使用原函数的前提名或后置条件，可保留未标注类型的局部绑定后直接调用。
+
+### 直接绑定与显式包装
+
+具名程序函数、部分应用和绑定方法直接转为回调时，目标允许抛出异常也不能代替入口证明。例如下面的 `Action` 接受任意自然数，直接返回 `cell.inspect` 会被拒绝。要在每次调用时判定前提，可以让 lambda 显式调用该方法。
+
+```lym
+class Missing(): Exception("missing")
+type Action = fun(Nat): Nat #throws Missing
+
+class Cell(var value: Nat) {
+    fun inspect(n: Nat): Nat #throws Missing #requires { this.value == n } = n
+}
+
+fun guarded(cell: Cell): Action #nothrow = { n -> cell.inspect(n) }
+```
+
+创建闭包时只保存 `cell`。调用时按当时的 `cell.value` 判定，失败抛出 `RuntimeException`，并且没有进入 `inspect`。若接收者来自有效果的表达式，先用 `val` 保存它，再让 lambda 捕获该值，避免重复求值。[绑定与重放测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectGroupContractTest.kt) · [JVM 执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
 ### 传入和取得证据
 

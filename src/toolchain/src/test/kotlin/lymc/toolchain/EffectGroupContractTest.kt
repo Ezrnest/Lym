@@ -106,7 +106,32 @@ class EffectGroupContractTest {
                 assertContains(failure.message.orEmpty(), "missing static evidence for precondition 'ok'")
                 file.writeText(program.replace("static { ok: x == x }", "{ x == 0 }"))
                 val dynamic = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
-                assertContains(dynamic.message.orEmpty(), "nonthrowing")
+                assertContains(dynamic.message.orEmpty(), if (expression == "identity") "callback refinement" else "nonthrowing")
+            }
+        }
+    }
+
+    @Test fun allowingExceptionsDoesNotJustifyAnExtraRuntimeCheckOnBinding() {
+        val file = root.resolve("guarded").createDirectories().resolve("Entries.lym")
+        val source = """
+            package guarded
+            public class Missing(): Exception("missing")
+            public type Action = fun(n: Nat): Nat #throws Missing
+            private fun identity(x: Nat): Nat #throws Missing #requires { x == 0 } = x
+            private fun keep(value: Nat)(later: Nat): Nat #throws Missing #requires { later == 0 } = value
+            public fun make(value: Nat): Action #nothrow = identity
+        """.trimIndent()
+        CompilationSession().use { session ->
+            for (expression in listOf("identity", "keep(value)")) {
+                val program = source.replace("= identity", "= $expression")
+                file.writeText(program)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "callback refinement")
+                file.writeText(program.replace("fun(n: Nat): Nat #throws Missing",
+                    "fun(n: Nat): Nat #throws Missing #requires static { valid: n == 0 }"))
+                session.check(listOf(file), listOf(root)).selectExport("guarded.make")
+                file.writeText(program.replace("= $expression", "= { n -> $expression(n) }"))
+                session.check(listOf(file), listOf(root)).selectExport("guarded.make")
             }
         }
     }
@@ -254,15 +279,22 @@ class EffectGroupContractTest {
             public fun make(cell: Cell): Action #nothrow = cell.inspect
         """.trimIndent()
         CompilationSession().use { session ->
-            file.writeText(source)
-            session.check(listOf(file), listOf(root)).selectExport("owners.make")
             val saved = source.replace("= cell.inspect", "{ val saved = cell.inspect\n return saved }")
-            file.writeText(saved)
+            for (program in listOf(source, saved)) {
+                file.writeText(program)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "callback refinement")
+                file.writeText(program.replace("this.value == n", "n == n"))
+                session.check(listOf(file), listOf(root)).selectExport("owners.make")
+            }
+            file.writeText(source.replace("= cell.inspect", "= { n -> cell.inspect(n) }"))
             session.check(listOf(file), listOf(root)).selectExport("owners.make")
-            file.writeText(saved.replace("return saved", "ghost val proofOnly = saved\n return proofOnly"))
+            file.writeText(saved.replace("this.value == n", "n == n")
+                .replace("return saved", "ghost val proofOnly = saved\n return proofOnly"))
             val ghost = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
             assertContains(ghost.message.orEmpty(), "ghost")
-            file.writeText(source.replace("fun(Nat): Nat #throws Missing", "fun(Nat): Nat #throws Other"))
+            file.writeText(source.replace("this.value == n", "n == n")
+                .replace("fun(Nat): Nat #throws Missing", "fun(Nat): Nat #throws Other"))
             val wrong = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
             assertContains(wrong.message.orEmpty(), "#throws")
             file.writeText(source.replace("#requires { this.value == n }", "#requires static { ok: n == 0 }"))
@@ -279,15 +311,21 @@ class EffectGroupContractTest {
             public type Action = fun(Nat): Nat #throws Missing
             public class Cell(var value: Nat) {
                 public fun inspect(n: Nat): Nat #throws Missing #requires { this.value == n } = n
+                public fun read(n: Nat): Nat #throws Missing #requires { n == n } = this.value
             }
             private fun make(cell: Cell): Action #nothrow {
-                val saved = cell.inspect
+                val saved = cell.read
                 return saved
             }
+            private fun guarded(cell: Cell): Action #nothrow = { n -> cell.inspect(n) }
             private fun use(f: Action, n: Nat): Nat #nothrow =
                 try { f(n) } catch { case caught: Exception => 0 }
             public fun entry(cell: Cell, n: Nat): Nat #nothrow {
                 val f = make(cell)
+                return use(f, n)
+            }
+            public fun guardedEntry(cell: Cell, n: Nat): Nat #nothrow {
+                val f = guarded(cell)
                 return use(f, n)
             }
         """.trimIndent())
@@ -296,9 +334,11 @@ class EffectGroupContractTest {
             LogicLibraryInput.localSnapshot(archive, it.writeLocalBuildSnapshot(listOf(file), listOf(root), archive))
         }
         Files.delete(file)
-        CompilationSession(listOf(input)).use {
-            val entry = it.checkLibraryFor("owners.entry").selectExport("owners.entry")
-            assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+        CompilationSession(listOf(input)).use { session ->
+            for (name in listOf("owners.entry", "owners.guardedEntry")) {
+                val entry = session.checkLibraryFor(name).selectExport(name)
+                assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+            }
         }
     }
 

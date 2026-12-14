@@ -51,6 +51,14 @@ internal data class EffectGroupPrefix(
 
 internal val PureValue.isClosedNatural: Boolean get() = sir is SirValue.Natural && term.maxLooseBVarIndex < 0
 
+/** Forward exactly one public group. Only an authored call can introduce a runtime guard. */
+internal fun callbackForwarder(reference: Expr, arity: Int): Expr.Lambda {
+    val span = reference.span
+    val params = List(arity) { Param("\$arg$it", TypeAst.Hole(span), false, span) }
+    val call = Expr.Call(reference, params.map { Expr.Name(it.name, span) }, span, isCallbackRefinement = true)
+    return Expr.Lambda(params, call, span)
+}
+
 /** A checked literal for one remaining application. Its child scope can use the actual
  * captured slots, but none of the parent's facts about future arguments. */
 internal class EffectGroupAdapter(private val prefix: EffectGroupPrefix, private val slots: List<SirValue.Local?>) {
@@ -58,11 +66,8 @@ internal class EffectGroupAdapter(private val prefix: EffectGroupPrefix, private
     private val positions = slots.mapNotNull { it?.index }.distinct().sorted().withIndex().associate { it.value to it.index }
     val captures = positions.map { (slot, index) -> "\$capture$index" to slot }
 
-    fun expression(span: SourceSpan): Expr.Lambda {
-        val params = List(prefix.groups.sizes[prefix.next]) { Param("\$arg$it", TypeAst.Hole(span), false, span) }
-        val call = Expr.Call(Expr.Name(name, span), params.map { Expr.Name(it.name, span) }, span)
-        return Expr.Lambda(params, call, span)
-    }
+    fun expression(span: SourceSpan): Expr.Lambda =
+        callbackForwarder(Expr.Name(name, span), prefix.groups.sizes[prefix.next])
 
     /** Rebase erased indices through the same capture mapping as the literal's parameter types. */
     fun inLiteral(rebase: (LymTerm, Int) -> LymTerm): (LogicScope, Int) -> LogicScope {
