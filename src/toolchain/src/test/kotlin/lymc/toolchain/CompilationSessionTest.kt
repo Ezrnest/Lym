@@ -325,6 +325,7 @@ class CompilationSessionTest {
             package api
             public inductive class Box<A: Type>(item: A): Type
             public fun readBox<A: Type>(box: Box<A>): A #transparent = box.item
+            public fun pick(a: Nat)(b: Nat)(c: Nat): Nat = b
         """)
         val text = """
             package client
@@ -335,7 +336,7 @@ class CompilationSessionTest {
         val client = source("client/Main.lymx", text)
         val entry = client.functionName("client.entry")
         val files = listOf(client, provider)
-        CompilationSession().use { session ->
+        val first = CompilationSession().use { session ->
             val first = session.check(files, listOf(root))
             first.module("client").replay(entry)
 
@@ -347,7 +348,12 @@ class CompilationSessionTest {
             changed.module("client").replay(entry)
             assertEquals(entry, changed.program("client.entry").sir.name)
             assertEquals(client.toRealPath().toString(), changed.origin(entry))
+            first
         }
+        // JVM metadata is also available on the original result after the session closes.
+        assertEquals(provider.toRealPath().toString(), first.origin(first.declarationName("api.readBox")))
+        assertTrue(first.libraryOrigins.isEmpty())
+        assertEquals(listOf(1, 1, 1), first.callableGroups[first.declarationName("api.pick").value])
     }
 
     @Test fun changedBytesInvalidateAPublicationEvenWithTheSameTimestamp() {

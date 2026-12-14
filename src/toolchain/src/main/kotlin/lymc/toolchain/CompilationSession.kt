@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicReference
 import lymc.artifact.ArtifactIdentity
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.elab.DeclarationShape
 import lymc.elab.sourceDeclarationSpelling
 import lymc.frontend.TacticLimits
 import lymc.installation.CheckedEffectExecutionEntry
@@ -37,17 +38,14 @@ internal data class TrustedInterfacePublication(val module: String, val interfac
 /** Checked packages and the work performed by this request, including their reached modules. */
 class CheckedCompilation internal constructor(
     internal val packages: List<LogicPackage>,
-    private val packageOwners: Map<String, CheckedModule>,
-    private val origins: Map<LName, String>,
+    private val reached: Map<String, LogicPackage>,
     rebuiltModules: List<String>,
     reusedModules: List<String>,
     restoredModules: List<String>,
     importedPackages: List<String>,
     private val libraries: Map<CheckedModule, LibraryOrigin>,
     moduleWork: Map<String, ModuleCheckWork>,
-    callableGroups: Map<String, List<Int>>,
     jvmNames: Map<String, Pair<String, String?>>,
-    memberSymbols: Set<String>,
     internal val preludeSourceRoot: Path?,
     internal val sourceLookup: CheckedDeclaration?,
     nativeTargets: Map<String, CheckedNativeTarget>,
@@ -69,24 +67,47 @@ class CheckedCompilation internal constructor(
         private set
     val nativeTargets: Map<String, CheckedNativeTarget> = java.util.Map.copyOf(nativeTargets)
     /** Module interface identities used to link symbols and their signed constructor entries. */
-    val libraryOrigins: Map<String, String> = java.util.Map.copyOf(buildMap {
-        for ((module, origin) in libraries) {
-            val identity = (origin.moduleInterface ?: origin.file).hex
-            for (symbol in module.exports) {
-                put(symbol.value, identity)
-                module.nominalClassOf(symbol)?.opaqueConstructor?.let { put(it.value, identity) }
+    val libraryOrigins: Map<String, String> by lazy {
+        buildMap {
+            for ((module, origin) in libraries) {
+                val identity = (origin.moduleInterface ?: origin.file).hex
+                for (symbol in module.exports) {
+                    put(symbol.value, identity)
+                    module.nominalClassOf(symbol)?.opaqueConstructor?.let { put(it.value, identity) }
+                }
             }
         }
-    })
+    }
 
     /** Application widths for public grouped factories, including erased final evidence. */
-    val callableGroups: Map<String, List<Int>> = java.util.Map.copyOf(callableGroups)
+    val callableGroups: Map<String, List<Int>> by lazy {
+        buildMap {
+            for (pkg in reached.values) for (exports in pkg.names.values) for (export in exports) {
+                val binding = export.binding
+                val shape = binding.sourceShape as? DeclarationShape.Function ?: continue
+                // Contracted effect workers already take every group in their primary signature.
+                if (shape.parameterGroups.isEmpty() || binding.effectGroupWorker) continue
+                val widths = shape.parameterGroups.toMutableList()
+                widths[widths.lastIndex] += binding.finalRequirementNames.size
+                put(binding.name.value, java.util.List.copyOf(widths))
+            }
+        }
+    }
 
     /** Non-default method names for imported declarations, including their optional grouped entry. */
     val jvmNames: Map<String, Pair<String, String?>> = java.util.Map.copyOf(jvmNames)
 
     /** Receiver-qualified declarations have one more name component than their source package. */
-    val memberSymbols: Set<String> = java.util.Set.copyOf(memberSymbols)
+    val memberSymbols: Set<String> by lazy {
+        buildSet {
+            for (pkg in reached.values) for (exports in pkg.names.values) for (export in exports) {
+                if (export.binding.member != null) add(export.name.value)
+            }
+            for (module in reached.values.map(LogicPackage::module).distinct()) for (symbol in module.exports) {
+                module.nominalClassOf(symbol)?.opaqueConstructor?.let { add(it.value) }
+            }
+        }
+    }
 
     internal fun libraryPublicationOf(module: CheckedModule): String? = libraries[module]?.publication?.hex
     private fun libraryOwner(name: LName) = libraries.keys.singleOrNull { name in it.exports }
@@ -102,7 +123,7 @@ class CheckedCompilation internal constructor(
         }.sortedBy(TrustedInterfacePublication::module)
 
     internal fun projectSourceDependencies(publication: ProjectPublication): Map<String, CheckedModule> =
-        packageOwners.filterKeys(publication::usesSourcePackage)
+        reached.filterKeys(publication::usesSourcePackage).mapValues { it.value.module }
 
     /** The installed identity of a unique public spelling, including aliases and re-exports. */
     fun declarationName(spelling: String): LName = selectExport(spelling).name
@@ -140,10 +161,15 @@ class CheckedCompilation internal constructor(
             if (found.isEmpty()) "unknown exported declaration '$symbol'"
             else "ambiguous declaration '$symbol': ${found.joinToString { it.name.value }}"
         )
-        return CheckedDeclaration(binding.name, packageOwners.getValue(binding.declaringPackage))
+        return CheckedDeclaration(binding.name, reached.getValue(binding.declaringPackage).module)
     }
 
-    internal fun origin(name: LName): String? = origins[name]
+    internal fun origin(name: LName): String? {
+        for (pkg in reached.values) for ((path, symbols) in pkg.symbolsByFile) {
+            if (symbols.any { it.name == name }) return path
+        }
+        return null
+    }
 
     /** Attach the commit outcome before this result leaves the compilation request. */
     internal fun recordCachePublication(published: List<String>, failures: Map<String, ArtifactRestoreRejection>) {
