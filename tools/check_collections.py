@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -16,6 +18,8 @@ from check_installed_toolchain import (
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples/verified-collections"
 TESTS = ROOT / "tests/installed-toolchain/collections"
+# Full cold examples have a separate input budget from smoke checks.
+FULL_INPUT_TIMEOUT = 180
 
 
 def check_representation(name, compiler, launcher, provider, directory, environment):
@@ -141,9 +145,12 @@ def reject_mutation(name, compiler, directory, environment, file, old, new, matc
         print(f"{name} rejected the altered law in {file} in {elapsed:.2f}s", flush=True)
 
 
-def publish(name, compiler, directory, environment, release, version, variant):
+def publish(name, compiler, directory, release, version, variant):
     with tempfile.TemporaryDirectory(dir=directory) as work:
         publisher = Path(work)
+        home = publisher / "toolchain"
+        home.mkdir()
+        environment = {**os.environ, "JAVA_OPTS": f'{os.environ.get("JAVA_OPTS", "")} "-Dlymc.home={home}"'}
         source = shutil.copytree(EXAMPLES / name, publisher / "source")
         provider, = source.glob("stdlib/**/*.lym")
         body = provider.read_text(encoding="utf-8")
@@ -155,7 +162,8 @@ def publish(name, compiler, directory, environment, release, version, variant):
                 raise RuntimeError(f"{name} missing size postcondition")
             provider.write_text(body.replace(law, "#ensures { result == result }"), encoding="utf-8")
         descriptor, identity, elapsed = publish_extension(
-            compiler, publisher, source, release, sources(source), version, isolated_home(environment, publisher / "state"),
+            compiler, publisher, source, release, sources(source), version,
+            isolated_home(environment, publisher / "state"), timeout=FULL_INPUT_TIMEOUT,
         )
     print(f"{name} {variant} published in {elapsed:.2f}s (interface {identity})", flush=True)
     return descriptor, identity
@@ -187,7 +195,7 @@ def execute(launcher, program, directory, environment, expected):
     return elapsed
 
 
-def check_replacements(name, compiler, launcher, directory, environment, release, original, identity, program, expected):
+def check_replacements(name, compiler, launcher, directory, environment, release, original, identity, program, expected, replacements):
     # This directory and its home contain only the executable artifacts. Reuse
     # the very same compiled client for both links, without its source or cache.
     work = directory / "link"
@@ -201,10 +209,9 @@ def check_replacements(name, compiler, launcher, directory, environment, release
     descriptors = public_descriptors(library)
     if not descriptors:
         raise RuntimeError("no public JVM descriptors")
-    variants = {}
     for variant in ["compatible", "weaker"]:
         location = directory / variant
-        descriptor, current = publish(name, compiler, directory, environment, location, original["version"], variant)
+        descriptor, current = replacements[variant]
         revision = location / descriptor["jvm"]
         if public_descriptors(revision) != descriptors:
             raise RuntimeError(f"{name} {variant} unexpectedly changed a JVM descriptor")
@@ -230,13 +237,24 @@ def check_replacements(name, compiler, launcher, directory, environment, release
         else:
             _, elapsed = run(compiler, args, work, env, rejection=["public interface or ABI differs"])
             print(f"{name} rejected a weaker contract with matching JVM descriptors in {elapsed:.2f}s", flush=True)
-        variants[variant] = location
-    return variants
 
 
-def check_cache(name, compiler, client, consumer, release, original, identity, variants):
+def check_cache(name, compiler, directory, locations, original, identity):
+    # The cache experiment mutates an installation. Give it its own copy
+    # so it cannot change the inputs to the JVM build or the relink checks.
+    work = directory / "cache"
+    work.mkdir()
+    home = work / "toolchain"
+    env = {**os.environ, "JAVA_OPTS": f'{os.environ.get("JAVA_OPTS", "")} "-Dlymc.home={home}"'}
+    consumer = isolated_home(env, work / "state")
+    client = shutil.copytree(EXAMPLES / f"{name}-client", work / "consumer")
+    release = home / "extensions/LymStdlib" / original["version"]
+    variants = {key: shutil.copytree(root, release if key == "original" else work / key)
+                for key, root in locations.items()}
+
     def check():
-        lines, elapsed = run(compiler, ["check", "--project", str(client), "--json"], client, consumer)
+        lines, elapsed = run(compiler, ["check", "--project", str(client), "--json"], client, consumer,
+                             timeout=FULL_INPUT_TIMEOUT)
         report = json.loads("\n".join(lines))
         selected = [{"module": "LymStdlib", "sha256": original["interface.sha256"], "interfaceSha256": identity}]
         if (not report["passed"] or report["diagnostics"] or report["trustSummary"]["entries"]
@@ -253,7 +271,7 @@ def check_cache(name, compiler, client, consumer, release, original, identity, v
         variants["weaker"].rename(release)
         try:
             _, rejected = run(compiler, ["check", "--project", str(client)], client, consumer,
-                              rejection=["could not establish #ensures"])
+                              rejection=["could not establish #ensures"], timeout=FULL_INPUT_TIMEOUT)
         finally:
             release.rename(variants["weaker"])
         variants["compatible"].rename(release)
@@ -273,23 +291,41 @@ def check_collection(name, compiler, launcher, directory):
     version = properties((EXAMPLES / name / EXTENSION_SOURCE_MANIFEST).read_bytes())["version"]
     releases = home / "extensions/LymStdlib"
     releases.mkdir(parents=True)
-    check_representation(name, compiler, launcher, next((EXAMPLES / name).glob("stdlib/**/*.lym")), directory, env)
-    reject_invalid_law(name, compiler, directory, env)
     release = releases / version
-    descriptor, identity = publish(name, compiler, directory, env, release, version, "original")
-    client = shutil.copytree(EXAMPLES / f"{name}-client", directory / "consumer")
-    consumer = isolated_home(env, directory / "client-home")
-    program = client / "main.jar"
-    _, compiled = run(compiler, ["main", "--project", str(client), "--jar", str(program)], client, consumer)
-    expected = json.loads((TESTS / name / "Expected.json").read_text(encoding="utf-8"))
-    executed = execute(launcher, program, client, consumer, expected)
-    print(f"{name} client compiled in {compiled:.2f}s and ran {len(expected)} cases in {executed:.2f}s", flush=True)
+    # Publishers never see each other's source roots, release descriptors
+    # or caches. Wait for all source directories to close before linking.
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        locations = {"original": release, "compatible": directory / "compatible", "weaker": directory / "weaker"}
+        jobs = {
+            variant: workers.submit(publish, name, compiler, directory, destination, version, variant)
+            for variant, destination in locations.items()
+        }
+        descriptor, identity = jobs.pop("original").result()
+        replacements = {variant: job.result() for variant, job in jobs.items()}
+        representation = workers.submit(check_representation, name, compiler, launcher,
+                                        next((EXAMPLES / name).glob("stdlib/**/*.lym")), directory, env)
+        cache = workers.submit(check_cache, name, compiler, directory, locations, descriptor, identity)
+        mutations = workers.submit(reject_invalid_law, name, compiler, directory, env)
+        client = shutil.copytree(EXAMPLES / f"{name}-client", directory / "consumer")
+        consumer = isolated_home(env, directory / "client-home")
+        program = client / "main.jar"
+        _, compiled = run(compiler, ["main", "--project", str(client), "--jar", str(program)], client, consumer,
+                          timeout=FULL_INPUT_TIMEOUT)
+        expected = json.loads((TESTS / name / "Expected.json").read_text(encoding="utf-8"))
+        executed = execute(launcher, program, client, consumer, expected)
+        print(f"{name} client compiled in {compiled:.2f}s and ran {len(expected)} cases in {executed:.2f}s", flush=True)
+        representation.result()
+        mutations.result()
 
-    check_costs(name, release / descriptor["jvm"], launcher, directory, env)
-    variants = check_replacements(name, compiler, launcher, directory, env, release, descriptor, identity, program, expected)
-    check_cache(name, compiler, client, consumer, release, descriptor, identity, variants)
+        check_costs(name, release / descriptor["jvm"], launcher, directory, env)
+        check_replacements(name, compiler, launcher, directory, env, release, descriptor, identity,
+                           program, expected, replacements)
+        reject_clients(name, compiler, client, consumer)
+        cache.result()
 
-    # Reuse the same project and cache for violations of visibility and public contracts.
+
+def reject_clients(name, compiler, client, consumer):
+    # Reuse the JVM customer's project and cache for visibility and contract violations.
     invalid = TESTS / name
     for source in [invalid / "Rejected.lym", *sorted(invalid.glob("Rejected?*.lym"))]:
         shutil.copyfile(source, client / "src/app/Main.lym")
@@ -310,7 +346,9 @@ def main():
         if name not in collections:
             parser.error(f"unknown collection {name}")
         with tempfile.TemporaryDirectory(prefix=f"lym-{name}-") as work:
+            start = time.monotonic()
             check_collection(name, args.compiler, args.launcher, Path(work))
+            print(f"{name} elapsed {time.monotonic() - start:.2f}s", flush=True)
 
 
 if __name__ == "__main__":

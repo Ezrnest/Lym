@@ -93,11 +93,11 @@ RETIRED_PACKAGES = (
 )
 
 
-def run(tool, arguments, directory, environment, rejection=None):
+def run(tool, arguments, directory, environment, rejection=None, *, timeout=30):
     start = time.monotonic()
     result = subprocess.run(
         [str(Path(tool).resolve()), *arguments], cwd=directory, env=environment,
-        text=True, capture_output=True, timeout=30,
+        text=True, capture_output=True, timeout=timeout,
     )
     if rejection is not None:
         if result.returncode <= 0 or any(part not in result.stdout + result.stderr for part in rejection):
@@ -257,12 +257,12 @@ def exported_functions(jvm, spelling, count):
     return symbols
 
 
-def publish_extension(compiler, publisher, release_source, publication, sources, version, environment):
+def publish_extension(compiler, publisher, release_source, publication, sources, version, environment, *, timeout=30):
     publication.mkdir()
     published, elapsed = run(compiler, [
         "publish-jvm", "--stdlib-source", str(release_source), "--interface", str(publication / "LymStdlib.lymlib"),
         "--jar", str(publication / "LymStdlib.jar"), *map(str, sources),
-    ], publisher, environment)
+    ], publisher, environment, timeout=timeout)
     logical_digest = receipt(published, "interface-sha256")
     executable_digest = receipt(published, "sha256")
     descriptor = properties((publication / EXTENSION_DESCRIPTOR).read_bytes())
