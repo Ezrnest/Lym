@@ -13,7 +13,7 @@
 
 ## 完整程序成本
 
-按实际入口测量源码检查、证明构造、kernel 首检或重放、目标生成及核验、宿主编译、链接和运行。`lymc` 的检查、应用构建、`publish`、`publish-jvm`、`link-jvm` 和 `lym-maintenance` 的 `prelude`、`replay`、`export-proof`、`verify-proof` 支持 `--timings`。把标准错误中的[阶段计时](compiler-sessions.md)与标准输出分开保存。在 Linux 上可用 `/usr/bin/time -f '%e %U %S %M'` 分别记录每个进程的墙钟秒、用户 CPU 秒、内核 CPU 秒和峰值 RSS（KiB）。按顺序累计各命令的 CPU 时间，峰值取各命令的最大值。不要把累计分配量当成峰值驻留量。对于编译期的热点，可用 JFR 采样调用栈、分配与 GC，记录中保留机器、工具链、输入和冷热条件。采样会改变耗时，发布门槛用普通运行。
+按实际入口测量源码检查、证明构造、kernel 首检或重放、目标生成及核验、宿主编译、链接和运行。`lymc` 的检查、应用构建、`publish`、`publish-jvm`、`link-jvm` 和 `lym-maintenance` 的 `prelude`、`replay`、`check-session`、`export-proof`、`export-worker`、`verify-proof` 支持 `--timings`。把标准错误中的[阶段计时](compiler-sessions.md)与标准输出分开保存。在 Linux 上可用 `/usr/bin/time -f '%e %U %S %M'` 分别记录每个进程的墙钟秒、用户 CPU 秒、内核 CPU 秒和峰值 RSS（KiB）。按顺序累计各命令的 CPU 时间，峰值取各命令的最大值。不要把累计分配量当成峰值驻留量。对于编译期的热点，可用 JFR 采样调用栈、分配与 GC，记录中保留机器、工具链、输入和冷热条件。采样会改变耗时，发布门槛用普通运行。
 
 先关闭 `--timings` 测量整条命令。需要区分阶段时，再用相同输入和缓存条件开启计时。进程 CPU 包含 JIT 和 GC 等后台工作，不能按主线程耗时推算。要判断短命令对 JIT 的敏感性，可临时运行 `LYMC_OPTS=-XX:TieredStopAtLevel=1 lymc check FILE`，维护命令使用 `LYM_MAINTENANCE_OPTS`。同时对照默认 JVM 下的源码重建和连续编辑，记录各自的结果。[分层编译对照](../roadmap/v0.1.1/acceptance.md#分层编译与计时开销)
 
@@ -21,7 +21,7 @@
 
 ## 冷热会话
 
-区分新进程空缓存冷查、同一会话复查、只编辑一条声明、跨进程安装工件和独立客户检查。普通安装版的首次启动使用新进程和空缓存，保留随包发布物。用 `lymc check --timings --work FILE` 记录解码和安装耗时。显式 `--cold` 从源码引导，单独记录。已完整核验的构造性 Prelude 可在同一进程的源码会话之间共享。显式冷查、工作区 Prelude、独立工件和各自的读集观察按实际请求校验。对用户模块记录重做的定型、生成并核验的契约和本地发布次数。更换源码、作用域、工件或依赖后，仍在本次环境核验相关证据。 [会话回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [跨进程示例](../../tests/fixtures/program-contracts/incremental-fields/README.md)
+区分新进程空缓存冷查、同一会话复查、只编辑一条声明、跨进程安装工件和独立客户检查。在空白用户目录运行 `lym-maintenance check-session --timings FILE`，然后在相同目录以新进程运行 `lymc check --timings --json --work FILE`，逐次核对包、接口、信任汇总和实际重检范围。普通安装版的首次启动使用新进程和空缓存，保留随包发布物。用 `lymc check --timings --work FILE` 记录解码和安装耗时。显式 `--cold` 从源码引导，单独记录。已完整核验的构造性 Prelude 可在同一进程的源码会话之间共享。显式冷查、工作区 Prelude、独立工件和各自的读集观察按实际请求校验。对用户模块记录重做的定型、生成并核验的契约和本地发布次数。更换源码、作用域、工件或依赖后，仍在本次环境核验相关证据。 [会话回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/CompilationSessionTest.kt) · [跨进程示例](../../tests/fixtures/program-contracts/incremental-fields/README.md)
 
 JVM 测试对同一个已核验的正向候选可复用结构断言、代码生成和执行所需的结果。MIR 与 JVM 的独立核验各自在其候选表示上拒绝错误。删源客户必须检查自己的契约，跨库链接须绑定消费者实际使用的实现。 [架构与转换核验](architecture.md#编译转换核验)
 

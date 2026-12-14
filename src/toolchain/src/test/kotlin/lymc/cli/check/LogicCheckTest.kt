@@ -53,10 +53,36 @@ class LogicCheckTest {
     @Test fun publicHelpExcludesMaintenanceCommands() {
         val help = run(0, "--help")
         for (command in listOf("check", "publish", "lookup", "goal")) assertContains(help, "lymc $command ")
-        for (command in listOf("check-prelude", "check-stdlib", "reads", "replay")) {
+        for (command in listOf("check-prelude", "check-stdlib", "reads", "replay", "check-session")) {
             assertFalse("lymc $command " in help)
             run(2, command)
         }
+    }
+
+    @Test fun sessionReportRunsTwoRealChecksAndSeparatesWorkFromTimingOutput() {
+        val input = source("session/Client.lymx", """
+            package session
+            public theorem kept(n: Nat): n == n by proof { @exact(refl) }
+        """)
+        val work = ByteArrayOutputStream()
+        val timing = ByteArrayOutputStream()
+        val args = listOf("check-session", "--module", "customer", "--timings", input)
+        assertEquals(0, runMaintenance(args, PrintStream(work), PrintStream(timing)), timing.toString())
+        val (first, second) = work.toString().split("\"repeat\":")
+        assertContains(first, "\"first\":{\"schemaVersion\":2,")
+        assertContains(first, "\"module\":\"customer\",\"rebuilt\":true,\"reused\":false")
+        assertContains(second, "\"module\":\"customer\",\"rebuilt\":false,\"reused\":true")
+        for (report in listOf(first, second)) {
+            assertContains(report, "\"exports\":[\"kept\"]")
+            assertFalse("timing " in report)
+        }
+        assertEquals(2, timing.toString().lines().count { it == "timing source-check started" })
+        for (phase in listOf("session-first", "session-repeat")) {
+            assertContains(timing.toString(), "timing $phase finished ")
+        }
+        maintain(2, "check-session")
+        maintain(2, "check-session", "--reads", input)
+        maintain(2, "check-session", "--tactic-trace", input)
     }
 
     @Test fun checkingASourceIncludesItsPackageAndImportsWithoutUnrelatedPackages() {

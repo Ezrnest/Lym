@@ -24,6 +24,7 @@
 - `lymc check --cold` 从源码检查，关闭随包发布物和本机持久工件的复用。测量安装版首次启动时，使用新进程和空用户缓存，保留默认导入。
 - `lymc check --json --work` 的 `moduleChecks` 列出重新检查、会话内复用、重放恢复及本机发布情况，以及定型尝试、契约条件和证明组重放次数。恢复仍有安装与核验成本。
 - `lymc goal` 与 `lymc check --reads` 以独立请求收集当前位置的目标或实际读取记录，不覆盖普通请求的模块快照。工作区目标只匹配选定文件的绝对路径。即使没有本机缓存，安装版也可从发布物导入 Prelude，用户模块仍从源码检查。读集观察需要记录 Prelude 内部的查询，须重新定型。
+- `lym-maintenance check-session FILE` 在同一个检查会话中对相同的显式源文件请求检查两次。输出 JSON 的 `first` 和 `repeat` 分别给出带 `moduleChecks` 工作量的完整报告。`--timings` 另记 `session-first` 与 `session-repeat` 两次请求的耗时，包含各自的输入检查、定型或恢复和发布。不强制第一轮重建，须查看 `rebuilt`、`restored` 和 `reused`。
 - `--timings` 向标准错误报告实际进入的阶段。源码检查、降级、宿主编译和独立运行需分别测量。[检查输出](../../src/toolchain/src/main/kotlin/lymc/cli/check/CheckOutput.kt) · [性能和资源验收](performance-validation.md#冷热会话)
 
 ## 定位启动成本

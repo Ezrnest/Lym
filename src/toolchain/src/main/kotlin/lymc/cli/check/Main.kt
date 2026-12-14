@@ -48,6 +48,7 @@ fun runLogic(args: List<String>, out: PrintStream, err: PrintStream): Int {
 internal fun runSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
     val proofGoal = action == "goal"
     val replay = action == "replay"
+    val sessionReport = action == "check-session"
     val exportWorker = action == "export-worker"
     val export = action == "export-proof" || exportWorker
     val named = action == "lookup" || replay || export
@@ -99,7 +100,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 arg == "--publication" && export && expectedPublication == null && tail.hasNext() ->
                     expectedPublication = tail.next()
                 arg == "--support" && action == "export-proof" && !support -> support = true
-                arg == "--project" && !replay && !export &&
+                arg == "--project" && !replay && !export && !sessionReport &&
                     project == null && tail.hasNext() -> {
                     val directory = tail.next()
                     if (directory.startsWith('-')) { err.println(usage); return 2 }
@@ -115,7 +116,8 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 arg == "--tactic-trace" && action == "check" -> reportTactics = true
                 arg == "--json" && action == "check" -> json = true
                 arg == "--cold" && (action == "check" || action == "publish") -> cold = true
-                arg == "--timings" && (action == "check" || action == "publish" || replay || export) -> timings = CompilationTimings(err)
+                arg == "--timings" && (action == "check" || action == "publish" || replay || export || sessionReport) ->
+                    timings = CompilationTimings(err)
                 arg == "--tactic-budget" && !replay -> {
                     tacticLimits = try {
                         readTacticBudget(tail, tacticLimits)
@@ -188,7 +190,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             val check = CompilationSession.forProject(libraries, extension, persist = observations == null && !cold, timings = timings,
                 tacticLimits = limits, verifyPrelude = replay)
             check.use { session ->
-                when {
+                fun inspect() = when {
                     libraryOnly -> session.checkLibraryFor(checkNotNull(symbol))
                     sourceLookup -> session.lookupSource(files.single(), roots, checkNotNull(symbol), module)
                     projectPlan != null && observations != null -> session.inspectProject(projectPlan, observations)
@@ -197,6 +199,14 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                     module != null -> session.checkModule(module, files, roots)
                     else -> session.check(files, roots)
                 }
+                if (sessionReport) {
+                    val first = timings.measurePhase("session-first") { inspect() }
+                    val repeat = timings.measurePhase("session-repeat") { inspect() }
+                    out.println(jsonObject("first" to renderCheckReport(first, includeWork = true),
+                        "repeat" to renderCheckReport(repeat, includeWork = true)))
+                    return 0
+                }
+                inspect()
             }
         } catch (failure: LogicDiagnostic) {
             val goal = observations?.describeGoals()

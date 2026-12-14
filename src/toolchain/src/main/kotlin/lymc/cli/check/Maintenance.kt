@@ -10,6 +10,7 @@ import lymc.toolchain.verifyProof
 
 private val maintenanceUsage = """
     lym-maintenance prelude [--source-root DIR] [--work | [--source PATH | --package NAME] [--json]] [--cold] [--timings]
+    lym-maintenance check-session [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
     lym-maintenance replay NAME [--dependencies] [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
     lym-maintenance export-proof NAME --output FILE [--timings] [--publication SHA256 [--support]] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
     lym-maintenance export-worker NAME --output FILE --publication SHA256 [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
@@ -18,7 +19,8 @@ private val maintenanceUsage = """
 
 internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStream): Int = when (args.firstOrNull()) {
     "prelude" -> runPrelude(args.drop(1), out, err)
-    "replay", "export-proof", "export-worker" -> runSourceAction(args.first(), args.drop(1), maintenanceUsage, out, err)
+    "check-session", "replay", "export-proof", "export-worker" ->
+        runSourceAction(args.first(), args.drop(1), maintenanceUsage, out, err)
     "verify-proof" -> runProofAudit(args.drop(1), out, err)
     else -> { err.println(maintenanceUsage); 2 }
 }
