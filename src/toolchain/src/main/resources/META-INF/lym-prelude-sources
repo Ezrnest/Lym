@@ -75,6 +75,7 @@ lym/math/nat/divrem/Basic.lymx
 lym/math/nat/divrem/Bounds.lymx
 lym/math/nat/recursion/Accessibility.lymx
 lym/math/nat/recursion/Basic.lymx
+lym/math/nat/recursion/Phase.lymx
 lym/math/int/Basic.lymx
 lym/math/int/Arithmetic.lymx
 lym/math/int/Division.lymx

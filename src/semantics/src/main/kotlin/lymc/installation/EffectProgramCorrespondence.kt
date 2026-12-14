@@ -47,6 +47,7 @@ import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectIterationResult
 import lymc.sir.EffectLoopBack
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.EffectValueRefinement
 import lymc.sir.EffectValuePacket
@@ -770,6 +771,7 @@ internal fun checkEffectProgramCorrespondence(
         return EffectProofStep.Bind(handleType, candidate[4], next, methodCreation = creation) to next
     }
     val recursiveSlots = linkedMapOf<LName, Int>()
+    val recursionOrder = if (sir.measure != null) EffectRecursionOrder(peers.keys.toList()) else null
     fun peerTelescope(name: LName): EffectArgumentTelescope = peerArguments[name] ?: peers.getValue(name).arguments
     for (instance in recursiveTargets) {
         val name = instance.target
@@ -2801,8 +2803,16 @@ internal fun checkEffectProgramCorrespondence(
                                 val parent = measureAtEntry(parentMeasure, scope.size)
                                 val child = childMeasure.instantiateArguments(decoded.all)
                                 val proof = specializeReply(supplied, scope.size)
-                                val goal = apply(LymTerm.Const(EffectLoopOperands.less), listOf(child, parent))
-                                kernel.checkTerm(scope, proof, goal)
+                                val order = checkNotNull(recursionOrder).relation(sir.name, end.target)
+                                try {
+                                    kernel.checkTerm(scope, proof, order.goal(child, parent))
+                                } catch (failure: CoreKernelException) {
+                                    val required = when (order) {
+                                        EffectRecursionOrder.Relation.SMALLER -> "strict decrease"
+                                        EffectRecursionOrder.Relation.AT_MOST -> "non-increase"
+                                    }
+                                    reject("actual recursive call to '${end.target}' needs $required in registration order: ${failure.message}")
+                                }
                                 CheckedRecursiveDescent(child, parent, proof)
                             } else {
                                 if (evidence != null || parentMeasure != childMeasure) {

@@ -13,6 +13,7 @@ import lymc.core.weaken
 import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectRecursionOrder
 
 private val callable = LName("lym.program.semantics.callable")
 private val below = callable.child("LinkedWorkerBelow")
@@ -21,7 +22,8 @@ private val selection = callable.child("SelectedWorkerFrom")
 private val strongRec = preludeName("lym.math.nat.recursion.natStrongRec")
 private val nat = LymTerm.Const(CorePrelude.NAT)
 
-internal val measuredGroupReferences = effectCompletionReferences + setOf(below, belowStep, strongRec, EffectLoopOperands.less, CorePrelude.NAT)
+internal val measuredGroupReferences = effectCompletionReferences + EffectRecursionOrder.rankReferences +
+    setOf(below, belowStep, strongRec, EffectLoopOperands.less, CorePrelude.NAT)
 
 /**
  * The group claim at n is the conjunction of the invocation laws for all registered
@@ -39,6 +41,7 @@ internal class MeasuredGroupCompletion(
         if (first.sir.coreErrorType == null) it.extend("error", type(0)) else it
     }
     private val positions = workers.mapIndexed { index, worker -> worker.sir.name to index }.toMap()
+    private val order = EffectRecursionOrder(workers.map { it.sir.name })
     private val families = workers.map { it.body.arguments.resultFamily(it.sir.returnType, accessor) }
     private val handles = families.fold(ambient) { scope, family ->
         scope.extend("handle", EffectCore.functionHandle(first.systemAt(scope), family, rank))
@@ -61,7 +64,7 @@ internal class MeasuredGroupCompletion(
             throw CoreKernelException("measured member '${worker.sir.name}' needs a common computation universe and only group call handles")
         }
         val prefix = List(ambient.size, initial::termAt) + slots.map { handle(positions.getValue(it.key)) }
-        MeasuredPeer(worker, prefix, registry, families[index], accessor, heap, admissions)
+        MeasuredPeer(worker, prefix, registry, families[index], order, accessor, heap, admissions)
     }
     private val signatures = members.mapIndexed { i, member ->
         table + listOf(member.family.domain, member.family, handle(i))

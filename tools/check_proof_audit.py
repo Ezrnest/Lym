@@ -290,7 +290,14 @@ CASES = {
     "peers": implementation_case("peers", "nested/Peers.lym", "used/Peers.lymx", "used.decreasing", [
         ("wrongPreparation", "entry(m).prepare)(base)", "entry(m).prepare)(Nat.Succ(base))", ["type mismatch"]),
     ], provider_rejections=[
-        ("wrongPacket", "phase(m, 17)", "phase(n, 17)", ["actual measure decreases"]),
+        ("wrongPacket", "phase(m, 17)", "phase(Succ(n), 17)", ["actual measure does not increase"]),
+        ("backEdge", "Succ(caller(k))", "Succ(caller(n))", ["actual measure decreases"]),
+    ]),
+    "phases": implementation_case("phases", "nested/Phases.lym", "used/Phases.lymx", "used.phased", [
+        ("wrongPreparation", "entry(m).prepare)(base)", "entry(m).prepare)(Nat.Succ(base))", ["type mismatch"]),
+    ], provider_rejections=[
+        ("increase", "prepare(n, 5)", "prepare(Succ(n), 5)", ["actual measure does not increase"]),
+        ("samePhase", "finish(seed, n)", "prepare(n, seed)", ["actual measure decreases"]),
         ("backEdge", "Succ(caller(k))", "Succ(caller(n))", ["actual measure decreases"]),
     ]),
     "subgroup": subgroup_case,

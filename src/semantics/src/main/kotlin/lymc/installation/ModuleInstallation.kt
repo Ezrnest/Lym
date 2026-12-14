@@ -58,6 +58,7 @@ import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
 import lymc.sir.EffectCallOperands
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectLoopArguments
 import lymc.sir.EffectValueRefinement
 import lymc.sir.EffectRegionResult
@@ -3578,6 +3579,10 @@ class InstallationTransaction internal constructor(
         val conjunctionRules = listOf(and, and.child("intro"), and.child("left"), and.child("right"))
         val eqTrans = preludeName("lym.core.eqTrans")
         val equalityTransport = listOf(LName("lym.core.subst"), preludeName("lym.core.eqSym"), eqTrans)
+        if (sir.measure != null && recursiveTargets.isNotEmpty()) {
+            allowControlProofReferences(listOf(EffectRecursionOrder.reflexive, EffectRecursionOrder.weakenStrict,
+                EffectLoopOperands.less, preludeName("lym.math.nat.order.natLe"), CorePrelude.EQ_REC))
+        }
         if (terminators.any { it is SirEffectTerminator.Match && it.observesSubject }) {
             allowControlProofReferences(listOf(eqTrans))
         }

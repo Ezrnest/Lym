@@ -136,7 +136,7 @@ lymc --module metrics --source-root src --main metrics.api.main --jar metrics.ja
 
 汇合候选沿受检程序点的控制边查找。请求进入其实际回复的续体，分支进入受检分支体，处理器和清理只进入所属区域。可访问的独立工作体由各自的对应核验处理。[受检控制边](../../src/semantics/src/main/kotlin/lymc/installation/CheckedEffectPoints.kt)
 
-带 `Nat` 度量的效果自调用沿普通调用流程确定实参及静态前提。对应核验用同一个受检参数包计算子调用度量，并与当前调用的入口度量核对下降证据。完成证明在实际调用到达的注册表内核对所选工作体，用实际入口堆的位置证据解释旧值，再以子调用的返回值、后件和后态进入公共续体。读写权限独立核验每个可达有限前缀，并在调用点检查子调用的读写范围分别包含于父调用的冻结范围。度量、快照和证明都在运行前擦除。互递归组的同度量阶段下降和含冻结字段的递归权限仍待接入。[完成归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [权限归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx) · [原地排序](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
+带 `Nat` 度量的效果自调用沿普通调用流程确定实参及静态前提。对应核验用同一个受检参数包计算子调用度量，并与当前调用的入口度量核对下降证据。完成证明在实际调用到达的注册表内核对所选工作体，用实际入口堆的位置证据解释旧值，再以子调用的返回值、后件和后态进入公共续体。读写权限独立核验每个可达有限前缀，并在调用点检查子调用的读写范围分别包含于父调用的冻结范围。度量、快照和证明都在运行前擦除。[互递归的声明次序](../../src/semantics/src/main/kotlin/lymc/sir/EffectRecursionOrder.kt)决定每条边要证明严格下降还是不增加。对应核验从完整登记顺序重算关系。完成证明再用[两个通用引理](../../prelude/lym/math/nat/recursion/Phase.lymx)把实参上的证据提升到自然数阶段秩，并由 kernel 核验表示阶段的常数不等式。跨成员的冻结字段权限仍待接入。[完成归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [权限归纳](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx) · [原地排序](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
 
 ### 独立发布与无源码导入
 

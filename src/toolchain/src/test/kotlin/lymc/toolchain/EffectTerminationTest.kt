@@ -363,7 +363,49 @@ class EffectTerminationTest {
         val failure = assertFailsWith<IllegalArgumentException> {
             CompilationSession().use { it.check(listOf(source), listOf(root)) }
         }
-        assertContains(failure.message.orEmpty(), "needs evidence that its actual measure decreases")
+        assertContains(failure.message.orEmpty(), "needs evidence that its actual measure does not increase")
+    }
+
+    @Test fun measuredGroupAcceptsAProvenBoundOnlyOnLaterMembers() {
+        val source = root.resolve("phasebounds").createDirectories().resolve("Bounds.lym")
+        val authored = """
+            package phasebounds
+
+            import lym.core.*
+            import lym.math.nat.order.*
+
+            mutual {
+                public fun start(n: Nat, k: Nat): Nat #terminating #nothrow
+                    #requires static { natLe(k,n) } #decreases { n } = pass(k)
+                public fun strict(n: Nat, k: Nat): Nat #terminating #nothrow
+                    #requires static { Lt<k,n> } #decreases { n } = pass(k)
+                public fun pass(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => 0
+                    case Succ(k) => {
+                        check { natLe(k,k) } by proof { @exact(natLeReflexive(k)) }
+                        start(k, k)
+                    }
+                }
+            }
+        """.trimIndent()
+        source.writeText(authored)
+        CompilationSession().use { session ->
+            val checked = session.check(listOf(source), listOf(root))
+            for (method in listOf("start", "strict", "pass")) {
+                val (name, owner) = checked.selectExport("phasebounds.$method")
+                assertTrue(assertNotNull(owner.localDeclarationEvidence(name.child("\$termination"))).trustedAxioms.isEmpty())
+            }
+        }
+        fun reject(change: String, diagnostic: String) {
+            source.writeText(change)
+            val failure = assertFailsWith<IllegalArgumentException> {
+                CompilationSession().use { it.check(listOf(source), listOf(root)) }
+            }
+            assertContains(failure.message.orEmpty(), diagnostic)
+        }
+        reject(authored.replace("natLe(k,n)", "natLe(n,k)"), "actual measure does not increase")
+        reject(authored.replace("check { natLe(k,k) } by proof { @exact(natLeReflexive(k)) }", ""),
+            "missing static evidence for precondition")
     }
 
     @Test fun discardedSourceDoesNotConsumeHeapSnapshotIdentities() {

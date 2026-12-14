@@ -1,0 +1,20 @@
+package nested
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.program.linking.LinkedComputation
+
+mutual {
+    public fun caller(n: Nat): Nat #terminating #nothrow #decreases { n } = prepare(n, 5)
+
+    private fun prepare(n: Nat, seed: Nat): Nat #terminating #nothrow #decreases { n } =
+        finish(seed, n)
+
+    private fun finish(seed: Nat, n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+        case Zero => seed
+        case Succ(k) => Succ(caller(k))
+    }
+}
+
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = caller(n)

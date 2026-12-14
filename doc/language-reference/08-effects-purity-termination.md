@@ -68,7 +68,7 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 | 靠后 | 可相等或更小 |
 | 同一成员或靠前 | 必须严格更小 |
 
-**当前检查器的限制。** 带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。即使调用靠后的成员，检查器也要求提供自然数度量严格下降的证据。[跨成员的完成性证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)在一组共享的函数句柄上做强归纳。各成员保留自己的参数和结果类型。当前跨成员组只允许组内调用句柄，尚未接入组外调用句柄、虚方法和需要共同证明的堆后件。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
+带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。例如[三阶段程序](../../tests/installed-toolchain/worker-evidence/phases/nested/Phases.lym)先以同一度量依次调用两个靠后的成员，最后在后继分支以直接前驱调用首个成员。检查器可以用反身性证明同度量边和直接前驱的下降。更一般的界可由静态前提或局部证明提供。[跨成员的完成性证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)在一组共享的函数句柄上做强归纳。各成员保留自己的参数和结果类型。当前跨成员组只允许组内调用句柄，尚未接入组外调用句柄、虚方法和需要共同证明的堆后件。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
 
 下例两个方向都从 `Succ(k)` 降到 `k`。Prelude 的 [`ltSucc`](../../prelude/lym/math/nat/order/Strict.lymx) 直接证明这一步下降。
 
@@ -94,7 +94,7 @@ mutual {
 }
 ```
 
-纯函数的组内调用可使用显式结果数据表达错误，核心以 `度量 × 组大小 + 阶段` 作强归纳。
+[自然数阶段秩](../../prelude/lym/math/nat/recursion/Phase.lymx)将组内调用的度量与阶段合为 `度量 × 组大小 + 阶段`。阶段从 `组大小 - 1` 逐个降到 `0`，由声明次序决定。调用较靠后的成员时，即使度量相等，阶段也会下降。其他方向由度量严格减小保证整个秩下降。
 
 有状态成员可以采用不同的参数和依赖结果类型。实际调用须选中本组安装的工作体并带入它需要的堆位置。调用者在该次正常或异常出口产生的堆上继续。每条递归边分别核对下降、入口前提及公开访问范围。例如排序的第二个子区间可以使用分区返回后已证的边界。[良基递归](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [跨成员传回同一对象](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt) · [两次实际子区间调用](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
 

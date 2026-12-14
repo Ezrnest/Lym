@@ -464,7 +464,7 @@ class ProofAuditTest {
         val first = checkNotNull(caller.effectProofs)
         val second = checkNotNull(phase.effectProofs)
         selected.steps.forEach { assertNotNull(it.effectProofs?.termination) }
-        fixture.rejectSource(fixture.original.replace("phase(m, 17)", "phase(n, 17)"), "actual measure decreases")
+        fixture.rejectSource(fixture.original.replace("phase(m, 17)", "phase(Succ(n), 17)"), "actual measure does not increase")
         fixture.rejectSource(fixture.original.replace("caller(k)", "caller(n)"), "actual measure decreases")
         fixture.verifyInIsolation()
         fun changed(term: LymTerm?): String {
@@ -474,6 +474,18 @@ class ProofAuditTest {
         assertContains(assertFailsWith<LogicInputError> { changed(null) }.message.orEmpty(),
             "invalid recursive effect group member at step 2")
         assertContains(changed(first.termination), "#terminating")
+    }
+
+    @Test fun workerEvidenceRechecksThePhaseOrderBeforeAcceptingSameMeasureCalls() {
+        val fixture = WorkerFixture("phases", "Phases.lym", "Phases.lymx", "phased")
+        val selected = fixture.selected
+        val (caller, prepare, finish) = selected.steps
+        fixture.rejectSource(fixture.original.replace("prepare(n, 5)", "prepare(Succ(n), 5)"), "actual measure does not increase")
+        fixture.rejectSource(fixture.original.replace("caller(k)", "caller(n)"), "actual measure decreases")
+        fixture.rejectSource(fixture.original.replace("finish(seed, n)", "prepare(n, seed)"), "actual measure decreases")
+        fixture.verifyInIsolation()
+        val reversed = listOf(caller, finish.copy(declaration = 1), prepare.copy(declaration = 2))
+        assertContains(fixture.check(selected.copy(steps = reversed)), "strict decrease in registration order")
     }
 
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {

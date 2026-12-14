@@ -22,6 +22,7 @@ import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCallPacketArguments
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectRegionResult
 import lymc.sir.EffectValuePacket
 import lymc.sir.EffectValueRefinement
@@ -749,6 +750,7 @@ private class RecursivePositionPacket(val places: Map<Int, CompletionObjectPlace
 private data class RecursiveCompletionHypothesis(
     val depth: Int, val prior: LymTerm, val objects: RecursiveObjectInputs, val base: LymTerm, val post: LymTerm,
     val claims: CompletionCallPosts?, val resultLayout: CheckedNominalClass?,
+    val decrease: (CheckedRecursiveDescent) -> LymTerm = CheckedRecursiveDescent::proof,
 )
 
 /** One member of a measured group, interpreted in the shared handle and registry telescope.
@@ -756,6 +758,7 @@ private data class RecursiveCompletionHypothesis(
 internal class MeasuredPeer(
     private val linked: CheckedLinkedWorkers, private val prefix: List<LymTerm>,
     private val registry: CheckedLinkedWorkers.Registry, val family: LymTerm.Lam,
+    private val order: EffectRecursionOrder,
     private val accessor: (LName) -> LName, private val heapAccessors: Map<LName, LName>,
     private val admissions: NominalCompletionAdmissions,
 ) {
@@ -768,7 +771,7 @@ internal class MeasuredPeer(
     private val domain = family.domain
     private val unpacked = arguments.unpack(bound(0), accessor)
     val worker = LymTerm.Lam(domain, applyConstant(name, emptyList(), prefix.map { it.weaken(1) } + unpacked))
-    val measure = LymTerm.Lam(domain, checkNotNull(linked.sir.measure).instantiateArguments(unpacked))
+    val measure = LymTerm.Lam(domain, order.rank(name, checkNotNull(linked.sir.measure).instantiateArguments(unpacked)))
     private val entries = admissions.parameters(arguments).toSortedMap()
     private val inputs = RecursiveObjectInputs(entries, admissions, heapAccessors[liveHeapProjection])
     private val returned = admissions.layoutOf(linked.sir.returnType)
@@ -790,8 +793,10 @@ internal class MeasuredPeer(
         LymTerm.Lam(domain, LymTerm.Lam(machine.stateType.weaken(1), LymTerm.Lam(input.packet.type, goal)))
     }
 
-    private fun premise(scope: CoreContext, prior: LymTerm) = RecursiveCompletionHypothesis(
-        scope.size, prior, inputs, scope.termAt(registry.baseSlot), post.weaken(scope.size - initial.size), null, returned)
+    private fun premise(caller: LName, scope: CoreContext, prior: LymTerm) = RecursiveCompletionHypothesis(
+        scope.size, prior, inputs, scope.termAt(registry.baseSlot), post.weaken(scope.size - initial.size), null, returned) {
+        order.rankProof(caller, name, it.child, it.parent, it.proof)
+    }
 
     /** The step introduces the simultaneous claim at this packet's bound.
      * The final theorem obtains exactly that claim by applying the checked group induction. */
@@ -823,7 +828,7 @@ internal class MeasuredPeer(
             } else {
                 val hypotheses = checkNotNull(claims).map { it.weaken(1) }.projections(bound(0))
                 val calls = peers.mapIndexedNotNull { index, peer ->
-                    if (peer.name !in linked.body.recursiveSlots) null else peer.name to peer.premise(inside, hypotheses[index])
+                    if (peer.name !in linked.body.recursiveSlots) null else peer.name to peer.premise(name, inside, hypotheses[index])
                 }.toMap()
                 val operands = prefix.map { it.weaken(added) } + arguments.unpack(packet, accessor)
                 val code = linked.entry(0).specialize { it.instantiateArguments(operands) }
@@ -2723,7 +2728,7 @@ private class EffectCompletionProof(
         val prepared = inputs.pack(objects)
         val added = scope.size - hypothesis.depth
         val growth = growthFor(scope, machine, before, hypothesis.base.weaken(added))
-        val values = listOf(invocation.argument, before.value, descent.proof, growth, prepared)
+        val values = listOf(invocation.argument, before.value, hypothesis.decrease(descent), growth, prepared)
         val completed = values.fold(hypothesis.prior.weaken(added), LymTerm::App)
         val post = hypothesis.post.weaken(added)
             .applyKnownLambdas(listOf(invocation.argument, before.value, prepared))

@@ -85,6 +85,7 @@ import lymc.sir.EffectCleanupOperands
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.EffectIterationResult
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectLoopBack
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.EffectValueRefinement
@@ -1082,6 +1083,33 @@ internal fun elaborateEffectBody(
     fun usesMeasuredParameter(position: Int): Boolean =
         position in typePrefixDepth until parameters.bindings.size &&
             prepared.signature.measure?.usesOuterBinder(parameters.bindings.lastIndex - position) == true
+
+    val recursionOrder = if (prepared.signature.measure != null) EffectRecursionOrder(peers.keys.toList()) else null
+    fun descent(scope: LogicScope, target: LName, child: LymTerm, current: LymTerm, span: SourceSpan): LymTerm {
+        val relation = checkNotNull(recursionOrder).relation(prepared.signature.name, target)
+        val reflexive = EffectRecursionOrder.Relation.AT_MOST.goal(child, child)
+        fun direct(goal: LymTerm): LymTerm? {
+            terms.assumption(scope, goal)?.let { return it }
+            if (!kernel.isDefEq(scope.context, prop(), goal, reflexive)) return null
+            return LymTerm.App(LymTerm.Const(EffectRecursionOrder.reflexive), child)
+        }
+        fun prove(goal: LymTerm): LymTerm? = direct(goal) ?: scope.localEvidence().firstNotNullOfOrNull { evidence ->
+            val equality = Equality.read(kernel.infer(scope.context, evidence)) ?: return@firstNotNullOfOrNull null
+            val position = scope.localPosition(equality.left) ?: return@firstNotNullOfOrNull null
+            if (!usesMeasuredParameter(position)) return@firstNotNullOfOrNull null
+            val rewritten = rewriteEqualityGoal(kernel.typeQueries(), scope.context, goal, equality, evidence,
+                RewriteDirection.FORWARD) ?: return@firstNotNullOfOrNull null
+            direct(rewritten.goal)?.let { proof -> LymTerm.App(rewritten.transport, proof) }
+        }
+        prove(relation.goal(child, current))?.let { return it }
+        if (relation == EffectRecursionOrder.Relation.AT_MOST) {
+            val strict = prove(EffectRecursionOrder.Relation.SMALLER.goal(child, current))
+            if (strict != null) return listOf(child, current, strict).fold(
+                LymTerm.Const(EffectRecursionOrder.weakenStrict) as LymTerm, LymTerm::App)
+            throw LogicDiagnostic(span, "recursive call to later member '$target' needs evidence that its actual measure does not increase")
+        }
+        throw LogicDiagnostic(span, "recursive call to '$target' needs evidence that its actual measure decreases")
+    }
 
     fun elaborateRegion(
         regionBody: EffectRegionBody,
@@ -2648,15 +2676,7 @@ internal fun elaborateEffectBody(
                             prepared.signature.arguments.workerDomains.indices.map { scope.valueAt(typePrefixDepth + it) }
                         val current = callerMeasure.instantiateArguments(callerArguments)
                         val child = measure.instantiateArguments(packetArguments)
-                        val goal = LymTerm.App(LymTerm.App(LymTerm.Const(EffectLoopOperands.less), child), current)
-                        terms.assumption(scope, goal) ?: scope.localEvidence().firstNotNullOfOrNull { evidence ->
-                            val equality = Equality.read(kernel.infer(scope.context, evidence)) ?: return@firstNotNullOfOrNull null
-                            val position = scope.localPosition(equality.left) ?: return@firstNotNullOfOrNull null
-                            if (!usesMeasuredParameter(position)) return@firstNotNullOfOrNull null
-                            val rewritten = rewriteEqualityGoal(kernel.typeQueries(), scope.context, goal, equality, evidence,
-                                RewriteDirection.FORWARD) ?: return@firstNotNullOfOrNull null
-                            terms.assumption(scope, rewritten.goal)?.let { proof -> LymTerm.App(rewritten.transport, proof) }
-                        } ?: throw LogicDiagnostic(span, "recursive call to '${invocation.name}' needs evidence that its actual measure decreases")
+                        descent(scope, invocation.name, child, current, span)
                     }
                     val linked = bodyEmission.peers[invocation.name] ?: EncodedPeerCall(bodyEmission.slots, invocation.target.resultFamily(::accessor)).also {
                         bodyEmission = bodyEmission.copy(peers = bodyEmission.peers.put(invocation.name, it), slots = bodyEmission.slots + 1)
