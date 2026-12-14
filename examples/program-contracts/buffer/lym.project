@@ -1,0 +1,2 @@
+source .
+run buffer bufferclient/Main.lym main

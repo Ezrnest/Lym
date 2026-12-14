@@ -841,10 +841,10 @@ internal fun elaborateEffectBody(
         resolveNominalField(kernel, scope, receiver, member, nominalField)
 
     fun declaredPlaces(clause: FootprintClause?, keyword: String): List<SirAccessPath>? =
-        clause?.places?.map {
-            declaredAccessPath(it, keyword, sourceParameters, typeCount until typeCount + parameterTypes.size,
-                kernel.typeQueries(), nominalField, nominalArraySlot)
-        }
+        clause?.places?.flatMap {
+            declaredAccessPaths(it, keyword, sourceParameters, typeCount until typeCount + parameterTypes.size,
+                kernel.typeQueries(), nominalField, nominalArraySlot, terms.nominalObservation)
+        }?.distinct()
 
     val reads = declaredPlaces(declaration.reads, "reads")
     val modifies = declaredPlaces(declaration.modifies, "modifies")

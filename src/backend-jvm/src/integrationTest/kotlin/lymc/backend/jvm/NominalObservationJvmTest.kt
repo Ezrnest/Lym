@@ -4,11 +4,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarFile
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import lymc.backend.jvm.abi.providerNominalClassEntry
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
@@ -21,6 +23,48 @@ import org.junit.jupiter.api.io.TempDir
 
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun theClientCanNameOnlyThePublishedStorageAndTheCallbackRespectsItsSlot() {
+        val example = Path.of("../../examples/program-contracts/buffer")
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("buffers").createDirectories().resolve("Buffer.lym")
+        Files.copy(example.resolve("buffers/Buffer.lym"), provider)
+        val jar = root.resolve("buffer.jar")
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, jar,
+            listOf("buffers.Buffer.put", "buffers.Buffer.peek", "buffers.Buffer.sync")) {
+            assertTrue(it.trustedAxioms.isEmpty())
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("bufferclient").createDirectories().resolve("Main.lym")
+        val source = example.resolve("bufferclient/Main.lym").readText()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            val owner = checked.modules.single()
+            val caller = checked.declarationName("bufferclient.copy")
+            val access = owner.replayDependencies(caller)
+            assertTrue(caller.child("\$dataAccess") in access.certificates)
+            assertTrue(access.axioms.isEmpty())
+            for (bad in listOf(
+                source.replace("b.contents[i], b.changed", "b.contents[i]"),
+                source.replace("b.contents[0..<2], b.synced", "b.contents[0..<2], b.changed"),
+                source.replace("b.contents[i]", "b.items[i]"),
+                source.replace("b.synced", "b.hidden"),
+                source.replace("alias.peek(i)", "alias.items.getIndexed(i)"),
+                source.replace("alias.peek(i)", "alias.contents.getIndexed(i)"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("bufferclient.main"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[4, 9]", it.display()) }
+    }
 
     @Test fun anEntryDecisionReadsOnlyItsSignedProjectionAndRechecksAfterAliasWrites() {
         val providerRoot = root.resolve("provider")

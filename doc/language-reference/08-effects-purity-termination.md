@@ -357,6 +357,10 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 | `{}` | 仅本次调用中新分配的对象 |
 | `{c}` | 另允许 `c` 的所有直接可变字段 |
 | `{c.f}` | 另允许入口时 `c` 所指对象的字段 `f` |
+| `{c.property}` | 允许逻辑属性依赖的直接可变字段 |
+| `{c.contents[i]}` | 若 `contents` 直接观察一个数组字段，选取该字段的第 `i` 个槽位 |
+
+[定长缓冲区](../../examples/program-contracts/buffer/buffers/Buffer.lym)把私有数组公开为 `contents`，用 `synced` 观察两个标记是否相等。`#modifies {b.contents[i], b.changed}` 允许更新一个槽位和一个标记，`#modifies {b.synced}` 允许更新两个标记。范围使用属性定义的全部可变输入，包含只在某个分支用到的输入。没有可变输入的属性不能用来选择位置。只有直接观察单个可变字段的属性才能继续选择下标或后续路径，避免把计算结果当作原存储。[独立客户](../../examples/program-contracts/buffer/bufferclient/Main.lym)可以在函数和回调类型里使用这些名字，仍须通过公开方法执行读取和更新。
 
 字段位置由对象身份和字段声明共同确定，别名或父视图可指向同一位置。因此 `copy(c, c)` 合法。每个可达执行前缀都须遵守权限，即使调用永不返回。示例中读取 `dst.spare`、写入后再恢复 `dst.spare` 都违反契约。 [对象字段与引用](09-state-heap-snapshots.md#对象字段与引用)
 

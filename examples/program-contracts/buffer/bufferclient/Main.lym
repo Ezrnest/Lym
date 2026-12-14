@@ -1,0 +1,21 @@
+package bufferclient
+
+import lym.core.*
+import lym.collections.array.*
+import buffers.*
+
+public fun write(b: Buffer,i: Index<2>,v: Nat): Unit #nothrow #reads {} #modifies { b.contents[i], b.changed } = b.put(i,v)
+public type Edit = fun(b: Buffer,i: Index<2>,v: Nat): Unit #nothrow #reads {} #modifies {b.contents[i],b.changed}
+public fun use(b: Buffer,i: Index<2>,e: Edit): Unit #nothrow #reads {} #modifies { b.contents[0..<2],b.synced } = e(b,i,9)
+public fun copy(b: Buffer,i: Index<2>): Unit #nothrow #reads {b.changed} #modifies { b.contents[0..<2], b.synced } {
+    use(b,i,write)
+    b.sync()
+}
+
+public fun main(): List<Nat> #nothrow {
+    val b = Buffer(tabulate<Nat>(2,{ _: Index<2> -> 4 }), 2, 1)
+    val alias = b
+    val i = Index<2>(1,True.intro)
+    copy(b,i)
+    return [alias.peek(Index<2>(0,True.intro)),alias.peek(i)]
+}

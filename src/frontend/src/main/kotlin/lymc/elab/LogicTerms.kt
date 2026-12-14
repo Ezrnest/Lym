@@ -2440,13 +2440,15 @@ internal class LogicTerms(
         val terminating = FunModifier.TERMINATING in ast.modifiers
         val index = if (!ast.hasAccessBound && !terminating && ast.noEscape.isEmpty()) contract else {
             fun location(place: Expr, write: Boolean, tail: LymTerm): LymTerm {
-                val path = declaredAccessPath(place, if (write) "modifies" else "reads", authored, authored.bindings.indices,
-                    kernel, nominalField, nominalArraySlot)
-                val receiver = authored.valueAt(path.parameter)
-                val domain = kernel.infer(authored.context, receiver)
-                return CallbackBounds.place(rank(authored.context, domain, place.span), domain, receiver, write, path, tail) {
-                    val value = authored.valueAt(it)
-                    kernel.infer(authored.context, value) to value
+                val paths = declaredAccessPaths(place, if (write) "modifies" else "reads", authored, authored.bindings.indices,
+                    kernel, nominalField, nominalArraySlot, nominalObservation)
+                return paths.foldRight(tail) { path, rest ->
+                    val receiver = authored.valueAt(path.parameter)
+                    val domain = kernel.infer(authored.context, receiver)
+                    CallbackBounds.place(rank(authored.context, domain, place.span), domain, receiver, write, path, rest) {
+                        val value = authored.valueAt(it)
+                        kernel.infer(authored.context, value) to value
+                    }
                 }
             }
             val writes = ast.modifies?.places.orEmpty().foldRight(CallbackBounds.end as LymTerm) { place, tail ->

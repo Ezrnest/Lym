@@ -1503,7 +1503,10 @@ class InstallationTransaction internal constructor(
                     typeParameters = source.arguments.typeParameters,
                     indexedAt = ::findIndexedObject,
                     receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = false) },
-                    resolve = ::publicField)
+                    resolve = { context, field, type ->
+                        observationLayouts.field(context, field, type)
+                            ?: throw CoreKernelException("no public location '${field.owner}.${field.spelling}' in contract '$name'")
+                    })
             val accessPolicy = source.access?.takeIf { it.reads != null || it.modifies != null }?.let { accessPolicyFor(parameterTypes, it) }
             val fieldPostconditions = source.postconditions.filterIsInstance<SirFieldPost>().map { claim ->
                 checkedFieldPostcondition(source.arguments, source.returnType, claim, ::publicField)
@@ -2165,7 +2168,8 @@ class InstallationTransaction internal constructor(
                 val stable = checkNotNull(layout.stable).fields.single { it.spelling == parameter.spelling }
                 instance.apply(stable.getter)
             } else null
-            NominalObservationInput(field, instance.specialize(parameter.type), getter)
+            val type = instance.specialize(parameter.type)
+            NominalObservationInput(field, type, getter, if (getter == null) nominalArrayIndexType(kernel, scope, type) else null)
         }
         val body = observation.body.instantiateLevels(instance.levels)
             .instantiateArgumentsUnder(instance.arguments, inputs.size)
@@ -2645,7 +2649,10 @@ class InstallationTransaction internal constructor(
     private fun checkPublicEffectInterface(name: LName, source: CheckedEffectInterface) {
         checkPublicReferences(name, source.type)
         val access = source.access
-        val fields = (access?.reads.orEmpty() + access?.modifies.orEmpty()).flatMap { it.fields }.toMutableSet()
+        fun publicObservation(field: NominalFieldName) =
+            publicName(field.owner) && findNominalClass(field.owner)?.publicProjectionFields?.contains(field) == true
+        val fields = (access?.reads.orEmpty() + access?.modifies.orEmpty())
+            .flatMap { it.fields }.filterNot(::publicObservation).toMutableSet()
         for (claim in source.postconditions) when (claim) {
             is SirValuePost -> checkPublicReferences(name, claim.proposition, component = "contract")
             is SirFieldPost -> fields.add(claim.field.field)
@@ -2653,9 +2660,7 @@ class InstallationTransaction internal constructor(
                 checkPublicReferences(name, claim.proposition, component = "contract")
                 for (observation in claim.observations) {
                     val field = (observation.projection as? SirHeapProjection.Field)?.field ?: continue
-                    if (!publicName(field.owner) || findNominalClass(field.owner)?.publicProjectionFields?.contains(field) != true) {
-                        fields.add(field)
-                    }
+                    if (!publicObservation(field)) fields.add(field)
                 }
             }
         }
@@ -3949,7 +3954,7 @@ class InstallationTransaction internal constructor(
             return checkedAccessPolicy(kernel, parameters, access, workUniverse = body.workUniverse,
                 typeParameters = sir.arguments.typeParameters, indexedAt = ::findIndexedObject,
                 receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = true) }) { context, identity, type ->
-                findNominalField(identity, type, owner, context = context) ?: throw CoreKernelException(
+                findObservedField(context, identity, type, owner) ?: throw CoreKernelException(
                     "no checked field '${identity.owner}.${identity.spelling}' in field contract")
             }
         }

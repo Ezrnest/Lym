@@ -50,7 +50,7 @@ class NominalObservation(
 /** A stable input is selected from the receiver. A mutable one needs an
  * observation from the heap at which the property was requested. */
 class NominalObservationInput internal constructor(
-    val field: NominalFieldName, val type: LymTerm, val getter: LymTerm?,
+    val field: NominalFieldName, val type: LymTerm, val getter: LymTerm?, val arrayIndexType: LymTerm?,
 )
 
 class NominalObservationOperand internal constructor(inputs: List<NominalObservationInput>, val body: LymTerm) {

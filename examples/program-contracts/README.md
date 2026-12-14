@@ -25,6 +25,7 @@ out=$(mktemp -d)
 | 示例 | 项目目录 | 运行目标 | 用途 |
 | --- | --- | --- | --- |
 | [异常事务](transactions/lym.project) | `transactions` | `outcomes` 或 `admissions` | 检查转账的准入条件，并观察正常完成、扣款后抛出异常及显式回滚时的余额。 |
+| [定长缓冲区](buffer/lym.project) | `buffer` | `buffer` | 由逻辑属性命名私有数组槽位和标记字段，使用回调原地更新，通过别名读回 `[4, 9]`。 |
 | [泛型容器](containers/lym.project) | `containers` | `container` | 调用方用泛型容器的规格和策略携带的证明，核验写入和读回的值。 |
 | [双向环形链表](ring/lym.project) | `ring` | `ring` | 在环中插入节点，证明链表仍成环且备用字段保持原值。 |
 | [带前提的绑定虚方法](bound-slot/lym.project) | `bound-slot` | `guarded` 或 `slots` | 通过父类型绑定虚方法，使用实际接收者的契约检查返回值与修改范围。 |
