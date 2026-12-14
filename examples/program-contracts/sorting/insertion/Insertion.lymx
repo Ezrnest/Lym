@@ -1,0 +1,67 @@
+package insertion
+
+import lym.core.*
+import lym.logic.And
+import sortlaw.*
+
+// Keep an already sorted suffix, stopping at its first upper bound.
+private fun insert<A>(o: Order<A>,x: A,xs: List<A>): List<A> #transparent = when (xs) {
+    case List.nil => List.cons(x,List.nil<A>)
+    case List.cons(y,ys) =>
+        if (o.le(x,y)) List.cons(x,List.cons(y,ys)) else List.cons(y,insert(o,x,ys))
+}
+
+private fun sort<A>(o: Order<A>,xs: List<A>): List<A> #transparent = when (xs) {
+    case List.nil => List.nil<A>
+    case List.cons(x,tail) => insert(o,x,sort(o,tail))
+}
+
+private ghost fun placed<A>(b: Bool,left: List<A>,right: List<A>): List<A>
+    #transparent = if (b) left else right
+
+private theorem choose<A>(o: Order<A>,x: A,y: A,ys: List<A>,b: Bool,
+    ordered: sorted(o,List.cons(y,ys)),
+    rest: SortedAs<A,o,List.cons(x,ys),insert(o,x,ys)>):
+    o.le(x,y) == b -> SortedAs<A,o,List.cons(x,List.cons(y,ys)),
+        placed(b,List.cons(x,List.cons(y,ys)),List.cons(y,insert(o,x,ys)))> by proof {
+    when (b) {
+        case true => {
+            @intro(xy)
+            @exact(And(Perm.same(List.cons(x,List.cons(y,ys))),
+                And(And(xy,lowerBound(o,x,y,ys,xy,ordered.left)),ordered)))
+        }
+        case false => {
+            @intro(xy)
+            @exact(And(Perm.compose(Perm.swap(x,y,ys),Perm.keep(y,rest.left)),
+                And(transportBound(o,y,rest.left,And(o.reverse(x,y,xy),ordered.left)),rest.right)))
+        }
+    }
+}
+
+private theorem insertCorrect<A>(o: Order<A>,x: A,xs: List<A>):
+    sorted(o,xs) -> SortedAs<A,o,List.cons(x,xs),insert(o,x,xs)> by proof {
+    @induct(xs) {
+        case List.nil => {
+            @intro(empty) @exact(And(Perm.same(List.cons(x,List.nil<A>)),And(True.intro,True.intro)))
+        }
+        case List.cons(y,ys) with ih => {
+            @intro(ordered)
+            @exact(choose(o,x,y,ys,o.le(x,y),ordered,ih(ordered.right),eqRefl(o.le(x,y))))
+        }
+    }
+}
+
+private theorem sortCorrect<A>(o: Order<A>,xs: List<A>): SortedAs<A,o,xs,sort(o,xs)> by proof {
+    @induct(xs) {
+        case List.nil => @exact(And(Perm.same(List.nil<A>),True.intro))
+        case List.cons(x,tail) with ih => {
+            @exact({
+                val next = insertCorrect(o,x,sort(o,tail),ih.right)
+                And(Perm.compose(Perm.keep(x,ih.left),next.left),next.right)
+            })
+        }
+    }
+}
+
+public fun insertionSort<A>(o: Order<A>)(items: List<A>): List<A>
+    #satisfies(sorting(o)) by proof { @exact(sortCorrect(o,items)) } = sort(o,items)

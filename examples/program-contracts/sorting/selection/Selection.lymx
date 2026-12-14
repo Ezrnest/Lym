@@ -1,0 +1,98 @@
+package selection
+
+import lym.core.*
+import lym.logic.And
+import lym.collections.listSize
+import lym.math.nat.compare.natPredecessor
+import sortlaw.*
+
+// Each scan produces a minimum and all remaining elements, in no prescribed order.
+private inductive class Pick<A: Type>(key: A,rest: List<A>)
+
+private fun choose<A>(x: A,r: Pick<A>,first: Bool): Pick<A> #transparent =
+    if (first) Pick(x,List.cons(r.key,r.rest)) else Pick(r.key,List.cons(x,r.rest))
+
+private fun scan<A>(o: Order<A>,x: A,xs: List<A>): Pick<A> #transparent = when (xs) {
+    case List.nil => Pick(x,List.nil<A>)
+    case List.cons(y,ys) => {
+        val r = scan(o,y,ys)
+        choose(x,r,o.le(x,r.key))
+    }
+}
+
+private fun select<A>(o: Order<A>,n: Nat,xs: List<A>): List<A> #transparent = when (n) {
+    case Nat.Zero => xs
+    case Nat.Succ(k) => when (xs) {
+        case List.nil => List.nil<A>
+        case List.cons(x,tail) => {
+            val r = scan(o,x,tail)
+            List.cons(r.key,select(o,k,r.rest))
+        }
+    }
+}
+
+private type Minimum(A: Type,o: Order<A>,xs: List<A>,r: Pick<A>) =
+    And<Perm<A,xs,List.cons(r.key,r.rest)>,below(o,r.key,r.rest)>
+
+private theorem compared<A>(o: Order<A>,x: A,xs: List<A>,r: Pick<A>,b: Bool,
+    best: Minimum<A,o,xs,r>): o.le(x,r.key) == b -> Minimum<A,o,List.cons(x,xs),choose(x,r,b)> by proof {
+    when (b) {
+        case true => {
+            @intro(xy)
+            @exact(And(Perm.keep(x,best.left),And(xy,lowerBound(o,x,r.key,r.rest,xy,best.right))))
+        }
+        case false => {
+            @intro(xy)
+            @exact(And(Perm.compose(Perm.keep(x,best.left),Perm.swap(x,r.key,r.rest)),
+                And(o.reverse(x,r.key,xy),best.right)))
+        }
+    }
+}
+
+private theorem scanned<A>(o: Order<A>,xs: List<A>):
+    (x: A) -> Minimum<A,o,List.cons(x,xs),scan(o,x,xs)> by proof {
+    @induct(xs) {
+        case List.nil => { @intro(x) @exact(And(Perm.same(List.cons(x,List.nil<A>)),True.intro)) }
+        case List.cons(y,ys) with ih => {
+            @intro(x)
+            @exact({
+                val r = scan(o,y,ys)
+                compared(o,x,List.cons(y,ys),r,o.le(x,r.key),ih(y),eqRefl(o.le(x,r.key)))
+            })
+        }
+    }
+}
+
+private theorem selectCorrect<A>(o: Order<A>,n: Nat):
+    (xs: List<A>) -> listSize(xs) == n -> SortedAs<A,o,xs,select(o,n,xs)> by proof {
+    @induct(n) {
+        case Nat.Zero => {
+            @intro(xs) when (xs) {
+                case List.nil => { @intro(size) @exact(And(Perm.same(List.nil<A>),True.intro)) }
+                case List.cons(x,tail) => { @intro(size) when (size) {} }
+            }
+        }
+        case Nat.Succ(k) with ih => {
+            @intro(xs) when (xs) {
+                case List.nil => { @intro(size) when (size) {} }
+                case List.cons(x,tail) => {
+                    @intro(size)
+                    @exact({
+                        val r = scan(o,x,tail)
+                        val best = scanned(o,tail,x)
+                        val count = eqTrans(Nat.Succ(listSize(r.rest)),listSize(List.cons(x,tail)),
+                            Nat.Succ(k),sameSize(best.left),size)
+                        val shorter = congrArg(natPredecessor,Nat.Succ(listSize(r.rest)),Nat.Succ(k),count)
+                        val sortedRest = ih(r.rest,shorter)
+                        And(Perm.compose(best.left,Perm.keep(r.key,sortedRest.left)),
+                            And(transportBound(o,r.key,sortedRest.left,best.right),sortedRest.right))
+                    })
+                }
+            }
+        }
+    }
+}
+
+public fun selectionSort<A>(o: Order<A>)(items: List<A>): List<A>
+    #satisfies(sorting(o)) by proof { @exact(selectCorrect(o,listSize(items),items,eqRefl(listSize(items)))) }
+    = select(o,listSize(items),items)

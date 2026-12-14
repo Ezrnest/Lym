@@ -1,0 +1,56 @@
+package analysis
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import sortlaw.*
+
+// No algorithm is imported. A predicate can test equality to a fixed value,
+// or count a whole equivalence class under a client-defined relation.
+private ghost fun addHit(test: Bool,n: Nat): Nat #transparent = if (test) Nat.Succ(n) else n
+
+public ghost fun count<A>(test: A -> Bool,xs: List<A>): Nat #transparent = when (xs) {
+    case List.nil => 0
+    case List.cons(x,tail) => addHit(test(x),count(test,tail))
+}
+
+private theorem commuting(a: Bool,b: Bool,n: Nat):
+    addHit(b,addHit(a,n)) == addHit(a,addHit(b,n)) by proof {
+    when (a) {
+        case false => @exact(refl)
+        case true => when (b) { case true => @exact(refl) case false => @exact(refl) }
+    }
+}
+
+public theorem sameCount<A,xs: List<A>,ys: List<A>>(test: A -> Bool,p: Perm<A,xs,ys>):
+    count(test,ys) == count(test,xs) by proof {
+    @induct(p) {
+        case Perm.same(zs) => @exact(refl)
+        case Perm.keep(left,right,x,tail) with ih => { @rewrite(ih) @exact(refl) }
+        case Perm.swap(x,y,zs) => @exact(commuting(test(x),test(y),count(test,zs)))
+        case Perm.compose(a,b,c,ab,bc) with f,g => { @rewrite(g) @exact(f) }
+    }
+}
+
+public type Found(A: Type,test: A -> Bool,xs: List<A>) =
+    Exists<Nat,{ n: Nat -> count(test,xs) == Nat.Succ(n) }>
+
+public theorem sameMembership<A,xs: List<A>,ys: List<A>>(test: A -> Bool,p: Perm<A,xs,ys>):
+    Iff<Found<A,test,xs>,Found<A,test,ys>> by proof {
+    @have(same, count(test,ys) == count(test,xs)) { @exact(sameCount(test,p)) }
+    @exact({
+        val nonempty = { n: Nat -> Exists<Nat,{ k: Nat -> n == Nat.Succ(k) }> }
+        And({ h -> subst(nonempty,count(test,xs),count(test,ys),eqSym(count(test,ys),count(test,xs),same),h) },
+            { h -> subst(nonempty,count(test,ys),count(test,xs),same,h) })
+    })
+}
+
+public type Sorter(A: Type,o: Order<A>) = fun(xs: List<A>): List<A> #satisfies(sorting(o))
+
+public fun process<A>(o: Order<A>,xs: List<A>,f: Sorter<A,o>): List<A>
+    #ensures { listSize(result) == listSize(xs) } by proof { @apply(sameSize) @assumption() } = f(xs)
+
+public fun preserving<A>(o: Order<A>,xs: List<A>,f: Sorter<A,o>): List<A>
+    #ensures { (test: A -> Bool) -> count(test,result) == count(test,xs) }
+        by proof { @intro(test) @apply(sameCount) @assumption() }
+    #ensures { sorted(o,result) } = f(xs)

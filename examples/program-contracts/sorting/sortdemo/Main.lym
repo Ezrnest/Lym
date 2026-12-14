@@ -1,0 +1,23 @@
+package sortdemo
+
+import lym.core.*
+import lym.math.nat.order.*
+import analysis.*
+import sortlaw.*
+import insertion.insertionSort
+import selection.selectionSort
+
+public fun ascending(): Order<Nat> #total = Order<Nat>(natLeBool,
+    { x,y,h -> natLeBoolComplete(y,x,natLeBoolFalse(x,y,h)) },
+    { x,y,z,xy,yz -> natLeBoolTransitive(x,y,z,xy,yz) })
+
+public fun descending(): Order<Nat> #total = Order<Nat>({ x,y -> natLeBool(y,x) },
+    { x,y,h -> natLeBoolComplete(x,y,natLeBoolFalse(y,x,h)) },
+    { x,y,z,xy,yz -> natLeBoolTransitive(z,y,x,yz,xy) })
+
+public fun compare(o: Order<Nat>,xs: List<Nat>): List<List<Nat>> #total =
+    [process(o,xs,insertionSort(o)),preserving(o,xs,selectionSort(o))]
+
+public fun main(): List<List<List<Nat>>> #total =
+    [compare(ascending(),[3,1,2,1,3,1]),compare(descending(),[2,2,3,2,1]),
+     compare(ascending(),[]),compare(descending(),[7])]

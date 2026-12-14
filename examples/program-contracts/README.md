@@ -4,6 +4,20 @@
 
 从仓库根目录执行，使用安装说明中设置的 `$lymc` 和 `$lym`。独立运行的示例只依赖随附的 Prelude。 [从源码安装](../../doc/getting-started.md#从源码安装)
 
+## 一份排序协议，两种算法
+
+[排序协议](sorting/sortlaw/Sorting.lymx)用实际比较器及其全预序证明定义有序性，用由交换、保留和复合生成的排列关系约束输出。[插入排序](sorting/insertion/Insertion.lymx)把元素插到有序后缀中。[选择排序](sorting/selection/Selection.lymx)每轮扫描选出最小元素，利用排列保持长度的定理证明下一轮恰少一个元素。两者各自证明 `#satisfies(sorting(o))`。
+
+[第三方证明](sorting/analysis/Counts.lymx)只导入规格和 Prelude。任意布尔测试在重排前后的命中次数相同，因此成员关系保持。传入等值测试即可计数重复元素。[客户](sorting/sortdemo/Main.lym)用升序和降序运行两个实现，还覆盖空列表和单元素。首组的两个结果都是 `[1, 1, 1, 2, 3, 3]`。
+
+```sh
+project=examples/program-contracts/sorting
+out=$(mktemp -d)
+"$lymc" check --project "$project"
+"$lymc" runSort --project "$project" --jar "$out/main.jar"
+"$lym" "$out/main.jar"
+```
+
 ## 异常事务、泛型容器与环形链表
 
 按表选择项目目录和运行目标。

@@ -1,0 +1,2 @@
+source .
+run runSort sortdemo/Main.lym main
