@@ -3239,7 +3239,20 @@ internal class LogicTerms(
             finish != null || expected != null && kernel.whnf(frame.scope.context, expected) == CorePrelude.unitType()
         }
         var tail = body.result ?: (body.statements.lastOrNull() as? ReturnStmt)?.value ?: Expr.UnitLiteral(ast.span)
+        val ghosts = GhostAssignments(this)
         for ((index, statement) in body.statements.withIndex()) {
+            val updated = ghosts.statement(statement, frame.scope) { condition ->
+                val type = CorePrelude.boolType()
+                val guard = elaborate(condition, frame.scope, type, false)
+                if (condition is Expr.Name) frame.scope to termOf(guard) else {
+                    frame.append(null, type, guard)
+                    frame.scope to bound(0)
+                }
+            }
+            if (updated != null) {
+                frame.scope = updated
+                continue
+            }
             if (statementExtension?.invoke(statement) == true) continue
             val local = frame.scope
             val name: String?
@@ -3302,7 +3315,10 @@ internal class LogicTerms(
                 val goal = checkGoal(value, local, annotation)
                 val proof = checkLocalProof(value, local, goal)
                 frame.bindings.add(BlockBinding(name, goal, proofValue(proof)))
-                frame.scope = local.extend(name, goal, isGhost = ghost, parameterGroups = groups).withFact(bound(0))
+                // An anonymous check supplies a fact, not a new variable for
+                // subsequent match motives. Refine the checked witness itself.
+                val evidence = if (name == null && ghosts.hasVariables) proof.weaken(1) else bound(0)
+                frame.scope = local.extend(name, goal, isGhost = ghost, parameterGroups = groups).withFact(evidence)
             } else if (ghost) {
                 val (term, type) = checkedGhostInitializer(value, local, annotation)
                 frame.append(name, type, ghostValue(term), parameterGroups = groups)
@@ -3357,7 +3373,7 @@ internal class LogicTerms(
         else -> expr(ast, scope, expected)
     }
 
-    private fun logicalConditional(
+    internal fun logicalConditional(
         ast: Expr.If, scope: LogicScope, expected: LymTerm?, elaborateCase: (Expr, LogicScope, LymTerm?) -> LymTerm,
     ): LymTerm {
         val proposition = conditionProposition(ast.condition, scope)

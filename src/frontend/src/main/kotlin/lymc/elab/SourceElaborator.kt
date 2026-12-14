@@ -939,6 +939,7 @@ internal data class LogicScope(
         val isGhost: Boolean = false,
         val parameterGroups: ApplicationGroups? = null,
         val effectGroup: EffectGroupPrefix? = null,
+        val ghostVariable: GhostVariable? = null,
     )
     internal data class LocalFact(val proof: LymTerm, val depth: Int, val constructorEquation: Boolean)
     internal data class ProofInductionOrigin(val constructor: LName, val fieldOffset: Int, val fieldPosition: Int)
@@ -1035,6 +1036,14 @@ internal data class LogicScope(
     fun withAlias(name: String, term: LymTerm, match: Int? = null, isGhost: Boolean = false) =
         copy(aliases = aliases.put(name, ScopedValue(term, bindings.size, bindings.size, match, isGhost = isGhost)),
             heapValues = heapValues.remove(name), heapFacts = heapFacts.remove(name), unavailableProofNames = namesAfterBinding(name))
+
+    fun withGhostVariable(variable: GhostVariable, value: LymTerm): LogicScope {
+        val scope = withAlias(variable.name, value, isGhost = true)
+        val alias = scope.aliases.getValue(variable.name).copy(ghostVariable = variable)
+        return scope.copy(aliases = scope.aliases.put(variable.name, alias))
+    }
+
+    fun ghostVariable(name: String): GhostVariable? = visibleAlias(name)?.ghostVariable
 
     /** An alias may present a grouped type without introducing a new runtime slot. */
     fun withLocalGroups(name: String, slot: Int, groups: ApplicationGroups?): LogicScope {

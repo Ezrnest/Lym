@@ -1486,8 +1486,11 @@ internal fun elaborateEffectBody(
             }
         }
 
+        var ghosts = GhostAssignments(terms)
         fun <T> inValueScope(body: () -> T): T {
             val outer = scope
+            val outerGhosts = ghosts
+            ghosts = GhostAssignments(terms)
             val outerMutable = mutable
             val outerVersions = versions
             val outerDeclarations = declaredHere
@@ -1505,6 +1508,7 @@ internal fun elaborateEffectBody(
             } finally {
                 mutable = outerMutable
                 versions = outgoingVersions
+                ghosts = outerGhosts
                 declaredHere = outerDeclarations
             }
         }
@@ -3357,7 +3361,9 @@ internal fun elaborateEffectBody(
             return bindResolvedCallback(callback, binding, view.errorType)
         }
 
-        fun literalCaptures(expression: Expr.Lambda, contract: LymTerm): List<Pair<String, Int>> {
+        fun literalCaptures(
+            expression: Expr.Lambda, contract: LymTerm, frozen: MutableMap<String, LymTerm>,
+        ): List<Pair<String, Int>> {
             val names = linkedSetOf<String>()
             expression.visitHeapObservationSyntax { occurrence, shadowed ->
                 occurrence.bindingName()?.takeIf { it !in shadowed }?.let(names::add)
@@ -3372,9 +3378,13 @@ internal fun elaborateEffectBody(
             return names.mapNotNull { name ->
                 val value = scope.local(name) ?: return@mapNotNull null
                 val slot = scope.localPosition(value)
-                    ?: throw LogicDiagnostic(expression.span, "capture '$name' needs a local value")
-                if (slot in sourceTypeSlots) return@mapNotNull null
-                if (scope.isGhostLocal(name) || name in mutable || scope.boundMethodAt(slot) != null) {
+                if (slot != null && slot in sourceTypeSlots) return@mapNotNull null
+                if (scope.isGhostLocal(name)) {
+                    frozen[name] = value
+                    return@mapNotNull null
+                }
+                if (slot == null) throw LogicDiagnostic(expression.span, "capture '$name' needs a local value")
+                if (name in mutable || scope.boundMethodAt(slot) != null) {
                     throw LogicDiagnostic(expression.span, "effect capture '$name' needs an immutable runtime value")
                 }
                 name to slot
@@ -3392,7 +3402,8 @@ internal fun elaborateEffectBody(
                 sourceShape.parameterTypes.size != expression.params.size) {
                 throw LogicDiagnostic(expression.span, "effect literal needs the parameter telescope of its callback signature")
             }
-            val captures = adapter?.captures ?: literalCaptures(expression, sourceShape.errorType)
+            val frozen = linkedMapOf<String, LymTerm>()
+            val captures = adapter?.captures ?: literalCaptures(expression, sourceShape.errorType, frozen)
             var parameters = bindTypeParameters(LogicScope())
             val mapped = sourceTypeSlots.withIndex().associate { it.value to it.index }.toMutableMap()
             fun rebase(term: LymTerm, originalDepth: Int): LymTerm {
@@ -3442,10 +3453,22 @@ internal fun elaborateEffectBody(
                         entryObservations = it.entryObservations.map { path -> path.copy(parameter = captures.size + path.parameter) })
                 },
                 inheritedUniverses = prepared.universeParameters + terms.usedUniverses())
+            // Rebase proof-only references through the existing environment.
+            // A ghost alias cannot introduce another field into the closure.
+            val bindings = adapter?.inLiteral(::rebase) ?: frozen.takeIf { it.isNotEmpty() }?.let {
+                val aliases = it.mapValues { (_, value) -> rebase(value, scope.bindings.size) }
+                val addAliases: (LogicScope, Int) -> LogicScope = { inner, prefix ->
+                    val extra = inner.bindings.size - (prefix - typeCount) - parameters.bindings.size
+                    aliases.entries.fold(inner) { at, (spelling, term) ->
+                        at.withAlias(spelling, term.weaken(extra), isGhost = true)
+                    }
+                }
+                addAliases
+            }
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
                 pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms,
-                bindGroup = adapter?.inLiteral(::rebase), callbackBody = protected, certifiedCallbackReturn = shape.certifiedResult)
+                bindGroup = bindings, callbackBody = protected, certifiedCallbackReturn = shape.certifiedResult)
             if (region.inferredError != null) {
                 if (outcome != null) {
                     throw LogicDiagnostic(expression.span, "a callback can raise an exception outside its declared #throws bound")
@@ -5169,6 +5192,17 @@ internal fun elaborateEffectBody(
         }
 
         fun elaborateStatement(statement: Stmt, inFunctionFlow: Boolean) {
+            if (statement is GhostStmt && statement.statement is VarStmt) {
+                checkShadow(statement.statement.name, statement.span)
+            }
+            val updated = ghosts.statement(statement, scope) { condition ->
+                val guard = evaluatedValue(condition, CorePrelude.boolType())
+                scope to guard.term
+            }
+            if (updated != null) {
+                scope = updated
+                return
+            }
             when (statement) {
                 is VarStmt -> {
                     checkShadow(statement.name, statement.span)

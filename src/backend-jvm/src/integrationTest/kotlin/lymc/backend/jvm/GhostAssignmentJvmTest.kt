@@ -1,0 +1,120 @@
+package lymc.backend.jvm
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.jar.JarFile
+import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import lymc.elab.LogicDiagnostic
+import lymc.erasure.lowerEffectToMir
+import lymc.erasure.lowerToMir
+import lymc.toolchain.CompilationSession
+import lymc.translation.validation.CheckedEffectMir
+import lymc.translation.validation.CheckedMir
+import org.jetbrains.org.objectweb.asm.ClassReader
+import org.jetbrains.org.objectweb.asm.Opcodes
+import org.jetbrains.org.objectweb.asm.tree.ClassNode
+import org.junit.jupiter.api.io.TempDir
+
+class GhostAssignmentJvmTest {
+    @TempDir lateinit var root: Path
+
+    private fun fixture(pkg: String, name: String): Path {
+        val file = "Ghost$name.lym"
+        return Files.copy(Path.of("../../tests/fixtures/program-contracts/surface", file), root.resolve(pkg).createDirectories().resolve(file))
+    }
+
+    private fun reject(file: Path, source: String, reason: String) {
+        file.writeText(source)
+        val failure = assertFailsWith<LogicDiagnostic> {
+            CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        }
+        assertContains(failure.message.orEmpty(), reason)
+    }
+
+    @Test fun bothArmsUseTheSameIncomingVersionsAndInnerBindingsStayLocal() {
+        val file = fixture("ghosts", "Branches")
+        val source = file.readText()
+        val entry = CompilationSession().use { it.check(listOf(file), listOf(root)).program("ghosts.run").prepare() }
+        val jar = root.resolve("branches.jar")
+        generateJvmFixture(CheckedMir.verifyErasure(entry, lowerToMir(entry))).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("(7, 9)", it.display()) }
+        reject(file, source.replace("old = 2", "old = 1"), "check failed")
+        reject(file, source.replace("return seed", "return next"), "next")
+        reject(file, source.replace("tally = Nat.Succ(x)", "tally = false"), "type mismatch")
+        reject(file, source.replace("return x", "return tally"), "ghost binding")
+    }
+
+    @Test fun aLogicalModelIsFrozenInAClosureWithoutAnExtraCapture() {
+        val file = fixture("ghostrank", "Closure")
+        val source = file.readText()
+        val checked = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(checked.effectExecutionEntry("ghostrank.main"))
+        val jar = root.resolve("captured.jar")
+        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("7", it.display()) }
+        JarFile(jar.toFile()).use { archive ->
+            val classes = archive.entries().asSequence().filter { it.name.endsWith(".class") }.map {
+                val node = ClassNode()
+                archive.getInputStream(it).use { input -> ClassReader(input.readBytes()).accept(node, ClassReader.SKIP_CODE) }
+                node
+            }.toList()
+            val closure = classes.single { it.interfaces.any { type -> type.contains("\$Closure") } }
+            val field = closure.fields.single { it.access and Opcodes.ACC_STATIC == 0 }
+            assertContains(field.desc, "\$Nominal")
+        }
+        reject(file, source.replace("version = Model(2)", "version = saved"), "check failed")
+        reject(file, source.replace("c.value = n", "c.value = version.value"), "ghost binding")
+    }
+
+    @Test fun joiningTwoProofLocalsEvaluatesTheRuntimeGuardExactlyOnce() {
+        val file = root.resolve("calls").createDirectories().resolve("Calls.lym")
+        val source = """
+            package calls
+            import lym.core.*
+
+            public class Counter(var calls: Nat)
+            private fun test(c: Counter,flag: Bool): Bool #nothrow {
+                c.calls = Nat.Succ(c.calls)
+                return flag
+            }
+            private fun change(flag: Bool): Nat #nothrow {
+                val c = Counter(0)
+                ghost var x: Nat = 1
+                ghost var y: Nat = 2
+                ghost val before = x
+                x = Nat.Succ(x)
+                check { before == 1 } by proof { @exact(refl) }
+                if (test(c,flag)) {
+                    x = Nat.Succ(x)
+                    y = x
+                } else {
+                    x = Nat.Succ(y)
+                    y = x
+                }
+                check { x == y } by proof { @exact(refl) }
+                return c.calls
+            }
+            public fun main(): List<Nat> #nothrow = [change(false),change(true)]
+        """.trimIndent()
+        file.writeText(source)
+        val checked = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(checked.effectExecutionEntry("calls.main"))
+        val jar = root.resolve("guard.jar")
+        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("[1, 1]", it.display()) }
+        reject(file, source.replace("x = Nat.Succ(x)\n    check", "x = Nat.Succ(x)\n    ghost { c.calls = 2 }\n    check"),
+            "ghost block")
+        reject(file, source.replace("before == 1", "before == 2"), "check failed")
+        reject(file, source.replace("ghost var x: Nat", "ghost var flag: Nat"), "shadows")
+        reject(file, source.replace("ghost val before = x", "val nested = { x = 7\n        1 }\n    ghost val before = x"),
+            "control-flow transition")
+        reject(file, source.replace("if (test(c,flag))", "ghost val hidden = flag\n    if (hidden)"), "ghost binding")
+    }
+}

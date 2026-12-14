@@ -18,7 +18,11 @@
 
 **局部 Ghost 在普通运行中的额外操作和存储均为零。** 它在形成实际工作体时已与计算分离。擦除须保留返回、堆修改、对象身份、别名、异常和终止行为，也须保留实际读写和调用的顺序与次数。对一个已经写成普通调用的效果计算，随后只用它的结果做证明也会照常执行该调用。
 
-`ghost var` 可在当前作用域内更新。赋值右侧按纯全表达式检查，每次更新生成一个逻辑版本。之前绑定的值及证明保留各自的旧版本。可以在普通分支中更新辅助量，也可以在 `ghost { ... }` 内使用仅供证明的条件分支。块内声明的局部在块外不可见，更新外层辅助量后的证明可见其新值。下例同时检查两个逻辑分支，整个条件和赋值都从普通执行中擦除。[完整分支用例](../../tests/fixtures/program-contracts/surface/GhostBranches.lym)
+`ghost var` 可在当前作用域内更新。赋值右侧按纯全表达式检查，每次更新生成一个逻辑版本。之前绑定的值及证明保留各自的旧版本。可以在普通分支中更新辅助量，也可以在 `ghost { ... }` 内使用仅供证明的条件分支。块内声明的局部在块外不可见，更新外层辅助量后的证明可见其新值。新声明的 `ghost var` 不得遮蔽已有名字。作为值求值的嵌套块不能改写外层辅助变量。
+
+在普通 `if` 的两臂都只做辅助更新时，各分支从同一份旧状态开始，按各自的赋值顺序计算新状态。普通条件仍实际求值一次，即使两个分支都更新多个变量也一样。只有显式的 `ghost` 块能用逻辑条件决定更新。[条件求值、作用域与闭包的 JVM 回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/GhostAssignmentJvmTest.kt)
+
+下例同时检查两个逻辑分支，整个条件和赋值都从普通执行中擦除。[完整分支用例](../../tests/fixtures/program-contracts/surface/GhostBranches.lym)
 
 ```lym source=../../tests/fixtures/program-contracts/surface/GhostBranches.lym
     ghost val logical = flag
@@ -36,7 +40,7 @@
 
 循环内可以创建本轮使用的辅助量，也可以更新外层的 `ghost var`。循环入口、各回边和提前出口须分别证明联合不变量或出口条件。下一轮通过命题中的存在见证取得辅助值。运行时循环状态只保存普通局部量。 [循环的逻辑辅助量](../../tests/fixtures/program-contracts/surface/GhostLoopHistory.lym)
 
-返回闭包的函数可以在创建时冻结辅助模型，供回调体内的证明读取。回调中可以声明并更新自己的辅助变量。外层模型的大小及宇宙层级均不增加实际捕获。一个只需要 `Cell` 的回调即使使用 `Type 3` 的证明模型，仍只有这一个实际捕获字段。[有状态闭包示例](../../tests/fixtures/program-contracts/surface/GhostClosure.lym)
+返回闭包的函数可以在创建时冻结辅助模型，供回调体内的证明读取。回调中可以声明并更新自己的辅助变量。冻结的逻辑项所依赖的运行值须能从原闭包的参数及捕获中取得。外层模型的大小及宇宙层级均不增加实际捕获。一个只需要 `Cell` 的回调即使使用 `Type 3` 的证明模型，仍只有这一个实际捕获字段。[有状态闭包示例](../../tests/fixtures/program-contracts/surface/GhostClosure.lym)
 
 `context` 参数是否擦除取决于用途。提供实际运算方法的数据结构仍可能参与执行，证明字段与类型部分可按阶段规则擦除。
 
