@@ -16,6 +16,32 @@ public inductive class ValueContract<sig: Signature.{h}>(
 public ghost fun bothResults<sig: Signature.{h}>(left: ResultClause<sig>,right: ResultClause<sig>):
     ResultClause<sig> #transparent = { x,y -> And<left(x,y),right(x,y)> }
 
+// A closed total protocol always has one static admission test and one
+// result relation. A fragment contributes a relation without changing entry.
+public type Contract(sig: Signature.{h}) = ValueContract<sig>
+
+public inductive class ContractFragment<sig: Signature.{h}>(
+    guarantees: ResultClause<sig>): Type (h + 1)
+
+public ghost fun onReturn<sig: Signature.{h}>(post: ResultClause<sig>): ContractFragment<sig>
+    #transparent = ContractFragment<sig>(post)
+
+public ghost fun bothFragments<sig: Signature.{h}>(first: ContractFragment<sig>,second: ContractFragment<sig>):
+    ContractFragment<sig> #transparent =
+    onReturn<sig>(bothResults<sig>(first.guarantees,second.guarantees))
+
+public ghost fun complete<sig: Signature.{h}>(accepts: sig.Arg -> Prop,post: ContractFragment<sig>):
+    Contract<sig> #transparent = ValueContract<sig>(accepts,post.guarantees)
+
+public ghost fun contractEntry<sig: Signature.{h}>(c: Contract<sig>,x: sig.Arg): Prop
+    #transparent = c.accepts(x)
+
+public ghost fun contractResult<sig: Signature.{h}>(c: Contract<sig>,x: sig.Arg,y: sig.Ret(x)): Prop
+    #transparent = c.guarantees(x,y)
+
+public ghost fun fragmentResult<sig: Signature.{h}>(c: ContractFragment<sig>,x: sig.Arg,y: sig.Ret(x)): Prop
+    #transparent = c.guarantees(x,y)
+
 public type ValueSatisfies(sig: Signature.{h},f: (x: sig.Arg) -> sig.Ret(x),c: ValueContract<sig>) =
     (x: sig.Arg, c.accepts(x)) -> c.guarantees(x,f(x))
 
