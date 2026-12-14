@@ -14,6 +14,7 @@ import lymc.frontend.spanOf
 import lymc.signature.preludeName
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -21,6 +22,26 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LogicProofScriptsTest {
+    @Test
+    fun branchConsequencesAreSharedAndRebasedOnlyInsideTheirScope() {
+        val common = LogicScope().extend("P", prop()).extend("p", bound(0))
+        var queries = 0
+        val branch = common.extend("q", bound(1)).withFact(bound(0), constructorEquation = true).withDerivedFacts {
+            queries++
+            listOf(bound(1), bound(0))
+        }
+        val changed = branch.extend("r", bound(2)).refineFacts(3, mapOf(1 to bound(0)))
+        val sibling = common.extend("r", bound(1)).enterProofBlock(branch, spanOf("", 0, 0, "Other.lymx"))
+        assertEquals(listOf(bound(1)), changed.constructorEquations().toList())
+        assertTrue(sibling.constructorEquations().none())
+        assertTrue(branch.leaveValueBlock(common).localFacts().none())
+        assertEquals(0, queries)
+        assertEquals(listOf(bound(1)), sibling.localFacts().toList())
+        assertEquals(listOf(bound(1), bound(0), bound(1)), changed.localFacts().toList())
+        assertEquals(listOf(bound(0), bound(1), bound(0)), branch.localFacts().toList())
+        assertEquals(1, queries)
+    }
+
     @Test
     fun leavingADeepValueBlockRestoresShadowedNamesWithoutLosingReplySlots() {
         val root = LogicScope().extend("x", prop(), isContext = true)

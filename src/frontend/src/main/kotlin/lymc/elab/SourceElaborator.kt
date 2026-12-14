@@ -967,7 +967,7 @@ internal data class LogicScope(
     private val evaluationObservations: PersistentMap<Int, EffectEvaluationObservation> = persistentHashMapOf(),
     private val hiddenBindings: Set<Int> = emptySet(),
     private val anonymousProofBindings: Set<Int> = emptySet(),
-    private val facts: PersistentList<LocalFact> = persistentListOf(),
+    private val facts: PersistentList<FactGroup> = persistentListOf(),
     private val contextBindings: PersistentMap<Int, Int> = persistentMapOf(),
     private val contextDepth: Int = 0,
     val instanceRules: List<ScopedInstanceRule> = emptyList(),
@@ -995,7 +995,21 @@ internal data class LogicScope(
         val parameterGroups: ApplicationGroups? = null,
         val effectGroup: EffectGroupPrefix? = null,
     )
-    internal data class LocalFact(val proof: LymTerm, val depth: Int, val constructorEquation: Boolean)
+    internal sealed interface FactGroup {
+        val depth: Int
+        val proofs: List<LymTerm>
+        data class Given(val proof: LymTerm, override val depth: Int, val constructorEquation: Boolean) : FactGroup {
+            override val proofs = listOf(proof)
+        }
+        class Derived(override val depth: Int, derive: () -> List<LymTerm>) : FactGroup {
+            override val proofs by lazy(LazyThreadSafetyMode.NONE, derive)
+        }
+
+        fun rebase(newDepth: Int, transform: (LymTerm) -> LymTerm?): FactGroup? = when (this) {
+            is Given -> transform(proof)?.let { copy(proof = it, depth = newDepth) }
+            is Derived -> Derived(newDepth) { proofs.mapNotNull(transform) }
+        }
+    }
     internal data class ProofInductionOrigin(val constructor: LName, val fieldOffset: Int, val fieldPosition: Int)
 
     fun entryField(receiver: LymTerm, field: NominalFieldName): LymTerm? =
@@ -1200,10 +1214,15 @@ internal data class LogicScope(
     }
 
     fun withFact(proof: LymTerm, constructorEquation: Boolean = false) =
-        copy(facts = facts.add(LocalFact(proof, bindings.size, constructorEquation)))
+        copy(facts = facts.add(FactGroup.Given(proof, bindings.size, constructorEquation)))
 
-    fun constructorEquations(): Sequence<LymTerm> = facts.asReversed().asSequence().filter { it.constructorEquation }
-        .map { it.proof.weaken(bindings.size - it.depth) }
+    /** Derived evidence is scoped to the original branch. Do not compare unrelated
+     * conditions unless the branch actually asks for its consequences. */
+    fun withDerivedFacts(derive: () -> List<LymTerm>) =
+        copy(facts = facts.add(FactGroup.Derived(bindings.size, derive)))
+
+    fun constructorEquations(): Sequence<LymTerm> = facts.asReversed().asSequence()
+        .filterIsInstance<FactGroup.Given>().filter { it.constructorEquation }.map { it.proof.weaken(bindings.size - it.depth) }
 
     fun withEvaluationObservation(position: Int, observation: EffectEvaluationObservation) =
         copy(evaluationObservations = evaluationObservations.put(position, observation))
@@ -1270,7 +1289,7 @@ internal data class LogicScope(
             if (lost) unavailable.putIfAbsent(name, span)
         }
         val capturedFacts = captured.facts.mapNotNull { fact ->
-            fact.proof.inSharedScope(fact.depth)?.let { fact.copy(proof = it, depth = minOf(fact.depth, shared)) }
+            if (fact.depth <= shared) fact else fact.rebase(shared) { it.inSharedScope(fact.depth) }
         }
         val suppressedNames = hiddenNames + unavailable.keys
         val suppressedBindings = proofBindingPositions().filter {
@@ -1291,8 +1310,11 @@ internal data class LogicScope(
         )
     }
 
-    fun localFacts(): Sequence<LymTerm> =
-        facts.asReversed().asSequence().map { it.proof.weaken(bindings.size - it.depth) }
+    fun localFacts(): Sequence<LymTerm> = sequence {
+        for (fact in facts.asReversed()) {
+            for (proof in fact.proofs.asReversed()) yield(proof.weaken(bindings.size - fact.depth))
+        }
+    }
 
     fun localEvidence(includeGhostValues: () -> Boolean = { false }): Sequence<LymTerm> = sequence {
         yieldAll(localFacts())
@@ -1327,9 +1349,11 @@ internal data class LogicScope(
         return copy(facts = facts.map { fact ->
             // The motive generalizes a whole evaluated local, including its initializer.
             // Replacing only the slot in its let would leave the old value in the proof.
-            val proof = fact.proof.weaken(outerDepth - fact.depth)
-            val abstracted = abstractProgramLocals(proof, outerDepth, replacements.keys)
-            fact.copy(proof = abstracted.instantiateArguments(arguments), depth = bindings.size)
+            checkNotNull(fact.rebase(bindings.size) { proof ->
+                val lifted = proof.weaken(outerDepth - fact.depth)
+                val abstracted = abstractProgramLocals(lifted, outerDepth, replacements.keys)
+                abstracted.instantiateArguments(arguments)
+            })
         }.toPersistentList())
     }
 
@@ -1343,7 +1367,7 @@ internal data class LogicScope(
         if (recursion != null && inductionOrigin(position) == null) return true
         if (target?.usesOuterBinder(bindings.lastIndex - position) == true) return true
         if (aliases.values.any { it.depth > position && it.term?.usesOuterBinder(it.depth - 1 - position) != false }) return true
-        if (facts.any { it.depth > position && it.proof.usesOuterBinder(it.depth - 1 - position) }) return true
+        if (facts.any { fact -> fact.depth > position && fact.proofs.any { it.usesOuterBinder(fact.depth - 1 - position) } }) return true
         return (position + 1 until bindings.size).any { bindings[it].type.usesOuterBinder(it - 1 - position) }
     }
 

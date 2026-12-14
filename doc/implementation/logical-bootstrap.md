@@ -87,6 +87,10 @@ Prelude 提供带异常类别计数的 `ExceptionCallbackResult` 及其结果投
 
 纳入数组下标相等定理后，安装版从工作区一次核验清单中的 140 份源码与 22 个包，用时 3.04 秒。第二个进程用 1.46 秒恢复同一个 `<prelude>`，源码重新定型与工件写入次数均为零。
 
+工作区中[浮点分类](../../prelude/lym/core/Float64.lymx)的连续条件涉及很大的自然数。原来每进一个分支就把之前所有反射证明的条件与本次条件做定义相等比较，即使分支不使用这些证明，也可能耗尽 512 MiB 堆。现在[布尔分支](../../src/frontend/src/main/kotlin/lymc/elab/BooleanReflection.kt)先保留原作用域和分支等式，查询证据时再推导相应结论。同一分支复用推导结果。跨作用域保留和特化这些证据时，仍按[实际绑定位置](../../src/frontend/src/test/kotlin/lymc/elab/LogicProofScriptsTest.kt)替换或丢弃。工作区源码没有因此获得随附 Prelude 的原生算术绑定。
+
+在 342 份源码的清单上，安装版以 512 MiB 堆和空用户目录运行 `prelude --source-root prelude --work --timings`，一次用时 6.14 秒，定型尝试 6,287 次，发布一次。第二个进程用时 2.17 秒，恢复同一模块，定型和发布均为零。两次的 30 个包、导出与公理报告相同。
+
 ### 会话内模块复用
 
 轻量检查器和 JVM 编译器共用 `CompilationSession`。命令行每次启动一个会话，进程内调用方可以在同一会话反复调用 `check(files, roots)`，并从成功结果选择运行入口。结果的 `rebuiltModules` 记录重新定型并安装的模块，`reusedModules` 记录会话内复用的模块。 [会话入口](../../src/toolchain/src/main/kotlin/lymc/toolchain/CompilationSession.kt)
