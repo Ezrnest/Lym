@@ -42,10 +42,11 @@ internal data class PublishedJvmFixture(
 
 internal fun publishJvmFixtureLibrary(
     source: Path, sourceRoot: Path, jar: Path, entries: List<String>,
+    dependencies: List<LogicLibraryInput> = emptyList(),
     checkTargets: (LibraryTargets) -> Unit = {},
 ): PublishedJvmFixture {
     val surface = jar.resolveSibling(jar.fileName.toString().removeSuffix(".jar") + ".lymlib")
-    val (logic, publication) = CompilationSession().use { session ->
+    val (logic, publication) = CompilationSession(dependencies).use { session ->
         session.publishExecutables(listOf(source), listOf(sourceRoot), surface, entries) { selected ->
             checkTargets(selected)
             val programs = selected.programs.values.toList()

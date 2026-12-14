@@ -1,0 +1,42 @@
+package sortdemo
+
+import lym.core.*
+import lym.logic.And
+import lym.collections.listSize
+import sortlaw.*
+
+// All keys are equal. Both size and order are correct even if the input
+// contained two or more occurrences of a different key.
+private fun fill(xs: List<Nat>): List<Nat> #transparent = when (xs) {
+    case List.nil => []
+    case List.cons(x,tail) => List.cons(1,fill(tail))
+}
+
+private theorem reflexive(o: Order<Nat>,b: Bool):
+    o.le(1,1) == b -> o.le(1,1) == true by proof {
+    when (b) {
+        case true => { @intro(hit) @exact(hit) }
+        case false => { @intro(miss) @exact(o.reverse(1,1,miss)) }
+    }
+}
+
+private theorem uniform(o: Order<Nat>,xs: List<Nat>):
+    And<below(o,1,fill(xs)),sorted(o,fill(xs))> by proof {
+    @induct(xs) {
+        case List.nil => @exact(And(True.intro,True.intro))
+        case List.cons(x,tail) with ih =>
+            @exact(And(And(reflexive(o,o.le(1,1),eqRefl(o.le(1,1))),ih.left),ih))
+    }
+}
+
+private theorem sameLength(xs: List<Nat>): listSize(fill(xs)) == listSize(xs) by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(x,tail) with ih => { @rewrite(ih) @exact(refl) }
+    }
+}
+
+public fun uniformSort(o: Order<Nat>)(items: List<Nat>): List<Nat>
+    #orderedBy(o) by proof { @exact(uniform(o,items).right) }
+    #ensures { listSize(result) == listSize(items) } by proof { @exact(sameLength(items)) }
+    = fill(items)

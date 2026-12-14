@@ -163,6 +163,10 @@ fun process<A>(order: Order<A>, xs: List<A>,
 
 ## 验收与反例
 
+[两种排序](../../../examples/program-contracts/README.md#一份排序协议两种算法)使用同一份 `sorting(o)`。实际比较函数及其全预序证明放在 `Order<A>` 中。插入排序按有序后缀归纳，选择排序每轮证明取出的是最小元素并保留其余全部元素。两边给出的排列证明都由保留、交换和复合等普通构造器组成。[独立定理](../../../examples/program-contracts/sorting/analysis/Counts.lymx)只用公开排列关系，证明任意布尔测试的命中次数不变，再由此导出成员关系保持。该规格不承诺等价元素之间的稳定顺序。
+
+[独立发布测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SortingContractJvmTest.kt)先发布规格并移走其源码，再分别发布实现。第三方只见规格接口，运行客户还可见两个实现的公开接口。[用同一元素填满原长度](../../../tests/fixtures/program-contracts/sorting/Uniform.lymx)能证明有序和长度保持，无法满足要求重数保持的协议。把客户指定的比较器换成另一份同型比较器也不能通过。
+
 | 必验场景 | 必须通过 | 必须拒绝或区分 |
 | --- | --- | --- |
 | 片段与手写条款 | 同一函数用两种写法，得到相同的调用义务、后件、判定次数和失败行为 | 前提次序交换导致首个异常不同，或者同组两次指定写上界 |

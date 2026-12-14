@@ -33,7 +33,10 @@ tasks.register<Test>(integrationTest.name) {
     testClassesDirs = integrationTest.output.classesDirs
     classpath = integrationTest.runtimeClasspath
     inputs.files(rootProject.fileTree("tests/fixtures/program-contracts") {
-        include("quicksort/jvm/**/*.lym", "measured-linked-loop/**/*.lym")
+        include("quicksort/jvm/**/*.lym", "measured-linked-loop/**/*.lym", "sorting/**/*.lymx")
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree("examples/program-contracts/sorting") {
+        include("**/*.lym", "**/*.lymx")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     shouldRunAfter(tasks.test)
 }
