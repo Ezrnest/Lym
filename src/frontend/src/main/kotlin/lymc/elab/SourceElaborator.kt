@@ -615,7 +615,7 @@ class SourceElaborator(
                                 method.declaredVisibility == Visibility.PRIVATE || method.declaredVisibility == Visibility.PROTECTED ||
                                 method.declaration.decisionFor != null ||
                                 method.declaration.intrinsic != null && (!indexed || method.declaration.indexedOperation == null) ||
-                                (method.declaration.usesEffectWorker && method.declaration.typeParams.isNotEmpty()) ||
+                                (method.nominalKind().virtual && method.declaration.typeParams.isNotEmpty()) ||
                                 method.declaration.typeParams.any { parameter -> declaration.typeParams.any { it.name == parameter.name } }
                         }) {
                         throw LogicDiagnostic(declaration.span,

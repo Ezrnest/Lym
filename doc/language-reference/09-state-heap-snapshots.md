@@ -70,6 +70,10 @@ public class Vault(private var value: Nat) {
 
 只含主构造可变字段的封闭类可在字段类型中引用自身的引用类型，例如 `class Node(var next: Option<Node>)`。修改该字段可形成环。多个结果字段可以引用同一对象。命令行按退出时的运行字段作树形展示，遇到环时报告展示失败。 [环形链表程序](../../examples/program-contracts/ring/rings/Nodes.lym)
 
+### 方法自身的类型参数
+
+普通类的非虚方法可以声明独立的类型参数。给定 `Box<A: Type>` 和方法 `choose<B: Type>(fallback: B, f: fun(A): B #throws Exception, take: Bool): B #throws Exception`，当 `flags` 的类型是 `Box<Bool>` 时，`flags.choose<Nat>(0,{ b -> if (b) 7 else 1 },true)` 固定 `A = Bool`、`B = Nat`。点号调用从接收者推断类参数，显式类型实参只对应方法自身的参数。普通实参和预期结果能确定方法参数时可省略它们。不能重复传入接收者的类型参数，也不能在同一方法中重用类参数名。[类型推断、拒绝与执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/PartialIndexedStateJvmTest.kt)
+
 ## 普通类的父视图
 
 ### 构造和字段视图

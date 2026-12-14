@@ -2714,7 +2714,6 @@ internal fun elaborateEffectBody(
             val telescope = invocation.telescope
             val typeCount = telescope.typeParameters.size
             val applied = call.callee as? Expr.TypeApply
-            val explicitTypes = applied?.args.orEmpty()
             val named = invocation as? EffectInvocation.Named
             if (prefix == null && named != null && terms.effectWorkerGroups(named.name) != null) {
                 throw LogicDiagnostic(call.span, "a contracted function requires separate parameter groups")
@@ -2722,11 +2721,17 @@ internal fun elaborateEffectBody(
             if (invocation is EffectInvocation.Peer && terms.effectWorkerGroups(invocation.name) != null) {
                 throw LogicDiagnostic(call.span, "a recursive call cannot bypass a contracted parameter group")
             }
-            val explicitTypeCount = if (named?.target?.nominalOwner != null && invocation.arguments.size > call.args.size) 0 else typeCount
+            // The installed receiver is Owner<A,...> under the combined telescope.
+            // In receiver syntax the written arguments start after the owner's prefix.
+            val ownerCount = if (named?.target?.nominalOwner != null && invocation.arguments.size > call.args.size) {
+                generateSequence(telescope.parameterTypes.first()) { (it as? LymTerm.App)?.function }.count { it is LymTerm.App }
+            } else 0
+            val explicitTypes = if (applied == null || applied.args.isEmpty()) emptyList() else
+                List(ownerCount) { TypeAst.Hole(call.span) } + applied.args
             val universeParameters = named?.target?.universeParameters.orEmpty()
             val explicitLevels = applied?.universeArgs?.map(terms::levelTerm)
             if (typeCount != 0 && named == null || applied != null && (named == null ||
-                    explicitTypes.size > explicitTypeCount || explicitTypes.isEmpty() && explicitLevels == null ||
+                    explicitTypes.size > typeCount || explicitTypes.isEmpty() && explicitLevels == null ||
                     explicitLevels != null && explicitLevels.size != universeParameters.size)) {
                 throw LogicDiagnostic(call.span, "wrong type arguments for effectful call to '${invocation.name}'")
             }

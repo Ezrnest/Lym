@@ -8,6 +8,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
 import lymc.mir.MirEffectBlock
 import lymc.mir.MirEffectEdge
@@ -20,6 +21,41 @@ import org.junit.jupiter.api.io.TempDir
 
 class PartialIndexedStateJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun typeArgumentsOfAFinalMethodFollowTheReceiversParameters() {
+        val file = root.resolve("methods").createDirectories().resolve("Entry.lym")
+        val source = """
+            package methods
+            import lym.core.*
+            public class Box<A: Type>(var item: A) {
+                public fun choose<B: Type>(fallback: B, f: fun(A): B #throws Exception, take: Bool): B #throws Exception {
+                    if (take) { return f(this.item) }
+                    return fallback
+                }
+            }
+            public fun entry(n: Nat): Pair<Nat,Bool> #nothrow = try {
+                val nums = Box<Nat>(n)
+                val flags = Box<Bool>(true)
+                val a = flags.choose<Nat>(0,{ b -> if (b) n else 1 },true)
+                val b = nums.choose(false,{ x -> true },false);
+                (a,b)
+            } catch { case err: Exception => (0,true) }
+        """.trimIndent()
+        file.writeText(source)
+        val compilation = CompilationSession().use { compiler ->
+            val checked = compiler.check(listOf(file), listOf(root))
+            for (bad in listOf("choose<Bool>", "choose<Bool,Nat>")) {
+                file.writeText(source.replace("choose<Nat>", bad))
+                assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("methods.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("methods.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(7, false)", runtime.display(7)) }
+    }
 
     @Test fun aGenericAccumulatorCarriesOnlyValuesBetweenIterations() {
         val source = root.resolve("acc").createDirectories().resolve("Entry.lym")
