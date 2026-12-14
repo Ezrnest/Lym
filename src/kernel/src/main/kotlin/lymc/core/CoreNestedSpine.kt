@@ -3,6 +3,7 @@ package lymc.core
 /** A checked, unindexed uniform container with empty and head/tail constructors. */
 internal data class CoreNestedSpine(
     val head: LymTerm.Const,
+    val recursorName: LName,
     val empty: LName,
     val cons: LName,
     val emptyFirst: Boolean,
@@ -35,7 +36,8 @@ internal data class CoreNestedSpine(
             val fields = family.constructors.single { it.name == cons.constructorName }.telescope.parameters
             val expectedTail = LymTerm.Const(family.name, family.levelArguments).app(bound(1))
             if (!fields[1].type.sameStructure(bound(0)) || !fields[2].type.sameStructure(expectedTail)) return null
-            return CoreNestedSpine(head, empty.constructorName, cons.constructorName, recursor.constructorCases.first() == empty)
+            return CoreNestedSpine(head, recursor.recursorName, empty.constructorName, cons.constructorName,
+                recursor.constructorCases.first() == empty)
         }
     }
 }

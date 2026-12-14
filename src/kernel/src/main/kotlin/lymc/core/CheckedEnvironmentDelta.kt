@@ -181,7 +181,7 @@ internal class CheckedEnvironmentDelta private constructor(
                 }) return null
             for (family in additions.allInductives()) {
                 val nested = family.nestedRecursor ?: continue
-                if (nested.nestedSpines.any { !requireDeclaration(it.head.name.child("rec")) }) return null
+                if (!nested.traversalRecursors.all(::requireDeclaration)) return null
             }
             fun acceptLiteral(literal: CoreLiteral): Boolean =
                 when (literal) {

@@ -332,7 +332,7 @@ internal class LogicTerms(
     private val onContext: ((ContextTrace) -> Unit)? = null,
     private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
     private val ruleGroup: (LName) -> List<LName>? = { null },
-    canUseEliminator: (LName) -> Boolean = { true },
+    private val canUseEliminator: (LName) -> Boolean = { true },
     private val exceptionClass: (LName) -> ExceptionAncestry? = { null },
     private val exceptionLineage: (LName) -> List<LName> = { emptyList() },
 ) {
@@ -822,7 +822,8 @@ internal class LogicTerms(
     private fun lexicalCandidates(spelling: String, where: SourceSpan): List<LogicNameBinding> =
         checkedLexicalCandidates(lexicalNames[spelling].orEmpty()) { owner, member ->
             val family = kernel.environment.lookupInductive(owner) ?: throw LogicPendingDeclaration(owner, where)
-            family.nestedRecursor?.recursorName == member || family is LRecordClass && member in family.projectionNames
+            if (family.nestedRecursor?.recursorName == member) canUseEliminator(member)
+            else family is LRecordClass && member in family.projectionNames
         }
 
     private fun lexicalCallHead(spelling: String, scope: LogicScope, where: SourceSpan): LexicalCallHead {

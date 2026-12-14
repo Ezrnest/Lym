@@ -81,6 +81,8 @@
 | `List<List<Tree<A>>>` | 内层列表用 `P` 和内层尾部假设，外层用整行假设和外层尾部假设。两套列表动机以不同的元素类型实例化，按实际内外层空与非空构造器分别归约 |
 | `Row<Tree<A>, n>` | `Q(n,row)` 依赖长度和行。空行在零处，`more` 用 `P(x)` 和 `Q(k,tail)` 得 `Q(Succ(k),more(x,tail))`。整个节点取得与该字段的实际 `n` 相符的命题 |
 
+**发布权限。** `Tree.nestedRec` 在归约时调用每个已选容器的普通消去器，因此公开它还要核对这些消去器均公开。`Box` 隐藏空构造器时，在有权使用该构造器的文件中仍可做嵌套归纳，客户保留普通 `Tree.rec`。重放快照和导入公开接口时分别核对。若只修改接口，保留 `Box` 的构造器、移除 `Box.rec` 却继续提供 `Tree.nestedRec`，也须拒绝。[可见性和换库实验](acceptance.md#嵌套消去器的公开权限)
+
 新增嵌套形状时先在内核检查生成签名和每条归约前后的类型，再验证源码声明、导入、重新发布及重放。容器定义或消去权限变化后，重新检查依赖它的族。 [嵌套消去跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt) · [索引匹配](../../implementation/dependent-constructor-indices.md)
 
 ## 计算方程与终止性

@@ -142,26 +142,31 @@ internal fun checkScopedCoreReferences(
     }
 }
 
-/** Branch binders inherit their checked constructor telescope. All authored operands are still visited. */
+/** Motive and branch binders inherit the checked eliminator telescope. All authored operands are still visited. */
 private fun CoreRecursor.forEachEliminationReferenceRoot(
     head: LymTerm.Const, arguments: List<LymTerm>, visit: (LymTerm) -> Unit,
 ) {
     val levels = universeParameters.zip(head.levels).toMap()
+    val cases = if (traversalRecursors.isEmpty()) constructorCases else inductionCases()
     var telescope = declaration.type
     for ((index, argument) in arguments.withIndex()) {
         val binder = telescope as? LymTerm.Pi
-        val case = constructorCases.getOrNull(index - caseArgumentOffset)
-        if (case == null || binder == null || argument !is LymTerm.Lam) {
+        val case = cases.getOrNull(index - caseArgumentOffset)
+        val motive = index in motiveArgumentOffset until caseArgumentOffset
+        if ((!motive && case == null) || binder == null || argument !is LymTerm.Lam) {
             visit(argument)
         } else {
             var expected = binder.domain.instantiateLevels(levels).instantiateArguments(arguments.subList(0, index))
             var branch: LymTerm = argument
-            for (position in 0 until case.fieldCount + case.recursiveFields.size) {
-                val parameter = expected as? LymTerm.Pi ?: break
-                val lambda = branch as? LymTerm.Lam ?: break
-                if (lambda.domain != parameter.domain) visit(lambda.domain)
-                expected = parameter.codomain
-                branch = lambda.body
+            // Motives end in a sort. A case may return a function whose
+            // own binders must still be checked in the author's scope.
+            val fields = case?.let { it.fieldCount + it.recursiveFields.size }
+            var position = 0
+            while (expected is LymTerm.Pi && branch is LymTerm.Lam && (fields == null || position < fields)) {
+                if (branch.domain != expected.domain) visit(branch.domain)
+                expected = expected.codomain
+                branch = branch.body
+                position++
             }
             visit(branch)
         }

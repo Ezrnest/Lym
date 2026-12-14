@@ -509,9 +509,17 @@ class CheckedModule private constructor(
     fun hasPropOnlyElimination(family: LName): Boolean =
         checked.environment.lookupInductive(family)?.recursor?.motivePolicy == CoreRecursorMotivePolicy.PROP_ONLY
 
-    fun hasCheckedFamilyMember(owner: LName, member: LName): Boolean {
+    /** A public nested recursor has already passed the container checks in
+     * its defining module. Only provisional names need local permissions. */
+    fun hasCheckedFamilyMember(owner: LName, member: LName, local: (LName) -> Boolean): Boolean {
         val family = checked.environment.lookupInductive(owner) ?: return false
-        return family.nestedRecursor?.recursorName == member || family is LRecordClass && member in family.projectionNames
+        val nested = family.nestedRecursor
+        if (nested?.recursorName == member) {
+            fun published(name: LName) = name in exports ||
+                interfaceImports?.contains(name) != false && imports.any { name in it.exports }
+            return published(member) || nested.traversalRecursors.all { published(it) || local(it) }
+        }
+        return family is LRecordClass && member in family.projectionNames
     }
 
     /** A source package may offer only an initial sequence of checked record values as parent roles. */
@@ -1604,11 +1612,12 @@ class InstallationTransaction internal constructor(
                 checkSupportType(recipe.name, recipe.type)
                 for (constructor in recipe.constructors) checkSupportType(constructor.name, constructor.type)
                 val family = checkNotNull(kernel.environment.lookupInductive(recipe.name))
-                val nested = family.nestedRecursor?.recursorName
-                if (nested != null && nested in publicNames &&
+                val nested = family.nestedRecursor
+                if (nested != null && nested.recursorName in publicNames &&
                     (family.recursor.recursorName !in publicNames || family.constructors.any { it.name !in publicNames } ||
-                        family is LRecordClass && !publicNames.containsAll(family.projectionNames))) {
-                    throw CoreKernelException("published nested recursor '$nested' exposes a private member")
+                        family is LRecordClass && !publicNames.containsAll(family.projectionNames) ||
+                        nested.traversalRecursors.any { it !in publicNames && it !in importedExports })) {
+                    throw CoreKernelException("published nested recursor '${nested.recursorName}' exposes a private member")
                 }
             }
             is CoreInterfaceEntry.Regenerate -> Unit
@@ -2809,6 +2818,11 @@ class InstallationTransaction internal constructor(
                 val visibleLayout = nominalLayoutTheoremOwner(name)?.let(::visibleInFile) == true
                 if (!visibleMember && !visibleLayout && !visibleEliminator(name) && !visibleRuleMember(name)) return false
             }
+            // A provisional local name can be shared before its container has
+            // been checked. Never confer more access than that container's recursor.
+            val recursor = priorEnvironment.lookupRecursorByName(name)
+            if (recursor != null && recursor.traversalRecursors.isNotEmpty() && !publicName(name) &&
+                recursor.traversalRecursors.any { !publicName(it) && !referenceVisible(it) }) return false
         }
         return outer?.referenceVisible(name) != false
     }
@@ -5322,7 +5336,9 @@ class InstallationTransaction internal constructor(
             }
         }
         recordName(family.recursor.recursorName, exportRecursor)
-        family.nestedRecursor?.let { recordName(it.recursorName, exportRecursor) }
+        family.nestedRecursor?.let { nested ->
+            recordName(nested.recursorName, exportRecursor && nested.traversalRecursors.all(::publicName))
+        }
     }
 
     /** A class owns a single source binding. The generated Core layout is part of that installation. */

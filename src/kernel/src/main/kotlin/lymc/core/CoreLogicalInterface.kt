@@ -89,7 +89,7 @@ private fun LymKernel.projectCore(
             val references = block.inductives.flatMapTo(mutableSetOf()) { member ->
                 termDependencies(member.type, null) + member.constructors.flatMap { termDependencies(it.type, null) }
             }
-            family.nestedRecursor?.nestedSpines?.mapTo(references) { it.head.name.child("rec") }
+            family.nestedRecursor?.let { references.addAll(it.traversalRecursors) }
             items[first] = Item(CoreInterfaceEntry.Inductives(block), references)
         }
     }
