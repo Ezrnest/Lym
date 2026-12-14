@@ -40,8 +40,8 @@ class Issuer:
             files.append(str(shutil.copy2(root / name, path)))
         return ["--source-root", str(source_root), *libraries, *files]
 
-    def publish(self, owner, root, paths, stage="publish", *, side="provider", dependencies=()):
-        library = self.directory / f"{owner}.lymlib"
+    def publish(self, owner, root, paths, stage="publish", *, side="provider", dependencies=(), archive=None):
+        library = self.directory / f"{archive or owner}.lymlib"
         inputs = ["--module", owner, *self.sources(root, side, paths, dependencies)]
         lines = self.audit.run(stage, self.audit.checker, [
             "publish", "--output", str(library), *inputs,
