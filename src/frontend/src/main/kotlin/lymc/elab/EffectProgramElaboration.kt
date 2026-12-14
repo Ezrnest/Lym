@@ -373,6 +373,7 @@ private data class LoopState(
     val conclusion: CheckedLoopExits? = null,
     val accessibility: SirLoopAccessibility? = null,
     val refinement: EffectValueRefinement? = null,
+    val rank: GhostLoopRank? = null,
 ) {
     fun originalValues(depth: Int): List<LymTerm> = variables.indices.map { bound(depth - 1 - outerDepth - it) }
 
@@ -1140,14 +1141,51 @@ internal fun elaborateEffectBody(
             return CheckedLocal(SirValue.Local(slot), bound(scope.bindings.lastIndex - slot))
         }
 
-        fun proveLoopProgress(loop: LoopState, span: SourceSpan, resumed: (Int) -> LymTerm): SirValue.Proof? {
-            val accessibility = loop.accessibility ?: return null
+        fun proveOnEdge(
+            at: LogicScope, input: LymTerm, observed: List<CheckedLocal>,
+            predicateUnderBinder: (LymTerm) -> LymTerm, initial: Boolean = false, prove: (LymTerm) -> LymTerm?,
+        ): LymTerm? {
+            val evaluations = observed.map(CheckedLocal::operand).distinct().sortedByDescending(SirValue.Local::index)
+                .mapNotNull { operand -> at.evaluationObservation(operand.index)?.let { CheckedEvaluation(operand, it) } }
+            if (evaluations.isEmpty()) return prove(input)
+            if (!initial) prove(input)?.let { return it }
+            fun solve(value: LymTerm, index: Int): LymTerm? {
+                val evaluation = evaluations.getOrNull(index) ?: return prove(value)
+                val actual = evaluation.local(at).term
+                val body = value.abstractOccurrences(actual) ?: return solve(value, index + 1)
+                val initializer = evaluation.initializer(at)
+                val proof = solve(body.instantiateArguments(listOf(initializer)), index + 1) ?: return null
+                val type = evaluation.type(at)
+                val family = LymTerm.Lam(type, predicateUnderBinder(body))
+                val subst = LymTerm.Const(LName("lym.core.subst"), listOf(level(1)))
+                return listOf(type, family, initializer, actual, evaluation.equality(at), proof)
+                    .fold(subst as LymTerm, LymTerm::App)
+            }
+            // Peel newer evaluations first, since their initializers can depend on earlier ones.
+            return solve(input, 0)
+        }
+
+        fun proveLoopProgress(state: LoopState, span: SourceSpan, resumed: (Int) -> CheckedLocal): SirValue.Proof? {
+            val accessibility = state.accessibility ?: return null
             val slot = accessibility.carriedSlot
             val depth = scope.bindings.size
-            val relation = accessibility.relation.weaken(depth - loop.outerDepth)
-            val goal = LymTerm.App(LymTerm.App(relation, resumed(slot)), loop.originalValues(depth)[slot])
-            val proof = terms.assumption(scope, goal)
-                ?: throw LogicDiagnostic(span, "loop back edge needs evidence for the actual next cursor")
+            val relation = accessibility.relation.weaken(depth - state.outerDepth)
+            val incoming = state.originalValues(depth)
+            val proof = if (slot != null) {
+                val goal = LymTerm.App(LymTerm.App(relation, resumed(slot).term), incoming[slot])
+                terms.assumption(scope, goal)
+                    ?: throw LogicDiagnostic(span, "loop back edge needs evidence for the actual next cursor")
+            } else {
+                val types = state.variables.map { it.typeAt(depth) }
+                val observed = types.indices.map(resumed)
+                val before = EffectCallOperands.pack(types, incoming)
+                val after = EffectCallOperands.pack(types, observed.map { it.term })
+                val rank = checkNotNull(state.rank)
+                proveOnEdge(scope, after, observed, { value ->
+                    LymTerm.App(LymTerm.App(relation.weaken(1), value), before.weaken(1))
+                }) { actual -> rank.step(scope, before, actual) }
+                    ?: throw LogicDiagnostic(span, "loop back edge needs the actual invariant and a strictly smaller ghost measure")
+            }
             return SirValue.Proof(proof)
         }
 
@@ -2028,7 +2066,8 @@ internal fun elaborateEffectBody(
             val restoredBack = backDestination?.takeUnless { it.crossesCleanup }
             val backProgress = restoredBack?.let { destination ->
                 proveLoopProgress(destination.iteration, expression.span) { slot ->
-                    original.getValue(outerBack[slot]).term
+                    original[outerBack[slot]] ?: throw LogicDiagnostic(expression.span,
+                        "cleanup must preserve the state used to prove the loop decrease")
                 }
             }
             val backCertificate = restoredBack?.let { destination ->
@@ -4299,30 +4338,6 @@ internal fun elaborateEffectBody(
         ): CheckedEffectRegion =
             reachedExit?.let(::finishExit) ?: finishRegion(steps.toList(), scope.bindings.size, end, actual) { output, _ -> terminal(output) }
 
-        fun proveOnEdge(
-            at: LogicScope, input: LymTerm, observed: List<CheckedLocal>,
-            predicateUnderBinder: (LymTerm) -> LymTerm, initial: Boolean = false, prove: (LymTerm) -> LymTerm?,
-        ): LymTerm? {
-            val evaluations = observed.map(CheckedLocal::operand).distinct().sortedByDescending(SirValue.Local::index)
-                .mapNotNull { operand -> at.evaluationObservation(operand.index)?.let { CheckedEvaluation(operand, it) } }
-            if (evaluations.isEmpty()) return prove(input)
-            if (!initial) prove(input)?.let { return it }
-            fun solve(value: LymTerm, index: Int): LymTerm? {
-                val evaluation = evaluations.getOrNull(index) ?: return prove(value)
-                val actual = evaluation.local(at).term
-                val body = value.abstractOccurrences(actual) ?: return solve(value, index + 1)
-                val initializer = evaluation.initializer(at)
-                val proof = solve(body.instantiateArguments(listOf(initializer)), index + 1) ?: return null
-                val type = evaluation.type(at)
-                val family = LymTerm.Lam(type, predicateUnderBinder(body))
-                val subst = LymTerm.Const(LName("lym.core.subst"), listOf(level(1)))
-                return listOf(type, family, initializer, actual, evaluation.equality(at), proof)
-                    .fold(subst as LymTerm, LymTerm::App)
-            }
-            // Peel newer evaluations first, since their initializers can depend on earlier ones.
-            return solve(input, 0)
-        }
-
         fun proveLoopExit(
             conclusion: CheckedLoopExits, at: LogicScope, packet: LymTerm, observed: List<CheckedLocal>, natural: Boolean = false,
         ): LymTerm? {
@@ -4439,7 +4454,7 @@ internal fun elaborateEffectBody(
             }
             val active = destination.iteration
             val depth = scope.bindings.size
-            val progress = proveLoopProgress(active, span) { retained[it].term }
+            val progress = proveLoopProgress(active, span, retained::get)
             val back = active.back(depth)
             if (!back.requiresProof) {
                 return complete(SirEffectTerminator.LoopBack(values, progress = progress), null) { target ->
@@ -4562,7 +4577,6 @@ internal fun elaborateEffectBody(
                 if (authored.isEmpty() || checkedInvariants.heap != null || scope.ghostLoop != null) {
                     throw LogicDiagnostic(iterationBody.span, "a ghost loop update needs a local invariant over its witnesses")
                 }
-                if (decreases != null) throw LogicDiagnostic(decreases.span, "a ghost loop measure needs a checked rank")
                 GhostLoopClaims(witnesses, authored.first().span, carried, authored.map { it.proposition }, depth,
                     { body -> packetLambda(types, body) })
             }
@@ -4579,7 +4593,7 @@ internal fun elaborateEffectBody(
                     clauses.any { it.proposition.usesOuterBinder(carried.bindings.lastIndex - slot) } ||
                         types.any { it.usesOuterBinder(depth - 1 - slot) }
                 }
-                val target = if (decreases == null) CaptureScope.DATA else CaptureScope.MEASURED_INVARIANT
+                val target = if (decreases == null || ghostClaims != null) CaptureScope.DATA else CaptureScope.MEASURED_INVARIANT
                 val captures = loopCaptures(scope, reads, clauses.first().span, target)
                 val frozenBinders = captures.mapIndexed { index, capture ->
                     capture.local.index to bound(captures.lastIndex + types.size - index)
@@ -4627,12 +4641,22 @@ internal fun elaborateEffectBody(
                 return LymTerm.Lam(lexicalRefinement.type,
                     lexicalRefinement.projections(types, ::accessor).fold(telescope.weaken(1), LymTerm::App))
             }
-            val measure = decreases?.let { decrease ->
+            val rank = if (ghostClaims == null || decreases == null) null else
+                GhostLoopRank(ghostClaims, packet, depth, carried, logical, authored.map { it.proposition }, decreases,
+                    terms, kernel.typeQueries()) { body -> packetLambda(types, body) }
+            val access = if (rank == null) finite else {
+                val claims = checkNotNull(ghostClaims)
+                val holds = proveOnEdge(scope, rawInitial, initial, { claims.initialGoal(scope, it) }, initial = true) { state ->
+                    claims.holds(terms, scope, state)
+                } ?: throw LogicDiagnostic(claims.span, "loop entry needs the initial rank witness")
+                rank.initial(scope, rawInitial, holds)
+            }
+            val measure = decreases?.takeIf { rank == null }?.let { decrease ->
                 val nat = LymTerm.Const(CorePrelude.NAT)
                 terms.expr(decrease.expr, iterationScope, nat).also { kernel.checkTerm(iterationScope.context, it, nat) }
             }
             val measureFunction = measure?.let(::bindMeasuredHeader)
-            val state = LoopState(variables, packet, measureFunction, depth, invariant, conclusion, finite, lexicalRefinement)
+            val state = LoopState(variables, packet, measureFunction, depth, invariant, conclusion, access, lexicalRefinement, rank)
             val region = elaborateRegion(EffectRegionBody.Source(iterationBody), iterationScope, null, functionBody = false, allowsReturn = inFunctionFlow, loop = state,
                 capturedMutable = mutable, capturedVersions = versions + carriedVersions, inheritedWriteScope = writeScope,
                 returnLocals = returnLocals, failureLocals = failureLocals, caughtFailure = caughtFailure,
@@ -4660,7 +4684,7 @@ internal fun elaborateEffectBody(
                         ambientTypes + (lexicalRefinement?.type ?: packet) + flow.type + measured + step + initialPacket), flow)
                 }
             } else {
-                control = SirLoopControl.Partial(bodyEmission.loops.size, refinement, accessibility = finite)
+                control = SirLoopControl.Partial(bodyEmission.loops.size, refinement, accessibility = access)
                 val slot = bodyEmission.slots
                 val entryScope = scope
                 val encoded = EncodedPartialLoop(slot, depth) {

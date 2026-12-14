@@ -63,27 +63,38 @@ internal class GhostLoopClaims(
     val proposition: LymTerm = LymTerm.Pi(prop(),
         LymTerm.Pi(continuation(domains, ContractConjunction(claims).type), bound(1)))
 
-    private fun at(scope: LogicScope, packet: LymTerm): List<LymTerm> = families.map {
-        LymTerm.App(it.weaken(scope.bindings.size - entryDepth), packet)
+    private fun at(scope: LogicScope, packet: LymTerm, added: Int = 0): List<LymTerm> = families.map {
+        LymTerm.App(it.weaken(scope.bindings.size - entryDepth + added), packet)
     }
 
-    fun introduce(terms: LogicTerms, scope: LogicScope, packet: LymTerm, natural: Boolean = false): LymTerm? {
-        val values = variables.map { variable ->
-            if (scope.ghostVariable(variable.name) !== variable) {
-                throw LogicDiagnostic(span, "a loop witness '${variable.name}' is hidden at this edge")
-            }
-            checkNotNull(scope.local(variable.name))
+    fun values(scope: LogicScope): List<LymTerm> = variables.map { variable ->
+        if (scope.ghostVariable(variable.name) !== variable) {
+            throw LogicDiagnostic(span, "a loop witness '${variable.name}' is hidden at this edge")
         }
-        val specialized = at(scope, packet)
-        val goals = specialized.map { it.applied(values) }
+        checkNotNull(scope.local(variable.name))
+    }
+
+    fun initialGoal(scope: LogicScope, packetUnderBinder: LymTerm): LymTerm {
+        val actual = values(scope).map { it.weaken(1) }
+        return ContractConjunction(at(scope, packetUnderBinder, 1).map { it.applied(actual) }).type
+    }
+
+    fun holds(terms: LogicTerms, scope: LogicScope, packet: LymTerm, natural: Boolean = false): LymTerm? {
+        val values = values(scope)
+        val goals = at(scope, packet).map { it.applied(values) }
         val proofs = goals.mapIndexed { index, goal ->
             val clause = exits.getOrNull(index)
             if (natural && clause?.proof != null) {
                 terms.checkLocalProof(Expr.Check(clause.expr, clause.proof, clause.span), scope, goal)
             } else terms.implicitEvidence(scope, goal) ?: return null
         }
-        val evidence = ContractConjunction(goals).introduce(proofs)
-        val property = underWitnesses(specialized).type
+        return ContractConjunction(goals).introduce(proofs)
+    }
+
+    fun introduce(terms: LogicTerms, scope: LogicScope, packet: LymTerm, natural: Boolean = false): LymTerm? {
+        val evidence = holds(terms, scope, packet, natural) ?: return null
+        val values = values(scope)
+        val property = underWitnesses(at(scope, packet)).type
         val k = continuation(variables.map { it.typeAt(scope) }, property)
         val intro = bound(0).applied((values + evidence).map { it.weaken(2) })
         return LymTerm.Lam(prop(), LymTerm.Lam(k, intro))

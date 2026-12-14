@@ -3531,6 +3531,11 @@ class InstallationTransaction internal constructor(
             for (field in listOf("Traversal.finite", "TraversalWithLaws.finite", "Finite.access", "Iterator.initial", "Iterator.next")) {
                 findRecordAccessor(iteration.child(field))?.accessor?.let(compilerReferences::add)
             }
+            if (accessibleLoops.any { it.carriedSlot == null }) {
+                val loop = LName("lym.program.loop")
+                allowControlProofReferences(listOf("rankedBelow", "rankedBelowIntro", "rankedStep", "witnessedRankTree")
+                    .map { loop.preludeMember(it) } + equalityTransport)
+            }
             for (loop in accessibleLoops) checkReferences(loop.relation, loop.initial, compilerReferences)
             for (back in terminators.filterIsInstance<SirEffectTerminator.LoopBack>()) {
                 back.progress?.let { checkReferences(it.term, compilerReferences = compilerReferences) }

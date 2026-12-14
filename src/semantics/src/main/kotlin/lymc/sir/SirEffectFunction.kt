@@ -389,8 +389,9 @@ sealed interface SirLoopControl {
     ) : SirLoopControl
 }
 
-/** A relation on a carried value and its accessibility at the actual entry. */
-data class SirLoopAccessibility(val carriedSlot: Int, val relation: LymTerm, val initial: LymTerm)
+/** A relation on one carried value, or on the complete unrefined state when
+ * carriedSlot is null. The initial tree is checked against that exact input. */
+data class SirLoopAccessibility(val carriedSlot: Int?, val relation: LymTerm, val initial: LymTerm)
 
 data class SirLoopCapture(val local: SirValue.Local, val type: LymTerm)
 

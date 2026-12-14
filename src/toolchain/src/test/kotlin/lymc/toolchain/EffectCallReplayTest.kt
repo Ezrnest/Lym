@@ -656,6 +656,79 @@ class EffectCallReplayTest {
         assertEquals(setOf(group), entry.owner.axiomsOf(entry.name))
     }
 
+    @Test fun witnessedDecreaseIsReplayedAgainstTheWholeStateAndActualInitialTree() {
+        val providerRoot = root.resolve("producer")
+        val provider = source("producer/ranks/Count.lym", """
+            package ranks
+            import lym.core.*
+            import lym.logic.*
+            import lym.math.nat.order.*
+            import lym.program.loop.*
+            public inductive class Budget(left: Nat): Type 3
+            public class Cell(var value: Nat)
+            public fun countDown(cell: Cell, seed: Nat): Nat #nothrow #terminating {
+                var total: Nat = 0
+                var rest = seed
+                ghost var budget = Budget(seed)
+                while (true) #decreases { budget.left }
+                    #invariant { budget.left == rest } {
+                    when (rest) {
+                        case Nat.Zero => { break }
+                        case Nat.Succ(tail) => {
+                            ghost val before = rest
+                            rest = tail
+                            total = Nat.Succ(total)
+                            cell.value = rest
+                            budget = Budget(rest)
+                            check { Lt<rest,before> } by proof { @exact(ltSucc(tail)) }
+                            continue
+                        }
+                    }
+                }
+                return total
+            }
+            public fun run(): Nat #nothrow = countDown(Cell(10),3)
+        """)
+        val name = provider.functionName("ranks.countDown")
+        val archive = root.resolve("ranks.snapshot")
+        CompilationSession().use { session ->
+            val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
+            val valid = LogicLibraryInput.localSnapshot(archive, digest)
+            Files.delete(provider)
+            session.replaceLibraries(listOf(valid))
+            val restored = session.checkLibraryFor(name.value)
+            assertNotNull(restored.effectExecutionEntry("ranks.run"))
+            val contents = PublishedLogicLibrary.read(valid).contents
+            val module = contents.modules.getValue("ranks")
+            val step = module.steps.single { it.candidate.replayName == name }
+            val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
+            assertNotNull(step.effectProofs?.termination)
+            val sir = candidate.sir
+            val loop = sir.blocks.map { it.end }.filterIsInstance<SirEffectTerminator.Loop>().single()
+            assertEquals(List(2) { LymTerm.Const(CorePrelude.NAT) }, loop.carriedTypes)
+            val control = assertIs<SirLoopControl.Partial>(loop.control)
+            val access = assertNotNull(control.accessibility)
+            assertNull(access.carriedSlot)
+            val back = effectTerminators(loop.iteration.blocks).filterIsInstance<SirEffectTerminator.LoopBack>().single()
+            assertNotNull(back.proof)
+            assertNotNull(back.progress)
+            for ((index, replacement) in listOf(
+                null, access.copy(carriedSlot = 0), access.copy(initial = access.relation), access.copy(relation = access.initial),
+            ).withIndex()) {
+                val changed = SirEffectTerminator.Loop(loop.carriedTypes, loop.initial, control.copy(accessibility = replacement),
+                    loop.iteration, loop.normal, loop.conclusion, loop.heapInvariant)
+                val blocks = sir.blocks.map { if (it.end === loop) it.copy(end = changed) else it }
+                val altered = module.copy(steps = module.steps.map {
+                    if (it === step) it.copy(candidate = candidate.copy(sir = sir.replacingBlocks(blocks))) else it
+                })
+                val bytes = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + ("ranks" to altered)))
+                val file = Files.write(root.resolve("wrong-rank-$index.snapshot"), bytes)
+                session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(file, ArtifactIdentity.content(bytes).hex)))
+                assertFailsWith<LogicInputError> { session.checkLibraryFor(name.value) }
+            }
+        }
+    }
+
     @Test fun replaysAnUnmeasuredLoopWithItsCheckedAuxiliaryAndCapture() {
         val providerRoot = root.resolve("producer")
         val provider = source("producer/api/Loop.lym", """

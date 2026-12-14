@@ -215,6 +215,7 @@ private enum class EffectTag {
     MEASURED_REFINED_LOOP, ADAPT_CALLBACK,
     READ_INDEXED_SLOT, WRITE_INDEXED_SLOT, SNAPSHOT_INDEXED,
     OBSERVED_READ_FIELD,
+    ACCESSIBLE_PACKET_LOOP,
 }
 
 private fun ReplayWriter.runtimeGuard(guard: RuntimeGuardSite) {
@@ -437,8 +438,9 @@ private fun ReplayWriter.effectBlocks(
                     term(it)
                 }
                 (control as? SirLoopControl.Partial)?.accessibility?.let {
-                    writeByte(EffectTag.ACCESSIBLE_LOOP.ordinal)
-                    writeInt(it.carriedSlot)
+                    val slot = it.carriedSlot
+                    writeByte(if (slot == null) EffectTag.ACCESSIBLE_PACKET_LOOP.ordinal else EffectTag.ACCESSIBLE_LOOP.ordinal)
+                    if (slot != null) writeInt(slot)
                     term(it.relation)
                     term(it.initial)
                 }
@@ -760,10 +762,15 @@ private fun ReplayReader.effectBlocks(
                 sir(depth = 0), term(), readRegion(), readRegion(),
             )
             EffectTag.MEASURED_LOOP, EffectTag.PARTIAL_LOOP, EffectTag.REFINED_LOOP, EffectTag.FROZEN_REFINED_LOOP,
-            EffectTag.CONCLUDED_LOOP, EffectTag.ACCESSIBLE_LOOP, EffectTag.MEASURED_REFINED_LOOP -> {
+            EffectTag.CONCLUDED_LOOP, EffectTag.ACCESSIBLE_LOOP, EffectTag.ACCESSIBLE_PACKET_LOOP,
+            EffectTag.MEASURED_REFINED_LOOP -> {
                 val conclusion = if (tag == EffectTag.CONCLUDED_LOOP) term() else null
                 val loopTag = if (conclusion == null) tag else readTag(EffectTag.entries)
-                val accessibility = if (loopTag == EffectTag.ACCESSIBLE_LOOP) SirLoopAccessibility(index(), term(), term()) else null
+                val accessibility = when (loopTag) {
+                    EffectTag.ACCESSIBLE_LOOP -> SirLoopAccessibility(index(), term(), term())
+                    EffectTag.ACCESSIBLE_PACKET_LOOP -> SirLoopAccessibility(null, term(), term())
+                    else -> null
+                }
                 val controlTag = if (accessibility == null) loopTag else readTag(EffectTag.entries)
                 val measured = controlTag == EffectTag.MEASURED_LOOP || controlTag == EffectTag.MEASURED_REFINED_LOOP
                 format(measured || controlTag == EffectTag.PARTIAL_LOOP ||

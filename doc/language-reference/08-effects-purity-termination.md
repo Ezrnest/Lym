@@ -151,6 +151,8 @@ mutual {
 
 编译后的循环按实际守卫、迭代数据和循环体推进，并保留源码的回边和退出。仅用于核验的循环不变式、下降证明和终止见证留在编译期。程序用于实际步进的状态和迭代预算进入运行表示。 [循环定义与定理](../../prelude/lym/program/loop/Basic.lymx)
 
+循环也可以用跨轮更新的 `ghost var` 定义 `#decreases`。例如，令 `budget` 为 `Type 3` 中的记录，通过 `#invariant { budget.left == rest }` 把逻辑预算与实际计数器联系起来。给定入口的预算后，每条回边都要在交付新不变量的同时证明新预算严格下降。即使实际计数器变小，若声明的度量保持不变，检查仍会失败。[程序和字段写入](../../tests/fixtures/program-contracts/surface/GhostLoopMeasure.lym) · [有见证的良基关系](../../prelude/lym/program/loop/WitnessedRank.lymx)
+
 有限遍历将终止见证保存在 `ghost` 位置。见证与本次选定的迭代器和起始游标关联，取项函数须在被终止性保证覆盖的路径上结束。`for` 在每次迭代中用实际游标取一项，沿实际回边继续或退出。数组长度、游标、改变遍历行为的限额和循环体读取的进度都属于运行数据。终止见证及其专用计算用于编译期检查。 [阶段规则](18-erasure-semantics.md#ghost-形参与字段)
 
 ## 8.3 错误类型与调用

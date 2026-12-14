@@ -73,6 +73,22 @@ class GhostAssignmentJvmTest {
         reject(file, source.replace("c.value = n", "c.value = version.value"), "ghost binding")
     }
 
+    @Test fun aHighUniverseRankFollowsActualHeapWritesAndIsErased() {
+        val file = fixture("gmeasure", "LoopMeasure")
+        val source = file.readText()
+        val checked = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(checked.effectExecutionEntry("gmeasure.run"))
+        val jar = root.resolve("rank.jar")
+        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("0", it.display()) }
+        JarFile(jar.toFile()).use { archive ->
+            assertEquals(0, archive.entries().asSequence().count { it.name.contains("\$Record") })
+        }
+        reject(file, source.replace("#decreases { budget.left }", "#decreases { seed }"), "strictly smaller")
+        reject(file, source.replace("budget = Budget(rest)", "budget = Budget(before)"), "actual invariant")
+        reject(file, source.replace("cell.value = rest", "cell.value = budget.left"), "ghost binding")
+    }
+
     @Test fun loopHistoryIsReestablishedOnEachExitAndBackEdgeWithoutRuntimeLists() {
         val file = fixture("ghistory", "LoopHistory")
         val source = file.readText()

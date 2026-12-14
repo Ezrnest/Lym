@@ -344,7 +344,10 @@ private data class LoopIteration(
     fun carriedAt(depth: Int): List<LymTerm> = carried.map { it.weaken(depth - scopeDepth) }
 }
 
-private data class LoopBackProgress(val carriedSlot: Int, val relation: LymTerm, val current: LymTerm) {
+private data class LoopBackProgress(val carriedSlot: Int?, val relation: LymTerm, val current: LymTerm) {
+    fun cursor(types: List<LymTerm>, get: (Int) -> LymTerm): LymTerm =
+        carriedSlot?.let(get) ?: EffectCallOperands.pack(types, types.indices.map(get))
+
     fun goal(next: LymTerm, added: Int): LymTerm =
         LymTerm.App(LymTerm.App(relation.weaken(added), next), current.weaken(added))
 }
@@ -2055,13 +2058,17 @@ internal fun checkEffectProgramCorrespondence(
                         val projections = worker.unpackState(captures.map { it.weaken(1) }, bound(0), format.weaken(1))
                         val progress = control.accessibility?.let { authored ->
                             val slot = authored.carriedSlot
-                            val cursorType = types.getOrNull(slot) ?: reject("loop accessibility needs an actual carried slot")
+                            val cursorType = if (slot == null) state else
+                                types.getOrNull(slot) ?: reject("loop accessibility needs an actual carried slot")
                             val relation = specializeReply(authored.relation, scopeSize)
                             kernel.checkTerm(scope, relation, LymTerm.Pi(cursorType, LymTerm.Pi(cursorType, prop())))
                             val access = specializeReply(authored.initial, scopeSize)
-                            val expected = applyConstant(accessibilityTree, listOf(level(0)), listOf(cursorType, relation, data[slot]))
+                            val origin = if (slot == null) raw else data[slot]
+                            val expected = applyConstant(accessibilityTree, listOf(level(0)), listOf(cursorType, relation, origin))
                             kernel.checkTerm(scope, access, expected)
-                            val cursor = LymTerm.Lam(packetType, projections[slot])
+                            val selectedState = if (slot == null) refinement?.weaken(1)?.value(bound(0), argumentAccessor) ?: bound(0)
+                                else projections[slot]
+                            val cursor = LymTerm.Lam(packetType, selectedState)
                             val cursors = (1 downTo 0).map { LymTerm.App(cursor.weaken(2), bound(it)) }
                             val edge = cursors.fold(relation.weaken(2), LymTerm::App)
                             fun overPackets(body: LymTerm) = LymTerm.Lam(packetType, LymTerm.Lam(packetType.weaken(1), body))
@@ -2069,7 +2076,9 @@ internal fun checkEffectProgramCorrespondence(
                             val preserves = overPackets(LymTerm.Lam(edge, bound(0)))
                             val lifted = applyConstant(accessibilityPullback, listOf(workUniverse, level(0)),
                                 listOf(packetType, cursorType, relation, mapped, cursor, preserves, initialState, access))
-                            LoopProgress(CheckedLoopAccessibility(mapped, lifted), LoopBackProgress(slot, relation.weaken(added), initial[slot]))
+                            val current = if (slot == null) EffectCallOperands.pack(types.map { it.weaken(added) },
+                                initial.take(types.size)) else initial[slot]
+                            LoopProgress(CheckedLoopAccessibility(mapped, lifted), LoopBackProgress(slot, relation.weaken(added), current))
                         }
                         recordStaticCallOrigins(auxiliary.iteration, iteration)
                         val origins = runtimeGuardOrigins
@@ -2288,7 +2297,7 @@ internal fun checkEffectProgramCorrespondence(
                     } else {
                         val authored = end.progress?.term ?: reject("loop back edge lacks its accessibility evidence")
                         val proof = specializeReply(authored, scopeSize)
-                        val next = components[accessibility.carriedSlot]
+                        val next = accessibility.carriedSlot?.let(components::get) ?: packet
                         val required = accessibility.goal(next, scopeSize - loop.scopeDepth)
                         kernel.checkTerm(scope, proof, required)
                         proof
@@ -3509,9 +3518,11 @@ internal fun checkEffectProgramCorrespondence(
                     }
                     val restoredProgress = finiteDestination?.let { loop ->
                         val progress = checkNotNull(loop.backProgress)
-                        val cursorSlot = preserved[backSlots[progress.carriedSlot]]
-                            ?: reject("cleanup must preserve the actual cursor of a finite loop")
-                        val cursor = bound(scopeSize - 1 - cursorSlot)
+                        val cursor = progress.cursor(loop.carriedAt(scopeSize)) { slot ->
+                            val cursorSlot = preserved[backSlots[slot]]
+                                ?: reject("cleanup must preserve the actual cursor of a finite loop")
+                            bound(scopeSize - 1 - cursorSlot)
+                        }
                         val claim = progress.goal(cursor, scopeSize - loop.scopeDepth)
                         val proof = specializeReply(checkNotNull(captures.loopBackProgress).term, scopeSize)
                         kernel.checkTerm(scope, proof, claim)
@@ -3711,7 +3722,7 @@ internal fun checkEffectProgramCorrespondence(
                                     CheckedLoopEdge.Back(locals, refined.takeIf { target is EffectIterationResult }) else null
                                 val progress = restoredProgress?.let { checked ->
                                     val back = checkNotNull(checked.loop.backProgress)
-                                    if (locals[back.carriedSlot] != checked.cursor.weaken(depth)) {
+                                    if (back.cursor(types, locals::get) != checked.cursor.weaken(depth)) {
                                         reject("cleanup changes the actual restored cursor")
                                     }
                                     checked.proof.weaken(depth)
