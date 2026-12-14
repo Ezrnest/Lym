@@ -68,6 +68,7 @@ internal fun publishJvmFixtureLibrary(
             val checked = CheckedExecutableMir.verifyLibraryErasure(programs, mir, selected.publicClasses,
                 nominalTemplates = selected.nominalTemplates)
             val digest = publishJvmInterfaceLibrary(checked, selected.logicSha256, jar, logicOrigins = selected.libraryOrigins,
+                availableLibrary = installed?.let { JvmLibraryInput(it.jvmFile, it.jvmDigest) },
                 callableGroups = selected.callableGroups, memberSymbols = selected.memberSymbols,
                 jvmNames = selected.jvmNames, recordJvmNames = selected::recordJvmNames)
             JvmLibraryInput(jar, digest) to FixtureFunctions(selected.programs.keys)
