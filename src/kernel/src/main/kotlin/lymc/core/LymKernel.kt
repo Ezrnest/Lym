@@ -73,6 +73,7 @@ class LymKernel private constructor(
     private var recentQueries: ContextQueries? = null
     private class CompletedHead(val term: LymTerm, val scope: Any?)
     private val completedHeads = RecentTerms<CompletedHead>(4096)
+    private val reducedApplications = ReducedApplicationCache()
     private var conversionScope = Any()
     private var headConsultedVisibility = false
     private val completedNormalForms = RecentTerms<LymTerm>(4096)
@@ -1618,12 +1619,21 @@ class LymKernel private constructor(
                 return hit.term
             }
         }
+        val application = (term as? LymTerm.App)?.takeIf { speculativeTransforms?.active() == null }
+        if (application != null) {
+            reducedApplications.lookup(application)?.let { head ->
+                headConsultedVisibility = true
+                completedHeads.store(term, CompletedHead(head, conversionScope))
+                return head
+            }
+        }
         val callerConsulted = headConsultedVisibility
         val scope = conversionScope
         headConsultedVisibility = false
         try {
             val head = whnfLoop(term)
             if (scope === conversionScope) {
+                if (application != null && headConsultedVisibility) reducedApplications.store(application, head)
                 completedHeads.store(term, CompletedHead(head, if (headConsultedVisibility) scope else null))
             }
             return head
@@ -2006,13 +2016,14 @@ class LymKernel private constructor(
         if (body !is LymTerm.Let) return if (end == start + 1) instantiate(body, arguments[start])
             else body.substituteTelescope(arguments, start, end, transformBudget())
         val values = ArrayList(arguments.subList(start, end))
+        val telescope = CoreTelescopeSubstitution(values)
         var result: LymTerm = body
         while (result is LymTerm.Let) {
             speculativeTransforms?.active()?.visitStep()
-            values.add(result.value.substituteTelescope(values, 0, values.size, transformBudget()))
+            values.add(telescope.apply(result.value, 0, values.size, transformBudget()))
             result = result.body
         }
-        return result.substituteTelescope(values, 0, values.size, transformBudget())
+        return telescope.apply(result, 0, values.size, transformBudget())
     }
 
     private fun reduceAtomicHead(term: LymTerm, unfolding: UnfoldingGuard): HeadReduction? = when (term) {
@@ -2415,6 +2426,7 @@ class LymKernel private constructor(
 
     private fun clearReductionCaches() {
         conversionScope = Any()
+        reducedApplications.clear()
         completedNormalForms.clear()
         completedNormalizationRoots.clear()
     }

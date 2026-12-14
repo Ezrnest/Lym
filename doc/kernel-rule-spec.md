@@ -46,6 +46,8 @@ env ⊢ universe levels ok
 
 ## 3. Conversion and assignability
 
+同一转换作用域内，若先前已有应用 `t` 的弱头正规形 `h`，则在增加局部绑定后，可用 `weaken(h,k)` 回答 `weaken(t,k)` 的查询。复用前逐层核对整个输入的语法结构、宇宙实参和自由变量的一致移位，内层绑定的变量保持原索引。反向查询只复用闭合结果。[实现](../src/kernel/src/main/kotlin/lymc/core/ReducedApplicationCache.kt)只保存常量头及简单实参，环境、展开权限或观察范围改变时清空。这个优化沿用相同的归约规则。[开放项、遮蔽与封闭模块回归](../src/kernel/src/test/kotlin/lymc/core/LymKernelWhnfSharingTest.kt)
+
 比较已定型的依赖应用时，内核可以保留原始项与局部绑定环境，按需打开函数头、构造器及前置实参。进入两个对应的 binder 时分配同一层级的局部变量。已核验应用的共同常量头及前置实参确定参数域；当该域在本次宇宙实例中确为命题时，应用证明无关性。闭包比较在本次转换内限量记录成功的等式，未决问题回到带期望类型的转换以处理 η 等规则。[闭包比较](../src/kernel/src/main/kotlin/lymc/core/ClosureConversion.kt) · [作用域回归](../src/kernel/src/test/kotlin/lymc/core/ClosureConversionTest.kt)
 
 | Rule | Spec | Implementation | Minimum tests |

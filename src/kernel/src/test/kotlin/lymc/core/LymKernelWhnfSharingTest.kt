@@ -37,6 +37,56 @@ class LymKernelWhnfSharingTest {
     private fun nested(depth: Int, base: LymTerm): LymTerm =
         (0 until depth).fold(base) { value, _ -> LymTerm.Const(duplicate).app(value) }
 
+    @Test fun consecutiveLetsShareLiftsButKeepTheirOwnScope() {
+        val kernel = kernel()
+        val fn = LymTerm.Pi(bool, bool)
+        val merge = LymTerm.Pi(fn, LymTerm.Pi(fn, fn))
+        val scope = CoreContext.empty.extend("combine", merge).extend("outside", bool)
+        val value = LymTerm.Const(duplicate).app(bound(0))
+        val body = LymTerm.Let("left", fn, LymTerm.Lam(bool, bound(1)),
+            LymTerm.Let("right", fn, LymTerm.Lam(bool, bound(2)), bound(4).app(bound(1)).app(bound(0))))
+        val application = LymTerm.Lam(bool, body).app(value)
+        kernel.checkTerm(scope, application, fn)
+        val head = kernel.whnf(scope, application).applicationSpine()
+        val left = (head.arguments[0] as LymTerm.Lam).body
+        val right = (head.arguments[1] as LymTerm.Lam).body
+        assertEquals(value.weaken(1), left)
+        assertSame(left, right)
+        assertEquals(bound(1), head.head)
+    }
+
+    @Test fun openApplicationsRespectEveryOperandAndTheActiveDefinitionScope() {
+        val kernel = kernel()
+        val select = LName("WhnfSharing.select")
+        val tag = LName("WhnfSharing.tag")
+        val alias = LName("WhnfSharing.alias")
+        kernel.checkDeclaration(UncheckedDeclaration(tag, LymTerm.Pi(bool, bool), LymTerm.Lam(bool, bound(0)),
+            transparency = CoreTransparency.OPAQUE))
+        val fn = LymTerm.Pi(bool, bool)
+        kernel.checkDeclaration(UncheckedDeclaration(select, LymTerm.Pi(fn, LymTerm.Pi(bool, bool)),
+            LymTerm.Lam(fn, LymTerm.Lam(bool, LymTerm.Const(tag).app(bound(1).app(bound(0)))))))
+        kernel.checkDeclaration(UncheckedDeclaration(alias, fn, LymTerm.Lam(bool, LymTerm.Const(tag).app(bound(0)))))
+        val local = CoreContext.empty.extend("x", bool)
+        val extended = local.extend("y", bool)
+        fun applied(index: Int) = LymTerm.Const(alias).app(bound(index))
+        fun tagged(index: Int) = LymTerm.Const(tag).app(bound(index))
+        assertEquals(tagged(0), kernel.whnf(local, applied(0)))
+        assertEquals(tagged(1), kernel.whnf(extended, applied(1)))
+        assertEquals(tagged(0), kernel.whnf(extended, applied(0)))
+        assertFalse(kernel.isDefEq(extended, applied(1), applied(0)))
+        fun read(index: Int) = LymTerm.Const(select).app(LymTerm.Lam(bool, bound(index))).app(bound(0))
+        assertTrue(kernel.isDefEq(extended, tagged(1), read(2)))
+        assertFalse(kernel.isDefEq(extended, tagged(1), read(0)))
+        val equations = mutableSetOf<LName>()
+        kernel.observeUnfoldings(equations::add, allDefinitions = true) {
+            assertEquals(tagged(1), kernel.whnf(extended, applied(1)))
+        }
+        assertEquals(setOf(alias), equations)
+        kernel.finishModule(listOf(alias), emptyList(), emptySequence())
+        assertEquals(applied(0), kernel.whnf(local, applied(0)))
+        assertFalse(kernel.isDefEq(extended, applied(1), tagged(1)))
+    }
+
     @Test fun nestedRepeatedTargetsNormalizeToTheOriginalValue() {
         val depth = 12
         for (base in listOf(CorePrelude.trueValue(), CorePrelude.falseValue())) {
