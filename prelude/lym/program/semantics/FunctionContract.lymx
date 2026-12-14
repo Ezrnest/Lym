@@ -70,3 +70,37 @@ public theorem callPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type
     @exact(observedPost<S,K,spec,E,St,m,B(arg),Program.invoke<S,E,X,B>(f,arg),entry,
         permits(contract,arg,entry),ensuresExit(contract,arg,entry)>(partial,actual))
 }
+
+// Each admitted invocation uses its own entry state. The outer request policy
+// must cover both calls, and an exceptional first exit skips the second call.
+public theorem composeCallContracts<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,B: Type h,C: Type h>(
+    f: Fn<S,A,{ _: A -> B }>,g: Fn<S,B,{ _: B -> C }>,
+    first: CallContract<S,E,St,A,{ _: A -> B }>,second: CallContract<S,E,St,B,{ _: B -> C }>,
+    left: FnSatisfies<S,K,spec,E,St,m,A,{ _: A -> B },f,first>,
+    right: FnSatisfies<S,K,spec,E,St,m,B,{ _: B -> C },g,second>,
+    x: A,s: St,admit: requiresEntry(first,x,s),unique: atomicUnique(m),
+    policy: RequestPolicy.{h,w}<S,St>,post: (Exit<E,C>, St) -> Prop,
+    prefix: (c: Cursor<S,E,St,B>, permits(first,x,s)(c)) -> requestPermitted(policy,c),
+    ready: (y: B, t: St, ensuresExit(first,x,s)(Exit.ok<E,B>(y))(t)) -> requiresEntry(second,y,t),
+    suffix: (y: B, t: St, ensuresExit(first,x,s)(Exit.ok<E,B>(y))(t), c: Cursor<S,E,St,C>,
+        permits(second,y,t)(c)) -> requestPermitted(policy,c),
+    finish: (y: B, t: St, ensuresExit(first,x,s)(Exit.ok<E,B>(y))(t), ex: Exit<E,C>, u: St,
+        ensuresExit(second,y,t)(ex)(u)) -> post(ex,u),
+    failed: (e: E, t: St, ensuresExit(first,x,s)(Exit.failed<E,B>(e))(t)) -> post(Exit.failed<E,C>(e),t)):
+    RequestWlp<S,K,spec,E,St,m,C,policy,post,Program.bind<S,E,B,C>(
+        Program.invoke<S,E,A,{ _: A -> B }>(f,x),{ y: B -> Program.invoke<S,E,B,{ _: B -> C }>(g,y) }),s> by proof {
+    @exact({
+        val startCall = Program.invoke<S,E,A,{ _: A -> B }>(f,x)
+        val next = { y: B -> Program.invoke<S,E,B,{ _: B -> C }>(g,y) }
+        val middle = ensuresExit(first,x,s)
+        val initial = refineWlp<S,K,spec,E,St,m,B,startCall,s,permits(first,x,s),middle,
+            { c: Cursor<S,E,St,B> -> requestPermitted(policy,c) },middle>(
+                left(x,s,admit).right.left,prefix,{ _,_,holds -> holds })
+        bindWlp<S,K,spec,E,St,m,B,C,policy,middle,post>(startCall,next,s,unique,initial,
+            { y,t,known -> refineWlp<S,K,spec,E,St,m,C,next(y),t,permits(second,y,t),ensuresExit(second,y,t),
+                { c: Cursor<S,E,St,C> -> requestPermitted(policy,c) },post>(
+                    right(y,t,ready(y,t,known)).right.left,{ c,ok -> suffix(y,t,known,c,ok) },
+                    { ex,u,holds -> finish(y,t,known,ex,u,holds) }) },failed)
+    })
+}

@@ -1,6 +1,7 @@
 package lym.program.semantics
 
 import lym.core.*
+import lym.logic.And
 import lym.program.computation.*
 import lym.program.identity.Fn
 
@@ -43,4 +44,35 @@ public theorem pureCallReturns<A: Type u,B: A -> Type v>(owner: String,callee: (
             directTarget.{max(u,v)}<A,B>(),arg,Unit.unit,registerFn(emptyPureRegistry.{max(u,v)}<A,B>(),pureRow.{max(u,v)}<A,B>()),
             Exit.ok.{max(u,v)}<Unit,B(arg)>(callee(arg)),Unit.unit,
             Runs.done.{max(u,v),0}<Unit,Unit,pureSpec.{max(u,v)}<A,B>,Unit,Unit,pureMachine.{max(u,v)}<A,B>(owner,callee),B(arg)>(callee(arg),Unit.unit))))
+}
+
+// A direct total application admits no heap request and no exceptional exit.
+// The machine below is indexed by the very function used in ValueSatisfies.
+public ghost fun pureCallContract<sig: Signature.{h}>(c: ValueContract<sig>):
+    CallContract.{h,0}<Unit,Unit,Unit,sig.Arg,sig.Ret> #transparent =
+    CallContract.{h,0}<Unit,Unit,Unit,sig.Arg,sig.Ret>(
+        { x,_ -> c.accepts(x) },
+        { x,_,cursor -> requestPermitted.{h,0}<Unit,Unit,Unit,sig.Ret(x)>({ _,_,_ -> False },cursor) },
+        { x,_,out,_ -> valueExit<Unit,sig.Ret(x)>({ y -> c.guarantees(x,y) },{ _ -> False },out) },
+        { _,_ -> True })
+
+public theorem pureCallSatisfies<sig: Signature.{h}>(
+    owner: String,f: (x: sig.Arg) -> sig.Ret(x),c: ValueContract<sig>,checked: ValueSatisfies<sig,f,c>):
+    FnSatisfies.{h,0}<Unit,Unit,pureSpec<sig.Arg,sig.Ret>,Unit,Unit,pureMachine<sig.Arg,sig.Ret>(owner,f),
+        sig.Arg,sig.Ret,directTarget<sig.Arg,sig.Ret>(),pureCallContract<sig>(c)> by proof {
+    @intro(x) @intro(state) @intro(admit)
+    @exact({
+        val spec = pureSpec<sig.Arg,sig.Ret>
+        val m = pureMachine<sig.Arg,sig.Ret>(owner,f)
+        val target = directTarget<sig.Arg,sig.Ret>()
+        val valid = registerFn(emptyPureRegistry<sig.Arg,sig.Ret>(),pureRow<sig.Arg,sig.Ret>())
+        val unique: atomicUnique(m) = { T,op,s,y,t,impossible,z,u,other -> when (impossible) {} }
+        val access = { T: Type h,_: HeapOp<Unit,T>,_: Unit -> False }
+        val post = ensuresExit(pureCallContract<sig>(c),x,state)
+        val body = doneWlp<Unit,Unit,spec,Unit,Unit,m,sig.Ret(x),access,post>(f(x),state,unique,checked(x,admit))
+        val safe = invokeWlp<Unit,Unit,spec,Unit,Unit,m,sig.Arg,sig.Ret>(target,x,state,valid,unique,access,post,body)
+        val run = Runs.invoke<Unit,Unit,spec,Unit,Unit,m,sig.Arg,sig.Ret>(target,x,state,valid,
+            Exit.ok<Unit,sig.Ret(x)>(f(x)),state,Runs.done<Unit,Unit,spec,Unit,Unit,m,sig.Ret(x)>(f(x),state))
+        And(valid,And(safe,{ _: True -> completedTerminates(unique,run) }))
+    })
 }

@@ -1,0 +1,49 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.Signature
+
+universe h
+
+// The argument is one checked argument group. Its result need not have a
+// constant type. These clauses describe logical applications of total functions.
+public type ResultClause(sig: Signature.{h}) = (x: sig.Arg, sig.Ret(x)) -> Prop
+
+public inductive class ValueContract<sig: Signature.{h}>(
+    accepts: sig.Arg -> Prop, guarantees: ResultClause<sig>): Type (h + 1)
+
+public ghost fun bothResults<sig: Signature.{h}>(left: ResultClause<sig>,right: ResultClause<sig>):
+    ResultClause<sig> #transparent = { x,y -> And<left(x,y),right(x,y)> }
+
+public type ValueSatisfies(sig: Signature.{h},f: (x: sig.Arg) -> sig.Ret(x),c: ValueContract<sig>) =
+    (x: sig.Arg, c.accepts(x)) -> c.guarantees(x,f(x))
+
+public theorem refineValueContract<sig: Signature.{h}>(
+    f: (x: sig.Arg) -> sig.Ret(x),impl: ValueContract<sig>,api: ValueContract<sig>,
+    checked: ValueSatisfies<sig,f,impl>,
+    admit: (x: sig.Arg, api.accepts(x)) -> impl.accepts(x),
+    weaken: (x: sig.Arg, api.accepts(x), y: sig.Ret(x), impl.guarantees(x,y)) -> api.guarantees(x,y)):
+    ValueSatisfies<sig,f,api> by proof {
+    @intro(x) @intro(ready)
+    @exact(weaken(x,ready,f(x),checked(x,admit(x,ready))))
+}
+
+// The second contract is instantiated at the actual intermediate value.
+// The caller chooses the final relation and proves it from both clauses.
+public theorem composeValueContracts<A: Type h,B: Type h,C: Type h>(
+    f: A -> B,g: B -> C,first: ValueContract<Signature.{h}(A,{ _: A -> B })>,
+    second: ValueContract<Signature.{h}(B,{ _: B -> C })>,
+    result: ResultClause<Signature.{h}(A,{ _: A -> C })>,
+    left: ValueSatisfies<Signature.{h}(A,{ _: A -> B }),f,first>,
+    right: ValueSatisfies<Signature.{h}(B,{ _: B -> C }),g,second>,
+    ready: (x: A, first.accepts(x), y: B, first.guarantees(x,y)) -> second.accepts(y),
+    finish: (x: A, first.accepts(x), y: B, first.guarantees(x,y), z: C, second.guarantees(y,z)) -> result(x,z)):
+    ValueSatisfies<Signature.{h}(A,{ _: A -> C }),{ x: A -> g(f(x)) },
+        ValueContract<Signature.{h}(A,{ _: A -> C })>(first.accepts,result)> by proof {
+    @intro(x) @intro(admitted)
+    @exact({
+        val known = left(x,admitted)
+        finish(x,admitted,f(x),known,g(f(x)),right(f(x),ready(x,admitted,f(x),known)))
+    })
+}

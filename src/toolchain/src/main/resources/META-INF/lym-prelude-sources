@@ -277,6 +277,7 @@ lym/program/semantics/CallContinuation.lymx
 lym/program/semantics/CheckedWorkerContinuations.lymx
 lym/program/semantics/EntryContinuation.lymx
 lym/program/semantics/ExactCompletion.lymx
+lym/program/semantics/ValueContract.lymx
 lym/program/semantics/PureCall.lymx
 lym/program/iteration/Indexed.lymx
 lym/program/iteration/Limit.lymx

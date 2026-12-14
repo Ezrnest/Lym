@@ -49,6 +49,16 @@
 
 闭包工作体的验证条件使用实际请求的回复与后态。顺序绑定接收返回值，异常处理器接收抛出的对象及当时的堆。间接调用使用实际句柄在调用入口满足的公开契约。当每个原子请求在给定入口至多有一个回复和后态时，这些条件蕴含工作体的 WLP。工作体的原生数据层级与证明所用的状态层级可以独立选择。源码契约的自动验证范围见[工具链能力表](capabilities.md)。[结构化验证条件及可靠性](../../prelude/lym/program/semantics/StructuralConditions.lymx) · [异常后重入实例](../../tests/fixtures/program-contracts/models/logicexample/ReenterOnError.lymx)
 
+### 用库定理组合两次调用
+
+对逻辑中可应用的全函数，[`ValueContract`](../../prelude/lym/program/semantics/ValueContract.lymx) 用一组参数和依赖结果构成的 `Signature` 作索引。`ValueSatisfies` 要求每个满足前提的 `x` 都使实际结果 `f(x)` 满足后件。`bothResults` 合取同一结果上的两个条件。用 `refineValueContract` 证明同一函数符合公开接口时，公开前提须能推出实现前提，并且在这些输入上，实现后件须能推出公开后件。
+
+例如，若 `f` 把正数映为正数，则 `twice(f,n) = f(f(n))` 对正数 `n` 仍返回正数。[独立客户测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ValueContractTest.kt)用 `composeValueContracts` 从首次调用的后件建立第二次调用的前提。移走提供方源码后，客户仍可用已发布的证明将这个结论应用于后继函数。只承诺结果非负、要求输入大于十或引用另一函数的证明，均无法完成这一步。
+
+[`pureCallSatisfies`](../../prelude/lym/program/semantics/PureCall.lymx) 将全函数的满足证明用于以该函数为工作体的 `pureMachine`，得到对应句柄的 `FnSatisfies`。这台机器的调用必定终止，不发出堆请求，也不抛出异常。其他部署须另证实际工作体满足相应契约。
+
+对带效果的句柄，[`composeCallContracts`](../../prelude/lym/program/semantics/FunctionContract.lymx) 要求两份 `FnSatisfies` 证明和原子请求的回复与后态唯一性。第一次调用正常返回时，第二次调用使用它的实际结果和后堆。第一次抛出时直接交付原异常和后堆。两次调用的请求都须在外层允许的范围内。该定理给出顺序计算的 WLP，终止仍须单独证明。上述组合定理适用于固定结果类型的两次调用，均可在证明中显式使用。
+
 ## 信任边界
 
 规格定理由内核检查，适用于其量化的输入、声明的前提和公理依赖。独立转换核验检查候选表示与受检定义之间的关系。Kotlin 生成器、宿主编译器及 JVM 的可靠性属于执行环境的信任边界。 [可信规则](../kernel-rule-spec.md) · [编译转换核验](../implementation/architecture.md#编译转换核验) · [运行结果](18-erasure-semantics.md#182-运行结果)
