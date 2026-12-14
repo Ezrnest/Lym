@@ -62,6 +62,8 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 `verified` 仅列已核验的公开定理。私有引理和定义在独立作用域内检查，它们引用的公理仍会计入报告。`opaque` 仅列目标证明依赖且尚缺证据的外部定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
 
+公开方程有时依赖私有定理，例如 `card` 用到的长度不变性证明。若报告出现 `opaque NAME publication=SHA256`，且该定理只有接口签名、没有公开名字，提供方可按报告中的完整规范名导出补证。命令形如 `lym-maintenance export-proof "$name" --support --publication "$publication" --output support.lymproof --module "$module" --source-root "$root" "$source"`。沿用签发时的源码路径和导入参数。用 `--with-proof` 把附件加入原客户目标的复核。`--support` 不接受短名、公开定理或不在原发布接口中的私有引理。补证本身不能用作公开根目标。
+
 每行 `dependency` 给出目标到一个不透明前提或实际公理的引用路径。只核验客户时，路径止于签发定理。补入提供方证明后，路径沿已核对的引用继续延伸。仅由签发者申报的公理不会产生路径。
 
 导出前请确认可以交付所选证明用到的私有定义体和文件信息。私有声明的[规范名](../src/frontend/src/main/kotlin/lymc/elab/LogicSymbols.kt)含可还原的源文件路径，附件和依赖路径报告都会保留该名字。接收方按附件摘要固定这些内容。已发布的不透明签名不能由附件改写或展开。需要工作体或额外布局证据的证明尚不在此范围。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。

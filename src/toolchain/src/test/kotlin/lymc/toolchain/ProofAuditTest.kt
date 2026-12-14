@@ -503,6 +503,74 @@ class ProofAuditTest {
         assertContains(verify(forward, expected = 1), "circular or forward theorem dependency")
     }
 
+    @Test fun transparentFunctionsCanRequestTheirPublishedSupportWithoutExportingThePrivateNames() {
+        val fixtures = tests.resolve("fixtures/language/packages/fixture/quotient")
+        val module = "fixture.quotient"
+        val provider = source("provider/fixture/quotient/Multiset.lymx", fixtures.resolve("Multiset.lymx"))
+        val sources = listOf(provider)
+        val library = root.resolve("multiset.lymlib")
+        val publication = publish(module, sources, library)
+        val inputs = providerInputs(module, sources)
+        val pin = inputs + listOf("--publication", publication)
+        val client = source("client/fixture/quotient/client/Card.lymx", fixtures.resolve("client/Card.lymx"))
+        Files.writeString(client, Files.readString(client) + "\n" + """
+            public theorem usesCard<A: Type u>(xs: List<A>): card(ofList(xs)) == length(xs) by proof {
+                @exact(cardOfList(xs))
+            }
+        """.trimIndent())
+        val customer = clientInputs(client, library, publication)
+        val total = export("$module.client.cardAdd", customer)
+        val usesCard = export("$module.client.usesCard", customer)
+        val card = export("$module.cardOfList", pin)
+        Files.delete(client)
+        val pending = verify(total).lineSequence().filter { it.startsWith("opaque ") }.map {
+            assertContains(it, " publication=$publication")
+            it.substringAfter("opaque ").substringBefore(" publication=")
+        }.toList()
+        val hidden = pending.filterNot { it == "$module.lengthAppend" }.associateBy { it.substringAfterLast('.') }
+        assertEquals(4, pending.size)
+        assertEquals(setOf("leftCompatible", "appendRightStable", "sizeStable"), hidden.keys)
+        val sizeName = hidden.getValue("sizeStable")
+        fun denied(name: String, flags: List<String>, why: String) {
+            val output = root.resolve("forbidden.lymproof")
+            val error = maintain(listOf("export-proof", name, "--output", output.toString()) + flags, expected = 1)
+            assertContains(error, why)
+            assertFalse(Files.exists(output))
+        }
+        denied(sizeName, pin, "unknown exported declaration")
+        denied(sizeName, inputs + "--support", "--support requires --publication")
+        denied("sizeStable", pin + "--support", "exact")
+        denied("$module.lengthAppend", pin + "--support", "non-exported")
+        denied(sizeName, inputs + listOf("--support", "--publication", "0".repeat(64)), "publication mismatch")
+        val length = export("$module.lengthAppend", pin)
+        val (left, right, size) = listOf("leftCompatible", "appendRightStable", "sizeStable").map {
+            export(hidden.getValue(it), pin + "--support", it)
+        }
+        val auxiliary = ProofAttachment.read(ProofInput(left.file, left.digest)).evidence.single {
+            it.name.value.endsWith(".appendLeftStable")
+        }
+        denied(auxiliary.name.value, pin + "--support", "no published theorem signature")
+        Files.delete(provider)
+        Files.delete(library)
+        // A public proof can supply the exact same hidden obligation transitively.
+        assertContains(verify(usesCard), "opaque=[$sizeName, ${card.target}]")
+        assertReport(verify(usesCard, card, complete = true), "", usesCard.target, card.target)
+        assertContains(verify(size, expected = 1), "unknown exported declaration")
+        assertContains(verify(length, size, expected = 1), "unrelated proof")
+        assertContains(verify(total, left, right, length), "opaque=[$sizeName]")
+        assertContains(verify(total, left, right, length, complete = true, expected = 1), sizeName)
+        val complete = verify(total, size, right, left, length, complete = true)
+        assertContains(complete, "verified=[${total.target}, ${length.target}]")
+        assertContains(complete, "opaque=[]")
+        assertContains(complete, "reportedAxioms=[]")
+        assertContains(complete, "axioms=[lym.quotient.quotSound]")
+        val forged = tamper(size) { attachment ->
+            attachment.copy(evidence = attachment.evidence.map { it.copy(universes = emptyList()) })
+        }
+        assertContains(verify(total, forged, expected = 1), "certificate does not match published theorem")
+        assertContains(verify(usesCard, card, forged, expected = 1), "certificate does not match published theorem")
+    }
+
     @Test fun privateEquationsAndLemmasAreCheckedInDependencyOrderOnlyWithinTheAttachment() {
         val provider = Files.createDirectories(root.resolve("provider/laws")).resolve("Local.lymx")
         Files.writeString(provider, """

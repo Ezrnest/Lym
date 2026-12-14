@@ -65,6 +65,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     var reportDependencies = false
     var output: Path? = null
     var expectedPublication: String? = null
+    var support = false
     var module: String? = null
     var project: Path? = null
     var json = false
@@ -96,6 +97,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 arg == "--output" && (action == "publish" || exportProof) && output == null && tail.hasNext() -> output = Path.of(tail.next())
                 arg == "--publication" && exportProof && expectedPublication == null && tail.hasNext() ->
                     expectedPublication = tail.next()
+                arg == "--support" && exportProof && !support -> support = true
                 arg == "--project" && !replay && !exportProof &&
                     project == null && tail.hasNext() -> {
                     val directory = tail.next()
@@ -147,7 +149,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             val destination = output ?: run { err.println(usage); return 2 }
             if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
             val receipt = CompilationSession.forProject(libraries, null, timings = timings, tacticLimits = limits).use { session ->
-                session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication)
+                session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication, support)
             }
             out.println("exported proof ${receipt.target}")
             out.println("publication=${receipt.publication}")

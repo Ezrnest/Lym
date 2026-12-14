@@ -113,7 +113,7 @@ class CheckedCompilation internal constructor(
     private fun libraryOwner(name: LName) = libraries.keys.singleOrNull { name in it.exports }
     internal fun libraryPublicationOf(symbol: LName): String? = libraryOwner(symbol)?.let(::libraryPublicationOf)
     internal fun proofOwner(name: LName): CheckedModule =
-        libraryOwner(name)
+        libraries.keys.singleOrNull { it.ownsPublishedTheorem(name) }
             ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
 
     internal fun trustedInterfacePublications(): List<TrustedInterfacePublication> =
@@ -417,9 +417,18 @@ class CompilationSession internal constructor(
 
     @Synchronized internal fun exportProof(
         target: String, files: List<Path>, roots: List<Path>, output: Path, module: String? = null,
-        expectedPublication: String? = null,
+        expectedPublication: String? = null, support: Boolean = false,
     ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}) { capture, destination, checked ->
-        val selected = checked.selectExport(target)
+        val selected = if (support) {
+            if (expectedPublication == null) throw LogicInputError("--support requires --publication SHA256")
+            if (target.isBlank()) throw LogicInputError("expected an exact theorem identity for --support")
+            val name = LName(target)
+            // Only the defining module can supply a hidden theorem. Evidence export
+            // also checks that the original interface actually includes its signature.
+            val owner = checked.modules.singleOrNull { name !in it.exports && it.ownsDeclaration(name) }
+                ?: throw LogicInputError("expected the exact identity of a local non-exported theorem for --support: '$target'")
+            CheckedDeclaration(name, owner)
+        } else checked.selectExport(target)
         val used = checked.trustedInterfacePublications().mapTo(hashSetOf()) { it.sha256 }
         val dependencies = libraries.values.distinct().filter { it.fileIdentity.hex in used }
         val attachment = ProofAttachment.create(selected, capture.contents(), dependencies)

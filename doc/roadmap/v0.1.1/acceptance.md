@@ -229,7 +229,9 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [多重集](../../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)的同一份发布包含 `cardOfList` 和 `swapAdjacent`。移走生成目录后，安装版单独复核 `cardOfList`，先检查 `sizeStable` 再恢复 `card` 方程。代表元上的基数等式通过 `refl` 和 `--complete` 检查。包公理列有 `lym.quotient.quotSound`，实际公理、申报公理和不透明前提均为空。
 
-只核验[客户](../../../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)的 `useSwap` 时，路径止于 `swapAdjacent`，`quotSound` 仅出现在签发方申报与包公理中。补入提供方的 `swapAdjacent` 附件后，同一客户证明通过 `--complete`，不透明前提和申报公理清空。实际公理只有 `lym.quotient.quotSound`，路径为 `fixture.quotient.client.useSwap -> fixture.quotient.swapAdjacent -> lym.quotient.quotSound`。这组对照覆盖相邻交换，完整的有限集合项目仍需单独验收。
+只核验[客户](../../../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)的 `useSwap` 时，路径止于 `swapAdjacent`，`quotSound` 仅出现在签发方申报与包公理中。补入提供方的 `swapAdjacent` 附件后，同一客户证明通过 `--complete`，不透明前提和申报公理清空。实际公理只有 `lym.quotient.quotSound`，路径为 `fixture.quotient.client.useSwap -> fixture.quotient.swapAdjacent -> lym.quotient.quotSound`。这组对照覆盖相邻交换。
+
+[基数加法律客户](../../../tests/fixtures/language/packages/fixture/quotient/client/Card.lymx)另外检查 `card(s + t) == card(s) + card(t)`。安装版先据报告取回公开的 `lengthAppend` 和三份[私有定理补证](proof-audit.md#公开方程用到的私有定理)，再移走源码、完整库和发布缓存。在独立目录只给客户证书时仍列出原四项。补齐后 `verified` 列出客户和长度加法律，唯一实际公理路径为 `cardAdd → multisetAdd → quotSound`。本次五份附件合计 106,678 字节，含生成和独立复核共用时 11.29 秒。
 
 ## 三组数学项目
 

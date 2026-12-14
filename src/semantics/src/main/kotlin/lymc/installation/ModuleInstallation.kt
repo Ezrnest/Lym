@@ -838,9 +838,11 @@ class CheckedModule private constructor(
 
     /** Export only the local proofs and private equations needed beyond the pinned interface. */
     fun exportTheoremEvidence(target: LName, surface: PublishedModuleInterface): List<EvidenceDeclaration> {
-        if (target !in exports || target !in certificates ||
-            checked.environment.lookup(target)?.kind != LDeclarationKind.CHECKED_THEOREM) {
+        if (target !in certificates || checked.environment.lookup(target)?.kind != LDeclarationKind.CHECKED_THEOREM) {
             throw CoreKernelException("no exported theorem certificate for '$target'")
+        }
+        if (surface.core.none { it is CoreInterfaceEntry.Signature && it.theorem && it.name == target }) {
+            throw CoreKernelException("no published theorem signature for '$target'")
         }
         // Layout definitions belong to the class bundle, including initializers sealed on publication.
         val generated = nominalClasses.values.flatMapTo(hashSetOf()) { it.generatedNames }
@@ -849,10 +851,14 @@ class CheckedModule private constructor(
         }
     }
 
+    /** Transparent equations can depend on signatures without a public source spelling. */
+    fun ownsPublishedTheorem(target: LName): Boolean =
+        interfaceImports != null && checked.environment.lookup(target)?.kind == LDeclarationKind.IMPORTED_THEOREM &&
+            ownsDeclaration(target)
+
     /** Recheck a selected proof on a fresh transaction, never making its private helpers public. */
     fun verifyTheoremEvidence(target: LName, evidence: List<EvidenceDeclaration>): VerifiedTheoremEvidence {
-        if (interfaceImports == null || target !in exports ||
-            checked.environment.lookup(target)?.kind != LDeclarationKind.IMPORTED_THEOREM) {
+        if (!ownsPublishedTheorem(target)) {
             throw CoreKernelException("expected a published theorem '$target' in '$name'")
         }
         val supplied = hashSetOf<LName>()

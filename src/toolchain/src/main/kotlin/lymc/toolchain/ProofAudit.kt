@@ -1,6 +1,7 @@
 package lymc.toolchain
 
 import lymc.core.LName
+import lymc.installation.CheckedModule
 
 internal data class ProofAuditReport(
     val publication: String,
@@ -40,7 +41,7 @@ internal fun verifyProof(
     return timings.measurePhase("proof-evidence") {
         val selected = checked.selectExport(target)
         if (selected.name != root.target) throw LogicInputError("expected the original declaration '$target'")
-        val publicProofs = linkedMapOf<LName, String>()
+        val certified = linkedMapOf<LName, CheckedModule>()
         val definitions = linkedSetOf<LName>()
         val pending = linkedMapOf<LName, String>()
         val axioms = linkedSetOf<LName>()
@@ -63,10 +64,10 @@ internal fun verifyProof(
                 throw LogicInputError("wrong publication or kernel rules for '$name'")
             }
             val result = owner.verifyTheoremEvidence(name, proof.evidence)
-            // Private lemmas have scope only inside this check. They cannot discharge
-            // another publication's obligation, even if an attachment reuses a spelling.
+            // A private helper counts outside this check only if the same installed
+            // interface pins its theorem signature. A fresh local name never suffices.
             for (theorem in result.verified) {
-                if (theorem in owner.exports) publicProofs[theorem] = publication
+                if (owner.ownsPublishedTheorem(theorem)) certified[theorem] = owner
             }
             definitions.addAll(result.opaqueDefinitions)
             axioms.addAll(result.axioms)
@@ -82,18 +83,21 @@ internal fun verifyProof(
                 }
             }
         }
-        // Every external theorem is from an imported module, whose acyclic imports were
-        // checked at installation. Local proofs are ordered and checked without placeholders.
+        // Check every supplied dependency even if a different attachment covered it.
+        // A local proof is never an assumption in the proof of another local theorem.
         for (name in attachments.keys) {
             if (name !in required) throw LogicInputError("unrelated proof for '$name'")
         }
-        for ((name, publication) in publicProofs) {
-            if (pending[name] == publication) pending.remove(name)
-            if (name !in pending) reported.remove(name)
+        for ((name, owner) in certified) {
+            if (required[name] === owner) {
+                pending.remove(name)
+                reported.remove(name)
+            }
         }
         if (complete && pending.isNotEmpty()) throw LogicInputError("unverified external theorems: ${pending.keys.sorted()}")
         if (complete && definitions.isNotEmpty()) throw LogicInputError("unverified opaque definitions: ${definitions.sorted()}")
-        ProofAuditReport(root.publication.hex, publicProofs.keys, pending, definitions, axioms, reported,
+        val publicProofs = certified.filter { (name, owner) -> name in owner.exports }.keys
+        ProofAuditReport(root.publication.hex, publicProofs, pending, definitions, axioms, reported,
             selected.owner.trustedAxioms, root.rules, paths.filterKeys { it in pending || it in definitions || it in axioms })
     }
 }

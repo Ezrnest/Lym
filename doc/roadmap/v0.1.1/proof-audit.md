@@ -10,6 +10,12 @@
 
 `verify-proof` 在[新会话](../../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofAudit.kt)中安装根附件指定的逻辑接口。补充附件只能核验已有依赖，不能替换根附件列出的逻辑内容。[独立检查](../../../src/semantics/src/main/kotlin/lymc/installation/TheoremEvidence.kt)从实际命题和证明中取得引用，逐项核对公开命题及层级。每次检查一条证明或定义前，按公开权限补入该步需要的定义、归纳块和方程。方程引用的本地引理须已在本次复核中通过检查。例如先检查私有的 `sizeStable`，再安装引用它的 `card` 方程，最后检查 `cardOfList`。即使经由透明定义间接引用，也不能用本地定理的签名占位。
 
+### 公开方程用到的私有定理
+
+客户用到提供方的透明方程时，方程中的私有定理可能只有签名。接收方按原接口中实际拥有该签名的模块寻找发布物，列出规范名及发布摘要。提供方可用 [`export-proof --support`](../../../tools/README.md#独立复核普通定理) 交付匹配证据。复核要求该定理已经出现在原接口中，核对所属模块、命题、层级和证书，只允许它消除实际到达的前提。已核验的公开定理所附的证明若包含同一签名的证据，也可以一并消除该前提。另附的每份证据仍须核验。仅在某份附件中新引入的私有名字不能承担其他模块的义务。`verified` 仍只列公开定理。
+
+[多重集加法客户](../../../tests/fixtures/language/packages/fixture/quotient/client/Card.lymx)用到长度加法律、长度不变性以及拼接左右相容性。最初四项均待补证。右侧提升直接使用的 `quotSound` 已计入实际公理。补齐四项后，`opaque` 和 `reportedAxioms` 为空，实际公理保留 `quotSound`。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)还检查拿错签发版本、删去层级、补入无关定理及直接把私有定理作为根目标的失败。
+
 ### 私有计算定义
 
 导出器沿目标证明的实际引用选取本模块证据。遇到已发布的透明方程，复用该方程并继续检查它的依赖。遇到只有签名的公开定义，只追踪类型，保留不透明前提。对于未进入逻辑接口的私有计算定义，附件携带规范名、层级参数、类型和定义体。例如先检查多态恒等函数 `localId`，再检查用归约证明的引理 `inside`，随后检查引用引理的定义 `justify`，最后检查公开定理 `identityLaw`。
