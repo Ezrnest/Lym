@@ -71,7 +71,9 @@ fun CoreLevel.imax(other: CoreLevel): CoreLevel =
     imaxNormalized(normalize(), other.normalize())
 
 /** A level is zero exactly when all these parameters are zero. Null means it is always positive. */
-internal fun CoreLevel.parametersRequiredForZero(visit: (() -> Unit)? = null): Set<Int>? {
+fun CoreLevel.parametersRequiredForZero(): Set<Int>? = parametersRequiredForZero(null)
+
+internal fun CoreLevel.parametersRequiredForZero(visit: (() -> Unit)?): Set<Int>? {
     val required = mutableSetOf<Int>()
     val pending = ArrayDeque<CoreLevel>()
     val seen = IdentityHashMap<CoreLevel, Unit>()

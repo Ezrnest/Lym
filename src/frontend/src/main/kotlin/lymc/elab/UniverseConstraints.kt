@@ -9,8 +9,10 @@ import lymc.core.leq
 import lymc.core.level
 import lymc.core.max
 import lymc.core.parameterIds
+import lymc.core.parametersRequiredForZero
 import lymc.core.renderDiagnostic
 import lymc.core.substituteParams
+import lymc.core.universeParam
 
 /** dataUniverse is an upper bound. Only invert a successor when the bound is exact for every
  * instantiation, e.g. max(1, u + 1) but not max(1, u). Caller parameters are rigid here. */
@@ -111,6 +113,7 @@ internal class UniversePropagation(
             changed = true
         }
         if (relation != LevelRelation.AT_LEAST && limits.none { it.leq(actual) }) {
+            limits.removeAll { actual.leq(it) }
             limits += actual
             changed = true
         }
@@ -154,7 +157,18 @@ internal class UniversePropagation(
         known(pattern)?.let { return relation.holds(it, actual) }
         if (pattern is CoreLevel.Param) return bound(pattern.id, relation, actual)
         if (relation == LevelRelation.EQUAL) {
-            return constrain(pattern, LevelRelation.AT_MOST, actual) && constrain(pattern, LevelRelation.AT_LEAST, actual)
+            if (!constrain(pattern, LevelRelation.AT_MOST, actual)) return false
+            // imax(x,y) and y have exactly the same zero assignments. A level
+            // which can vanish dominates each parameter required for zero:
+            // max dominates both operands, imax always dominates its right.
+            if (pattern is CoreLevel.IMax && known(pattern.right) == null) {
+                val required = actual.parametersRequiredForZero()
+                if (!required.isNullOrEmpty()) {
+                    val floor = required.fold(PROP_SORT_LEVEL) { base, id -> base.max(universeParam(id)) }
+                    if (!constrain(pattern.right, LevelRelation.AT_LEAST, floor)) return false
+                }
+            }
+            return constrain(pattern, LevelRelation.AT_LEAST, actual)
         }
         val atMost = relation == LevelRelation.AT_MOST
         if (!atMost && actual.leq(PROP_SORT_LEVEL)) return true
@@ -179,11 +193,42 @@ internal class UniversePropagation(
         }
     }
 
+    // At a caller assignment where left = 0, right must reach the entire
+    // target. Every level expression is monotone in each caller parameter,
+    // so the target with those parameters zeroed is a global lower bound
+    // for right. Only read ids from a rigid bound after the scope change.
+    private fun requireAtZero(left: CoreLevel, right: CoreLevel, actual: CoreLevel): Boolean {
+        val required = left.parametersRequiredForZero() ?: return true
+        val zero = mutableMapOf<Int, CoreLevel>()
+        for (id in required) {
+            val known = levels[id]
+            when {
+                id !in parameters -> zero[id] = PROP_SORT_LEVEL
+                known != null -> {
+                    val ids = known.parametersRequiredForZero() ?: return true
+                    for (caller in ids) zero[caller] = PROP_SORT_LEVEL
+                }
+                else -> {
+                    val bounds = upper[id] ?: return true
+                    // A single cap suffices. For a compound operand use a
+                    // joint assignment without enumerating products of bounds.
+                    val choices = bounds.mapNotNull { it.parametersRequiredForZero() }
+                    if (choices.isEmpty()) return true
+                    if (required.size == 1) return choices.all { ids ->
+                        constrain(right, LevelRelation.AT_LEAST, actual.substituteParams(ids.associateWith { PROP_SORT_LEVEL }))
+                    }
+                    for (ids in choices) for (caller in ids) zero[caller] = PROP_SORT_LEVEL
+                }
+            }
+        }
+        return constrain(right, LevelRelation.AT_LEAST, actual.substituteParams(zero))
+    }
+
     private fun maximum(left: CoreLevel, right: CoreLevel, relation: LevelRelation, actual: CoreLevel): Boolean =
         when {
             relation == LevelRelation.AT_MOST -> constrain(left, relation, actual) && constrain(right, relation, actual)
             below(left, actual) -> constrain(right, relation, actual)
             below(right, actual) -> constrain(left, relation, actual)
-            else -> true
+            else -> requireAtZero(left, right, actual) && requireAtZero(right, left, actual)
         }
 }

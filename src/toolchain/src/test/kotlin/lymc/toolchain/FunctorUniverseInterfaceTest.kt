@@ -39,7 +39,17 @@ class FunctorUniverseInterfaceTest {
             import category.wideObjects as objectIdentity
             import category.wideArrows
             import category.guardedArrows
+            import category.guardedTarget
+            import category.through as across
             universe w, z
+
+            public theorem separate<C: Category.{w, z}, D: Category.{w, z}, E: Category.{max(z, w), 0}>(
+                G: Functor<D, E>, F: Functor<C, D>, x: C.obj):
+                across(G, F, x) == across.{w, z, w, z}<C, D, E>(G, F, x) by proof { @exact(refl) }
+            public ghost fun collapsed<C: Category.{w, w}, D: Category.{w, w}, E: Category.{w, 0}>(
+                G: Functor<D, E>, F: Functor<C, D>, x: C.obj): E.obj = across.{w, w, 0, w}(G, F, x)
+            public ghost fun other<C: Category.{w, w}, D: Category.{w, w}, E: Category.{w, 0}>(
+                G: Functor<D, E>, F: Functor<C, D>, x: C.obj): E.obj = across.{w, w, w, 0}(G, F, x)
 
             ${compare("small", 0, 0, 0, 0)}
             ${compare("differentEnds", 0, 0, 1, 1)}
@@ -75,11 +85,18 @@ class FunctorUniverseInterfaceTest {
             public theorem positiveGuard(C: Category.{w + 1, w + 1 + 1}, x: C.obj):
                 guardedArrows(C, x) == guardedArrows.{w + 1, w + 1 + 1}(C, x) by proof { @exact(refl) }
             public ghost fun possibleZero(C: Category.{w, w}, x: C.obj): C.hom(x, x) = guardedArrows.{w, 0}(C, x)
+            public theorem sameGuard(C: Category.{w, w}, x: C.obj):
+                guardedTarget(C, x) == guardedTarget.{w, w}(C, x) by proof { @exact(refl) }
+            public ghost fun smaller(C: Category.{w, imax(w, z)}, x: C.obj): C.hom(x, x) =
+                guardedTarget.{w, z}(C, x)
+            public ghost fun larger(C: Category.{w, imax(w, z)}, x: C.obj): C.hom(x, x) =
+                guardedTarget.{w, imax(w, z)}(C, x)
         """.trimIndent()
         client.writeText(source)
         CompilationSession(listOf(input)).use { session ->
             val checked = session.check(listOf(client), listOf(clientRoot)).modules.single()
             val theorems = listOf(
+                "separate", "sameGuard",
                 "small", "differentEnds", "mixed", "merged", "maximumFirst", "maximumLast", "maximumReached",
                 "symbolicFirst", "symbolicLast", "independentBound", "symbolicReached", "conditionalFirst", "positiveGuard",
             )
@@ -99,10 +116,13 @@ class FunctorUniverseInterfaceTest {
                 rejectSource(source.replace(original, replacement), reason)
             }
             reject("identityAt.{1, 2}", "identityAt", "unresolved universe")
+            reject("across.{w, w, 0, w}", "across", "missing positions 3, 4")
+            reject("across.{w, z, w, z}", "across.{w, z, z, w}", "type mismatch")
             reject("objectIdentity.{2, 1}", "objectIdentity", "unresolved universe")
             reject("objectIdentity.{w + 1, w}", "objectIdentity", "missing positions 2")
             reject("guardedArrows.{w, 0}", "guardedArrows", "missing positions 2")
             reject("guardedArrows.{w, w + 1}", "guardedArrows", "missing positions 2")
+            reject("guardedTarget.{w, z}", "guardedTarget", "missing positions 2")
             reject("atPoint.{0, 3, 2, 1}", "atPoint.{0, 3, 2, 0}", "type mismatch")
             reject("Type 3 = Functor", "Type 2 = Functor", "type mismatch")
             reject("Type 1 = NatTrans", "Type 0 = NatTrans", "type mismatch")
@@ -148,6 +168,7 @@ class FunctorUniverseInterfaceTest {
             val constructive = listOf(
                 "compositeLevels", "preservesIdentity", "preservesComposition", "functorLeftId", "functorRightId",
                 "functorAssoc", "identityComponent", "compositeComponent", "componentExt", "conditionalGuard",
+                "separateBounds", "unshiftedGuard",
             )
             val extensional = listOf("transExt", "transLeftId", "transRightId", "transAssoc")
             val funExt = LName("lym.logic.extensionality.function.funExt")

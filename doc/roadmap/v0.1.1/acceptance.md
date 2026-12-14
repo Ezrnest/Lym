@@ -983,3 +983,12 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 [快照回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)删除提供方源码后重放 `take`，另将程序中可达的 `retry` 删除并重新计算摘要。原核心项在该分支实际写入，不能作为排除证明。对前例的 `Message.empty`，索引冲突时允许省略，改成可能到达的结果时仍拒绝遗漏。
 
 `--case indexCoverage` 与 `indexedMatch`、`transfers` 并行核验，三组耗时 41.30 秒。[客户](../../../tests/installed-toolchain/worker-evidence/indexed-coverage/used/Queue.lymx)的 `used.consumed` 附件 22,657 字节，工作体 83,759 字节。首次定型两个声明，同会话再查和新进程恢复都没有重新定型。缺失实现时不能完成复核，补齐后复核耗时 2.05 秒，峰值约 440 MiB，无剩余前提或额外公理。
+
+## 联合层级约束
+
+`--case category --case unitRules --profile --jobs 2` 同时复核[范畴客户](../../../tests/installed-toolchain/structures/client/FunctorCategory.lymx)和[单位律规则](../../../tests/installed-toolchain/structures/client/Units.lymx)。本轮共 49.67 秒。
+
+- `separateBounds` 使用两个依次复合的函子。首个范畴给出两个独立层级，中间范畴给出后两个未知量各自的上界，最后一个范畴只给出二者的最大值。调换最大值的书写顺序，推断与显式写出四个层级的调用仍由 `refl` 闭合。把两上界合成同一个参数后，第 3、4 个实参均不唯一。
+- `unshiftedGuard` 的对象和态射层级都是两个参数的最大值。由 `imax` 的零点推断右侧后，与指定层级的调用比较。换成 `imax(uC,vC)` 和已知左侧 `uC` 时，`vC` 与整个 `imax(uC,vC)` 均可作右侧，拒绝省略第 2 个实参。
+
+两个附件分别为 48,560 和 48,200 字节，新进程复核分别用 1.88 和 1.93 秒。实际公理和待补定理均为空。包内仍有 `funExt`，两个证明各依赖一个只公开签名的定义，分别为 `category.through` 和 `category.guardedTarget`。这检验了在没有计算方程时选择的声明实例，不满足要求所有定义均公开的完整复核条件。原函子和自然变换结合律的独立补证仍通过。

@@ -11,6 +11,7 @@ import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.bound
+import lymc.core.equivalentTo
 import lymc.core.imax
 import lymc.core.lccInductive
 import lymc.core.level
@@ -100,6 +101,73 @@ class TelescopeInferenceTest {
         assertNull(solver.levels[2])
         assertTrue(solver.match(witness(w), witness(level(0)), 0))
         assertEquals(u, solver.levels[1])
+    }
+
+    @Test fun independentCallerParametersDetermineEveryPartOfAJoinedMaximum() {
+        // The ids 0, 1, 2 belong to the caller on the right, and to unknowns on the left.
+        val total = u.max(v).max(w)
+        val caps = listOf(v, w, u)
+        for (totalFirst in listOf(true, false)) for (pattern in listOf(u.max(v).max(w), w.max(v.max(u)))) {
+            val solver = inference()
+            fun combined() = assertTrue(solver.match(witness(pattern), witness(total), 0))
+            if (totalFirst) combined()
+            for ((i, cap) in caps.withIndex()) {
+                assertTrue(solver.match(LymTerm.Sort(universeParam(i)), LymTerm.Sort(cap), 0, sort = LevelRelation.AT_MOST))
+            }
+            if (!totalFirst) combined()
+            assertEquals(caps, (0..2).map { solver.levels[it] })
+        }
+    }
+
+    @Test fun onlyVariablesRequiredForZeroCanForceAnotherMaximumOperand() {
+        val target = u.max(v)
+        val conditional = u.imax(v)
+        val solver = inference()
+        assertTrue(solver.match(witness(u.max(v)), witness(target), 0))
+        assertTrue(solver.match(LymTerm.Sort(v), LymTerm.Sort(conditional), 0, sort = LevelRelation.AT_MOST))
+        assertTrue(solver.match(LymTerm.Sort(u), LymTerm.Sort(u), 0, sort = LevelRelation.AT_MOST))
+        assertEquals(u, solver.levels[0])
+        // v and imax(u, v) are both possible right operands.
+        assertNull(solver.levels[1])
+
+        for (solution in listOf(level(0), w)) {
+            val loose = inference()
+            assertTrue(loose.match(witness(u.max(v)), witness(w), 0))
+            assertTrue(loose.match(LymTerm.Sort(v), LymTerm.Sort(w), 0, sort = LevelRelation.AT_MOST))
+            assertTrue(loose.levels.isEmpty())
+            assertTrue(loose.match(witness(u), witness(solution), 0))
+            assertTrue(loose.match(witness(v), witness(w), 0))
+        }
+        val impossible = inference()
+        assertTrue(impossible.match(witness(u.max(v)), witness(target), 0))
+        assertTrue(impossible.match(LymTerm.Sort(u), LymTerm.Sort(w), 0, sort = LevelRelation.AT_MOST))
+        assertFalse(impossible.match(LymTerm.Sort(v), LymTerm.Sort(u), 0, sort = LevelRelation.AT_MOST))
+    }
+
+    @Test fun equalConditionalMaximaForceTheSameParametersToVanish() {
+        val z = universeParam(3)
+        for (total in listOf(w, w.max(z), z.max(w))) {
+            val solver = inference()
+            assertTrue(solver.match(witness(u.imax(v)), witness(total), 0))
+            assertTrue(total.equivalentTo(solver.levels.getValue(1)))
+            assertNull(solver.levels[0])
+            assertTrue(solver.match(witness(u), witness(total), 0))
+        }
+        // A conditional target can require only z to vanish. Do not equate
+        // the right side with the whole target or its left operand.
+        val target = w.imax(z)
+        for (choice in listOf(z, target)) {
+            val loose = inference()
+            assertTrue(loose.match(witness(u.imax(v)), witness(target), 0))
+            assertTrue(loose.match(witness(u), witness(w), 0))
+            assertNull(loose.levels[1])
+            assertTrue(loose.match(witness(v), witness(choice), 0))
+        }
+        val positive = inference()
+        assertTrue(positive.match(witness(u.imax(v)), witness(w.succ()), 0))
+        assertTrue(positive.match(witness(u), witness(w.succ()), 0))
+        assertNull(positive.levels[1])
+        assertTrue(positive.match(witness(v), witness(level(1)), 0))
     }
 
     @Test fun imaxUsesItsRightGuardBeforePropagatingTheLeftOperand() {

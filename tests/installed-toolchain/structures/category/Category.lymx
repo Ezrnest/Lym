@@ -107,3 +107,8 @@ public ghost fun wideObjects(C: Category.{max(uC, vC), uC}, x: C.obj): C.hom(x, 
 public ghost fun wideArrows(C: Category.{uC, max(uC, vC)}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
 public ghost fun guardedArrows(C: Category.{uC, imax(vC, uC)}, x: C.obj): C.hom(x, x) = C.id(x)
 public ghost fun guardedTarget(C: Category.{uC, imax(uC, vC)}, x: C.obj): C.hom(x, x) = C.id(x)
+
+// The last category takes both of the intermediate universe bounds together.
+public ghost fun through<C: Category.{uC, vC}, D: Category.{max(uC, uD), max(vC, vD)},
+    E: Category.{max(uD, vD), 0}>(G: Functor<D, E>, F: Functor<C, D>, x: C.obj): E.obj =
+    G.onObj(F.onObj(x))

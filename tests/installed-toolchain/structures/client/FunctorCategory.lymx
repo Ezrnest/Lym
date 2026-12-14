@@ -9,6 +9,9 @@ universe uC, vC, uD, vD, uE, vE, uB, vB
 public theorem conditionalGuard(C: Category.{uC, imax(uC + 1, uC)}, x: C.obj):
     guardedTarget(C, x) == guardedTarget.{uC, imax(uC + 1, uC)}(C, x) by proof { @exact(refl) }
 
+public theorem unshiftedGuard(C: Category.{max(uC, vC), max(vC, uC)}, x: C.obj):
+    guardedTarget(C, x) == guardedTarget.{max(uC, vC), max(vC, uC)}(C, x) by proof { @exact(refl) }
+
 public theorem compositeLevels<C: Category.{0, 3}, D: Category.{2, 1}, E: Category.{1, 0}>(
     G: Functor<D, E>, F: Functor<C, D>):
     composeFunctor(G, F) == composeFunctor.{0, 3, 2, 1, 1, 0}<C, D, E>(G, F) by proof { @exact(refl) }
@@ -105,3 +108,7 @@ public ghost fun functorCategory(C: Category.{uC, vC}, D: Category.{uD, vD}):
         Functor<C, D>, { F, G -> NatTrans<C, D, F, G> },
         { F -> identityTrans(F) }, { F, G, H, b, a -> composeTrans(b, a) },
         transLeftId<C, D>, transRightId<C, D>, transAssoc<C, D>)
+
+public theorem separateBounds<C: Category.{uC, vC}, D: Category.{uC, vC}, E: Category.{max(vC, uC), 0}>(
+    G: Functor<D, E>, F: Functor<C, D>, x: C.obj):
+    through(G, F, x) == through.{uC, vC, uC, vC}<C, D, E>(G, F, x) by proof { @exact(refl) }

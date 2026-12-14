@@ -195,6 +195,12 @@ def category_case(checker, record, *, profile=False):
                 ("unresolvedGuard", guard, """public ghost fun bad(C: Category.{uC, imax(uC + 1, uC)}, x: C.obj):
     C.hom(x, x) = guardedArrows(C, x)
 """ + guard, ["missing positions 2", "requires imax(?2, ?1) = imax((uC + 1), uC)"]),
+                ("twoGuards", guard, """public ghost fun bad(C: Category.{uC, imax(uC, vC)}, x: C.obj):
+    C.hom(x, x) = guardedTarget(C, x)
+""" + guard, ["missing positions 2", "requires imax(?1, ?2) = imax(uC, vC)"]),
+                ("collapsedBounds", guard, """public ghost fun bad<C: Category.{uC, uC}, D: Category.{uC, uC},
+    E: Category.{uC, 0}>(G: Functor<D, E>, F: Functor<C, D>, x: C.obj): E.obj = through(G, F, x)
+""" + guard, ["missing positions 3, 4"]),
                 ("wrongUniverse", "composeFunctor.{0, 3, 2, 1, 1, 0}", "composeFunctor.{0, 3, 2, 0, 1, 0}",
                  ["type mismatch"]),
                 ("wrongEndpoints", "componentAt(composeTrans(b, a), x)",
@@ -209,6 +215,10 @@ public ghost fun missing(C: Category.{0, 3}, D: Category.{2, 1}, F: Functor<C, D
             ])
             issuer.export(functor, client)
             issuer.export(trans, client)
+            issuer.export("client.separateBounds", client)
+            issuer.export("client.unshiftedGuard", client)
+        audit.verify("joined", "client.separateBounds", package=[axiom], definitions=["category.through"])
+        audit.verify("zeroGuard", "client.unshiftedGuard", package=[axiom], definitions=["category.guardedTarget"])
         laws = [identity, composition]
         paths = [f"dependency {functor} -> category.composeFunctor -> {law}" for law in sorted(laws)]
         audit.verify("functorOnly", functor, pending=dict.fromkeys(laws, pin), package=[axiom], paths=paths)
