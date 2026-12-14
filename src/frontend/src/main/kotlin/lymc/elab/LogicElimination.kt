@@ -160,7 +160,7 @@ internal class LogicElimination(
     }
     private sealed interface Condition {
         data object BooleanGuard : Condition
-        data object PatternGuard : Condition
+        data object FixedContext : Condition
         data class Decision(val subject: LymTerm) : Condition
 
         val testsBool: Boolean get() = this !is Decision
@@ -930,6 +930,12 @@ internal class LogicElimination(
         }
     }
 
+    // Both branches of a Boolean truth table are closed. Generalizing later
+    // parameters here would change the Core term of !b when a new fact mentions b.
+    private fun booleanGuard(ast: Expr.If?, expected: LymTerm?): Condition =
+        if (ast?.thenBranch is Expr.BoolLiteral && ast.elseBranch is Expr.BoolLiteral && expected == CorePrelude.boolType())
+            Condition.FixedContext else Condition.BooleanGuard
+
     fun conditional(
         ast: Expr.If,
         scope: LogicScope,
@@ -937,7 +943,7 @@ internal class LogicElimination(
         elaborateCase: (Expr, LogicScope, LymTerm?) -> LymTerm = elaborate,
     ): LymTerm {
         val subject = elaborate(ast.condition, scope, CorePrelude.boolType())
-        val selected = match(ifSelection(ast, Condition.BooleanGuard, elaborateCase), scope, expected, subject, logicalMatch)
+        val selected = match(ifSelection(ast, booleanGuard(ast, expected), elaborateCase), scope, expected, subject, logicalMatch)
         return selected.select(subject, scope)
     }
 
@@ -949,7 +955,7 @@ internal class LogicElimination(
         localOperand: (Int) -> SirValue,
         elaborateCase: (Expr, LogicScope, LymTerm?) -> PureValue,
     ): PureValue {
-        val selected = match(ifSelection(ast, Condition.BooleanGuard, elaborateCase), scope, expected, subject.term, executableMatch)
+        val selected = match(ifSelection(ast, booleanGuard(ast, expected), elaborateCase), scope, expected, subject.term, executableMatch)
         return selected.programMatch(subject, scope, localOperand = localOperand)
     }
 
@@ -967,6 +973,7 @@ internal class LogicElimination(
     fun programGuarded(
         conditionSpan: SourceSpan,
         span: SourceSpan,
+        expression: Expr.If?,
         scope: LogicScope,
         expected: LymTerm?,
         subject: PureValue,
@@ -975,7 +982,7 @@ internal class LogicElimination(
         elaborateCase: (Boolean, LogicScope, LymTerm) -> PureValue,
     ): PureValue {
         val selection = conditionSelection(conditionSpan, span,
-            if (isDecision) Condition.Decision(subject.term) else Condition.BooleanGuard, { conditionSpan }, elaborateCase)
+            if (isDecision) Condition.Decision(subject.term) else booleanGuard(expression, expected), { conditionSpan }, elaborateCase)
         val selected = match(selection, scope, expected, subject.term, executableMatch)
         return selected.programMatch(subject, scope, localOperand = localOperand)
     }
@@ -1150,8 +1157,7 @@ internal class LogicElimination(
     ): Motive {
         val annotation = selection.annotation
         val generalized = family.indexBinders(scope.bindings.size, scope::localPosition)
-        // A failed guard resumes the same constructor path with the same field slots.
-        val subjectPosition = if (selection.condition == Condition.PatternGuard) null else scope.localPosition(subject)
+        val subjectPosition = if (selection.condition == Condition.FixedContext) null else scope.localPosition(subject)
         val moved = generalized.mapValuesTo(linkedMapOf()) { (_, offset) -> scope.bindings.size + offset }
         if (subjectPosition != null) moved[subjectPosition] = motiveScope.bindings.lastIndex
         val telescope = caseTelescope(scope, motiveScope, moved, names, expected, split?.neededPositions.orEmpty())
@@ -1913,7 +1919,8 @@ internal class LogicElimination(
         val matched = leaf.bind(scope)
         val guard = row.branch.authored?.guard ?: return row.branch.elaborate(matched, expected, emptyList())
         val subject = checkNotNull(guard.evaluate)(matched)
-        val selection = conditionSelection(guard.span, row.branch.span, Condition.PatternGuard, { guard.span }) { passed, local, goal ->
+        // A failed guard resumes the same constructor path with the same field slots.
+        val selection = conditionSelection(guard.span, row.branch.span, Condition.FixedContext, { guard.span }) { passed, local, goal ->
             if (passed) row.branch.elaborate(leaf.bind(local), goal, emptyList())
             else choosePatternRow(leaf.remaining, local, goal, mode, emitter)
         }

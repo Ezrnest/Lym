@@ -12,6 +12,26 @@ import org.junit.jupiter.api.io.TempDir
 class BooleanReflectionTest {
     @TempDir lateinit var root: Path
 
+    @Test fun closedBooleanBranchesDoNotCaptureLaterEvidenceOrDependentValues() {
+        val source = root.resolve("comparison").createDirectories().resolve("Closed.lymx")
+        val text = """
+            package comparison
+            import lym.core.*
+            public inductive class Box<b: Bool>(value: Bool, proof: value == b): Type
+            public fun flip(b: Bool): Bool #transparent = !b
+            public fun ordinary(b: Bool, x: Box<b>): Bool #transparent = if (b) false else true
+            public theorem stable(b: Bool, h: b == true): flip(b) == !b by proof { @exact(refl) }
+            public theorem same(b: Bool, x: Box<b>): ordinary(b, x) == flip(b) by proof { @exact(refl) }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            source.writeText(text)
+            session.check(listOf(source), listOf(root))
+            source.writeText(text.replace("if (b) false else true", "if (b) true else false"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "type mismatch")
+        }
+    }
+
     @Test fun nestedGuardsRefineEvidenceContainingAnEvaluatedLocal() {
         val source = root.resolve("comparison").createDirectories().resolve("Nested.lymx")
         source.writeText("""

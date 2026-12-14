@@ -51,6 +51,8 @@
 
 分支先取得构造器字段和递归假设，再取得索引等式，最后取得依赖参数。手写证明在分支内按顺序用 `@intro` 引入依赖参数，不能使用外层旧证据。生成动作与值分支自动恢复这些参数。应用消去器时，核心项和程序表示按相同顺序传入等式证据和原局部参数。`if` 的条件等式也先于依赖参数。见[程序、手写和生成证明的客户](../../tests/installed-toolchain/indexed/client/Grid.lymx)。
 
+当布尔条件的两个分支都是布尔字面量，且目标就是 `Bool` 时，分支不需要后续局部参数。保留条件等式即可。这样 `!b` 在增加一个 `h : b == true` 或一项依赖 `b` 的数据后仍计算为同一个核心项。普通条件分支可以继续使用依赖证据。[布尔表达式与局部证据回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/BooleanReflectionTest.kt)
+
 ## 判断分支可达性
 
 构造器分支先取得实际字段和递归假设，再绑定索引等式。叶子分支有 `Zero == Succ(Succ(n))`。[构造器互斥证明](../../src/frontend/src/main/kotlin/lymc/elab/proof/ConstructorDisjointness.kt)利用已检查的消去器沿等式搬运证据，得到 `False`，再消去到该分支的目标。只有构造出这样的证明才能省略分支。递归字段的归纳假设也要满足相应的索引等式，通常不能直接应用于任意子树。

@@ -2699,7 +2699,7 @@ internal class LogicTerms(
     ): PureValue {
         val guard = pureCondition(ast.condition, scope, genericCount)
         if (negation && !guard.isDecision) guard.subject.negatedComparison(scope, kernel)?.let { return it }
-        return selectPureCondition(guard, ast.condition.span, ast.span, expected, genericCount) { positive, local, result ->
+        return selectPureCondition(guard, ast.condition.span, ast.span, expected, genericCount, ast) { positive, local, result ->
             programValue(if (positive) ast.thenBranch else ast.elseBranch, local, result, genericCount, tailPosition)
         }
     }
@@ -2712,10 +2712,11 @@ internal class LogicTerms(
 
     internal fun selectPureCondition(
         condition: PureCondition, conditionSpan: SourceSpan, span: SourceSpan, expected: LymTerm?, genericCount: Int,
+        expression: Expr.If? = null,
         branch: (Boolean, LogicScope, LymTerm) -> PureValue,
     ): PureValue {
         val local = condition.subject.postconditionProof?.let { condition.scope.withFact(it) } ?: condition.scope
-        val selected = elimination.programGuarded(conditionSpan, span, local, expected?.weaken(condition.initializers.size),
+        val selected = elimination.programGuarded(conditionSpan, span, expression, local, expected?.weaken(condition.initializers.size),
             condition.subject, condition.isDecision, { position -> caseOperand(local, position, span, genericCount) }, branch)
         return condition.initializers.foldRight(selected, ::programLet)
     }
