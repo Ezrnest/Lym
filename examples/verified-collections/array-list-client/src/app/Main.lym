@@ -327,6 +327,33 @@ private fun higher(): List<List<Nat>> #nothrow = try {
     [filtered.snapshot(),hits.snapshot(),out.snapshot(),[initial,value],xs.snapshot()]
 } catch { case err: Exception => [[99]] }
 
+private fun current<A: Type>(w: ArrayView<A>): Size #terminating
+    #ensures { natLe(w.start.toNat,w.end.toNat) }
+    #ensures { natLe(w.end.toNat,w.owner.length.toNat) }
+    #ensures { result == w.end - w.start }
+    #ensures { w.owner.contents == old(w.owner.contents) } = w.length()
+
+private fun overlap<A: Type>(xs: ArrayList<A>,x: A): A #terminating
+    #ensures { result == x }
+    #ensures { xs.length == old(xs.length) }
+    #ensures { writesElement(old(xs.contents),old(xs.length),2,x,xs.contents) } {
+    val left = ArrayView<A>(xs,0,3)
+    val right = ArrayView<A>(xs,2,5)
+    left.set(2,x)
+    ghost val before = xs.at
+    val written = check { before(2) == Option.some<A>(x) } by proof { @assumption() }
+    val actual = right.get(0)
+    ghost val after = xs.at
+    val same = check { before == after } by proof { @assumption() }
+    val saw = check { after(2) == Option.some<A>(actual) } by proof { @assumption() }
+    val found = check { before(2) == Option.some<A>(actual) } by proof { @rewrite(same) @exact(saw) }
+    check { actual == x } by proof {
+        @exact(optionSomeInjective(actual,x,eqTrans(Option.some<A>(actual),before(2),Option.some<A>(x),
+            eqSym(before(2),Option.some<A>(actual),found),written)))
+    }
+    return actual
+}
+
 private fun windows(): List<List<Nat>> #nothrow = try {
     val xs = withCapacity<Nat>(5)
     xs.add(10)

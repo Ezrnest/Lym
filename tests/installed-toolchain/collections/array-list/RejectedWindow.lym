@@ -1,0 +1,12 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun wrongOverlap<A: Type>(xs: ArrayList<A>,x: A): Unit #terminating
+    #ensures { writesElement(old(xs.contents),old(xs.length),2,x,xs.contents) }
+    #ensures { xs.at(3) == Option.some<A>(x) } {
+    val left = ArrayView<A>(xs,0,3)
+    left.set(2,x)
+}
+
+public fun main(): Unit = Unit.unit

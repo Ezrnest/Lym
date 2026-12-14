@@ -1050,27 +1050,70 @@ public fun empty<A: Type>(): ArrayList<A> #nothrow #terminating #reads {} #modif
 // A logical window follows the owner across backing-array replacements.
 // Revalidate the whole interval at every use, including accesses near its start.
 public class ArrayView<A: Type>(val owner: ArrayList<A>, val start: Size, val end: Size) {
-    public fun length(): Size {
-        if (this.start > this.end) { throw RuntimeException("reversed window") }
-        val items = this.owner
-        if (this.end > items.size()) { throw RuntimeException("window no longer fits") }
-        return this.end - this.start
+    public fun length(): Size #terminating #reads {this.owner} #modifies {}
+        #ensures { natLe(this.start.toNat,this.end.toNat) }
+        #ensures { natLe(this.end.toNat,this.owner.length.toNat) }
+        #ensures { this.owner.length == old(this.owner.length) }
+        #ensures { old(this.owner.dense) -> this.owner.dense }
+        #ensures { this.owner.at == old(this.owner.at) }
+        #ensures { this.owner.contents == old(this.owner.contents) }
+        #ensures throws { this.owner.contents == old(this.owner.contents) }
+        #ensures throws { this.owner.length == old(this.owner.length) }
+        #ensures { result == this.end - this.start } {
+        if (this.start <= this.end) {
+            val ordered = check { sizeLessEqual(this.start,this.end) == true } by proof { @assumption() }
+            check { natLe(this.start.toNat,this.end.toNat) } by proof {
+                @exact(natLeBoolTrue(this.start.toNat,this.end.toNat,ordered))
+            }
+            val items = this.owner
+            val n = items.size()
+            if (this.end <= n) {
+                val fits = check { sizeLessEqual(this.end,n) == true } by proof { @assumption() }
+                check { natLe(this.end.toNat,n.toNat) } by proof {
+                    @exact(natLeBoolTrue(this.end.toNat,n.toNat,fits))
+                }
+                return this.end - this.start
+            }
+            throw RuntimeException("window no longer fits")
+        }
+        throw RuntimeException("reversed window")
     }
 
-    public fun get(i: Size): A {
+    public fun get(i: Size): A #terminating
+        #reads {this.owner,this.owner.contents} #modifies {}
+        #ensures { this.owner.at(this.start + i) == Option.some<A>(result) }
+        #ensures { this.owner.at == old(this.owner.at) }
+        #ensures { this.owner.length == old(this.owner.length) }
+        #ensures { this.owner.contents == old(this.owner.contents) }
+        #ensures throws { this.owner.contents == old(this.owner.contents) } {
         if (i >= this.length()) { throw RuntimeException("index outside window") }
         val items = this.owner
         return items.get(this.start + i)
     }
 
-    public fun set(i: Size, item: A): Unit {
+    public fun set(i: Size, item: A): Unit #terminating
+        #reads {this.owner} #modifies {storageData<A>(this.owner.allocation)}
+        #ensures { this.owner.at(this.start + i) == Option.some<A>(item) }
+        #ensures { this.owner.length == old(this.owner.length) }
+        #ensures { old(this.owner.dense) -> this.owner.dense }
+        #ensures { writesElement(old(this.owner.contents),old(this.owner.length),this.start + i,item,this.owner.contents) }
+        #ensures throws { this.owner.length == old(this.owner.length) }
+        #ensures throws { this.owner.contents == old(this.owner.contents) } {
         if (i >= this.length()) { throw RuntimeException("index outside window") }
         val items = this.owner
         items.set(this.start + i,item)
     }
 }
 
-public fun view<A: Type>(items: ArrayList<A>, start: Size, end: Size): ArrayView<A> {
+public fun view<A: Type>(items: ArrayList<A>, start: Size, end: Size): ArrayView<A> #terminating
+    #reads {items} #modifies {}
+    #ensures { result.owner == items }
+    #ensures { result.start == start }
+    #ensures { result.end == end }
+    #ensures { natLe(start.toNat,end.toNat) }
+    #ensures { natLe(end.toNat,items.length.toNat) }
+    #ensures { items.length == old(items.length) }
+    #ensures { items.contents == old(items.contents) } {
     val result = ArrayView<A>(items,start,end)
     result.length()
     return result
