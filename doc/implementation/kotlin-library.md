@@ -24,6 +24,8 @@ lym Client.jar
 
 JVM 库的签发记录以公开接口身份和各导出的 ABI 为准。客户端由受检导入生成物理调用签名，链接器将它绑定到所选的实现。旧版按闭合工作体的降低摘要发布的 JVM 库需要按当前公开接口重新签发。
 
+JVM 库签发记录按完整属性名排序后写入，避免不同进程枚举类或依赖的先后次序改变 JAR 摘要。读取时依旧按键核对字段，并拒绝重复键。
+
 JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总量包括清单、签发记录、许可证和类文件。发布时先核对展开总量，再检查临时归档的实际大小，任一超限都不会替换目标。读取时对实际输入重新执行这两项检查。 [库发布和读取](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/application/GeneratedJvmLibrary.kt) · [限额测试](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmLibraryArchiveTest.kt)
 
 独立客户端可凭薄接口构造公开异常并处理已签发的异常类型。处理器看到提供方抛出的同一对象及抛出前的写入。 [跨库异常复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L2219)

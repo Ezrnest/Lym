@@ -14,6 +14,7 @@ import kotlin.test.assertTrue
 import lymc.backend.jvm.abi.providerNominalClassEntry
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
+import lymc.launcher.JVM_TARGET_LIBRARY
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import org.jetbrains.org.objectweb.asm.ClassReader
@@ -297,6 +298,13 @@ class NominalObservationJvmTest {
         """.trimIndent())
         val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("window.jar"),
             listOf("cells.Window.set", "cells.Window.get")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        JarFile(library.file.toFile()).use { jar ->
+            val keys = jar.getInputStream(jar.getJarEntry(JVM_TARGET_LIBRARY)).bufferedReader().useLines { lines ->
+                lines.filter(String::isNotEmpty).map { it.substringBefore('=') }.toList()
+            }
+            assertTrue(keys.count { it.startsWith("nominal.") } >= 2, keys.toString())
+            assertEquals(keys.sorted(), keys)
+        }
         Files.delete(provider)
         val clientRoot = root.resolve("client")
         val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")

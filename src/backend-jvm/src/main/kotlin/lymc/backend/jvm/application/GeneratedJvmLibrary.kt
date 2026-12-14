@@ -195,7 +195,7 @@ internal fun publishJvmArchive(
     return observer.during(JvmBuildPhase.OUTPUT) {
         writeJvmLibraryArchive(output, mapOf(
             KOTLIN_EXECUTABLE_MANIFEST to jvmManifest(commandLine = false),
-            JVM_TARGET_LIBRARY to receipt.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" }.toByteArray(),
+            JVM_TARGET_LIBRARY to receipt.toSortedMap().entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" }.toByteArray(),
             LYM_LICENSE_PATH to lymLicense.toByteArray(),
         ) + classes)
     }
