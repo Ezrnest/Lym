@@ -82,6 +82,21 @@ public inductive class ProofApplication: Type {
         unresolvedUniverses: Nat): ProofApplication
 }
 
+// Positions in the missing requirements are one-based. No temporary binder is a ProofRef.
+public inductive class ProofDependency: Type {
+    case requires(position: Nat, prerequisite: Nat): ProofDependency
+}
+
+public inductive class ProofPreview: Type {
+    case details(application: ProofApplication, dependencies: List<ProofDependency>): ProofPreview
+}
+
+// Positions in the requested groups and their declarations are one-based.
+// The instantiated theorem reference is usable only during this step.
+public inductive class ProofRuleMatch: Type {
+    case matched(groupPosition: Nat, memberPosition: Nat, rule: ProofRef, preview: ProofPreview): ProofRuleMatch
+}
+
 public inductive class ProofAction: Type {
     case refl: ProofAction
     case assumption: ProofAction
@@ -126,6 +141,8 @@ public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case runPlanWithResult(plan: Plan, resume: ProofPlanResult -> State): ProofStep<State, Plan>
     case queryTerm(query: ProofTermQuery, resume: Option<ProofRef> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case sameTerm(left: ProofRef, right: ProofRef, resume: Bool -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case matchRules(groups: List<ProofRuleGroup>, resume: List<ProofRuleMatch> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case previewWithDependencies(rule: ProofAction, resume: Option<ProofPreview> -> ProofStep<State, Plan>): ProofStep<State, Plan>
 }
 
 public inductive class ProofPlan: Type 1 {

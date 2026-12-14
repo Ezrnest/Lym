@@ -13,6 +13,7 @@ import lymc.core.payloadWords
 import lymc.core.weaken
 import lymc.elab.proof.LocalTypeCandidate
 import lymc.elab.proof.LocalTypeMatch
+import lymc.elab.proof.MatchedRule
 import lymc.elab.proof.ProofProgress
 import lymc.elab.proof.RulePreview
 import lymc.elab.proof.SourceProofPlan
@@ -20,12 +21,15 @@ import lymc.elab.proof.SourceTermQuery
 import lymc.elab.proof.proofApplicationName
 import lymc.elab.proof.proofGoalName
 import lymc.elab.proof.proofLocalMatchName
+import lymc.elab.proof.proofPreviewName
+import lymc.elab.proof.proofRuleMatchName
 import lymc.signature.proofReferenceName
 
 private val termFamily = LName("lym.proof.plan.ProofTerm")
 private val localFamily = LName("lym.proof.plan.ProofLocal")
 private val originFamily = LName("lym.proof.plan.ProofLocalOrigin")
 private val requirementFamily = LName("lym.proof.plan.ProofRequirement")
+private val dependencyFamily = LName("lym.proof.plan.ProofDependency")
 private val listFamily = LName("lym.core.List")
 private val optionFamily = LName("lym.core.Option")
 
@@ -113,9 +117,25 @@ internal class SourceProofGoal(
                 option(termFamily, scope.proofBranch?.let(::declaration)))
         }
 
-        fun preview(application: RulePreview?): LymTerm = option(proofApplicationName, application?.let {
-            val inferred = it.inferred.map { term -> project(term, scope.bindings.size, references) }
-            val missing = it.missing.map { requirement ->
+        fun preview(application: RulePreview?, detailed: Boolean): LymTerm =
+            if (detailed) option(proofPreviewName, application?.let(::detailedView))
+            else option(proofApplicationName, application?.let(::applicationView))
+
+        fun ruleMatches(found: List<MatchedRule>): LymTerm = list(proofRuleMatchName, found.map { match ->
+            data(proofRuleMatchName, "matched", natural(match.groupPosition), natural(match.memberPosition),
+                reference(match.reference), detailedView(match.preview))
+        })
+
+        private fun detailedView(application: RulePreview): LymTerm {
+            val dependencies = application.dependencies.map { edge ->
+                data(dependencyFamily, "requires", natural(edge.position), natural(edge.prerequisite))
+            }
+            return data(proofPreviewName, "details", applicationView(application), list(dependencyFamily, dependencies))
+        }
+
+        private fun applicationView(application: RulePreview): LymTerm {
+            val inferred = application.inferred.map { term -> project(term, scope.bindings.size, references) }
+            val missing = application.missing.map { requirement ->
                 val member = when (requirement.kind) {
                     RulePreview.Kind.ARGUMENT -> "argument"
                     RulePreview.Kind.PREMISE -> "premise"
@@ -124,8 +144,9 @@ internal class SourceProofGoal(
                 val domain = project(requirement.domain, scope.bindings.size + requirement.extraBindings, references)
                 data(requirementFamily, member, bindingName(requirement.name), domain)
             }
-            data(proofApplicationName, "matched", list(termFamily, inferred), list(requirementFamily, missing), natural(it.unresolvedUniverses))
-        })
+            return data(proofApplicationName, "matched", list(termFamily, inferred),
+                list(requirementFamily, missing), natural(application.unresolvedUniverses))
+        }
 
         fun matches(found: List<LocalTypeMatch>): LymTerm = list(proofLocalMatchName, found.map { match ->
             data(proofLocalMatchName, "matched", reference(match.evidence), list(proofReferenceName, match.inferredArguments.map(::reference)))

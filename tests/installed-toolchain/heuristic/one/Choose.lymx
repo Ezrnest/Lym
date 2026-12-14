@@ -1,0 +1,9 @@
+package one
+
+import lym.logic.Exists
+
+public theorem atOne(P: Nat -> Prop, given: P(1)): Exists<Nat, P> by proof {
+    @exact(Exists(1, given))
+}
+
+public rulegroup successor { atOne }

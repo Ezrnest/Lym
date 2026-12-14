@@ -15,6 +15,7 @@ from check_installed_toolchain import maintenance_tool, receipt, run
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
 FORMALIZATION = TESTS / "installed-toolchain/formalization"
+HEURISTIC = TESTS / "installed-toolchain/heuristic"
 PACKAGES = TESTS / "fixtures/language/packages"
 
 
@@ -27,7 +28,7 @@ def isolated_environment(directory):
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
-               provider_control=None, theorem_axiom="", variants=()):
+               provider_control=None, theorem_axiom="", variants=(), independent=()):
     maintenance = maintenance_tool(checker)
     elapsed = {}
     files = {}
@@ -59,15 +60,29 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
                 record(name, seconds=elapsed.copy(), attachments=files.copy())
                 return [str(path), digest]
 
-            library = issuer / "published.lymlib"
-            provider = ["--module", module, "--source-root", str(issuer / "provider"),
-                        *(copy(provider_root, "provider", source) for source in sources)]
-            published, elapsed["publish"] = run(checker, [
-                "publish", "--output", str(library), *provider,
-            ], issuer, environment)
-            digest = receipt(published, "sha256")
-            publication = receipt(published, "publication")
-            record("publish", publication=publication, sha256=digest, seconds=elapsed.copy())
+            libraries = []
+
+            def publish(owner, paths, stage):
+                library = issuer / f"{owner}.lymlib"
+                inputs = ["--module", owner, "--source-root", str(issuer / "provider"),
+                          *(copy(provider_root, "provider", source) for source in paths)]
+                published, elapsed[stage] = run(checker, [
+                    "publish", "--output", str(library), *inputs,
+                ], issuer, environment)
+                digest = receipt(published, "sha256")
+                identity = receipt(published, "publication")
+                if digest != hashlib.sha256(library.read_bytes()).hexdigest():
+                    raise RuntimeError(f"incorrect published file digest for {owner}")
+                libraries.extend(["--library", str(library), digest])
+                fields = {"publication": identity, "sha256": digest}
+                record(stage, seconds=elapsed.copy(), **(fields if stage == "publish" else {stage: fields}))
+                return inputs, identity
+
+            # Each package is published independently, without any of the other libraries on its search path.
+            for other, source in independent:
+                publish(other, [source], f"publish_{other}")
+                shutil.rmtree(issuer / "provider")
+            provider, publication = publish(module, sources, "publish")
             supplement = export(theorem, provider, publication)
             if provider_control:
                 provider_computation = export(provider_control, provider, publication)
@@ -80,7 +95,7 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
                     raise RuntimeError("rejected export replaced the existing proof")
                 record("wrongPublication", rejectedMismatchedPublication=True, seconds=elapsed.copy())
             shutil.rmtree(issuer / "provider")
-            inputs = ["--source-root", str(issuer / "client"), "--library", str(library), digest,
+            inputs = ["--source-root", str(issuer / "client"), *libraries,
                       copy(client_root, "client", client)]
             customer = export(target, inputs)
             customers = [(stage, name, export(name, inputs)) for stage, name in variants]
@@ -158,6 +173,10 @@ def main():
                         controls=(("computation", "customer.selectedFoldResults"), ("dictionary", "customer.abstractRightUnit"))),
             pool.submit(check_case, checker, reporter("nestedTree"), "trees", ["trees/Tree.lymx"],
                         "customer/TreeProofs.lymx", "trees.mapSize", "customer.preservedSize", check_mismatch=True),
+            pool.submit(check_case, checker, reporter("heuristic"), "one", ["one/Choose.lymx"],
+                        "client/Select.lymx", "one.atOne", "client.reconsider",
+                        provider_root=HEURISTIC, client_root=HEURISTIC,
+                        independent=(("search", "search/Select.lymx"), ("zero", "zero/Choose.lymx"))),
             pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",
                         ["fixture/quotient/Multiset.lymx"], "fixture/quotient/client/Swap.lymx",
                         "fixture.quotient.swapAdjacent", "fixture.quotient.client.useSwap",

@@ -68,7 +68,11 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree 和多重集三个项目，导出十份证明附件。Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典上用 `@applyLaw` 得到的右单位律。该证明移走策略实现后须单独通过完整复核。`groupOnly` 和 `groupWithProvider` 记录显式规则组生成的证明在补入折叠定理前后的依赖。导出提供方证明时，固定对应的发布摘要。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+脚本在临时目录签发 Fold、Tree、多重集和[双规则包搜索](../tests/installed-toolchain/heuristic)四个项目，导出十二份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+
+Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典上用 `@applyLaw` 得到的右单位律。该证明移走策略实现后须单独通过完整复核。`groupOnly` 和 `groupWithProvider` 记录显式规则组生成的证明在补入折叠定理前后的依赖。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。
+
+`heuristic` 分别发布策略、见证为 0 的规则包与见证为 1 的规则包。客户的 `client.reconsider` 只有后一种证据。`clientOnly` 应仅缺 `one.atOne`，`withProvider` 补入该证明后须完整通过。
 
 报告中的 `multiset` 使用同一次[多重集发布](../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)导出的 `cardOfList` 和 `swapAdjacent`。前者用商归约证明 `card(ofList(xs)) == length(xs)`，后者由[独立客户](../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)引用。三次核验的 `packageAxioms` 均只含 `lym.quotient.quotSound`。脚本分别核对以下结果。
 

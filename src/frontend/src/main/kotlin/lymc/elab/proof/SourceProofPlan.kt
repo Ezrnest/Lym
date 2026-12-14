@@ -19,7 +19,9 @@ import java.math.BigInteger
 
 internal val proofGoalName = LName("lym.proof.plan.ProofGoal")
 internal val proofLocalMatchName = LName("lym.proof.plan.ProofLocalMatch")
+internal val proofRuleMatchName = LName("lym.proof.plan.ProofRuleMatch")
 internal val proofApplicationName = LName("lym.proof.plan.ProofApplication")
+internal val proofPreviewName = LName("lym.proof.plan.ProofPreview")
 private val proofActionName = LName("lym.proof.plan.ProofAction")
 private val proofRuleGroupName = LName("lym.proof.plan.ProofRuleGroup")
 private val proofPlanResultName = LName("lym.proof.plan.ProofPlanResult")
@@ -46,8 +48,9 @@ internal sealed interface SourceTermQuery {
 
 internal class SourceStepInput(
     val goal: LymTerm,
-    val preview: (SourcePlanAction.Apply) -> LymTerm,
+    val preview: (SourcePlanAction.Apply, Boolean) -> LymTerm,
     val matchLocals: (SourceTypePattern) -> LymTerm,
+    val matchRules: (List<Int>) -> LymTerm,
     val queryTerm: (SourceTermQuery) -> LymTerm,
     val sameTerm: (Int, Int) -> LymTerm,
 )
@@ -251,14 +254,19 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
         var decision = checkedDecision(LymTerm.App(LymTerm.App(plan.next, plan.state), input.goal))
         while (true) {
             val (answer, type) = when (decision.name) {
-                proofStepName.child("preview") -> {
+                proofStepName.child("preview"), proofStepName.child("previewWithDependencies") -> {
+                    val detailed = decision.name == proofStepName.child("previewWithDependencies")
                     val action = decode(decision.fields[decision.fields.lastIndex - 1], 0) as? SourcePlanAction.Apply
                         ?: throw CoreKernelException("tactic rule preview expects an apply or rule action")
-                    input.preview(action) to queryType(optionName, proofApplicationName)
+                    input.preview(action, detailed) to queryType(optionName, if (detailed) proofPreviewName else proofApplicationName)
                 }
                 proofStepName.child("matchLocals") -> {
                     val pattern = typePattern(decision.fields[decision.fields.lastIndex - 1])
                     input.matchLocals(pattern) to queryType(listName, proofLocalMatchName)
+                }
+                proofStepName.child("matchRules") -> {
+                    val groups = list(decision.fields[decision.fields.lastIndex - 1], ::groupIndex)
+                    input.matchRules(groups) to queryType(listName, proofRuleMatchName)
                 }
                 proofStepName.child("queryTerm") -> {
                     val request = termQuery(decision.fields[decision.fields.lastIndex - 1])
@@ -388,8 +396,7 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
             proofActionName.child("rewrite") -> SourcePlanAction.Rewrite(referenceIndex(action.fields.single()), RewriteDirection.FORWARD)
             proofActionName.child("rewriteBack") -> SourcePlanAction.Rewrite(referenceIndex(action.fields.single()), RewriteDirection.BACKWARD)
             proofActionName.child("simpOnly") -> SourcePlanAction.Simplify(references(action.fields.single()))
-            proofActionName.child("solve") -> SourcePlanAction.Solve(naturalIndex(variant(proofRuleGroupName,
-                action.fields.single()).fields.single()))
+            proofActionName.child("solve") -> SourcePlanAction.Solve(groupIndex(action.fields.single()))
             proofActionName.child("cases") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = false)
             proofActionName.child("induction") -> SourcePlanAction.Eliminate(referenceIndex(action.fields.single()), induction = true)
             proofActionName.child("sequence") -> sequence(action.fields.single(), depth)
@@ -417,6 +424,8 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
     private fun references(first: LymTerm): List<Int> = list(first, ::referenceIndex)
 
     private fun referenceIndex(term: LymTerm): Int = naturalIndex(variant(proofReferenceName, term).fields.single())
+
+    private fun groupIndex(term: LymTerm): Int = naturalIndex(variant(proofRuleGroupName, term).fields.single())
 
     private fun naturalInt(term: LymTerm): Int? {
         val decoded = evaluation.whnf(CoreContext.empty, term) as? LymTerm.Literal

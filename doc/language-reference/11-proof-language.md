@@ -221,7 +221,8 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | `perform(action, nextState)` | 执行动作。若仍有目标，用新状态和实际后继目标再次调用 `next`。 |
 | `focus(position, nextState)` | 选中指定位置的目标。位置从 1 开始，`goal.position()` 和 `goal.goalCount()` 给出当前位置和总数。 |
 | `finish`、`fail(message)` | 前者把剩余目标交还外层证明，后者使当前尝试失败。 |
-| [`matchLocals`、`preview`](#查找证据与预览规则) | 在本步查询局部证据或预览规则应用，把结果交给 `resume`。 |
+| [`matchLocals`、`preview`、`previewWithDependencies`](#查找证据与预览规则) | 在本步查询局部证据或预览规则应用，还可读取待补项目之间的依赖。 |
+| [`matchRules`](#按目标查询规则组) | 从本次调用传入的组中选择候选，取得本步可用的定理引用、原位置和预览。 |
 | [`queryTerm`、`sameTerm`](#当前目标中的项) | 在本步的局部绑定下构造项、查询类型和比较定义相等。 |
 | [`runPlan`](#子计划和多目标组合) | 在当前目标上运行子计划，成功和普通失败分别进入指定状态。 |
 | [`runPlanWithResult`](#子计划和多目标组合) | 在当前目标上运行子计划，按成功、普通失败或耗尽的子额度选择下一状态。 |
@@ -258,6 +259,20 @@ public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, 
 `ProofTypePattern.family(template, arguments)` 先用显式引用应用已检查的类型函数，再按局部类型的结构匹配余下形参。每条 `ProofLocalMatch.matched` 含绑定的引用和按形参顺序推断出的引用。证明器检查实际实参的依赖类型及实例化后的定义相等。推断不完整的候选会被略过。前缀访问示例用 `prefixBound(xs, limit)` 查找列表长度的上界证据，同时取得该证据中的 `limit`。 [前缀策略](../../examples/proof-tactics/prefix/Main.lym)
 
 `ProofStep.preview(rule, resume)` 在当前目标上预览 `apply` 或 `proofRule` 系列动作，使用执行这些动作时相同的匹配和透明展开规则。`Option.some(ProofApplication.matched(...))` 给出推断的实参、待补项目及未定宇宙参数个数。待补项目区分值实参、证明前提和暂不能判断的类型。依赖定义域中尚未补入的实参显示为 `ProofTerm.opaque`。`Option.none` 表示规则无法匹配。实际执行仍用普通动作检查。查询及其 `resume` 在同一步内运行，返回的引用可用于这一步的后续查询和决定。它们随本步结束失效，查询工作计入生成额度，返回的决定计入输出额度。
+
+`ProofStep.previewWithDependencies(rule, resume)` 返回 `Option<ProofPreview>`。`ProofPreview.details(application, dependencies)` 保留上述应用预览，并给出 `ProofDependency.requires(i, j)` 列表，表示要确定第 `i` 项的预期类型，须先填入第 `j` 项。编号按本次预览的待补项目从 1 起算。若依赖经过尚待检查的推断实参，列出阻塞该实参的待补项。相同依赖只列一次，先按 `i` 再按 `j` 排序。
+
+例如规则剩下 `n: Nat`、`k: Nat`、`same: n == k` 和 `zero: k == 0` 时，第三项依赖第一、二项，第四项依赖第二项。用 `applyWith` 给出 `n` 后再次预览，剩下的两个等式都依赖现在的第一项 `k`。这些编号没有证明效力，不能用作项引用。
+
+### 按目标查询规则组
+
+`ProofStep.matchRules(groups, resume)` 对当前目标查询给定的 `List<ProofRuleGroup>`。可用组由调用者显式传给策略，策略可以选择子集和顺序。按组顺序和组内声明顺序检查每个定理，重复的原声明只取首次出现的位置。查询采用 `apply` 的结论匹配规则，略过层级尚未确定或无法预览的应用。没有匹配项时返回空列表。
+
+`resume` 接收 `List<ProofRuleMatch>`。每条 `ProofRuleMatch.matched(groupPosition, memberPosition, rule, preview)` 记录原组在本次查询列表中的位置、定理在原组中的位置、按实际层级实例化的 `ProofRef` 及带依赖的 `ProofPreview`。两个位置都从 1 开始，筛掉不匹配的定理后保留原编号。规则引用遵循本步引用的有效期。预览成功仍可能缺少前提。用 `complete` 包住应用和前提求解，可以在整条路线失败后尝试下一条。
+
+[独立搜索策略](../../tests/installed-toolchain/heuristic/search/Select.lymx)用 `@useOnly(initial)` 和 `@useBoth(initial, successor)` 区分查询范围。[客户](../../tests/installed-toolchain/heuristic/client/Select.lymx)只有 `P(1)` 时，第一条规则要求的 `P(0)` 无法满足，第二条规则可由局部证据闭合。
+
+### 归纳分支的视图
 
 `ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段在本步可引用时附有本步引用。策略可以据此选择关联的归纳假设。构造器的可见性遵循项视图规则。 [列表归纳策略](../../examples/proof-tactics/listindex/Main.lym)
 

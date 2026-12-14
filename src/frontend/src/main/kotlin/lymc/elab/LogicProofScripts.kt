@@ -44,6 +44,7 @@ import lymc.elab.proof.SourceTypePattern
 import lymc.elab.proof.checkedLogicalHelper
 import lymc.elab.proof.rewriteByRule
 import lymc.elab.proof.simplifyByRules
+import lymc.elab.proof.theoremRule
 import lymc.elab.proof.withRuleNormalizationBudget
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticLimits
@@ -240,7 +241,7 @@ internal class LogicProofScripts(
                 "solve" -> {
                     val rules = action.args.flatMap { argument ->
                         val group = ruleGroup(argument, scope)
-                        if (group == null) listOf(rule(argument, scope)) else groupRules(group, execution, argument.span)
+                        if (group == null) listOf(rule(argument, scope)) else groupRules(group, execution)
                     }
                     solve(state, rules, execution, action.span)
                 }
@@ -409,6 +410,9 @@ internal class LogicProofScripts(
         val evaluator: SourceProofPlan, val execution: ProofExecution, val span: SourceSpan, val deferred: DeferredProof?,
         val implementation: CheckedCoreImplementation?, val groups: Map<Int, List<LName>>,
     ) {
+        fun group(index: Int): List<LName> = groups[index]
+            ?: throw InvalidTacticReference(span, "rule group is outside its tactic invocation")
+
         fun <T> withBudget(limits: TacticLimits, execute: (TacticRun) -> T): T = evaluator.withBudget(limits) {
             val child = copy(execution = execution.withLimit(limits.execution))
             // Capture the counter before leaving its scope. A parent which also exhausted
@@ -547,10 +551,11 @@ internal class LogicProofScripts(
                     locals.add(term)
                     run.evaluator.allocateReference().second
                 }
-                SourceStepInput(projection.view(), preview = { action ->
+                SourceStepInput(projection.view(), preview = { action, detailed ->
                     val matcher = RuleApplicationMatcher(queries, enteredAt, ::charge)
-                    val preview = matchApplication(matcher, target, action, ::evidence)?.preview(queries, enteredAt, target, ::charge)
-                    projection.preview(preview)
+                    val preview = matchApplication(matcher, target, action, ::evidence)
+                        ?.preview(queries, enteredAt, target, ::charge, detailed)
+                    projection.preview(preview, detailed)
                 }, matchLocals = { pattern ->
                     val matcher = LocalTypeMatcher(queries, enteredAt, projection.localTypes, ::charge)
                     val found = when (pattern) {
@@ -560,6 +565,9 @@ internal class LogicProofScripts(
                         is SourceTypePattern.Family -> matcher.family(pattern.template, pattern.arguments.map(::evidence), pattern.templateType)
                     }
                     projection.matches(found)
+                }, matchRules = { selected ->
+                    val matcher = RuleApplicationMatcher(queries, enteredAt, ::charge)
+                    projection.ruleMatches(matcher.matchRules(selected.map(run::group), target))
                 }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm)
             }
             when (step) {
@@ -614,11 +622,10 @@ internal class LogicProofScripts(
         }
     }
 
-    private fun groupRules(members: List<LName>, execution: ProofExecution, span: SourceSpan): List<RewriteRule> =
+    private fun groupRules(members: List<LName>, execution: ProofExecution): List<RewriteRule> =
         members.map { name ->
             execution.spend()
-            val theorem = queries.environment.lookup(name) ?: throw LogicPendingDeclaration(name, span)
-            RewriteRule(theorem.type, theorem.universeParameters, name.value) { levels -> LymTerm.Const(name, levels) }
+            queries.theoremRule(name)
         }
 
     private fun solve(
@@ -668,11 +675,7 @@ internal class LogicProofScripts(
                 matchApplication(matcher, target, action, ::evidence)
             }
             is SourcePlanAction.Rewrite -> rewrite(open, checkedRule(action.reference), action.direction, execution, span)
-            is SourcePlanAction.Solve -> {
-                val members = run.groups[action.group]
-                    ?: throw InvalidTacticReference(span, "rule group is outside its tactic invocation")
-                solve(open, groupRules(members, execution, span), execution, span)
-            }
+            is SourcePlanAction.Solve -> solve(open, groupRules(run.group(action.group), execution), execution, span)
             is SourcePlanAction.Simplify -> {
                 if (action.references.isEmpty()) checkTacticEvidence(open, execution, reflexiveGoal(open.scope, target, span))
                 else simplify(open, action.references.map(::checkedRule), execution) { span }

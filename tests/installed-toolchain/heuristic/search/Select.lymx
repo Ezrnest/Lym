@@ -1,0 +1,34 @@
+package search
+
+import lym.core.*
+import lym.proof.plan.*
+
+// Try a rule together with all its premises. Rejecting a premise restores the original goal.
+private fun attempt(choice: ProofRuleMatch): ProofPlan = when (choice) {
+    case ProofRuleMatch.matched(_, _, rule, ProofPreview.details(ProofApplication.matched(_, List.nil(), _), _)) =>
+        ProofPlan.complete(ProofPlan.sequence([ProofAction.apply(rule)]))
+    case ProofRuleMatch.matched(_, _, rule, ProofPreview.details(ProofApplication.matched(_, List.cons(_, _), _), _)) =>
+        ProofPlan.complete(ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.apply(rule)]),
+            ProofPlan.allGoals(ProofPlan.sequence([ProofAction.assumption]))]))
+}
+
+private fun alternatives(choices: List<ProofRuleMatch>): List.{1}<ProofPlan> = when (choices) {
+    case List.nil => []
+    case List.cons(first, rest) => List.cons(attempt(first), alternatives(rest))
+}
+
+private fun select(choices: List<ProofRuleMatch>): ProofStep<Bool, ProofPlan> = when (choices) {
+    case List.nil => ProofStep.fail<Bool, ProofPlan>("no matching rule in the selected groups")
+    case List.cons(_, _) => ProofStep.runPlan<Bool, ProofPlan>(ProofPlan.firstPlan(alternatives(choices)), true, true)
+}
+
+private fun search(groups: List<ProofRuleGroup>): ProofPlan =
+    proofStepping(false, { tried: Bool -> { _: ProofGoal -> if (tried) {
+        ProofStep.fail<Bool, ProofPlan>("no candidate closed its premises")
+    } else ProofStep.matchRules<Bool, ProofPlan>(groups, select) } })
+
+@tactic
+public fun useOnly(group: ProofRuleGroup): ProofPlan = search([group])
+
+@tactic
+public fun useBoth(first: ProofRuleGroup, second: ProofRuleGroup): ProofPlan = search([first, second])

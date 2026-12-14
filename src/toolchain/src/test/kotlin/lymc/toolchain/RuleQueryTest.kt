@@ -1,0 +1,194 @@
+package lymc.toolchain
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import lymc.core.LName
+import lymc.elab.LogicDiagnostic
+import lymc.frontend.TacticLimits
+
+internal class RuleQueryTest : ReplayCacheFixture() {
+    private val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+        .map { it.resolve("tests/installed-toolchain/heuristic") }.first { Files.isDirectory(it) }
+    private val roots get() = listOf(root.resolve("sources"))
+    private fun copy(path: String) = source(path, fixture.resolve(path).readText())
+
+    private fun publish(path: String): LogicLibraryInput {
+        val file = copy(path)
+        val module = path.substringBefore('/')
+        val output = root.resolve("$module.lymlib")
+        val publication = CompilationSession().use { it.publishInterface(listOf(file), roots, output, module) }
+        Files.delete(file)
+        return LogicLibraryInput(output, publication.sha256)
+    }
+
+    @Test fun independentLibrariesSupplyOnlyTheSelectedRulesAndRestoreFailedWitnesses() {
+        val inputs = listOf(publish("search/Select.lymx"), publish("one/Choose.lymx"), publish("zero/Choose.lymx"))
+        val client = copy("client/Select.lymx")
+        val source = client.readText()
+        CompilationSession(inputs).use { session ->
+            fun check(text: String): CheckedCompilation {
+                client.writeText(text)
+                return session.check(listOf(client), roots)
+            }
+            val checked = check(source)
+            fun used(name: String, law: String) {
+                val replay = checked.selectExport("client.$name").owner.replayDependencies(LName("client.$name"))
+                assertEquals(setOf(LName(law)), replay.opaqueTheorems, name)
+                assertEquals(emptySet(), replay.axioms)
+            }
+            used("onlyFirst", "zero.atZero")
+            used("tied", "zero.atZero")
+            used("reversed", "one.atOne")
+            used("reconsider", "one.atOne")
+            used("higher", "zero.reflexive")
+            fun reject(changed: String, call: String, why: String) {
+                val failure = assertFailsWith<LogicDiagnostic> { check(changed) }
+                assertContains(failure.message.orEmpty(), why)
+                assertEquals(changed.lines().indexOfFirst { call in it } + 1, failure.span.start.line)
+            }
+            reject(source.replaceFirst("p: P(0), ", ""), "@useOnly(initial)", "no candidate closed its premises")
+            reject(source.substringBeforeLast("@useBoth") + "@useOnly(successor)\n}", "@useOnly(successor)", "no matching rule")
+        }
+        client.writeText(source)
+        val failure = assertFailsWith<LogicDiagnostic> {
+            CompilationSession(TacticLimits(generation = 20), inputs).use { it.check(listOf(client), roots) }
+        }
+        assertContains(failure.message.orEmpty(), "generation budget exhausted")
+    }
+
+    @Test fun dependencyEdgesDescribeMissingSlotsAndAnExplicitArgumentRenumbersThem() {
+        val caller = source("scope/Graph.lymx", """
+            package scope
+            import lym.core.*
+            import lym.proof.plan.*
+            import lym.math.nat.compare.natEqual
+            private theorem other(x: Nat): x == x by proof { @exact(refl) }
+            private theorem mixed(n: Nat, k: Nat, same: n == k, zero: k == 0): true == true by proof { @exact(refl) }
+            private rulegroup rules { other, mixed }
+
+            private fun reject(): ProofStep<Bool, ProofPlan> =
+                ProofStep.fail<Bool, ProofPlan>("unexpected dependencies or positions")
+            private fun after(rule: ProofRef, n: ProofRef, result: Option<ProofPreview>): ProofStep<Bool, ProofPlan> =
+                when (result) {
+                    case Option.some(ProofPreview.details(_, List.cons(ProofDependency.requires(a, b),
+                        List.cons(ProofDependency.requires(c, d), List.nil())))) =>
+                        if (natEqual(a, 2) && natEqual(b, 1) && natEqual(c, 3) && natEqual(d, 1))
+                            ProofStep.perform<Bool, ProofPlan>(ProofAction.applyWith(rule, [n]), true)
+                        else reject()
+                    case _ => reject()
+                }
+            private fun before(n: ProofRef, found: List<ProofRuleMatch>): ProofStep<Bool, ProofPlan> = when (found) {
+                case List.cons(ProofRuleMatch.matched(group, member, rule, ProofPreview.details(_,
+                    List.cons(ProofDependency.requires(a, b), List.cons(ProofDependency.requires(c, d),
+                    List.cons(ProofDependency.requires(e, f), List.nil()))))), List.nil()) =>
+                    if (natEqual(group, 1) && natEqual(member, 2) && natEqual(a, 3) && natEqual(b, 1) &&
+                        natEqual(c, 3) && natEqual(d, 2) && natEqual(e, 4) && natEqual(f, 2))
+                        ProofStep.previewWithDependencies<Bool, ProofPlan>(ProofAction.applyWith(rule, [n]),
+                            { result -> after(rule, n, result) })
+                    else reject()
+                case _ => reject()
+            }
+            @tactic private fun inspect(group: ProofRuleGroup, n: ProofRef): ProofPlan =
+                proofStepping(false, { applied: Bool -> { _: ProofGoal ->
+                    if (applied) ProofStep.finish<Bool, ProofPlan>
+                    else ProofStep.matchRules<Bool, ProofPlan>([group], { found -> before(n, found) })
+                } })
+            public theorem verified(n: Nat, h: n == 0): true == true by proof {
+                @inspect(rules, n)
+                @exact(0)
+                @exact(h)
+                @exact(refl)
+            }
+        """)
+        val name = LName("scope.verified")
+        compileClient(caller).selectExport(name.value).owner.replay(name)
+        val original = caller.readText()
+        caller.writeText(original.replace("same: n == k", "same: n == n"))
+        assertContains(assertFailsWith<LogicDiagnostic> { compileClient(caller) }.message.orEmpty(), "unexpected dependencies")
+    }
+
+    @Test fun editingAnEmptyQueryOrAnUnselectedGroupAgreesWithFreshElaboration() {
+        val caller = source("client/Query.lymx", """
+            package client
+            import zero.initial
+            import one.successor
+            import lym.logic.Exists
+            import lym.core.*
+            import lym.proof.plan.*
+            private fun select(found: List<ProofRuleMatch>): ProofStep<Unit, ProofPlan> = when (found) {
+                case List.cons(ProofRuleMatch.matched(_, _, rule, _), List.nil()) =>
+                    ProofStep.perform<Unit, ProofPlan>(ProofAction.sequence([ProofAction.apply(rule), ProofAction.assumption]), unit)
+                case _ => ProofStep.fail<Unit, ProofPlan>("expected one rule from the active group")
+            }
+            @tactic private fun pick(active: ProofRuleGroup, inactive: ProofRuleGroup): ProofPlan =
+                proofStepping(unit, { _: Unit -> { _: ProofGoal -> ProofStep.matchRules<Unit, ProofPlan>([active], select) } })
+            public theorem result(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+                @pick(initial, successor)
+            }
+        """)
+        val zero = copy("zero/Choose.lymx")
+        val one = copy("one/Choose.lymx")
+        val ready = zero.readText()
+        val empty = ready.replace("reflexive, atZero", "reflexive")
+        val name = LName("client.result")
+        val files = listOf(caller, zero, one)
+        clientSession().use { incremental ->
+            fun assertResult(expected: String?) {
+                fun inspect(session: CompilationSession) {
+                    if (expected == null) {
+                        assertContains(assertFailsWith<LogicDiagnostic> { session.check(files, roots) }.message.orEmpty(),
+                            "expected one rule from the active group")
+                    } else {
+                        val owner = session.check(files, roots).selectExport(name.value).owner
+                        assertEquals(setOf(name, LName(expected)), owner.replayDependencies(name).certificates.keys)
+                    }
+                }
+                inspect(incremental)
+                clientSession().use(::inspect)
+            }
+            zero.writeText(empty)
+            assertResult(null)
+            zero.writeText(ready)
+            assertResult("zero.atZero")
+            one.writeText(one.readText().replace("atOne", "renamed"))
+            assertResult("zero.atZero")
+            caller.writeText(caller.readText().replace("@pick(initial, successor)", "@pick(successor, initial)"))
+            assertResult("one.renamed")
+            caller.writeText(caller.readText().replace("@pick(successor, initial)", "@pick(initial, successor)"))
+            zero.writeText(empty)
+            assertResult(null)
+        }
+    }
+
+    @Test fun aRuleReferenceExpiresAfterAFocusChangeEvenWhenTheTargetIsUnchanged() {
+        val rules = copy("zero/Choose.lymx")
+        val caller = source("scope/Expire.lymx", """
+            package scope
+            import lym.core.*
+            import lym.proof.plan.*
+            import zero.initial
+
+            private fun select(found: List<ProofRuleMatch>): ProofStep<Option<ProofRef>, ProofPlan> = when (found) {
+                case List.cons(ProofRuleMatch.matched(_, _, rule, _), List.nil()) =>
+                    ProofStep.focus<Option<ProofRef>, ProofPlan>(1, Option.some(rule))
+                case _ => ProofStep.fail<Option<ProofRef>, ProofPlan>("expected one unique candidate")
+            }
+            private fun step(group: ProofRuleGroup, state: Option<ProofRef>): ProofStep<Option<ProofRef>, ProofPlan> =
+                when (state) {
+                    case Option.none => ProofStep.matchRules<Option<ProofRef>, ProofPlan>([group, group], select)
+                    case Option.some(old) => ProofStep.perform<Option<ProofRef>, ProofPlan>(ProofAction.apply(old), state)
+                }
+            @tactic public fun expired(group: ProofRuleGroup): ProofPlan =
+                proofStepping(Option.none<ProofRef>, { state: Option<ProofRef> -> { _: ProofGoal -> step(group, state) } })
+            public theorem attempted(n: Nat): n == n by proof { @expired(initial) }
+        """)
+        val failure = assertFailsWith<LogicDiagnostic> { compileClient(rules, caller) }
+        assertContains(failure.message.orEmpty(), "outside the current tactic step")
+    }
+}

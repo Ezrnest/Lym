@@ -7,6 +7,7 @@ import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.CoreTypeQueries
+import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.PROP_SORT_LEVEL
 import lymc.core.bound
@@ -21,15 +22,35 @@ import lymc.elab.specializeTelescope
 
 internal data class RulePreview(
     val inferred: List<LymTerm>, val missing: List<Requirement>, val unresolvedUniverses: Int,
+    val dependencies: List<Dependency>,
 ) {
     data class Requirement(val name: String, val domain: LymTerm, val extraBindings: Int, val kind: Kind)
+    data class Dependency(val position: Int, val prerequisite: Int)
     enum class Kind { ARGUMENT, PREMISE, UNKNOWN }
 }
 
 internal data class RulePremise(val slot: Int)
 
+internal class MatchedRule(val groupPosition: Int, val memberPosition: Int, val reference: LymTerm, val preview: RulePreview)
+
+internal fun CoreTypeQueries.theoremRule(name: LName): RewriteRule {
+    val theorem = environment.lookup(name)?.takeIf { it.kind.theorem }
+        ?: throw CoreKernelException("rule group member '$name' is not a checked theorem")
+    return RewriteRule(theorem.type, theorem.universeParameters, name.value) { levels -> LymTerm.Const(name, levels) }
+}
+
 internal fun <T> CoreTypeQueries.withRuleNormalizationBudget(action: () -> T): T =
     withNormalizationBudget(65_536, 262_144, action)
+
+/** Only earlier slots of this telescope can block a goal. Enclosing locals are already bound. */
+private class RuleDomain(val arity: Int, val type: LymTerm) {
+    private val reads = type.outerBinders()
+    val dependencies = reads.filter { it < arity }.map { arity - 1 - it }
+
+    fun at(actual: List<LymTerm?>): LymTerm? =
+        if (dependencies.any { actual[it] == null }) null
+        else type.specializeTelescope(arity, actual::get, reads::contains)
+}
 
 /** One rule application can remain open while its independent premises are selected in any order. */
 internal class InteractiveRuleApplication private constructor(
@@ -37,18 +58,9 @@ internal class InteractiveRuleApplication private constructor(
     private val actual: PersistentList<LymTerm?>,
     private val awaitingInferred: List<Int>,
 ) {
-    private class Domain(val arity: Int, val type: LymTerm) {
-        private val reads = type.outerBinders()
-        private val dependencies = reads.filter { it < arity }.map { arity - 1 - it }
-
-        fun at(actual: List<LymTerm?>): LymTerm? =
-            if (dependencies.any { actual[it] == null }) null
-            else type.specializeTelescope(arity, actual::get, reads::contains)
-    }
-
     private class CheckedRule(
         val queries: CoreTypeQueries, val context: CoreContext, val target: LymTerm, val head: LymTerm,
-        val result: LymTerm, val domains: List<Domain>, val premises: List<RulePremise>, val inferred: List<LymTerm?>,
+        val result: LymTerm, val domains: List<RuleDomain>, val premises: List<RulePremise>, val inferred: List<LymTerm?>,
     )
 
     val arguments: List<RulePremise> get() = rule.premises
@@ -98,12 +110,12 @@ internal class InteractiveRuleApplication private constructor(
             queries: CoreTypeQueries, context: CoreContext, target: LymTerm, head: LymTerm, result: LymTerm,
             parameters: List<CoreBinding>, inferred: List<LymTerm?>, levels: Map<Int, CoreLevel>, charge: () -> Unit,
         ): InteractiveRuleApplication? {
-            val domains = ArrayList<Domain>(parameters.size)
+            val domains = ArrayList<RuleDomain>(parameters.size)
             val premises = ArrayList<RulePremise>()
             val awaitingInferred = ArrayList<Int>()
             for ((slot, parameter) in parameters.withIndex()) {
                 charge()
-                domains.add(Domain(slot, parameter.type.instantiateLevels(levels)))
+                domains.add(RuleDomain(slot, parameter.type.instantiateLevels(levels)))
                 if (inferred[slot] == null) premises.add(RulePremise(slot)) else awaitingInferred.add(slot)
             }
             val rule = CheckedRule(queries, context, target, head, result.instantiateLevels(levels), domains, premises, inferred)
@@ -131,7 +143,7 @@ internal class RuleApplication(
 ) {
     val unresolvedUniverses: Int get() = source.universeParameters.count { it !in levels }
 
-    private fun reference(): LymTerm? {
+    fun reference(): LymTerm? {
         val universes = source.universeParameters.map { levels[it] ?: return null }
         return source.reference(universes)
     }
@@ -163,8 +175,32 @@ internal class RuleApplication(
         return actual.takeIf { queries.isTypeDefEq(context, conclusion(it), target) }
     }
 
+    /** Inferred slots have no goal number but wait for their own domains to become ready. */
+    private fun dependencies(charge: () -> Unit): List<RulePreview.Dependency> = buildList {
+        val blockedBy = ArrayList<Set<Int>>(parameters.size)
+        var position = 0
+        for ((slot, binding) in parameters.withIndex()) {
+            charge()
+            val prerequisites = sortedSetOf<Int>()
+            if (position != 0) for (earlier in RuleDomain(slot, binding.type).dependencies) {
+                charge()
+                for (parent in blockedBy[earlier]) {
+                    charge()
+                    prerequisites.add(parent)
+                }
+            }
+            if (arguments[slot] == null) {
+                position++
+                for (parent in prerequisites) add(RulePreview.Dependency(position, parent))
+                blockedBy.add(setOf(position))
+            } else blockedBy.add(prerequisites)
+        }
+    }
+
     /** Temporary binders carry types for preview only. They never become tactic references. */
-    fun preview(queries: CoreTypeQueries, context: CoreContext, target: LymTerm, charge: () -> Unit): RulePreview? {
+    fun preview(
+        queries: CoreTypeQueries, context: CoreContext, target: LymTerm, charge: () -> Unit, withDependencies: Boolean,
+    ): RulePreview? {
         val missing = ArrayList<RulePreview.Requirement>()
         val earlier = ArrayList<LymTerm>(parameters.size)
         var local = context
@@ -194,7 +230,8 @@ internal class RuleApplication(
             earlier.add(bound(0))
         }
         if (missing.isEmpty() && !queries.isTypeDefEq(context, conclusion(earlier), target)) return null
-        return RulePreview(arguments.filterNotNull(), missing, unresolvedUniverses)
+        val edges = if (withDependencies && missing.size > 1) dependencies(charge) else emptyList()
+        return RulePreview(arguments.filterNotNull(), missing, unresolvedUniverses, edges)
     }
 }
 
@@ -254,6 +291,18 @@ internal class RuleApplicationMatcher(
 
     fun match(rule: RewriteRule, target: LymTerm): RuleApplication? =
         matches(listOf(open(rule)), target, full = true).firstOrNull { it.unresolvedUniverses == 0 }
+
+    /** Retain the source order even when matching a later member requires less unfolding. */
+    fun matchRules(groups: List<List<LName>>, target: LymTerm): List<MatchedRule> = buildList {
+        val seen = hashSetOf<LName>()
+        for ((group, members) in groups.withIndex()) for ((member, name) in members.withIndex()) {
+            charge()
+            if (!seen.add(name)) continue
+            val application = match(queries.theoremRule(name), target) ?: continue
+            val preview = application.preview(queries, context, target, charge, withDependencies = true) ?: continue
+            add(MatchedRule(group + 1, member + 1, checkNotNull(application.reference()), preview))
+        }
+    }
 
     /** Authored prefix arguments are checked before formula matching starts. */
     fun match(evidence: LymTerm, target: LymTerm, explicit: List<LymTerm>, checkedType: LymTerm? = null): RuleApplication? {
