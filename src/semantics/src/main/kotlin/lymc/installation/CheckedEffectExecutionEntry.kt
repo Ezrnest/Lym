@@ -546,7 +546,7 @@ class CheckedEffectExecutionEntry private constructor(
         return runtimeLambdas.computeIfAbsent(site) {
             val name = sir.name.child("\$lambda${lambdaOrdinals.getValue(site)}")
             fun lift(expression: CheckedPureExpression): PureRuntimeFunction =
-                PureRuntimeFunction.lift(name, expression, implementation, runtimeTypes, indexSources)
+                PureRuntimeFunction.lift(name, expression, implementation, runtimeTypes, indexSources, runtimeTypeSlots, staticSlots)
             val function = lift(occurrences.first())
             for (occurrence in occurrences.drop(1)) {
                 val alternate = lift(occurrence)
@@ -555,7 +555,10 @@ class CheckedEffectExecutionEntry private constructor(
                 }
             }
             function.checkExecutableClosure()
-            RuntimeCall(function, function.runtimeParameters.map { SirValue.Local(it.sourceIndex) })
+            // The factory shares the enclosing worker's type telescope. Only
+            // retained parameters and the callable result need layout arguments.
+            val arguments = function.openTypeSlots().associateWith(::RuntimeTypeParameter)
+            RuntimeCall(function, function.runtimeParameters.map { SirValue.Local(it.sourceIndex) }, arguments)
         }
     }
 

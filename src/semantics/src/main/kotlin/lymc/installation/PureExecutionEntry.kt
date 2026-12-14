@@ -225,7 +225,7 @@ class RuntimeCall internal constructor(
     }
 }
 
-private fun RuntimeCallTarget.openTypeSlots(): Set<Int> =
+internal fun RuntimeCallTarget.openTypeSlots(): Set<Int> =
     runtimeTypeParametersOf(runtimeParameters.map(RuntimeParameter::type) + resultType)
 
 internal fun resolveRuntimeCall(
@@ -1218,6 +1218,7 @@ class PureRuntimeFunction private constructor(
         fun lift(
             name: LName, expression: CheckedPureExpression, snapshot: LymKernel,
             runtimeTypes: RuntimeTypeBindings, indexSources: IndexValueSources,
+            typeParameters: Map<Int, Int>, nominalSlots: Map<Int, Int>,
         ): PureRuntimeFunction {
             val scope = expression.scope
             val context = scope.context
@@ -1226,13 +1227,14 @@ class PureRuntimeFunction private constructor(
                 val slot = checkNotNull(scope.coreSlot(index, context.size)) { "lambda capture is outside its checked source scope" }
                 val relative = context.size - 1 - slot
                 val domain = checkNotNull(context.lookup(relative)).type.weaken(relative + 1)
-                RuntimeParameter(index, runtimeParameterType(checker, context, domain, runtimeTypes, name, index, emptyMap()))
+                RuntimeParameter(index, runtimeParameterType(checker, context, domain, runtimeTypes, name, index,
+                    typeParameters, nominalSlots))
             }
             val resultType = expression.body.valueTypes.getValue(RuntimeValueSite(expression.value, emptyList()))
-            val result = checker.runtimeType(context, resultType, runtimeTypes) as? RuntimeCallable
+            val result = checker.runtimeType(context, resultType, runtimeTypes, typeParameters, nominalSlots) as? RuntimeCallable
                 ?: reject(name, "lambda has no supported runtime signature")
             return PureRuntimeFunction(Source.Lifted(name, expression), snapshot, parameters, result,
-                context, runtimeTypes, indexSources, emptyMap(), emptyMap(), emptyMap())
+                context, runtimeTypes, indexSources, emptyMap(), typeParameters, nominalSlots)
         }
     }
 }

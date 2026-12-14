@@ -192,6 +192,53 @@ class JvmEffectValidationTest {
         withJvmFixture(jar) { runtime -> assertEquals("(13, 9)", runtime.display(7)) }
     }
 
+    @Test fun genericEffectWorkersForwardCapturedFunctionsToPureLambdas() {
+        val source = Files.createDirectories(root.resolve("genericcapture")).resolve("Entry.lym")
+        source.writeText("""
+            package genericcapture
+            import lym.core.*
+
+            private fun apply<X: Type,Y: Type>(item: X,f: X -> Option<Y>): Option<Y> #nothrow = f(item)
+
+            private fun wrap<A: Type,B: Type>(item: A,f: A -> B): Option<B> #nothrow =
+                apply<A,B>(item,{ x: A -> Option.some<B>(f(x)) })
+
+            public fun entry(n: Nat): Pair<Nat,Bool> #nothrow {
+                val flag = wrap<Nat,Bool>(n,{ x: Nat -> true })
+                val next = wrap<Bool,Nat>(false,{ b: Bool -> if (b) n else Nat.Succ(n) })
+                return (when (next) { case Option.some(x) => x case Option.none => Nat.Zero },
+                    when (flag) { case Option.some(b) => b case Option.none => false })
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("genericcapture.entry"))
+        val mir = lowerEffectToMir(entry)
+        val checked = CheckedEffectMir.verifyErasure(entry, mir)
+        val (worker, block, creation) = mir.functions.filter { it.typeBinders.size == 2 }.flatMap { function ->
+            function.blocks.flatMap { block ->
+                block.instructions.filterIsInstance<MirEffectInstruction.Bind>()
+                    .filter { it.target.type is MirEffectType.Callable && it.value is MirValue.Call }
+                    .map { Triple(function, block, it) }
+            }
+        }.single()
+        val factory = assertIs<MirValue.Call>(creation.value)
+        assertEquals(setOf(0, 1), factory.typeArguments.keys)
+        val reversed = factory.typeArguments.mapValues { (i, _) -> factory.typeArguments.getValue(1 - i) }
+        val swapped = creation.copy(value = MirValue.Call(factory.target, factory.arguments, reversed))
+        val badBlock = MirEffectBlock(block.id, block.parameters,
+            block.instructions.map { if (it === creation) swapped else it }, block.terminator)
+        val badWorker = MirFunction(worker.name, worker.parameterTypes, worker.returnType,
+            worker.blocks.map { if (it === block) badBlock else it }, worker.exceptionType, mayEscape = worker.mayEscape,
+            publicExceptionType = worker.publicExceptionType, typeBinders = worker.typeBinders)
+        val rejected = assertFailsWith<IllegalArgumentException> {
+            MirProgram(mir.functions.map { if (it === worker) badWorker else it }, mir.layouts, mir.roots)
+        }
+        assertContains(rejected.message.orEmpty(), "has an ill-typed argument at slot 1")
+        val jar = root.resolve("generic-capture.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(8, true)", runtime.display(7)) }
+    }
+
     @Test fun effectfulPullUsesTheActualViewModelForItsNamedPositions() {
         val source = Files.createDirectories(root.resolve("certifiedpull")).resolve("Entry.lym")
         val program = """
