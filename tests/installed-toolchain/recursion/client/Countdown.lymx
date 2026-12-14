@@ -1,0 +1,38 @@
+package client
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.wellfounded.*
+import stride.*
+
+universe u, v
+
+// The provider descends by two. The client proves a one-step equation at every length.
+public theorem next(k: Nat): countdown(Succ(k)) == Chain.push<k>(k, countdown(k)) by proof {
+    @induct(k) {
+        case Zero => @exact(refl)
+        case Succ(m) with ih => {
+            @rewrite(unfold(Succ(Succ(m))))
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem four(): countdown(4) == Chain.push<3>(3, Chain.push<2>(2,
+    Chain.push<1>(1, Chain.push<0>(0, Chain.empty)))) by proof { @exact(refl) }
+
+public theorem actualEdge<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
+    tree: AccessibilityTree<A, r, x>, step: (a: A, (b: A, r(b, a)) -> B(b)) -> B(a)):
+    wellFoundedRec<A, r, B>(x, tree, step) ==
+    step(x, { b, e -> wellFoundedRec<A, r, B>(b, accessibilityBelow<A, r, x>(tree, b, e), step) }) by proof {
+    @exact(wellFoundedRecUnfold<A, r, B, x>(tree, step))
+}
+
+public theorem anyWitness<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
+    left: AccessibilityTree<A, r, x>, right: AccessibilityTree<A, r, x>,
+    step: (a: A, (b: A, r(b, a)) -> B(b)) -> B(a), respects: RespectsCalls<A, r, B, step>):
+    wellFoundedRec<A, r, B>(x, left, step) == wellFoundedRec<A, r, B>(x, right, step) by proof {
+    @exact(wellFoundedRecIndependent<A, r, B, x>(step, respects, left, right))
+}

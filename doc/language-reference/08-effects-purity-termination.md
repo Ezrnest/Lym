@@ -108,7 +108,9 @@ mutual {
 
 `lym.math.nat.recursion` 提供受检函数 `natStrongRec`。它向步骤函数传入递归回调。对任意计算得到的 `smaller`，调用方须提供 `natLe(Succ(smaller), current)`，才能得到该索引上的依赖结果。库先对自然数上界做结构递归，构造严格序的 `AccessibilityTree`，再调用一般的 `wellFoundedRec`。 `natStrongRecRelated` 从一般的 `wellFoundedRecRelated` 得出。
 
-`lym.logic.wellfounded` 的普通函数 `wellFoundedRec` 接收索引值 `x`、`x` 的 `ghost` 可达性见证和递归步骤。递归步骤接收每次调用的索引作为普通实参。调用递归回调时须证明子索引相对于本次索引下降，返回值可依赖子索引。构造器上的展开方程由 `wellFoundedRecStep` 证明。 [库定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [用户关系示例](../../tests/fixtures/language/checked-well-founded-recursion.lym)
+`lym.logic.wellfounded` 的普通函数 `wellFoundedRec` 接收索引值 `x`、`x` 的 `ghost` 可达性见证和递归步骤。递归步骤接收每次调用的索引作为普通实参。调用递归回调时须证明子索引相对于本次索引下降，返回值可依赖子索引。构造器上的展开方程由 `wellFoundedRecStep` 证明。任意可达性树都能用 `wellFoundedRecUnfold` 展开，此时回调在 `accessibilityBelow(tree, y, edge)` 指定的实际子树上计算。 [库定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx)
+
+若希望在每个子位置 `y` 都直接使用 `access(y)`，须证明 `RespectsCalls`。它要求在同一位置给步骤函数两组递归回调，若它们在每个更小的输入及相应下降证据上结果相等，则两次步骤的结果也相等。`wellFoundedRecIndependent` 据此证明换树不改变递归结果，`wellFoundedRecEquation` 给出使用 `access` 的展开方程。自然数情形使用 `natStrongRecUnfold`。[倒数序列](../../tests/installed-toolchain/recursion/stride/Countdown.lymx)只需要比较实际使用的那次调用，没有假设回调函数本身相等。[一步展开的客户证明](../../tests/installed-toolchain/recursion/client/Countdown.lymx)
 
 `lym.logic.wellfounded.product` 的 `ProductDecrease` 要求两个分量都下降。给定两个分量各自的 `AccessibilityTree` 见证，`productAccessibility` 构造积关系的见证。 [积关系定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/logic/wellfounded/product/Basic.lymx)
 

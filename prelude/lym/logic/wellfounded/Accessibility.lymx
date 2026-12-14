@@ -4,7 +4,7 @@ universe u, v, w
 
 public fun accessibilityBelow<A: Type u, r: (y: A, x: A) -> Prop, x: A>(
     tree: AccessibilityTree<A, r, x>, smaller: A, decrease: r(smaller, x)
-): AccessibilityTree<A, r, smaller> = when (tree) {
+): AccessibilityTree<A, r, smaller> #transparent = when (tree) {
     case AccessibilityTree.step(at, below) => below(smaller, decrease)
 }
 
@@ -22,6 +22,55 @@ public theorem wellFoundedRecStep<A: Type u, r: (y: A, x: A) -> Prop, B: A -> So
     step: (at: A, call: (y: A, edge: r(y, at)) -> B(y)) -> B(at)
 ): wellFoundedRec<A, r, B>(x, AccessibilityTree.step<A, r, x>(below), step) ==
     step(x, { y, edge -> wellFoundedRec<A, r, B>(y, below(y, edge), step) }) by proof { @exact(refl) }
+
+// Unfold one edge of the actual tree, without choosing a new witness.
+public theorem wellFoundedRecUnfold<A: Type u, r: (y: A, x: A) -> Prop, B: A -> Sort v, x: A>(
+    tree: AccessibilityTree<A, r, x>,
+    step: (at: A, call: (y: A, edge: r(y, at)) -> B(y)) -> B(at)
+): wellFoundedRec<A, r, B>(x, tree, step) ==
+    step(x, { y, edge -> wellFoundedRec<A, r, B>(y, accessibilityBelow<A, r, x>(tree, y, edge), step) }) by proof {
+    when (tree) {
+        case AccessibilityTree.step(at, below) => @exact(refl)
+    }
+}
+
+// A step only needs to respect the results of its recursive calls.
+public type RespectsCalls(A: Type u, r: (y: A, x: A) -> Prop, B: A -> Sort v,
+    step: (at: A, call: (y: A, edge: r(y, at)) -> B(y)) -> B(at)) =
+    (at: A, left: (y: A, edge: r(y, at)) -> B(y), right: (y: A, edge: r(y, at)) -> B(y),
+        agree: (y: A, edge: r(y, at)) -> left(y, edge) == right(y, edge)) ->
+        step(at, left) == step(at, right)
+
+public theorem wellFoundedRecIndependent<A: Type u, r: (y: A, x: A) -> Prop, B: A -> Sort v, x: A>(
+    step: (at: A, call: (y: A, edge: r(y, at)) -> B(y)) -> B(at),
+    respects: RespectsCalls<A, r, B, step>,
+    tree: AccessibilityTree<A, r, x>, other: AccessibilityTree<A, r, x>
+): wellFoundedRec<A, r, B>(x, tree, step) == wellFoundedRec<A, r, B>(x, other, step) by proof {
+    @induct(tree) {
+        case AccessibilityTree.step(at, below) with ih => {
+            @intro(peer)
+            @rewrite(wellFoundedRecUnfold<A, r, B, at>(peer, step))
+            @exact(respects(at,
+                { y, edge -> wellFoundedRec<A, r, B>(y, below(y, edge), step) },
+                { y, edge -> wellFoundedRec<A, r, B>(y, accessibilityBelow<A, r, at>(peer, y, edge), step) },
+                { y, edge -> ih(y, edge, accessibilityBelow<A, r, at>(peer, y, edge)) }))
+        }
+    }
+}
+
+public theorem wellFoundedRecEquation<A: Type u, r: (y: A, x: A) -> Prop, B: A -> Sort v, x: A>(
+    access: (at: A) -> AccessibilityTree<A, r, at>,
+    step: (at: A, call: (y: A, edge: r(y, at)) -> B(y)) -> B(at),
+    respects: RespectsCalls<A, r, B, step>
+): wellFoundedRec<A, r, B>(x, access(x), step) ==
+    step(x, { y, edge -> wellFoundedRec<A, r, B>(y, access(y), step) }) by proof {
+    @rewrite(wellFoundedRecUnfold<A, r, B, x>(access(x), step))
+    @exact(respects(x,
+        { y, edge -> wellFoundedRec<A, r, B>(y, accessibilityBelow<A, r, x>(access(x), y, edge), step) },
+        { y, edge -> wellFoundedRec<A, r, B>(y, access(y), step) },
+        { y, edge -> wellFoundedRecIndependent<A, r, B, y>(step, respects,
+            accessibilityBelow<A, r, x>(access(x), y, edge), access(y)) }))
+}
 
 public theorem wellFoundedRecPreserves<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
     tree: AccessibilityTree<A, r, x>, holds: (at: A, B(at)) -> Prop,

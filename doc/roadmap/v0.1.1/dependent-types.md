@@ -76,7 +76,15 @@
 | 任意孩子列表上的节点映射和大小 | `sizeMappedNode` 用公开的 `mapNode` 重写，再应用 `sizeNode`。两条方程在提供方均以 `refl` 建立 |
 | `treeSize(treeMap(f,t)) = treeSize(t)` | 提供方对树和孩子列表共同归纳得到 `mapSize`。客户引用这条定理，单独记录对签发者的依赖 |
 
-源码已有结构递归、自然数度量和基于可达性见证的良基递归。单个顶层函数可指定下降关系，终止的互递归组使用自然数度量。[wellFoundedRecStep](../../../prelude/lym/logic/wellfounded/Accessibility.lymx#L20) 的前提是构造器形状的可达性见证。任意抽象见证上的展开须另给定理及前提。
+结构递归与自然数度量之外，可直接使用 [`wellFoundedRec`](../../../prelude/lym/logic/wellfounded/Accessibility.lymx) 对任意已给出可达性见证的关系递归。关系形式的源码 `#decreases` 仍受[前端限制](../../language-reference/08-effects-purity-termination.md)，终止的有状态互递归组使用自然数度量。
+
+| 目标 | 需要的证据 |
+| --- | --- |
+| 展开构造器形状的可达性树 | `wellFoundedRecStep` 用计算规则。任意树的展开用 `wellFoundedRecUnfold`，递归调用取实际的 `accessibilityBelow` 子树 |
+| 更换同一位置的可达性树 | `wellFoundedRecIndependent` 对第一棵树归纳，在每个子位置比较两棵树的结果。步骤函数须满足 `RespectsCalls`，即调用结果逐点相等时步骤结果相等 |
+| 各递归调用都使用同一个见证生成器 | `wellFoundedRecEquation` 先沿真实子树展开，再用前一条定理比较它和生成器在子位置给出的树。[自然数强递归](../../../prelude/lym/math/nat/recursion/Basic.lymx)的 `natStrongRecUnfold` 取严格小于关系 |
+
+可达性树在 `Type` 中。以上结论不假设所有树相等，也不要求导入函数外延性。[倒数序列](acceptance.md#良基递归的展开方程)按每次下降二步生成带长度的链，客户证明每次只取一步的方程。
 
 扩展依赖递归时，逐条递归边核对实际实参、返回族的实例、调用前提和下降证据。正例在独立客户中使用公开展开定理。反例只改一条边的实参或下降关系，必须在该调用处失败。 [纯性与终止性](../../language-reference/08-effects-purity-termination.md)
 

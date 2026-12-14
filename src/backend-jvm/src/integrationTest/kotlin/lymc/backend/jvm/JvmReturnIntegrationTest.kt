@@ -155,6 +155,25 @@ class JvmReturnIntegrationTest {
         }
     }
 
+    @Test fun wellFoundedCountdownReturnsEveryIndexInOrderAcrossTwoStepCalls() {
+        val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .map { it.resolve("tests/installed-toolchain/recursion/stride/Countdown.lymx") }
+            .first { Files.isRegularFile(it) }
+        val provider = Files.copy(source, Files.createDirectories(output.resolve("stride")).resolve("Countdown.lymx"))
+        val entry = CompilationSession().use {
+            it.check(listOf(provider), listOf(output)).program("stride.countdown").prepare()
+        }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("countdown.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10)) {
+                val expected = (0 until n).fold("Chain.empty") { tail, k -> "Chain.push($k, $tail)" }
+                assertEquals(expected, executable.display(n))
+            }
+        }
+    }
+
     @Test fun anErasedRecursiveCallbackWaitsForProofAndUsesTheSuppliedIndex() {
         val source = Files.writeString(output.resolve("Entry.lymx"), """
             package recursion
@@ -170,7 +189,9 @@ class JvmReturnIntegrationTest {
                     case Nat.Succ(prior) => Nat.Succ(proceed(prior)(natLeReflexive(Nat.Succ(prior))))
                 }
             }
-            public fun entry(at: Nat): Nat = natStrongRec<Answer>(step, at)
+            public fun entry(at: Nat): Nat = natStrongRec<Answer>({ current, call ->
+                step(current, { k -> { edge -> call(k, edge) } })
+            }, at)
         """.trimIndent())
         val entry = CompilationSession().use { it.check(listOf(source)).program("recursion.entry").prepare() }
         val candidate = lowerToMir(entry)

@@ -21,6 +21,7 @@ FORMALIZATION = TESTS / "installed-toolchain/formalization"
 HEURISTIC = TESTS / "installed-toolchain/heuristic"
 SIMPLIFICATION = TESTS / "installed-toolchain/simplification"
 INDEXED = TESTS / "installed-toolchain/indexed"
+RECURSION = TESTS / "installed-toolchain/recursion"
 POLYNOMIAL = TESTS / "installed-toolchain/polynomial"
 FINITE = TESTS / "installed-toolchain/finite"
 PACKAGES = TESTS / "fixtures/language/packages"
@@ -149,6 +150,39 @@ def polynomial_case(checker, record, *, profile=False):
                provider_root=POLYNOMIAL, client_root=POLYNOMIAL, inspect_client=check_polynomial, profile=profile)
 
 
+def recursion_case(checker, record, *, profile=False):
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+        unfold, target, concrete = "stride.unfold", "client.next", "client.four"
+        with audit.issue() as issuer:
+            provider, owner = issuer.publish("stride", RECURSION, ["stride/Countdown.lymx"])
+            check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, [
+                ("wrongEdge", "call(k, decrease(k))", "call(k, ltSucc(k))", ["type mismatch"]),
+                ("wrongLength", "call(k, decrease(k))", "call(Succ(k), ltSucc(Succ(k)))", ["type mismatch"]),
+            ])
+            client = issuer.sources(RECURSION, "client", ["client/Countdown.lymx"], issuer.libraries)
+            check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
+                ("wrongHead", "Chain.push<k>(k, countdown(k))", "Chain.push<k>(Succ(k), countdown(k))", ["type mismatch"]),
+                ("noAgreement", "step, respects, left, right", "step, left, right", ["type mismatch"]),
+            ])
+            for name in (target, concrete, "client.actualEdge", "client.anyWitness"):
+                issuer.export(name, client)
+            requests = issuer.dependencies(concrete)
+            decrease, = requests
+            if (not decrease.startswith("stride.$private") or not decrease.endswith(".decrease")
+                    or requests[decrease] != owner):
+                raise RuntimeError(f"unexpected descent support for {concrete}: {requests}")
+            issuer.export(decrease, provider, owner, support=True)
+            issuer.export(unfold, provider, owner)
+        audit.verify("abstract", "client.actualEdge")
+        audit.verify("independent", "client.anyWitness")
+        audit.verify("concreteOnly", concrete, pending={decrease: owner})
+        audit.verify("computation", concrete, [decrease])
+        audit.verify("clientOnly", target, pending={decrease: owner, unfold: owner})
+        audit.verify("afterDecrease", target, [decrease], pending={unfold: owner})
+        audit.verify("withProvider", target, [decrease, unfold], verified={unfold})
+
+
 def finite_case(checker, record, *, profile=False):
     base = "fixture.quotient"
     prop, sound = "lym.logic.extensionality.propExt", "lym.quotient.quotSound"
@@ -235,6 +269,7 @@ CASES = {
     "layouts": layouts_case,
     "subgroup": subgroup_case,
     "category": category_case,
+    "recursion": recursion_case,
     "grid": example("grid", ["grid/Mark.lymx"],
         "client/Grid.lymx", "grid.readInterior", "client.inside",
         controls=(("up", "client.upInterior"), ("value", "client.diagonalValue"),

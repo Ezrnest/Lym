@@ -12,6 +12,13 @@ public fun natStrongRec<P: Nat -> Sort u>(
     current: Nat): P(current) #transparent =
     wellFoundedRec<Nat, Lt, P>(current, natAccessibility(current), step)
 
+public theorem natStrongRecUnfold<P: Nat -> Sort u, n: Nat>(
+    step: (current: Nat, (smaller: Nat, natLe(Succ(smaller), current)) -> P(smaller)) -> P(current),
+    respects: RespectsCalls<Nat, Lt, P, step>
+): natStrongRec<P>(step, n) == step(n, { smaller, _ -> natStrongRec<P>(step, smaller) }) by proof {
+    @exact(wellFoundedRecEquation<Nat, Lt, P, n>(natAccessibility, step, respects))
+}
+
 public theorem natStrongRecRelated<P: Nat -> Sort u, Q: Nat -> Sort v>(
     related: (n: Nat, P(n), Q(n)) -> Prop,
     first: (n: Nat, ((m: Nat, natLe(Succ(m), n)) -> P(m))) -> P(n),

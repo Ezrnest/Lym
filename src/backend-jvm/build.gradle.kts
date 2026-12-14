@@ -35,6 +35,8 @@ tasks.register<Test>(integrationTest.name) {
     inputs.files(rootProject.fileTree("tests/fixtures/program-contracts") {
         include("quicksort/jvm/**/*.lym", "measured-linked-loop/**/*.lym")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootProject.file("tests/installed-toolchain/recursion/stride/Countdown.lymx"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     shouldRunAfter(tasks.test)
 }
 

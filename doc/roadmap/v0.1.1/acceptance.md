@@ -221,6 +221,21 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 加入后续依赖参数后，`--case grid --profile` 在 37.53 秒内核对九份附件。新增的计算方程 `carryInterior`、手写证明 `specialize` 和生成证明 `specializeByPlan` 可分别独立复核，附件为 28,198、31,277 和 31,352 字节。前者转交依赖于两个先前参数的值，后两者在格点具体化后使用对应于第一个值的证据。把目标换成第二个值都失败。JVM 核对中，两个标签依赖于同一个格点，交换标签次序后输入 7 和 0 分别得到 `(8, 7)` 和 `(1, 0)`。
 
+### 良基递归的展开方程
+
+[提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。
+
+`--case recursion --profile` 共用 27.94 秒。安装目录摘要 `e89b13e517647798afb3b974c66250a08093489ff7692cbe4caea321f8cd2832`。客户输入 1,483 字节，首次定型四条声明用 967 毫秒，复查和新进程恢复分别 2 和 854 毫秒，均未再次定型客户。此次完整 Prelude 源码冷查为 340 个文件、4,225 条声明，512 MiB 堆上限，用时 6.25 秒。
+
+| 客户证明 | 附件字节 | 完整复核所用的外部证明 | 复核秒数 |
+| --- | ---: | --- | ---: |
+| `client.actualEdge` | 17,215 | 无，沿抽象树的实际子树展开 | 1.61 |
+| `client.anyWitness` | 17,168 | 无，给定 `RespectsCalls` 后可换树 | 1.60 |
+| `client.four` | 16,277 | 公开方程引用的私有下降证明，12,137 字节 | 1.83 |
+| `client.next` | 18,382 | 先补同一份下降证明，再补 `stride.unfold` 的 15,822 字节 | 1.85 |
+
+六份附件均无公理依赖。把下降证据换成别的边，或改成合法下降一步却返回错误长度，都在实际调用处失败。[源码测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/WellFoundedRecursionTest.kt)还拒绝用 `refl` 代替抽象树的展开或换树证明。[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)逐项核对长度 0、1、2、5、10 的结果，并保留对错误递归目标的独立核验。
+
 ### 多动机归纳
 
 [生成策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)、[树及其计算方程](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)和[索引互归纳族](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)分别独立发布。这里的动机是对每个索引和该索引下的对象要证明的命题。
