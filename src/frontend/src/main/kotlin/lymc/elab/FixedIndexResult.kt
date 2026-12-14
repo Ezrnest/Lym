@@ -67,7 +67,8 @@ internal class FixedIndexMotive(
         }
         val direct = CoreOccurrenceSpecialization(replacements, arity)(expected)
         val sort = kernel.whnf(outer, kernel.infer(outer, expected)) as LymTerm.Sort
-        val projections = projections(direct)
+        val constructors = constructorIndices(direct)
+        val projections = constructors.filterValues { it.offsets.isNotEmpty() }
 
         fun checked(candidate: () -> LymTerm): LymTerm? = try {
             val result = candidate()
@@ -79,12 +80,16 @@ internal class FixedIndexMotive(
             null
         }
 
-        val specialized = if (projections.isEmpty()) null else checked {
+        fun specialize(selected: Map<Int, Projection>) = if (selected.isEmpty()) null else checked {
             val type = binders.foldRight(sort as LymTerm) { binder, rest -> LymTerm.Pi(binder.nameHint, binder.type, rest) }
-            val family = resultFamily(outer, type, 0, projections).weaken(arity)
+            val family = resultFamily(outer, type, 0, selected).weaken(arity)
             (written.size downTo 0).fold(family) { term, i -> LymTerm.App(term, bound(i)) }
         }
-        val result = specialized ?: checked { direct } ?: return null
+        // Even a nullary constructor can be essential. In x == Token.on the right
+        // endpoint has type Token<high>, not Token<i> for an arbitrary fresh i.
+        val result = specialize(projections) ?: checked { direct }
+            ?: (if (constructors.size > projections.size) specialize(constructors) else null)
+            ?: return null
         val guarded = equations.foldRightIndexed(result.weaken(equations.size)) { position, equation, body ->
             LymTerm.Pi(equation.type.weaken(position), body)
         }
@@ -99,11 +104,11 @@ internal class FixedIndexMotive(
         val offsets: List<Int>,
     )
 
-    /** Only inspect a constructor when one of its fields occurs outside the
-     * complete index or the scrutinee. Never guess which of two equal fields to use. */
-    private fun projections(direct: LymTerm): Map<Int, Projection> {
+    /** Keep constructor identities even when no field occurs outside the complete
+     * index or scrutinee. Never guess which of two equal fields to use. */
+    private fun constructorIndices(direct: LymTerm): Map<Int, Projection> {
         val candidates = buildMap {
-            for (i in unique) {
+            for (i in written.indices) {
                 if (written[i] is LymTerm.BVar) continue
                 val carrier = kernel.whnf(outer, kernel.infer(outer, written[i]))
                 val (head, parameters) = familyApplication(carrier)
@@ -112,7 +117,6 @@ internal class FixedIndexMotive(
                 if (recursor.motiveLevelParameter == null || recursor.indexCount != 0 ||
                     recursor.blockInductiveNames.size != 1 || !visible(recursor.recursorName)) continue
                 val constructor = kernel.constructorView(outer, recursor, written[i]) ?: continue
-                if (constructor.fields.isEmpty()) continue
                 put(i, Projection(recursor, data.universeParameters.zip(head.levels).toMap(), parameters, constructor, emptyList()))
             }
         }
@@ -126,7 +130,7 @@ internal class FixedIndexMotive(
                         else direct.abstractOccurrences(field.weaken(arity)) != null
                     needed && written.none { it.sameStructure(field) } && all.count { it.sameStructure(field) } == 1
                 }
-                if (requested.isNotEmpty()) put(i, projection.copy(offsets = requested))
+                put(i, projection.copy(offsets = requested))
             }
         }
     }

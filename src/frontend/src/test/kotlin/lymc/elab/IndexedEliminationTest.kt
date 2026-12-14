@@ -606,6 +606,44 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun fixedConstructorEndpointsSpecializeEvenWithoutProjectedFields() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Flag: Type {
+                case off: Flag
+                case on: Flag
+            }
+            public inductive class Cell<row: Flag, column: Flag>: Type {
+                case origin: Cell<Flag.off, Flag.off>
+                case edge: Cell<Flag.on, Flag.off>
+                case corner: Cell<Flag.on, Flag.on>
+            }
+            public theorem atEdge(x: Cell<Flag.on, Flag.off>): x == Cell.edge by proof {
+                when (x) { case Cell.edge => @exact(refl) }
+            }
+            public theorem atCorner(x: Cell<Flag.on, Flag.on>): x == Cell.corner by proof {
+                @induct(x) {
+                    case Cell.corner => @exact(refl)
+                }
+            }
+        """
+        check(source)
+        val extra = "case another: Cell<Flag.on, Flag.on>"
+        val two = source.replace("case corner:", "$extra\n                case corner:")
+        val missing = assertFailsWith<LogicDiagnostic> { check(two) }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Cell.another'")
+        assertFailsWith<LogicDiagnostic> {
+            check(two.replace("case Cell.corner =>", "case Cell.another => @exact(refl)\n                    case Cell.corner =>"))
+        }
+    }
+
+    @Test
     fun compoundFieldsAndRepeatedFieldsNeverCreateAnEqualityBetweenDistinctBinders() {
         val source = """
             package lym.core
