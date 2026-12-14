@@ -28,7 +28,7 @@ python3 tools/check_collections.py array-list
 
 [实现](array-list/stdlib/lym/collections/arraylist/ArrayList.lym) · [客户](array-list-client/src/app/Main.lym) · [逐组预期](../../tests/installed-toolchain/collections/array-list/Expected.json)
 
-`empty<A>()` 和 `withCapacity<A>(n)` 创建列表。底层记录把容量和等长可变数组存放在一起。扩容先复制有效前缀，再一次替换记录。每个有效槽都保存 `some`，因此合法的 `none` 元素与空槽有别。删除和清空释放空闲槽的引用。自身追加只读入口时的前缀。
+`empty<A>()` 和 `withCapacity<A>(n)` 都承诺终止、无异常且不读写已有存储。两者都保证长度为零、逻辑内容为 `List.nil<A>`，容量分别为零和 `n`。独立客户的 `fresh` 仅用接口重建这些保证。底层记录把容量和等长可变数组存放在一起。扩容先复制有效前缀，再一次替换记录。每个有效槽都保存 `some`，因此合法的 `none` 元素与空槽有别。删除和清空释放空闲槽的引用。自身追加只读入口时的前缀。
 
 [扩容与计费定理](array-list/stdlib/lym/collections/arraylist/Growth.lymx)和 `reserve` 使用同一个 `expandedCapacity`。它选取请求值与原容量两倍中的较大值。对从空表开始的任意 `n` 次成功尾插，`appendCosts` 证明按每次扩容搬移全部已有元素、初始化新容量个槽计费时，累计搬移量至多为尾插次数的两倍，初始化总量至多为四倍。该定理不计显式预留，也未证明堆上每个循环执行的读写次数。把策略改成只增加一格会使增长规律证明失败。
 

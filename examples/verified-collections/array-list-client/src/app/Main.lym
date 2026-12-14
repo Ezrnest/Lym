@@ -37,9 +37,15 @@ private fun count<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
     #ensures { result == old(xs.length) }
     #ensures { xs.limit == old(xs.limit) } = xs.size()
 
-private fun initialized(n: Size): Size
+private fun fresh<A: Type>(n: Size): ArrayList<A> #nothrow #terminating
+    #reads {} #modifies {}
+    #ensures { result.contents == List.nil<A> }
+    #ensures { result.length == 0 }
+    #ensures { result.limit == n } = withCapacity<A>(n)
+
+private fun initialized(n: Size): Size #nothrow #terminating
     #ensures { result == n } {
-    val xs = withCapacity<Nat>(n)
+    val xs = fresh<Nat>(n)
     return xs.capacity()
 }
 

@@ -60,3 +60,6 @@ internal theorem copiedValues<A: Type,n: Size,m: Size,xs: Array<Option<A>,n>,ys:
     @rewrite(slotRead(out,i,right))
     @exact(copiedSlot(steps,i)(leZero(i))(below)(left)(right))
 }
+
+internal theorem emptyValues<A: Type,n: Size>(xs: Array<Option<A>,n>):
+    prefixValues(xs,Nat.Zero) == List.nil<A> by proof { @exact(refl) }
