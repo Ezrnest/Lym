@@ -355,7 +355,7 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 | --- | --- |
 | 省略或写 `*` | 该项不受限 |
 | `{}` | 仅本次调用中新分配的对象 |
-| `{c}` | 另允许 `c` 的所有直接可变字段 |
+| `{c}` | 另允许 `c` 的所有直接可变字段。若 `c` 是可变数组，包含数组整体和各个槽位 |
 | `{c.f}` | 另允许入口时 `c` 所指对象的字段 `f` |
 | `{c.property}` | 允许逻辑属性依赖的直接可变字段 |
 | `{c.contents[i]}` | 若 `contents` 直接观察一个数组字段，选取该字段的第 `i` 个槽位 |
@@ -363,6 +363,8 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 普通类的分配只初始化新对象。对隐藏字段的构造器，生成的分配程序单独证明终止、无异常以及 `#reads {} #modifies {}`。传入已有引用并不授予访问其字段的权限，也不保证这些引用不会被新对象保存。实参求值的访问依然计入调用者的范围。[创建可变数组](../../prelude/lym/collections/array/Mutable.lym)也公开这两项空范围，客户可以据此证明原对象的字段保持。
 
 [定长缓冲区](../../examples/program-contracts/buffer/buffers/Buffer.lym)把私有数组公开为 `contents`，用 `synced` 观察两个标记是否相等。`#modifies {b.contents[i], b.changed}` 允许更新一个槽位和一个标记，`#modifies {b.synced}` 允许更新两个标记。范围使用属性定义的全部可变输入，包含只在某个分支用到的输入。没有可变输入的属性不能用来选择位置。只有直接观察单个可变字段的属性才能继续选择下标或后续路径，避免把计算结果当作原存储。[独立客户](../../examples/program-contracts/buffer/bufferclient/Main.lym)可以在函数和回调类型里使用这些名字，仍须通过公开方法执行读取和更新。
+
+[可变数组的范围](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)区分接收者和单个槽位。例如 `#reads {src} #modifies {dst}` 允许从 `src` 的下标读取并写入 `dst` 的下标。两次调用仍各自需要合法下标。反过来，仅有 `#reads {src[i]}` 不能取得整个数组的快照。
 
 对一个数组字段的槽位写入，证明时可以把它表示成用写入前的实际数组更新该槽位，再将结果写回原字段。这样可证明同一对象的其他字段保持，包括另一个数组字段。这一逻辑等式无需在运行时复制原数组。
 

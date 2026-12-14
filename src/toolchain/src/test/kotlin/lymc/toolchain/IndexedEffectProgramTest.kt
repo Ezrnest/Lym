@@ -29,6 +29,45 @@ import org.junit.jupiter.api.io.TempDir
 class IndexedEffectProgramTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anIndexedReceiverCoversItsBodyAndSlotsButNoOtherArray() {
+        val source = root.resolve("indexed/Range.lym")
+        source.parent.createDirectories()
+        val program = """
+            package indexed
+            import lym.collections.array.*
+            public fun transfer<A: Type,n: Size,m: Size>(src: MutableArray<A,n>,dst: MutableArray<A,m>,i: Size): Unit
+                #terminating #reads {src} #modifies {dst} {
+                lym.collections.array.set(dst,i,lym.collections.array.get(src,i))
+            }
+            public fun relay<A: Type,n: Size,m: Size>(src: MutableArray<A,n>,dst: MutableArray<A,m>,i: Size): Unit
+                #terminating #reads {src} #modifies {dst} = transfer(src,dst,i)
+            public fun view<A: Type,n: Size>(src: MutableArray<A,n>): Array<A,n>
+                #terminating #nothrow #reads {src} #modifies {} = src.snapshot()
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            fun check(text: String): CheckedCompilation {
+                Files.writeString(source, text)
+                return compiler.check(listOf(source), listOf(root))
+            }
+            val checked = check(program)
+            for (method in listOf("transfer", "relay", "view")) {
+                val entry = checked.selectExport("indexed.$method")
+                entry.owner.replay(entry.name)
+                assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+            }
+            for (bad in listOf(
+                program.replace("get(src,i)", "get(dst,i)"),
+                program.replace("set(dst,i", "set(src,i"),
+                program.replace("= transfer(src,dst,i)", "= transfer(dst,src,i)"),
+                program.replace("src: MutableArray<A,n>): Array", "src: MutableArray<A,n>,i: Index<n>): Array")
+                    .replace("{src} #modifies {} = src.snapshot()", "{src[i]} #modifies {} = src.snapshot()"),
+            )) {
+                val failure = assertFailsWith<LogicDiagnostic> { check(bad) }
+                assertContains(failure.message.orEmpty(), "#reads/#modifies")
+            }
+        }
+    }
+
     @Test fun slotUpdatesFrameSiblingArraysAndAnInterleavedScalarOnTheActualObject() {
         val source = root.resolve("indexed/Twins.lym")
         source.parent.createDirectories()

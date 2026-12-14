@@ -197,7 +197,7 @@ private sealed interface AccessProjection {
     val selection: FrozenArraySelection? get() = null
 
     data class Field(val key: LymTerm, override val selection: FrozenArraySelection?) : AccessProjection
-    data class Indexed(override val selection: FrozenArraySelection?) : AccessProjection
+    data class Indexed(override val selection: FrozenArraySelection) : AccessProjection
     data object Receiver : AccessProjection
 }
 
@@ -252,8 +252,9 @@ internal fun checkedAccessPolicy(
                 ?: throw CoreKernelException("access contract needs an authored receiver position")
             val indexed = indexedAt(scope, type)
             if (indexed != null) {
-                return AccessPlace(path.parameter, indexed.addressAccessor,
-                    AccessProjection.Indexed(path.selector?.let { arraySelection(it, indexed.arrayType) }))
+                // A root denotes the receiver, including its whole body and every slot.
+                val projection = path.selector?.let { AccessProjection.Indexed(arraySelection(it, indexed.arrayType)) }
+                return AccessPlace(path.parameter, indexed.addressAccessor, projection ?: AccessProjection.Receiver)
             }
             val address = receiverAddressAt(scope, type)?.takeIf { path.selector == null }
                 ?: throw CoreKernelException("root contract place needs a checked receiver or indexed object")
