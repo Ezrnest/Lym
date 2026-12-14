@@ -1,16 +1,20 @@
 package lymc.backend.jvm
 
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import lymc.backend.jvm.ir.JvmProgram
 import lymc.backend.jvm.ir.JvmValue
 import lymc.backend.jvm.ir.JvmValueType
 import lymc.backend.jvm.validation.CheckedJvmReturn
 import lymc.elab.LogicDiagnostic
+import lymc.erasure.lowerEffectToMir
 import lymc.erasure.lowerToMir
 import lymc.mir.MirValue
 import lymc.runtime.LymExecutionError
 import lymc.toolchain.CompilationSession
+import lymc.translation.validation.CheckedEffectMir
 import lymc.translation.validation.CheckedMir
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.Test
@@ -18,9 +22,63 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 
 class JvmVariantLayoutIntegrationTest {
     @TempDir lateinit var directory: Path
+
+    @Test fun nestedCallableRecordsShareStorageAcrossUniformValueParameters() {
+        val providerRoot = directory.resolve("provider")
+        val provider = providerRoot.resolve("routes").createDirectories().resolve("Route.lym")
+        provider.writeText("""
+            package routes
+            import lym.core.*
+
+            public inductive class Box<A: Type,B: Type>(apply: A -> B): Type
+
+            public inductive class Event<A: Type,n: Nat,B: Type>: Type {
+                case finish(value: B): Event<A,n,B>
+                case send(x: A,next: Box<A,B>): Event<A,n,B>
+            }
+
+            public fun drive<A: Type,n: Nat,B: Type>(p: Event<A,n,B>): B #nothrow #terminating =
+                when (p) {
+                    case Event.finish(value) => value
+                    case Event.send(x,next) => { val f = next.apply; f(x) }
+                }
+
+            public fun route<A: Type,n: Nat,B: Type>(x: A, f: A -> B): Event<A,n,B> #total =
+                Event.send<A,n,B>(x,Box<A,B>(f))
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, directory.resolve("routes.jar"),
+            listOf("routes.drive", "routes.route"))
+        Files.delete(provider)
+        val clientRoot = directory.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        val program = """
+            package use
+            import lym.core.*
+            import routes.*
+            public fun test(x: Nat): List<Nat> #nothrow #terminating {
+                val p = route<Nat,3,Bool>(x,{ _ -> true })
+                val q = route<Bool,0,Nat>(true,{ b -> if (b) Nat.Succ(x) else 0 })
+                return [if (drive(p)) 2 else 1,drive(q),drive(Event.finish<Nat,1,Nat>(x))]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(program)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            client.writeText(program.replace("val p = route", "val p: Event<Nat,4,Bool> = route"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertContains(failure.message.orEmpty(), "type mismatch")
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.test"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = directory.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[2, 43, 42]", it.display(42)) }
+    }
 
     @Test fun anIndexedResultStoresAnotherFamilyAtTheConstructorIndex() {
         val source = directory.resolve("Pop.lymx")

@@ -598,20 +598,25 @@ private fun LymKernel.runtimeVariantTemplate(
     enclosingTypes: Set<LymTerm>,
 ): RuntimeVariant? {
     var parameters = CoreContext.empty
-    for (binding in family.parameterBinders) {
-        if (!isAbstractRuntimeTypeBinder(parameters, binding.type)) return null
+    val slots = mutableMapOf<Int, Int>()
+    for ((slot, binding) in family.parameterBinders.withIndex()) {
+        // Uniform value parameters may constrain indices or proofs, but
+        // only an actual type parameter can supply a storage slot.
+        if (isAbstractRuntimeTypeBinder(parameters, binding.type)) slots[slot] = slot
+        else if (isErasedRuntimeBinding(parameters, binding.type)) return null
         parameters = parameters.extend(binding.nameHint, binding.type)
     }
-    // A nested indexed family can retain a type parameter through its
-    // own uniform storage. Its indices and this constructor's local binders
-    // never select slots in the enclosing variant.
-    val slots = (0 until parameters.size).associateWith { it }
+    // Nested carriers must provide their own uniform layout. For records
+    // that includes the adapters for callable parameters and results.
     fun nested(scope: CoreContext, domain: LymTerm): RuntimeDataType? {
         val head = domain.constantApplication()?.first ?: return null
         if (head.name == family.name || environment.lookupInductive(head.name) == null) return null
         val type = runtimeType(scope, domain, bindings, enclosingTypes, typeParameters = slots) as? RuntimeDataType ?: return null
-        val variant = type.shape as? RuntimeVariant ?: return null
-        return type.takeUnless { variant.specialized || variant.opaque }
+        return when (val shape = type.shape) {
+            is RuntimeVariant -> type.takeUnless { shape.specialized || shape.opaque }
+            is RuntimeRecord -> type.takeIf { shape.storageTypes != null }
+            else -> null
+        }
     }
     return family.variantConstructors(bindings) { declaration, recursive, prefix ->
         var telescope = declaration.type
@@ -623,7 +628,7 @@ private fun LymKernel.runtimeVariantTemplate(
                 val authored = whnf(scope, domain)
                 val parameter = (authored as? LymTerm.BVar)?.let { scope.size - 1 - it.index }
                 when {
-                    parameter != null && parameter in 0 until parameters.size ->
+                    parameter != null && parameter in slots ->
                         RuntimeVariantField.Stored(index, RuntimeTypeParameter(parameter), parameter)
                     authored.maxLooseBVarIndex < 0 && authored.maxUniverseParameterId < 0 ->
                         runtimeType(CoreContext.empty, authored, bindings, enclosingTypes)
