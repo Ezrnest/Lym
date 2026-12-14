@@ -56,6 +56,8 @@ python3 tools/check_collections.py array-list
 
 `insert(i,x)` 从最后一项开始倒序搬移，循环返回实际停下的有界下标。[区间证明](array-list/stdlib/lym/collections/arraylist/Gap.lymx)保留每一步尚未搬移的前缀，并在有效插入点证明停下的位置就是 `i`。[插入定理](array-list/stdlib/lym/collections/arraylist/Insertion.lymx)在 `dense` 下把两侧序列分别识别为 `listTake` 和 `listDrop`。客户 `prepend` 从通用规格证明头插。把头插写成[尾插](../../tests/installed-toolchain/collections/array-list/RejectedInsertion.lym)会失败。
 
+`removeAt(i)` 在读取删除项后，从左向右读取下一格并写入当前格。[左移不变式](array-list/stdlib/lym/collections/arraylist/LeftShift.lymx)保证未读取的后缀不变。将插入的区间关系反过来使用就能[证明删除的序列规律](array-list/stdlib/lym/collections/arraylist/Removal.lymx)。正常返回时 `vacant(length)` 保证旧的末格在容量内且值为空。客户 `pop` 通过别名删除首项，在 `dense` 下证明原序列可由返回值和剩余各项恢复。[声称删掉的是第二项](../../tests/installed-toolchain/collections/array-list/RejectedRemoval.lym)会失败。
+
 `clear` 的循环每次将一个原有槽位写成 `none`。[区间证明](array-list/stdlib/lym/collections/arraylist/Clearing.lymx)使用写入后的实际数组，说明此槽已空且后面的已清空槽保持不变。`reset` 通过别名清空后再读取长度，同时验证内容、存储身份和 `released(old(xs.length))`。这只保证列表不再通过这些槽位保留引用，其他持有同一元素的对象仍可使用它。[清空后再次追加](../../tests/installed-toolchain/collections/array-list/RejectedRelease.lym)不能继续声称原区间全空。
 
 显式 `snapshot()` 逆序读取有效区间并将元素放到新列表头部。[逐次读取的证明](array-list/stdlib/lym/collections/arraylist/Snapshot.lymx)将未读前缀和已构造的列表拼接到同一份入口序列。客户 `saveAndAdd` 保存快照再通过别名追加元素，证明原快照保留旧序列，当前序列恰好多出尾项。[把快照等同于更新后的序列](../../tests/installed-toolchain/collections/array-list/RejectedSnapshot.lym)会失败。客户保存可变计数器后又修改其字段，运行中仍可通过快照中的原引用看到新值。

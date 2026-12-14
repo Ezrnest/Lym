@@ -91,6 +91,27 @@ private fun prepend<A: Type>(xs: ArrayList<A>,x: A): Unit #terminating
     }
 }
 
+private fun pop<A: Type>(xs: ArrayList<A>): A #terminating
+    #ensures { xs.length == old(xs.length) - 1 }
+    #ensures { xs.vacant(xs.length) }
+    #ensures { old(xs.dense) -> xs.dense }
+    #ensures { old(xs.dense) -> old(xs.contents) == List.cons<A>(result,xs.contents) }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.contents == old(xs.contents) } {
+    ghost val before = xs.contents
+    ghost val n = xs.length
+    val alias = xs
+    val removed = alias.removeAt(0)
+    ghost val after = xs.contents
+    val read = check { readsElement(before,n,0,removed) } by proof { @assumption() }
+    val gone = check { removesElement(before,n,0,after) } by proof { @assumption() }
+    check { complete(before,n) -> before == List.cons<A>(removed,after) } by proof {
+        @intro(full)
+        @exact(decomposeFront(before,removed,after)(read(full))(gone(full)))
+    }
+    return removed
+}
+
 private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size #terminating
     #ensures { natLe(listSize(old(xs.contents)),old(xs.length).toNat) }
     #ensures { xs.length == (old(xs.length) + 1) + 1 }
@@ -327,16 +348,16 @@ private fun objects(): List<List<Nat>> #nothrow = try {
         case List.cons(c,tail) => c.value
         case List.nil => 0
     }
-    val ref = refs.removeAt(0)
+    val ref = pop(refs)
     val same = sameRef(ref,refs.get(0))
     val options = withCapacity<Option<Nat>>(2)
     options.add(Option.none<Nat>)
     options.add(Option.some<Nat>(9))
-    val first: Nat = when (options.removeAt(0)) {
+    val first: Nat = when (pop(options)) {
         case Option.some(x) => x
         case Option.none => 8
     }
-    val second: Nat = when (options.removeAt(0)) {
+    val second: Nat = when (pop(options)) {
         case Option.some(x) => x
         case Option.none => 0
     }

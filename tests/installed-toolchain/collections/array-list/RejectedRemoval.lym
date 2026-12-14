@@ -1,0 +1,10 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun wrongPosition<A: Type>(xs: ArrayList<A>): A #terminating
+    #ensures { old(xs.at)(1) == Option.some<A>(result) }
+    #ensures { removesElement(old(xs.contents),old(xs.length),0,xs.contents) } =
+    xs.removeAt(0)
+
+public fun main(): Unit = Unit.unit

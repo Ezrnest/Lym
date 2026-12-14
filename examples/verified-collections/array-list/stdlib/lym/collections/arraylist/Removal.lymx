@@ -1,0 +1,108 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+import lym.math.nat.minus
+import lym.collections.array.*
+import lym.collections.listAtValue
+import lym.collections.listAppend
+import lym.collections.listTake
+import lym.collections.listDrop
+import lym.collections.listDropZero
+import lym.collections.listSize
+
+public ghost fun deleted<A: Type>(items: List<A>,i: Nat): List<A> #transparent =
+    listAppend(listTake(items,i),listDrop(items,Nat.Succ(i)))
+
+public ghost fun removesElement<A: Type>(items: List<A>,length: Size,i: Size,out: List<A>): Prop #transparent =
+    complete(items,length) -> out == deleted(items,i.toNat)
+
+internal theorem skipPast<A: Type>(head: List<A>,x: A,tail: List<A>):
+    listDrop(listAppend(head,List.cons<A>(x,tail)),Nat.Succ(listSize(head))) == tail by proof {
+    @induct(head) {
+        case List.nil => @exact(listDropZero(tail))
+        case List.cons(y,rest) with ih => @exact(ih)
+    }
+}
+
+internal theorem splitDelete<A: Type>(head: List<A>,xs: List<A>,ys: List<A>,x: A,split: Split(head,xs,ys,x)):
+    xs == deleted(ys,listSize(head)) by proof {
+    @destruct(split,Exists(tail,And(left,right)))
+    @rewrite(right)
+    @rewrite(left)
+    @have(same, listAppend(head,tail) == listAppend(
+        listTake(listAppend(head,List.cons<A>(x,tail)),listSize(head)),
+        listDrop(listAppend(head,List.cons<A>(x,tail)),Nat.Succ(listSize(head))))) {
+        @rewrite(takePrefix(head,List.cons<A>(x,tail)))
+        @rewrite(skipPast(head,x,tail))
+        @exact(refl)
+    }
+    @exact(same)
+}
+
+internal theorem lastBound(count: Nat,i: Nat): Lt<i,count> -> natLe(i,minus(count,Nat.Succ(Nat.Zero))) by proof {
+    when (count) {
+        case Nat.Zero => { @intro(impossible) when (impossible) {} }
+        case Nat.Succ(n) => { @intro(below) @exact(below) }
+    }
+}
+
+internal theorem beforeCount(count: Nat,i: Nat): Lt<i,count> -> Nat.Succ(minus(count,Nat.Succ(Nat.Zero))) == count by proof {
+    when (count) {
+        case Nat.Zero => { @intro(impossible) when (impossible) {} }
+        case Nat.Succ(n) => { @intro(below) @exact(refl) }
+    }
+}
+
+internal theorem closedGap<A: Type,n: Size>(before: Array<Option<A>,n>,after: Array<Option<A>,n>,count: Size,i: Size,x: A,
+    live: Lt<i.toNat,count.toNat>,seen: slot(before,i.toNat) == Option.some<A>(x),
+    moved: gap(after,before,i.toNat,(count - 1).toNat)):
+    Split(prefixValues(before,i.toNat),prefixValues(after,(count - 1).toNat),prefixValues(before,count.toNat),x) by proof {
+    @have(end, Nat.Succ((count - 1).toNat) == count.toNat) { @exact(beforeCount(count.toNat,i.toNat)(live)) }
+    @rewrite(gapPrefix(after,before,i.toNat,(count - 1).toNat,moved))
+    @rewriteBack(end)
+    @exact(gapSplit(after,before,(count - 1).toNat,x,i.toNat,lastBound(count.toNat,i.toNat)(live),moved,seen))
+}
+
+internal theorem splitRemoval<A: Type,n: Size>(before: Array<Option<A>,n>,count: Size,i: Size,x: A,out: List<A>,
+    live: Lt<i.toNat,count.toNat>,split: Split(prefixValues(before,i.toNat),out,prefixValues(before,count.toNat),x)):
+    removesElement(prefixValues(before,count.toNat),count,i,out) by proof {
+    @intro(full)
+    @have(position, listSize(prefixValues(before,i.toNat)) == i.toNat) {
+        @exact(shorterDense(before,count.toNat,i.toNat,natLeOfSucc(i.toNat,count.toNat,live),full))
+    }
+    @rewriteBack(position)
+    @exact(splitDelete(prefixValues(before,i.toNat),out,prefixValues(before,count.toNat),x,split))
+}
+
+public theorem shrankComplete<A: Type>(items: List<A>,count: Size,i: Size,out: List<A>,
+    live: Lt<i.toNat,count.toNat>,shorter: listSize(items) == Nat.Succ(listSize(out))):
+    complete(items,count) -> complete(out,count - 1) by proof {
+    @intro(full)
+    @have(prior, listSize(items) == count.toNat) { @exact(full) }
+    @have(next, Nat.Succ(listSize(out)) == Nat.Succ((count - 1).toNat)) {
+        @rewriteBack(shorter)
+        @rewrite(prior)
+        @have(end, Nat.Succ((count - 1).toNat) == count.toNat) { @exact(beforeCount(count.toNat,i.toNat)(live)) }
+        @exact(eqSym(Nat.Succ((count - 1).toNat),count.toNat,end))
+    }
+    @exact(natSuccInjective(listSize(out),(count - 1).toNat,next))
+}
+
+public theorem decomposeFront<A: Type>(items: List<A>,x: A,out: List<A>):
+    listAtValue(items,Nat.Zero,x) -> out == deleted(items,Nat.Zero) -> items == List.cons<A>(x,out) by proof {
+    when (items) {
+        case List.nil => { @intro(impossible) when (impossible) {} }
+        case List.cons(y,rest) => {
+            @intro(seen) @intro(shorter)
+            @have(first, x == y) { @exact(seen) }
+            @have(tail, out == listDrop(rest,Nat.Zero)) { @exact(shorter) }
+            @rewrite(first)
+            @rewrite(tail)
+            @rewrite(listDropZero(rest))
+            @exact(refl)
+        }
+    }
+}

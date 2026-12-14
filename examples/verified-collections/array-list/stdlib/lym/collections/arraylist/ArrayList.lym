@@ -3,6 +3,7 @@ package lym.collections.arraylist
 import lym.core.*
 import lym.logic.*
 import lym.math.nat.order.*
+import lym.math.nat.minus
 import lym.collections.array.*
 import lym.collections.listAppend
 import lym.collections.listSize
@@ -20,12 +21,6 @@ public ghost fun storageData<A: Type>(storage: Storage<A>): MutableArray<Option<
 private fun allocate<A: Type>(capacity: Size): Storage<A> #nothrow #terminating #modifies {}
     #ensures { capacityOf(result) == capacity } =
     Storage.store<A>(capacity,makeMutableArray<Option<A>>(capacity,Option.none<A>))
-
-private fun readSlot<A: Type>(storage: Storage<A>, i: Size): A =
-    when (lym.collections.array.get(storage.slots,i)) {
-        case Option.some(element) => element
-        case Option.none => throw RuntimeException("empty slot")
-    }
 
 private fun checkWritable(busy: Bool): Unit #terminating #modifies {} {
     if (busy) { throw RuntimeException("cannot modify a list during traversal") }
@@ -239,6 +234,66 @@ private fun shiftRight<A: Type,n: Size>(data: MutableArray<Option<A>,n>,top: Ind
     return index
 }
 
+private fun shiftLeft<A: Type,n: Size>(data: MutableArray<Option<A>,n>,i: Size,last: Index<n>): Unit
+    #nothrow #terminating
+    #reads {data} #modifies {data}
+    #ensures { natLe(i.toNat,last.value.toNat) -> gap(data.snapshot(),old(data.snapshot()),i.toNat,last.value.toNat) }
+    #ensures { vacantAt(data.snapshot(),last.value) } {
+    ghost val before = data.snapshot()
+    var k: Nat = i.toNat
+    check { natLe(i.toNat,k) } by proof { @exact(natLeReflexive(i.toNat)) }
+    check { sliding(before,before,i.toNat,k) } by proof { @exact(startLeft(before,i.toNat)) }
+    while (true)
+        #invariant { sliding(before,data.snapshot(),i.toNat,k) }
+        #invariant { natLe(i.toNat,k) }
+        #decreases { minus(last.value.toNat,k) } {
+        ghost val current = data.snapshot()
+        val prior = check { sliding(before,current,i.toNat,k) } by proof { @assumption() }
+        if (Size(k) < last.value) {
+            val test = check { sizeLess(Size(k),last.value) == true } by proof { @assumption() }
+            val more = check { Lt<k,last.value.toNat> } by proof {
+                @exact(natLeBoolTrue(Nat.Succ(k),last.value.toNat,test))
+            }
+            val low = check { natLe(i.toNat,k) } by proof { @assumption() }
+            val target = check { Lt<k,n.toNat> } by proof { @exact(ltTrans(k,last.value.toNat,n.toNat,more,last.valid)) }
+            val source = check { Lt<Nat.Succ(k),n.toNat> } by proof {
+                @exact(natLeTransitive(Nat.Succ(Nat.Succ(k)),Nat.Succ(last.value.toNat),n.toNat,more,last.valid))
+            }
+            val from = Index<n>(Size(Nat.Succ(k)),source)
+            val to = Index<n>(Size(k),target)
+            val value = data.getIndexed(from)
+            val saw = check { value == current.getIndexed(from) } by proof { @assumption() }
+            data.setIndexed(to,value)
+            check { sliding(before,current.updatedIndexed(to,value),i.toNat,Nat.Succ(k)) } by proof {
+                @exact(moveLeft(before,current,i.toNat,k,low,target,source,value,saw,prior))
+            }
+            check { natLe(i.toNat,Nat.Succ(k)) } by proof { @exact(natLeStep(i.toNat,k,low)) }
+            check { Lt<minus(last.value.toNat,Nat.Succ(k)),minus(last.value.toNat,k)> } by proof {
+                @exact(leftDecreases(last.value.toNat,k)(more))
+            }
+            k = Nat.Succ(k)
+            continue
+        } else {
+            val test = check { sizeLess(Size(k),last.value) == false } by proof { @assumption() }
+            val stop = check { natLe(last.value.toNat,k) } by proof {
+                @exact(natLeBoolFalseLt(Nat.Succ(k),last.value.toNat,test))
+            }
+            val moved = check { gap(current,before,i.toNat,last.value.toNat) } by proof {
+                @exact(stopLeft(before,current,i.toNat,k,last.value.toNat,prior,stop))
+            }
+            data.setIndexed(last,Option.none<A>)
+            check { vacantAt(current.updatedIndexed(last,Option.none<A>),last.value) } by proof {
+                @exact(vacantLast(current,last))
+            }
+            check { natLe(i.toNat,last.value.toNat) ->
+                gap(current.updatedIndexed(last,Option.none<A>),before,i.toNat,last.value.toNat) } by proof {
+                @exact(releaseLast(before,current,i.toNat,last,moved))
+            }
+            break
+        }
+    }
+}
+
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
     public ghost val allocation: Storage<A> = this.backing
     public ghost val length: Size = this.count
@@ -249,6 +304,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     public ghost val model: SequenceModel<A> = sequenceModel(storageData<A>(this.allocation).snapshot(),this.length)
     public ghost val released: Size -> Prop = { end: Size ->
         releasedBetween(storageData<A>(this.allocation).snapshot(),Nat.Zero,end.toNat) }
+    public ghost val vacant: Size -> Prop = { i: Size ->
+        vacantAt(storageData<A>(this.allocation).snapshot(),i) }
     public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.length) }
         #ensures { this.length == old(this.length) } = this.count
@@ -475,22 +532,78 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         } else { throw RuntimeException("inconsistent capacity") }
     }
 
-    public fun removeAt(i: Size): A
+    public fun removeAt(i: Size): A #terminating
         #requires { valid: Lt(i.toNat,this.length.toNat) } else throw RuntimeException("index out of range")
-        #ensures { this.length == old(this.length) - 1 } {
-        val n = this.count
-        checkWritable(this.busy)
-        val removed = readSlot<A>(this.backing,i)
-        val last = n - 1
-        val data = this.backing.slots
-        var k: Size = i
-        while (k < last) {
-            lym.collections.array.set(data,k,lym.collections.array.get(data,k + 1))
-            k = k + 1
-        }
-        lym.collections.array.set(data,last,Option.none<A>)
-        this.count = last
-        return removed
+        #reads {this,this.contents} #modifies {storageData<A>(this.allocation),this.length}
+        #ensures { this.length == old(this.length) - 1 }
+        #ensures { this.allocation == old(this.allocation) }
+        #ensures { this.vacant(this.length) }
+        #ensures { old(this.dense) -> this.dense }
+        #ensures { readsElement(old(this.contents),old(this.length),i,result) }
+        #ensures { old(this.at)(i) == Option.some<A>(result) }
+        #ensures { removesElement(old(this.contents),old(this.length),i,this.contents) }
+        #ensures { listSize(old(this.contents)) == Nat.Succ(listSize(this.contents)) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures throws { this.contents == old(this.contents) } {
+        ghost val length = this.length
+        val validIndex = check { Lt<i.toNat,length.toNat> } by proof { @assumption() }
+        if (this.busy) { throw RuntimeException("cannot modify a list during traversal") }
+        val count = this.count
+        val same = check { count == length } by proof { @assumption() }
+        val live = check { Lt<i.toNat,count.toNat> } by proof { @rewrite(same) @exact(validIndex) }
+        val last = count - 1
+        val store = this.backing
+        val slots = store.slots
+        if (i < store.capacity) {
+            val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
+            val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
+                @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
+            }
+            val j = Index<store.capacity>(i,inside)
+            ghost val before = slots.snapshot()
+            val found = slots.getIndexed(j)
+            check { before.getIndexed(j) == found } by proof { @assumption() }
+            when (found) {
+                case Option.none => throw RuntimeException("empty slot")
+                case Option.some(removed) => {
+                    val seen = check { before.getIndexed(j) == Option.some<A>(removed) } by proof { @assumption() }
+                    check { readsElement(prefixValues(before,count.toNat),count,i,removed) } by proof {
+                        @exact(readPosition(before,count,i,removed)(inside)(live)(seen))
+                    }
+                    check { liveElement(before,count,i) == Option.some<A>(removed) } by proof {
+                        @exact(readCell(before,count,i,removed)(inside)(live)(seen))
+                    }
+                    if (last < store.capacity) {
+                        val enough = check { sizeLess(last,store.capacity) == true } by proof { @assumption() }
+                        val room = check { Lt<last.toNat,store.capacity.toNat> } by proof {
+                            @exact(natLeBoolTrue(Nat.Succ(last.toNat),store.capacity.toNat,enough))
+                        }
+                        val end = Index<store.capacity>(last,room)
+                        shiftLeft(slots,i,end)
+                        ghost val after = slots.snapshot()
+                        ghost val out = prefixValues(after,last.toNat)
+                        val shifted = check { natLe(i.toNat,last.toNat) -> gap(after,before,i.toNat,last.toNat) } by proof {
+                            @assumption()
+                        }
+                        val split = check { Split(prefixValues(before,i.toNat),out,prefixValues(before,count.toNat),removed) } by proof {
+                            @exact(closedGap(before,after,count,i,removed,live,slotCell(before,i,removed)(inside)(seen),
+                                shifted(lastBound(count.toNat,i.toNat)(live))))
+                        }
+                        check { removesElement(prefixValues(before,count.toNat),count,i,out) } by proof {
+                            @exact(splitRemoval(before,count,i,removed,out,live,split))
+                        }
+                        val shorter = check { listSize(prefixValues(before,count.toNat)) == Nat.Succ(listSize(out)) } by proof {
+                            @exact(splitGrowth(prefixValues(before,i.toNat),out,prefixValues(before,count.toNat),removed,split))
+                        }
+                        check { complete(prefixValues(before,count.toNat),count) -> complete(out,last) } by proof {
+                            @exact(shrankComplete(prefixValues(before,count.toNat),count,i,out,live,shorter))
+                        }
+                        this.count = last
+                        return removed
+                    } else { throw RuntimeException("inconsistent capacity") }
+                }
+            }
+        } else { throw RuntimeException("inconsistent capacity") }
     }
 
     public fun clear(): Unit #terminating

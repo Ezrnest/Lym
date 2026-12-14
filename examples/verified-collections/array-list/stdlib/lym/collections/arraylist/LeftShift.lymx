@@ -1,0 +1,134 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+import lym.math.nat.minus
+import lym.collections.array.*
+
+// Reversing the gap relation describes a left shift. The part that will
+// supply the next read must still agree with the original storage.
+internal ghost fun sliding<A: Type,n: Size>(before: Array<Option<A>,n>,now: Array<Option<A>,n>,start: Nat,k: Nat): Prop #transparent =
+    And<gap(now,before,start,k),(j: Nat) -> natLe(k,j) -> slot(now,j) == slot(before,j)>
+
+internal theorem startLeft<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Nat): sliding(xs,xs,i,i) by proof {
+    @have(kept, (j: Nat) -> natLe(i,j) -> slot(xs,j) == slot(xs,j)) {
+        @intro(j) @intro(below) @exact(refl)
+    }
+    @exact(And(gapStart(xs,i),kept))
+}
+
+internal theorem moveLeft<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,i: Nat,k: Nat,
+    low: natLe(i,k),target: Lt<k,n.toNat>,source: Lt<Nat.Succ(k),n.toNat>,x: Option<A>,
+    saw: x == ys.getIndexed(Index<n>(Size(Nat.Succ(k)),source)),prior: sliding(xs,ys,i,k)):
+    sliding(xs,ys.updatedIndexed(Index<n>(Size(k),target),x),i,Nat.Succ(k)) by proof {
+    @destruct(prior,And(And(head,tail),kept))
+    @have(front, (j: Nat) -> Lt<j,i> -> slot(xs,j) == slot(ys.updatedIndexed(Index<n>(Size(k),target),x),j)) {
+        @intro(j) @intro(below)
+        @have(earlier, Lt<j,k>) { @exact(natLeTransitive(Nat.Succ(j),i,k,below,low)) }
+        @rewrite(otherSlot(ys,k,target,x,j,{ eq -> separate(j,k,earlier)(eqSym(k,j,eq)) }))
+        @exact(head(j)(below))
+    }
+    @have(back, (j: Nat) -> natLe(i,j) -> Lt<j,Nat.Succ(k)> ->
+        slot(xs,Nat.Succ(j)) == slot(ys.updatedIndexed(Index<n>(Size(k),target),x),j)) {
+        @intro(j) @intro(first) @intro(bound)
+        when (natDecidableEq(k,j)) {
+            case Decidable.isTrue(same) => {
+                @rewriteBack(same)
+                @rewrite(fillCell(ys,k,target,x))
+                @rewrite(saw)
+                @rewriteBack(slotRead(ys,Nat.Succ(k),source))
+                @rewrite(kept(Nat.Succ(k))(natLeStep(k,k,natLeReflexive(k))))
+                @exact(refl)
+            }
+            case Decidable.isFalse(diff) => {
+                @rewrite(otherSlot(ys,k,target,x,j,diff))
+                @exact(tail(j)(first)(strictlyBefore(j,k,bound,{ eq -> diff(eqSym(j,k,eq)) })))
+            }
+        }
+    }
+    @have(future, (j: Nat) -> natLe(Nat.Succ(k),j) ->
+        slot(ys.updatedIndexed(Index<n>(Size(k),target),x),j) == slot(xs,j)) {
+        @intro(j) @intro(after)
+        @rewrite(otherSlot(ys,k,target,x,j,separate(k,j,after)))
+        @exact(kept(j)(natLeOfSucc(k,j,after)))
+    }
+    @exact(And(And(front,back),future))
+}
+
+internal theorem stopLeft<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,i: Nat,k: Nat,end: Nat,
+    prior: sliding(xs,ys,i,k),stop: natLe(end,k)): gap(ys,xs,i,end) by proof {
+    @destruct(prior,And(And(head,tail),_))
+    @exact(And(head,{ j, lo, hi -> tail(j)(lo)(natLeTransitive(Nat.Succ(j),end,k,hi,stop)) }))
+}
+
+internal theorem otherAtSize<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Size,x: Option<A>,j: Nat):
+    (valid: Lt<i.toNat,n.toNat>) -> Not<i.toNat == j> ->
+    slot(xs.updatedIndexed(Index<n>(i,valid),x),j) == slot(xs,j) by proof {
+    when (i) {
+        case Size(k) => { @intro(valid) @exact(otherSlot(xs,k,valid,x,j)) }
+    }
+}
+
+internal theorem otherCell<A: Type,n: Size>(xs: Array<Option<A>,n>,cell: Index<n>,x: Option<A>,j: Nat):
+    Not<cell.value.toNat == j> -> slot(xs.updatedIndexed(cell,x),j) == slot(xs,j) by proof {
+    when (cell) {
+        case Index(i,valid) => @exact(otherAtSize(xs,i,x,j)(valid))
+    }
+}
+
+public ghost fun vacantAt<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Size): Prop #transparent =
+    And<Lt<i.toNat,n.toNat>,slot(xs,i.toNat) == Option.none<A>>
+
+internal theorem vacantUpdate<A: Type,n: Size>(xs: Array<Option<A>,n>,i: Size):
+    (valid: Lt<i.toNat,n.toNat>) -> vacantAt(xs.updatedIndexed(Index<n>(i,valid),Option.none<A>),i) by proof {
+    when (i) {
+        case Size(k) => { @intro(valid) @exact(And(valid,fillCell(xs,k,valid,Option.none<A>))) }
+    }
+}
+
+internal theorem vacantLast<A: Type,n: Size>(xs: Array<Option<A>,n>,cell: Index<n>):
+    vacantAt(xs.updatedIndexed(cell,Option.none<A>),cell.value) by proof {
+    when (cell) {
+        case Index(i,valid) => @exact(vacantUpdate(xs,i)(valid))
+    }
+}
+
+internal theorem releaseLast<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,i: Nat,last: Index<n>,
+    moved: gap(ys,xs,i,last.value.toNat)): natLe(i,last.value.toNat) ->
+    gap(ys.updatedIndexed(last,Option.none<A>),xs,i,last.value.toNat) by proof {
+    @destruct(moved,And(head,tail))
+    @intro(low)
+    @have(same, (j: Nat) -> Lt<j,last.value.toNat> -> slot(ys.updatedIndexed(last,Option.none<A>),j) == slot(ys,j)) {
+        @intro(j) @intro(below)
+        @have(diff, Not<last.value.toNat == j>) {
+            @intro(eq)
+            @exact(separate(j,last.value.toNat,below)(eqSym(last.value.toNat,j,eq)))
+        }
+        @exact(otherCell(ys,last,Option.none<A>,j,diff))
+    }
+    @have(front, (j: Nat) -> Lt<j,i> -> slot(xs,j) == slot(ys.updatedIndexed(last,Option.none<A>),j)) {
+        @intro(j) @intro(below)
+        @rewrite(same(j)(natLeTransitive(Nat.Succ(j),i,last.value.toNat,below,low)))
+        @exact(head(j)(below))
+    }
+    @have(back, (j: Nat) -> natLe(i,j) -> Lt<j,last.value.toNat> ->
+        slot(xs,Nat.Succ(j)) == slot(ys.updatedIndexed(last,Option.none<A>),j)) {
+        @intro(j) @intro(first) @intro(high)
+        @rewrite(same(j)(high))
+        @exact(tail(j)(first)(high))
+    }
+    @exact(And(front,back))
+}
+
+internal theorem leftDecreases(end: Nat,k: Nat): Lt<k,end> -> Lt<minus(end,Nat.Succ(k)),minus(end,k)> by proof {
+    when (end) {
+        case Nat.Zero => { @intro(impossible) when (impossible) {} }
+        case Nat.Succ(last) => {
+            @intro(more)
+            @rewrite(natSuccMinusOfLe(k,last,more))
+            @exact(ltSucc(minus(last,k)))
+        }
+    }
+}
