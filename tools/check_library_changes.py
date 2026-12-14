@@ -8,18 +8,21 @@ from pathlib import Path
 from proof_attachments import ProofAudit, digest_of, isolated_environment
 
 
-ROOT = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/heuristic"
+FIXTURES = Path(__file__).resolve().parents[1] / "tests/installed-toolchain"
+HEURISTIC = FIXTURES / "heuristic"
+CASES_ROOT = FIXTURES / "library-changes"
+RING = "algebra/Ring.lymx"
 TARGET = "client.pick"
 
 
-def publish_version(issuer, stage, source, text, export=None, *, label=None):
+def publish_version(issuer, stage, source, text, export=None, *, label=None, dependencies=()):
     """Reuse the original provider path so private names cannot change just because of a move."""
     original = issuer.directory / "versions"
     path = original / source
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     owner = source.split("/")[0]
-    inputs, pin = issuer.publish(owner, original, [source], stage, archive=stage)
+    inputs, pin = issuer.publish(owner, original, [source], stage, archive=stage, dependencies=selection(dependencies))
     if export:
         issuer.export(export, inputs, pin, label=label)
     shutil.rmtree(issuer.directory / "provider")
@@ -34,12 +37,12 @@ def selection(libraries, flag="--library"):
 class Customer:
     """Check one fixed theorem before and after each separate replacement."""
 
-    def __init__(self, issuer, inputs, target, declarations):
+    def __init__(self, issuer, inputs, target, declarations, label="customer"):
         self.issuer, self.inputs, self.target = issuer, inputs, target
         self.source = Path(inputs[-1])
         self.digest = digest_of(self.source)
         self.names = {f'client.{declaration}' for declaration in declarations}
-        issuer.audit.record("customer", customerSha256=self.digest)
+        issuer.audit.record(label, **{label + "Sha256": self.digest})
 
     def session(self, stage, env, initial, replacement=(), reject=None):
         audit = self.issuer.audit
@@ -81,8 +84,8 @@ class Customer:
 
     def exercise(self, stage, before, after, *, initial=(), changed=None, replayed=(), rejection=None):
         reason = rejection[0] if rejection else None
-        if before == after:
-            raise ValueError(f"{stage} needs a changed selection")
+        if len(before) != len(after) or sum(a[1] != b[1] for a, b in zip(before, after)) != 1:
+            raise ValueError(f"{stage} must change exactly one library digest")
         with tempfile.TemporaryDirectory(prefix="lym-edit-") as directory:
             state = isolated_environment(Path(directory))
             edit = self.session(stage, state, before, after, reason)
@@ -132,10 +135,10 @@ def publish_inputs(issuer):
     zero = "zero/Choose.lymx"
     one = "one/Choose.lymx"
     search = "search/Select.lymx"
-    laws = (ROOT / zero).read_text()
-    strategy = (ROOT / search).read_text()
+    laws = (HEURISTIC / zero).read_text()
+    strategy = (HEURISTIC / search).read_text()
     original, pin = publish_version(issuer, "initial", zero, laws, "zero.atZero")
-    other, _ = publish_version(issuer, "successor", one, (ROOT / one).read_text(), "one.atOne")
+    other, _ = publish_version(issuer, "successor", one, (HEURISTIC / one).read_text(), "one.atOne")
     normal, _ = publish_version(issuer, "strategy", search, strategy)
     no_match, _ = publish_version(issuer, "noMatch", zero, laws.replace("reflexive, atZero", "reflexive"))
     unused, _ = publish_version(issuer, "reserve", zero, laws + "\npublic rulegroup unused { atZero }\n")
@@ -166,7 +169,7 @@ def replacement_case(checker, record, *, profile=False):
         audit = ProofAudit(checker, record, Path(temporary), profile=profile)
         with audit.issue() as issuer:
             pin, baseline, edits = publish_inputs(issuer)
-            client = issuer.sources(ROOT, "client", ["client/Pick.lymx"])
+            client = issuer.sources(HEURISTIC, "client", ["client/Pick.lymx"])
             customer = Customer(issuer, client, TARGET, ["unchanged", "pick"])
             issuer.export(TARGET, [*selection(baseline), *client])
             for stage, (before, after, first, last) in edits.items():
@@ -182,7 +185,7 @@ def replacement_case(checker, record, *, profile=False):
 
 
 def equation_case(checker, record, *, profile=False):
-    root, source = ROOT.parent / "library-changes", "operators/Image.lymx"
+    root, source = CASES_ROOT, "operators/Image.lymx"
     name, target = "operators.self", "client.evaluates"
     text = (root / source).read_text()
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
@@ -211,3 +214,67 @@ def equation_case(checker, record, *, profile=False):
         audit.verify("clientOnly", target, pending={name: pin})
         audit.reject("sameName", target, ["other.self"], "mismatched publication")
         audit.verify("completeEvidence", target, [name], verified=[name])
+
+
+def structure_customer(issuer, filename, *others):
+    inputs = issuer.sources(CASES_ROOT, "customer-" + filename, [f"client/{filename}.lymx"])
+    return Customer(issuer, inputs, "client." + filename.lower(), [*others, filename.lower()], filename)
+
+
+def parent_case(checker, record, *, profile=False):
+    """The same fields and field types can have different implicit parent paths."""
+    ring = (FIXTURES / "polynomial" / RING).read_text()
+    both = ring.replace(": Monoid<A> {\n    context val multiplication: Monoid<A>",
+                        ": Monoid<A> as parent, Monoid<A> as multiplication {")
+    # Keep the exported conversion consistent with the new index of the inverse laws.
+    changed = ring.replace("Inverses<A, semiring.parent> as additive",
+                           "Inverses<A, semiring.multiplication> as additive").replace(
+        "AddGroup.mk<A>(r.semiring.parent,", "AddGroup.mk<A>(r.semiring.multiplication,")
+    unit = "algebra.unitLaw"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            original, pin = publish_version(issuer, "initial", RING, ring, unit)
+            extra, _ = publish_version(issuer, "twoParents", RING, both)
+            product, _ = publish_version(issuer, "product", RING, changed)
+            customer = structure_customer(issuer, "Choose", "untouched")
+            issuer.export(customer.target, [*selection([original]), *customer.inputs])
+            customer.exercise("ambiguous", [original], [extra], initial=[unit], replayed=["client.untouched"],
+                              rejection=(["ambiguous lexical context", "r.semiring.parent", "r.semiring.multiplication"],
+                                         "withUnit(x)"))
+            structure_customer(issuer, "Explicit").exercise("specified", [original], [extra], initial=[unit])
+            structure_customer(issuer, "Rebuild").exercise("conflict", [original], [product], rejection=(
+                ["shared record conflict", "Ring.semiring.multiplication.op", "Ring.additive.base.op"], "p).semiring"))
+        audit.verify("clientOnly", customer.target, pending={unit: pin})
+        audit.verify("completeEvidence", customer.target, [unit], verified=[unit])
+
+
+def premise_case(checker, record, *, profile=False):
+    """Keep the subgroup evidence as a field but stop making it an automatic parent."""
+    group, source = "subgroup/Subgroup.lymx", "evidence/Closed.lymx"
+    law = (CASES_ROOT / source).read_text()
+    field = law.replace(": Subgroup<A, g, H> as law {}", " { context val law: Subgroup<A, g, H> }")
+    unit, ext = "algebra.unitLaw", "subgroup.memberExt"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            ring, ring_pin = publish_version(issuer, "algebra", RING, (FIXTURES / "polynomial" / RING).read_text(), unit)
+            subgroup, subgroup_pin = publish_version(issuer, "subgroup", group,
+                (FIXTURES / "structures" / group).read_text(), ext, dependencies=[ring])
+            shared = [ring, subgroup]
+            original, _ = publish_version(issuer, "parent", source, law, dependencies=shared)
+            changed, _ = publish_version(issuer, "field", source, field, dependencies=shared)
+            before, after = [*shared, original], [*shared, changed]
+            customer = structure_customer(issuer, "Restricted")
+            issuer.export(customer.target, [*selection(before), *customer.inputs])
+            customer.exercise("withdraw", before, after, initial=[unit, ext], rejection=(
+                ["missing lexical context", "algebra.groupAddition -> subgroup.subgroupGroup ->", "subgroup.Subgroup"],
+                "withUnit(x)"))
+            structure_customer(issuer, "Stated").exercise("stated", before, after, initial=[unit, ext])
+        paths = audit.verify("clientOnly", customer.target, pending={unit: ring_pin, ext: subgroup_pin})
+        via_builder, = (path for path in paths if path.endswith(" -> " + ext))
+        if not via_builder.startswith(f"dependency {customer.target} -> subgroup.subgroupGroup$overload"):
+            raise RuntimeError(f"missing the selected subgroup builder on the path to {ext}")
+        audit.verify("additionOnly", customer.target, [unit], verified=[unit], pending={ext: subgroup_pin},
+                     paths=[via_builder])
+        audit.verify("completeEvidence", customer.target, [unit, ext], verified=[unit, ext])

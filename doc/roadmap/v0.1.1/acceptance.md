@@ -586,6 +586,22 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 后续用 `--proof` 的[逐条记录](../../implementation/compiler-sessions.md)核对了上述五组。加入重载后，只有 `untouched` 回放。改写函数体或改为常量零时，`untouched` 和 `sameCall` 都回放。撤去透明性会改变签名记录中的可见方程标志，`sameCall` 也要重新定型。两次拒绝在读取原缓存的新进程中都重现了相同的尝试与回放，空缓存则依次定型三条。上一节四种规则和策略变更都只回放 `unchanged`，都尝试重新定型 `pick`。
 
+### 父角色和子群前提的替换
+
+[换库检查](../../../tools/check_library_changes.py)以[抽象环](../../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)和[子群](../../../tests/installed-toolchain/structures/subgroup/Subgroup.lymx)为基础。每一行的客户文件保持不变，只更换一份库。检查器 `2fa2895f0`，`--case parents --case premises --profile --jobs 2`。时间列与前两节相同，单位为毫秒。
+
+| 改动与客户 | 结果 | 首次 | 重复 | 换库 | 原缓存 | 空缓存 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 乘法字段提升为同型父角色，[省略字典](../../../tests/installed-toolchain/library-changes/client/Choose.lymx) | `withUnit(x)` 同时找到加法与乘法，拒绝 | 1141 | 2 | 28 | 1148 | 1137 |
+| 同一改动，[指定加法](../../../tests/installed-toolchain/library-changes/client/Explicit.lymx) | 通过，引用 `algebra.unitLaw` | 1163 | 2 | 25 | 1103 | 1158 |
+| 逆元律的底层运算从加法改为乘法，[重新组装环](../../../tests/installed-toolchain/library-changes/client/Rebuild.lymx) | 在传入 `p` 处指出 `semiring.multiplication.op` 与 `additive.base.op` 冲突 | 1204 | 2 | 36 | 1214 | 1161 |
+| [闭包证据](../../../tests/installed-toolchain/library-changes/evidence/Closed.lymx)由父角色降为普通字段，[自动查找](../../../tests/installed-toolchain/library-changes/client/Restricted.lymx) | 缺少 `groupAddition → subgroupGroup → Subgroup<A, g, H>` 的最后一项 | 1190 | 2 | 19 | 1167 | 1154 |
+| 同一改动，[给出实际字段](../../../tests/installed-toolchain/library-changes/client/Stated.lymx) | 通过，使用原群和闭包证据 | 1213 | 2 | 22 | 1165 | 1247 |
+
+五次换库都重新定型目标定理，第一行还回放了无关的 `untouched`。三次失败在换库、原缓存重开、空缓存检查时的消息和位置逐一相同。重新选用原库都能直接恢复。两次成功在新进程中从缓存恢复时没有重新定型。
+
+移走所有源码和库后，`client.choose` 只依赖 `algebra.unitLaw`。原版 `client.restricted` 还经 `subgroupGroup` 依赖 `subgroup.memberExt`。只补前者时保留后者的完整路径，补齐两份附件后没有待核定理或公理。
+
 ## 安装版复核的资源记录
 
 使用 `d001ad2a9` 构建的检查器，安装目录摘要 `ae2c047834c6258cb161b14f32702a57be756f256cc8f20dbda60a55b2a718ca`，macOS arm64、OpenJDK 28 ea、默认 512 MiB 堆上限。用[资源脚本](../../../tools/README.md#复核阶段的资源与会话)的 `--profile --jobs 3` 在各项目独立的临时用户目录中运行。以下是单次并发运行的观察，阶段计时已开启。

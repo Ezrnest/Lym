@@ -1,0 +1,8 @@
+package client
+
+import algebra.*
+
+universe u
+
+public theorem rebuild<A: Type u>(s: Semiring<A>, p: Inverses<A, s.parent>):
+    Ring.mk<A>(s, p).semiring == s by proof { @exact(refl) }
