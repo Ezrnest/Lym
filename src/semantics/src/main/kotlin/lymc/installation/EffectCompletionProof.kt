@@ -1771,8 +1771,15 @@ private class EffectCompletionProof(
     /** Establish the field equality independently, before choosing a dependent
      * type, address and value. Substituting only the field in an already
      * instantiated assertion would leave its array in the wrong fibre. */
-    private fun selectingField(scope: CoreContext, machine: CompletionMachine, field: ProofHeapValue): ProofHeapValue {
+    private fun selectingField(
+        scope: CoreContext, machine: CompletionMachine, state: CompletionState, field: ProofHeapValue, paths: List<List<LName>>,
+    ): ProofHeapValue {
         val update = field.rewrite ?: return field
+        // A called postcondition can supply witnesses for the precise exit
+        // field. Keep that value to consume its dependent facts directly.
+        if (paths.all { path -> knownPosition(scope, state, selectProofHeapReader(scope, machine, field.value, path).place) != null }) {
+            return ProofHeapValue(field.value)
+        }
         kernel.checkTerm(scope, update.proof, CorePrelude.eqType(update.type, field.value, update.value, machine.levels.first().succ()))
         return ProofHeapValue(update.value)
     }
@@ -1780,12 +1787,12 @@ private class EffectCompletionProof(
     private fun proofHeapValues(
         scope: CoreContext, machine: CompletionMachine, state: CompletionState, inputs: List<CheckedProofHeapInput>,
     ): List<ProofHeapValue> = buildList {
-        val selectors = inputs.filterIsInstance<CheckedProofHeapInput.Selected>().map { it.source }.toSet()
+        val selectors = inputs.filterIsInstance<CheckedProofHeapInput.Selected>().groupBy({ it.source }, { it.projections })
         for ((slot, input) in inputs.withIndex()) add(when (input) {
             is CheckedProofHeapInput.Frozen -> state.frozen[input.id] ?: reject("heap proof needs the executed frozen observation")
             is CheckedProofHeapInput.Reached -> {
                 val field = proofHeapValue(scope, machine, state, proofHeapReader(scope, machine, input.observation))
-                if (slot in selectors) selectingField(scope, machine, field) else field
+                selectors[slot]?.let { selectingField(scope, machine, state, field, it) } ?: field
             }
             is CheckedProofHeapInput.Selected -> {
                 val field = get(input.source)
@@ -1847,12 +1854,17 @@ private class EffectCompletionProof(
             val rank = actual.levels.first()
             val heap = heapAt(actual, current)
             val binders = HeapObservationBinders.of(statement)
-            val place = places[slot]?.map { it.weaken(extra) }
-            if (place != null) {
-                val known = knownPosition(inner, current, place) ?: reject("heap observation needs its actual current receiver")
+            // All observations of the same allocation in this heap must
+            // use one position. Independent existentials do not give
+            // definitionally equal reads, even when the addresses agree.
+            val direct = places[slot]
+            val place = direct?.map { it.weaken(extra) } ?: binders.selectedPlace(world, rank, heap)
+            val known = knownPosition(inner, current, place)
+            if (known != null) {
                 return take(inner, current, slot + 1, binders.open(world, rank, heap, known, fact), binders.at(known))
             }
-            return binders.useSelected(inner, world, rank, heap, fact, goal.weaken(extra)) { entered, position, proofAt, claimAt ->
+            if (direct != null) reject("heap observation needs its actual current receiver")
+            return binders.useSelected(inner, place, rank, fact, goal.weaken(extra)) { entered, position, proofAt, claimAt ->
                 val next = current.map { it.weaken(entered.size - inner.size) }
                 take(entered, next.copy(objects = next.objects + position), slot + 1, proofAt, claimAt)
             }
@@ -1916,7 +1928,7 @@ private class EffectCompletionProof(
                 is CheckedEffectProofDirective.Freeze -> {
                     val reader = proofHeapReader(scope, machine, directive.observation)
                     val reached = proofHeapValue(scope, machine, state, reader)
-                    val field = if (directive.images.isEmpty()) reached else selectingField(scope, machine, reached)
+                    val field = if (directive.images.isEmpty()) reached else selectingField(scope, machine, state, reached, directive.images)
                     val value = if (directive.images.isEmpty()) field else field.copy(images = directive.images.associateWith { projections ->
                         proofHeapValue(scope, machine, state, selectProofHeapReader(scope, machine, field.value, projections))
                     })

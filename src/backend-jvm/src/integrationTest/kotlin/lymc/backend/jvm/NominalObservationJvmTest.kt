@@ -130,12 +130,15 @@ class NominalObservationJvmTest {
             public class Box<A: Type>(private var data: MutableArray<A,3>,private var spare: MutableArray<A,3>) {
                 public ghost val contents: Array<A,3> = this.data.snapshot()
                 public ghost val other: Array<A,3> = this.spare.snapshot()
+                public ghost val at: Index<3> -> A = { i: Index<3> -> this.data.snapshot().getIndexed(i) }
                 public fun put(i: Index<3>,v: A): Unit #nothrow #terminating
                     #reads {this.contents} #modifies {this.contents}
-                    #ensures { this.contents == old(this.contents).updatedIndexed(i,v) } {
+                    #ensures { this.contents == old(this.contents).updatedIndexed(i,v) }
+                    #ensures { this.at(i) == v } {
                     ghost val initial = this.contents
                     this.data.setIndexed(i,v)
                     check { this.contents == initial.updatedIndexed(i,v) } by proof { @assumption() }
+                    check { initial.updatedIndexed(i,v).getIndexed(i) == v } by proof { @exact(getUpdatedSame(initial,i,v)) }
                 }
             }
             public fun pack<A: Type>(src: MutableArray<A,3>,spare: MutableArray<A,3>): Box<A> #nothrow #terminating
@@ -152,7 +155,7 @@ class NominalObservationJvmTest {
             val shape = ClassNode()
             ClassReader(bytes).accept(shape, ClassReader.SKIP_CODE)
             assertEquals(2, shape.fields.count { it.access and Opcodes.ACC_STATIC == 0 })
-            assertTrue(shape.methods.none { it.name == "contents" || it.name == "other" })
+            assertTrue(shape.methods.none { it.name == "contents" || it.name == "other" || it.name == "at" })
         }
         val clientRoot = root.resolve("client")
         val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
@@ -163,7 +166,13 @@ class NominalObservationJvmTest {
             import lym.collections.array.*
             public fun relay<A: Type>(p: Box<A>,i: Index<3>,v: A): Unit #nothrow #terminating
                 #reads {p.contents} #modifies {p.contents}
-                #ensures { p.contents == old(p.contents).updatedIndexed(i,v) } = p.put(i,v)
+                #ensures { p.contents == old(p.contents).updatedIndexed(i,v) } {
+                ghost val before = p.contents
+                p.put(i,v)
+                ghost val after = p.at
+                check { p.contents == before.updatedIndexed(i,v) } by proof { @assumption() }
+                check { after(i) == v } by proof { @assumption() }
+            }
             public fun refresh<A: Type>(src: MutableArray<A,3>,spare: MutableArray<A,3>,i: Index<3>,v: A): Box<A> #nothrow #terminating
                 #ensures { result.contents == old(src.snapshot()).updatedIndexed(i,v) } {
                 val c = pack<A>(src,spare)
@@ -195,6 +204,7 @@ class NominalObservationJvmTest {
             val checked = compiler.check(listOf(client), listOf(clientRoot))
             for (bad in listOf(source.replace("p.contents == old(p.contents)", "p.other == old(p.other)"),
                 source.replace("pack<A>(src,spare)", "pack<A>(spare,src)"),
+                source.replace("after(i) == v", "before.getIndexed(i) == v"),
                 source.replace("old(src.snapshot()).updatedIndexed(i,v)", "old(src.snapshot())"),
                 source.replace("#modifies {b.contents}", "#modifies {b.other}"))) {
                 client.writeText(bad)

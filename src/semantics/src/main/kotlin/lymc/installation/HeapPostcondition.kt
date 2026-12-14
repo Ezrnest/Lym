@@ -404,13 +404,7 @@ internal class HeapObservationBinders private constructor(
         applyConstant(observedAtNominalPosition, listOf(universe), listOf(world, heap, actual.address,
             actual.descriptor, actual.position, actual.declaration, observation, evidence))
 
-    /** A selected receiver may have been replaced during the call. Open the
-     * two signed witnesses under a propositional continuation, without
-     * requiring a position for that address in the earlier heap. */
-    fun useSelected(
-        scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm, evidence: LymTerm, goal: LymTerm,
-        resume: (CoreContext, CompletionObject, LymTerm, LymTerm) -> LymTerm,
-    ): LymTerm {
+    fun selectedPlace(world: LymTerm, rank: CoreLevel, heap: LymTerm): CompletionObjectPlace {
         val fields = position.domain.constantApplication()?.second?.takeIf { it.size == 4 }
             ?: throw CoreKernelException("a selected observation needs the signed heap position")
         val place = CompletionObjectPlace(fields[3], fields[2])
@@ -418,6 +412,16 @@ internal class HeapObservationBinders private constructor(
             place.descriptionType(world, rank, heap).weaken(1) != declaration.domain) {
             throw CoreKernelException("a selected observation changes its heap or allocation description")
         }
+        return place
+    }
+
+    /** A selected receiver may have been replaced during the call. Open the
+     * two signed witnesses under a propositional continuation, without
+     * requiring a position for that address in the earlier heap. */
+    fun useSelected(
+        scope: CoreContext, place: CompletionObjectPlace, rank: CoreLevel, evidence: LymTerm, goal: LymTerm,
+        resume: (CoreContext, CompletionObject, LymTerm, LymTerm) -> LymTerm,
+    ): LymTerm {
         val declared = declaration.domain.weaken(1)
         val fact = declaration.body.weaken(1, under = 1)
         val opened = scope.extend("position", position.domain).extend("selected", position.body)
@@ -498,14 +502,21 @@ internal class HeapStatePredicate(
         } catch (failure: CoreKernelException) {
             // An incoming contract may already provide the packaged observation.
             val inherited = try { reached.inheritedProof(goal) } catch (_: CoreKernelException) { null }
-            inherited ?: throw failure
+            // A local proof about the exact exit image can use a position
+            // brought into scope by a callee. Rewriting the selecting field
+            // can discard that witness. Try the unmodified telescope too.
+            val direct = if (inherited == null && reached.changes.isNotEmpty() &&
+                observations.any { it is HeapObservationValue.Selected }) {
+                try { proveAtPositions(reached, goal, rewrite = false) } catch (_: CoreKernelException) { null }
+            } else null
+            inherited ?: direct ?: throw failure
         }
         return Proof(goal, evidence)
     }
 
     data class Proof(val proposition: LymTerm, val evidence: LymTerm)
 
-    private fun proveAtPositions(heap: ReachedHeap, goal: LymTerm): LymTerm {
+    private fun proveAtPositions(heap: ReachedHeap, goal: LymTerm, rewrite: Boolean = true): LymTerm {
         val universe = heap.universe
         val selectors = observations.filterIsInstance<HeapObservationValue.Selected>().map { it.source }.toSet()
         val updates = mutableListOf<IndexedValue<ObservedHeapEquality>>()
@@ -524,7 +535,9 @@ internal class HeapStatePredicate(
             val reader = observation.readerAt(values, 0)
             val actual = heap.locate(reader.place)
             return HeapObservationBinders.of(claim).introduce(universe, actual) { tail ->
-                val update = reader.afterWrites(heap.kernel, heap.scope, universe, heap.state, actual, heap.changes) { heap.facts(emptyList()) }
+                val update = if (rewrite) reader.afterWrites(heap.kernel, heap.scope, universe, heap.state, actual, heap.changes) {
+                    heap.facts(emptyList())
+                } else null
                 if (update == null) return@introduce open(tail, values + reader.observe(universe, heap.state, actual.position))
                 update.readBack?.let(readBack::add)
                 if (index !in selectors) {
