@@ -97,7 +97,7 @@ Guarantee     ::= "#" ("pure" | "terminating" | "total" | "nothrow" ProofBody?)
 NoEscape      ::= "#" "noescape" "(" Ident ")"
 ThrowsClause  ::= "#" "throws" (Type | "{" Type ("," Type)* ","? "}")
 Footprint     ::= "#" ("reads" | "modifies") ("*" | "{" (FootprintPlace ("," FootprintPlace)*)? "}")
-FootprintPlace ::= QualifiedName ("[" IndexBound ("..<" IndexBound)? "]")?
+FootprintPlace ::= (QualifiedName | QualifiedName TypeArgs? "(" QualifiedName ")") ("[" IndexBound ("..<" IndexBound)? "]")?
 IndexBound    ::= Number | QualifiedName
 Contract      ::= Requires | NamedContract ProofBody?
                 | "#" "ensures" "throws"? "{" Expression "}" ProofBody?

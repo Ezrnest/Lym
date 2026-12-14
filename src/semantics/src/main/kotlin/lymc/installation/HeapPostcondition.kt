@@ -65,7 +65,7 @@ internal class HeapObservationLayouts(
     private val admissions: NominalCompletionAdmissions? = null,
 ) {
     fun select(kernel: LymKernel, scope: CoreContext, parameter: SirHeapReceiver.Parameter, argument: LymTerm): LymTerm =
-        parameter.select(kernel, scope, argument) { name -> recordAccessor(name)?.also { recordReference?.invoke(it.accessor) } }
+        parameter.select(kernel, scope, argument, recordAccessor, recordReference)
 
     fun place(kernel: LymKernel, scope: CoreContext, rank: CoreLevel, receiver: LymTerm): CompletionObjectPlace {
         val domain = kernel.whnf(scope, kernel.infer(scope, receiver))

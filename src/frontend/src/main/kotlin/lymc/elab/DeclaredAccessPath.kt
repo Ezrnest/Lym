@@ -11,10 +11,10 @@ import lymc.frontend.ast.Expr
 import lymc.signature.NominalFieldName
 import lymc.sir.NominalArraySlotOperand
 import lymc.sir.NominalFieldOperand
-import lymc.sir.NominalObservationOperand
 import lymc.sir.SirAccessBound
 import lymc.sir.SirAccessPath
 import lymc.sir.SirAccessSelector
+import lymc.sir.SirHeapPhase
 import lymc.sir.nominalTypeHead
 
 /** Ordinary declarations and function types resolve exactly the same paths.
@@ -23,8 +23,7 @@ internal fun declaredAccessPaths(
     place: Expr, keyword: String, sourceParameters: LogicScope, parameters: IntRange, kernel: CoreTypeQueries,
     nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
     nominalArraySlot: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand?,
-    nominalObservation: (CoreContext, LymTerm, String) -> NominalObservationOperand?,
-    project: (LymTerm, HeapObservationSyntax.Member) -> ResolvedProjection?,
+    terms: LogicTerms,
 ): List<SirAccessPath> {
     fun declaredParameter(receiver: Expr.Name): Pair<Int, LymTerm> {
         fun notParameter(): Nothing =
@@ -36,7 +35,10 @@ internal fun declaredAccessPaths(
     fun unsupported(): Nothing =
         throw LogicDiagnostic(place.span, "#$keyword expects a receiver, mutable field path or indexed selection rooted in a function parameter")
     val indexed = place as? Expr.Index
-    var root = indexed?.target ?: place
+    val address = indexed?.target ?: place
+    val selection = (address as? Expr.Call)?.let(HeapObservationSyntax::Expression)
+    val argument = selection?.call()?.argument as? HeapObservationSyntax.Expression
+    var root = argument?.source ?: address
     val segments = mutableListOf<Expr.Field>()
     while (root is Expr.Field) {
         segments += root
@@ -78,7 +80,7 @@ internal fun declaredAccessPaths(
     var subject = reference
     while (segments.isNotEmpty()) {
         val member = checkNotNull(HeapObservationSyntax.Expression(segments.last()).member())
-        val field = project(kernel.whnf(context, receiverType), member) ?: break
+        val field = terms.observationProjection(kernel.whnf(context, receiverType), member) ?: break
         projections.add(field.field.projection)
         subject = field.apply(subject)
         receiverType = kernel.infer(context, subject)
@@ -86,50 +88,55 @@ internal fun declaredAccessPaths(
     }
     fun path(fields: List<NominalFieldName>, selector: SirAccessSelector? = null) =
         SirAccessPath(parameter, fields, selector, projections)
-    if (segments.isEmpty()) {
-        if (indexed == null) return listOf(path(emptyList()))
-        val selection = indexed
-        val slot = nominalArraySlot(context, null, receiverType)
-            ?: throw LogicDiagnostic(selection.span, "#$keyword root slot needs a checked indexed object")
-        return listOf(path(emptyList(), checkedSelector(selection.index, slot.indexType)))
-    }
     val fields = mutableListOf<NominalFieldName>()
+    fun selectedPlace(scope: LogicScope, input: LymTerm, tail: List<LName> = emptyList()): List<SirAccessPath> {
+        val step = selection?.let {
+            it.logicalSelection(terms, kernel, scope, SirHeapPhase.ENTRY, argument ?: unsupported(), input)
+                ?: throw LogicDiagnostic(address.span, "#$keyword needs a pure selector of the supplied receiver")
+        }
+        val value = step?.second ?: input
+        val selected = if (step == null) tail else tail + step.first
+        val selector = indexed?.let {
+            val slot = nominalArraySlot(scope.context, null, kernel.infer(scope.context, value))
+                ?: throw LogicDiagnostic(it.span, "#$keyword slot needs a checked indexed object")
+            checkedSelector(it.index, slot.indexType, scope.context)
+        }
+        return listOf(if (fields.isEmpty()) SirAccessPath(parameter, fields, selector, projections + selected)
+            else SirAccessPath(parameter, fields, selector, projections, selected))
+    }
+    if (segments.isEmpty()) return selectedPlace(sourceParameters, subject)
     val steps = segments.asReversed()
     for ((index, segment) in steps.withIndex()) {
         val receiver = kernel.whnf(context, receiverType)
         val last = index == steps.lastIndex
         if (fields.isNotEmpty()) {
             val member = checkNotNull(HeapObservationSyntax.Expression(segment).member())
-            val first = project(receiver, member)
+            val first = terms.observationProjection(receiver, member)
             if (first != null) {
                 // A dependent length is scoped over the record read at entry.
                 // Rebuild every accessor on that one value, including its indices.
-                val captured = context.extend("entryField", receiverType)
+                val entry = sourceParameters.extend(null, receiverType, isGhost = true)
+                val captured = entry.context
                 val selected = mutableListOf(first.field.projection)
                 var value = first.weaken(1).apply(bound(0))
                 for (next in steps.drop(index + 1)) {
                     val type = kernel.whnf(captured, kernel.infer(captured, value))
-                    val projection = project(type, checkNotNull(HeapObservationSyntax.Expression(next).member()))
+                    val projection = terms.observationProjection(type, checkNotNull(HeapObservationSyntax.Expression(next).member()))
                         ?: throw LogicDiagnostic(next.span, "#$keyword needs a data projection on the frozen record")
                     selected.add(projection.field.projection)
                     value = projection.apply(value)
                 }
-                val selector = indexed?.let {
-                    val slot = nominalArraySlot(captured, null, kernel.infer(captured, value))
-                        ?: throw LogicDiagnostic(it.span, "#$keyword slot needs a checked indexed object")
-                    checkedSelector(it.index, slot.indexType, captured)
-                }
-                return listOf(SirAccessPath(parameter, fields, selector, projections, selected))
+                return selectedPlace(entry, value, selected)
             }
         }
         // The footprint of a logical observation is its mutable input set.
         // Only a direct projection preserves the identity of an array or of
         // a receiver on which the rest of the path is to be interpreted.
-        val observation = nominalObservation(context, receiver, segment.name)
+        val observation = terms.nominalObservation(context, receiver, segment.name)
         val indexType = if (observation != null) {
             val inputs = observation.inputs.filter { it.getter == null }
             if (inputs.isEmpty()) throw LogicDiagnostic(segment.span, "logical property '${segment.name}' has no mutable locations")
-            if (last && indexed == null) return inputs.map { path(fields + it.field) }
+            if (last && indexed == null && selection == null) return inputs.map { path(fields + it.field) }
             val direct = inputs.singleOrNull()?.takeIf { observation.inputs.size == 1 && observation.body == bound(0) }
                 ?: throw LogicDiagnostic(segment.span, "#$keyword needs a direct mutable projection to select a nested location")
             fields += direct.field
@@ -139,10 +146,11 @@ internal fun declaredAccessPaths(
             val member = resolveNominalField(context, receiver, segment.name, nominalField)
                 ?: throw LogicDiagnostic(segment.span, "no checked mutable field '${segment.name}' for #$keyword")
             fields += member.field
-            val index = if (last && indexed != null) nominalArraySlot(context, member.field, receiverType)?.indexType else null
+            val index = if (last && indexed != null && selection == null) nominalArraySlot(context, member.field, receiverType)?.indexType else null
             receiverType = member.type
             index
         }
+        if (last && selection != null) return selectedPlace(sourceParameters.extend(null, receiverType, isGhost = true), bound(0))
         if (last && indexed != null) {
             if (indexType == null) throw LogicDiagnostic(indexed.span, "#$keyword slot needs a checked array field")
             return listOf(path(fields, checkedSelector(indexed.index, indexType)))

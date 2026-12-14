@@ -11,6 +11,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import lymc.artifact.ArtifactIdentity
+import lymc.core.CoreKernelException
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.sir.NominalClassRecipe
@@ -63,6 +64,79 @@ class NominalObservationTest {
         public fun tag(c: Counter): Nat #nothrow #ensures { result == c.mark } = c.tag
         public fun stored(c: Box<Nat>,value: Nat): Unit #nothrow #ensures { c.current == value } = put(c,value)
     """.trimIndent()
+
+    @Test fun anOpaqueSelectorCanDescribeAnArrayWithoutExportingRuntimeAccess() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")
+        val definitions = """
+            package cells
+            import lym.core.*
+            import lym.collections.array.*
+            public inductive class Storage<A: Type>: Type {
+                private case store(n: Size,data: MutableArray<A,n>,spare: MutableArray<A,n>): Storage<A>
+            }
+            public ghost fun capacityOf<A: Type>(s: Storage<A>): Size = s.n
+            public ghost fun items<A: Type>(s: Storage<A>): MutableArray<A,capacityOf<A>(s)> = s.data
+            public ghost fun other<A: Type>(s: Storage<A>): MutableArray<A,capacityOf<A>(s)> = s.spare
+            public inductive class Image<A: Type>(n: Size,data: Array<A,n>)
+            public class Container<A: Type>(private var backing: Storage<A>) {
+                public ghost val store: Storage<A> = this.backing
+                public fun touch(): Unit #nothrow #terminating #reads {this.store,items<A>(this.store)} #modifies {}
+                    #ensures { Image<A>(capacityOf<A>(this.store),items<A>(this.store).snapshot()) == old(Image<A>(capacityOf<A>(this.store),items<A>(this.store).snapshot())) } {
+                    val oldStore = this.backing
+                    val xs = oldStore.data.snapshot()
+                }
+            }
+            public fun put<A: Type>(s: Storage<A>,x: A,i: Index<capacityOf<A>(s)>): Unit #nothrow #terminating #reads {items<A>(s)[i]} #modifies {items<A>(s)[i]}
+                #ensures { items<A>(s).snapshot() == old(items<A>(s).snapshot()).updatedIndexed(i,x) } {
+                s.data.setIndexed(i,x)
+            }
+            public fun inspect<A: Type>(s: Storage<A>, f: (fun(p: Storage<A>): Unit #nothrow #reads {items<A>(p)} #modifies {})): Unit
+                #nothrow #reads {items<A>(s)} #modifies {} { f(s) }
+        """.trimIndent()
+        val snapshot = root.resolve("implementation.snapshot")
+        val header = root.resolve("items.lymlib")
+        val (implementation, surface) = CompilationSession().use { session ->
+            provider.writeText(definitions)
+            val replay = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), snapshot)
+            val abi = session.publishInterface(listOf(provider), listOf(providerRoot), header)
+            provider.writeText(definitions.replace("#modifies {items<A>(s)[i]}", "#modifies {other<A>(s)[i]}"))
+            assertContains(assertFailsWith<LogicDiagnostic> {
+                session.check(listOf(provider), listOf(providerRoot))
+            }.message.orEmpty(), "#modifies")
+            provider.writeText(definitions.replace("items<A>(this.store)", "this.store.data"))
+            assertContains(assertFailsWith<CoreKernelException> {
+                session.check(listOf(provider), listOf(providerRoot))
+            }.message.orEmpty(), "private")
+            LogicLibraryInput.localSnapshot(snapshot, replay) to LogicLibraryInput(header, abi.sha256)
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
+        val program = """
+            package use
+            import cells.*
+            import lym.core.*
+            import lym.collections.array.*
+            public fun relay<A: Type>(c: Container<A>): Unit #nothrow #terminating
+                #reads {c.store,items<A>(c.store)} #modifies {}
+                #ensures { Image<A>(capacityOf<A>(c.store),items<A>(c.store).snapshot()) == old(Image<A>(capacityOf<A>(c.store),items<A>(c.store).snapshot())) } = c.touch()
+            public fun update<A: Type>(s: Storage<A>,x: A,i: Index<capacityOf<A>(s)>): Unit #nothrow #terminating
+                #reads {items<A>(s)[i]} #modifies {items<A>(s)[i]}
+                #ensures { items<A>(s).snapshot() == old(items<A>(s).snapshot()).updatedIndexed(i,x) } = put<A>(s,x,i)
+        """.trimIndent()
+        for (input in listOf(implementation, surface)) CompilationSession(listOf(input)).use { compiler ->
+            fun checkSource(text: String) = compiler.check(listOf(client.also { it.writeText(text) }), listOf(clientRoot))
+            val entry = checkSource(program).selectExport("use.update")
+            assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            for (bad in listOf(
+                program.replace("#modifies {items<A>(s)[i]}", "#modifies {other<A>(s)[i]}"),
+                program.replace("items<A>(s).snapshot()", "other<A>(s).snapshot()"),
+                program.replace("= put<A>(s,x,i)", "= items<A>(s).setIndexed(i,x)"),
+                program.replace("= put<A>(s,x,i)", "= s.data.setIndexed(i,x)"),
+            )) assertFailsWith<LogicDiagnostic>(bad) { checkSource(bad) }
+        }
+    }
 
     @Test fun eachUseReadsTheSelectedHeapAndOnlyLocalSnapshotsFreezeTheOldValue() {
         val providerRoot = root.resolve("provider")

@@ -223,6 +223,9 @@ private class SignatureTypes(private val owner: String?, private val references:
                 is Expr.Field -> "${placeKey(place.target)}.${place.name}"
                 is Expr.Index -> "${placeKey(place.target)}[${placeKey(place.index)}]"
                 is Expr.Range -> "${placeKey(place.start)}..<${placeKey(place.end)}"
+                is Expr.Call -> placeKey(place.callee) + place.args.joinToString(",", "(", ")", transform = ::placeKey)
+                is Expr.TypeApply -> placeKey(place.callee) + place.universeArgs?.joinToString(",", ".{", "}", transform = ::level).orEmpty() +
+                    place.args.joinToString(",", "<", ">") { encode(it, local, depth + type.params.size) }
                 else -> place.render()
             }
             fun range(clause: FootprintClause?) = clause?.places?.map(::placeKey)

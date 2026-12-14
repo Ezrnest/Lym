@@ -680,12 +680,31 @@ class Parser private constructor(
         return if (groups.isEmpty()) declaration else declaration.withParameterGroups(groups, diagnostics)
     }
 
-    private fun parseFootprintClause(keyword: Token): FootprintClause {
-        val clause = footprintClause(keyword, diagnostics, ::current, ::advance, ::parseCallablePredicate)
-        if (clause.places == null && checkSymbol(",")) {
-            diagnostics.error("'*' must be the entire ${keyword.text} footprint", current().span)
+    private fun parseFootprintClause(keyword: Token, callableType: Boolean = false): FootprintClause {
+        if (checkSymbol("*")) {
+            val end = advance().span.end
+            if (!callableType && checkSymbol(",")) diagnostics.error("'*' must be the entire ${keyword.text} footprint", current().span)
+            return FootprintClause(null, SourceSpan(keyword.span.start, end))
         }
-        return clause
+        if (!matchSymbol("{")) {
+            diagnostics.error("expected '*' or '{' after '${keyword.text}'", current().span)
+            return FootprintClause(emptyList(), keyword.span)
+        }
+        val places = mutableListOf<Expr>()
+        while (!checkSymbol("}") && current().kind != TokenKind.EOF) {
+            val root = current()
+            if (root.kind == TokenKind.IDENT && root.text != "_" || root.isKeyword("this") || root.isKeyword("super")) {
+                // Use ordinary application syntax, including type arguments and
+                // array intervals. Elaboration checks the allowed address paths.
+                places += parseExpression()
+            } else {
+                val message = if (root.isSymbol("*")) "'*' must appear outside braces in a ${keyword.text} footprint"
+                    else "expected an object name or field path in '${keyword.text}'"
+                diagnostics.error(message, advance().span)
+            }
+            if (!matchSymbol(",")) break
+        }
+        return FootprintClause(places, SourceSpan(keyword.span.start, expectSymbol("}").span.end))
     }
 
     private fun parseDeclaredErrorTypes(stopSymbols: Set<String>, stopKeywords: Set<String>): List<TypeAst> {
@@ -2506,7 +2525,8 @@ class Parser private constructor(
             diagnostics.error("expected type", fallbackSpan)
             return TypeAst.Error(fallbackSpan)
         }
-        return TypeParser(tokens, diagnostics, fallbackSpan, operatorSyntax, ::parseCallablePredicate, ::parseCallableClause).parse()
+        return TypeParser(tokens, diagnostics, fallbackSpan, operatorSyntax, ::parseCallablePredicate,
+            ::parseCallableClause, ::parseCallableFootprint).parse()
     }
 
     private fun embeddedParser(tokens: List<Token>): Parser {
@@ -2515,6 +2535,12 @@ class Parser private constructor(
     }
 
     private fun parseCallablePredicate(tokens: List<Token>): Expr = embeddedParser(tokens).parseBracedExpr()
+
+    private fun parseCallableFootprint(keyword: Token, tokens: List<Token>): Pair<FootprintClause, Int> {
+        val parser = embeddedParser(tokens)
+        parser.advance() // Footprint keyword, already resolved by the type parser.
+        return parser.parseFootprintClause(keyword, callableType = true) to parser.index
+    }
 
     private fun parseCallableClause(
         tokens: List<Token>, parameters: List<Param>, protocol: ContractProtocol,
@@ -2816,73 +2842,6 @@ private fun isNamedSpecification(name: Token?, following: Token?): Boolean {
     return following?.text in setOf("(", ".", "<")
 }
 
-private fun footprintClause(
-    keyword: Token, diagnostics: DiagnosticBag, peek: () -> Token?, advance: () -> Token,
-    parseBracedExpression: (List<Token>) -> Expr,
-): FootprintClause {
-    fun match(value: String) = (peek()?.isSymbol(value) == true).also { if (it) advance() }
-    if (peek()?.isSymbol("*") == true) {
-        return FootprintClause(null, SourceSpan(keyword.span.start, advance().span.end))
-    }
-    val start = peek() ?: keyword
-    if (!match("{")) {
-        diagnostics.error("expected '*' or '{' after '${keyword.text}'", start.span)
-        return FootprintClause(emptyList(), keyword.span)
-    }
-    val places = mutableListOf<Expr>()
-    while (peek()?.let { !it.isSymbol("}") && it.kind != TokenKind.EOF } == true) {
-        val root = advance()
-        if (root.kind == TokenKind.IDENT && root.text != "_" || root.isKeyword("this") || root.isKeyword("super")) {
-            var place: Expr = Expr.Name(root.text, root.span)
-            while (true) {
-                when {
-                    match(".") -> {
-                        val field = peek()
-                        if (field == null || field.kind != TokenKind.IDENT && field.kind != TokenKind.KEYWORD) {
-                            diagnostics.error("expected footprint field name", field?.span ?: root.span)
-                            break
-                        }
-                        advance()
-                        place = Expr.Field(place, field.text, SourceSpan(root.span.start, field.span.end))
-                    }
-                    peek()?.isSymbol("[") == true -> {
-                        val startIndex = advance()
-                        val input = mutableListOf(startIndex.copy(text = "{"))
-                        var nested = 0
-                        while (true) {
-                            val token = peek() ?: break
-                            if (token.kind == TokenKind.EOF || nested == 0 && (token.isSymbol("]") || token.isSymbol("}"))) break
-                            if (token.isSymbol("[")) nested++
-                            if (token.isSymbol("]")) nested--
-                            input += advance()
-                        }
-                        val close = peek()
-                        if (close?.isSymbol("]") != true) {
-                            diagnostics.error("expected ']' after footprint index", close?.span ?: startIndex.span)
-                            break
-                        }
-                        advance()
-                        input += close.copy(text = "}")
-                        val selection = parseBracedExpression(input)
-                        place = Expr.Index(place, selection, SourceSpan(root.span.start, close.span.end))
-                    }
-                    else -> break
-                }
-            }
-            places += place
-        } else {
-            val message = if (root.isSymbol("*")) "'*' must appear outside braces in a ${keyword.text} footprint"
-                else "expected an object name or field path in '${keyword.text}'"
-            diagnostics.error(message, root.span)
-        }
-        if (!match(",")) break
-    }
-    val end = peek()?.takeIf { it.isSymbol("}") }
-    if (end == null) diagnostics.error("expected '}'", peek()?.span ?: start.span)
-    else advance()
-    return FootprintClause(places, SourceSpan(keyword.span.start, (end ?: start).span.end))
-}
-
 private const val positionalAfterNamed = "positional argument cannot follow a named argument"
 
 private fun Token?.callArgumentLabel(next: Token?): Token? =
@@ -2917,6 +2876,7 @@ private class TypeParser(
     private val operatorSyntax: OperatorSyntax,
     private val parseCallablePredicate: (List<Token>) -> Expr,
     private val parseCallableClause: (List<Token>, List<Param>, ContractProtocol) -> Pair<List<Contract>, Int>,
+    private val parseCallableFootprint: (Token, List<Token>) -> Pair<FootprintClause, Int>,
 ) {
     private var index = 0
 
@@ -3125,7 +3085,8 @@ private class TypeParser(
                 continue
             }
             if (keyword.text in footprintKeywords) {
-                val clause = footprintClause(keyword, diagnostics, ::peek, ::advance, parseCallablePredicate)
+                val (clause, consumed) = parseCallableFootprint(keyword, tokens.subList(index - 1, tokens.size))
+                index += consumed - 1
                 if (footprints.putIfAbsent(keyword.text, clause) != null) {
                     diagnostics.error("duplicate '${keyword.text}' clause", keyword.span)
                 }
@@ -3226,7 +3187,7 @@ private class TypeParser(
                 params += Param(
                     name = param.text,
                     type = TypeParser(typeTokens, diagnostics, span, operatorSyntax,
-                        parseCallablePredicate, parseCallableClause).parse(),
+                        parseCallablePredicate, parseCallableClause, parseCallableFootprint).parse(),
                     isGhost = false,
                     span = span,
                 )

@@ -2471,7 +2471,7 @@ internal class LogicTerms(
         val index = if (!ast.hasAccessBound && !terminating && ast.noEscape.isEmpty()) contract else {
             fun location(place: Expr, write: Boolean, tail: LymTerm): LymTerm {
                 val paths = declaredAccessPaths(place, if (write) "modifies" else "reads", authored, authored.bindings.indices,
-                    kernel, nominalField, nominalArraySlot, nominalObservation, ::observationProjection)
+                    kernel, nominalField, nominalArraySlot, this)
                 return paths.foldRight(tail) { path, rest ->
                     val receiver = authored.valueAt(path.parameter)
                     val domain = kernel.infer(authored.context, receiver)

@@ -28,9 +28,7 @@ internal class NominalCompletionAdmissions(
 ) {
     private fun select(scope: CoreContext, path: SirHeapReceiver.Parameter, values: List<LymTerm>): LymTerm {
         val root = values.getOrNull(path.index) ?: throw CoreKernelException("heap observation needs an actual receiver")
-        return path.select(kernel, scope, root) { name ->
-            recordAccessor(name)?.also { recordReference(it.accessor) }
-        }
+        return path.select(kernel, scope, root, recordAccessor, recordReference)
     }
 
     /** The admitted positions belong to the entire callable. A separate

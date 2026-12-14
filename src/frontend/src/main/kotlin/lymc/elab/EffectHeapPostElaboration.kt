@@ -98,7 +98,17 @@ internal fun planDeclarationHeapObservations(
     fun receiverType(reference: LymTerm, scope: LogicScope): LymTerm =
         kernel.whnf(scope.context, kernel.infer(scope.context, reference))
 
-    data class Subject(val key: SirHeapReceiver, val term: LymTerm)
+    data class Subject(val key: SirHeapReceiver, val term: LymTerm) {
+        fun project(name: LName, value: LymTerm): Subject? {
+            val path = when (key) {
+                is SirHeapReceiver.Parameter -> key
+                is SirHeapReceiver.Observed -> key.path
+                SirHeapReceiver.Result -> return null
+            }
+            val next = SirHeapReceiver.Parameter(path.index, path.projections + name)
+            return Subject(if (key is SirHeapReceiver.Observed) SirHeapReceiver.Observed(next) else next, value)
+        }
+    }
     fun receiver(
         syntax: HeapObservationSyntax, scope: LogicScope, phase: SirHeapPhase, shadowed: Set<String> = emptySet(),
     ): Subject? {
@@ -108,17 +118,10 @@ internal fun planDeclarationHeapObservations(
         val member = subject.member()
         if (member != null) {
             if (declaration == null || exitBinding == null) return null
-            val (parent, value) = receiver(member.receiver, scope, time, shadowed) ?: return null
+            val origin = receiver(member.receiver, scope, time, shadowed) ?: return null
+            val (parent, value) = origin
             val field = terms.observationProjection(receiverType(value, scope), member)
-            if (field != null) {
-                val path = when (parent) {
-                    is SirHeapReceiver.Parameter -> parent
-                    is SirHeapReceiver.Observed -> parent.path
-                    SirHeapReceiver.Result -> return null
-                }
-                val next = SirHeapReceiver.Parameter(path.index, path.projections + field.field.projection)
-                return Subject(if (parent is SirHeapReceiver.Observed) SirHeapReceiver.Observed(next) else next, field.apply(value))
-            }
+            if (field != null) return origin.project(field.field.projection, field.apply(value))
             if (parent !is SirHeapReceiver.Parameter) return null
             val key = parent to member.name
             val identity = potentials[key]?.field ?: properties[key]?.let { property ->
@@ -127,6 +130,12 @@ internal fun planDeclarationHeapObservations(
             val slot = slots[SirHeapObservation(time, parent, SirHeapProjection.Field(identity))] ?: return null
             val path = SirHeapReceiver.Parameter(slot - source.bindings.size)
             return Subject(SirHeapReceiver.Observed(path), scope.valueAt(slot))
+        }
+        val input = subject.call()?.argument
+        if (input != null && declaration != null && exitBinding != null) {
+            val origin = receiver(input, scope, time, shadowed) ?: return null
+            val (step, selected) = subject.logicalSelection(terms, kernel, scope, time, input, origin.term) ?: return null
+            return origin.project(step, selected)
         }
         val name = subject.name() ?: return null
         if (name.resolution != null || name.value in shadowed) return null

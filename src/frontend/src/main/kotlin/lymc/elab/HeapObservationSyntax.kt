@@ -1,6 +1,9 @@
 package lymc.elab
 
+import lymc.core.CoreTypeQueries
+import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.weaken
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.AssignStmt
 import lymc.frontend.ast.DestructureValStmt
@@ -19,6 +22,7 @@ import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.ValStmt
 import lymc.frontend.ast.VarStmt
 import lymc.frontend.ast.WhileStmt
+import lymc.sir.SirHeapPhase
 
 /** Value syntax in a heap observation, including values authored inside an explicit type argument. */
 internal sealed interface HeapObservationSyntax {
@@ -75,6 +79,25 @@ internal sealed interface HeapObservationSyntax {
         val argument = call.argument ?: return null
         return argument.takeIf { terms.isImplicitOld(name, scope, recordLookup) }
     }
+}
+
+/** A logical selector is a closed definition applied to the indices of
+ * the actual receiver and the receiver itself. Resolve the authored call
+ * normally, substituting only the already bound heap read at its argument. */
+internal fun HeapObservationSyntax.logicalSelection(
+    terms: LogicTerms, kernel: CoreTypeQueries, scope: LogicScope, time: SirHeapPhase,
+    argument: HeapObservationSyntax, value: LymTerm,
+): Pair<LName, LymTerm>? {
+    val (family, indices) = familyApplication(kernel.whnf(scope.context, kernel.infer(scope.context, value)))
+    if (family == null) return null
+    val observing = LogicalHeapObservationScope(time) { expression, at, _, _ ->
+        if (expression.source === argument.source) value.weaken(at.bindings.size - scope.bindings.size) else null
+    }
+    val selected = elaborate(terms, scope.copy(heapObservation = observing), null)
+    val (definition, arguments) = familyApplication(selected)
+    if (definition == null || definition.levels != family.levels || arguments != indices + value ||
+        kernel.environment.lookup(definition.name)?.kind?.definition != true) return null
+    return definition.name to selected
 }
 
 /** Find candidates before reserving observation binders. The resolver still checks their actual lexical scope. */

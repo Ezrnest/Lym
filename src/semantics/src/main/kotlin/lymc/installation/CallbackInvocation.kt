@@ -6,7 +6,16 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.sir.EffectCallPacketArguments
+import lymc.sir.SirAccessPath
 import lymc.sir.SirDeclaredAccess
+
+/** Callback paths are encoded in the closure type, including selector
+ * names as text. Track them as real dependencies of the public interface. */
+internal fun CheckedEffectInterface.callbackPaths(): List<SirAccessPath> =
+    arguments.callbackParameters.flatMap { (position, shape) ->
+        val access = shape.bounds?.access((0 until position).reversed().map(::bound))
+        access?.reads.orEmpty() + access?.modifies.orEmpty()
+    }
 
 internal fun CheckedEffectInterface.callbackAccessPolicies(
     resolve: (List<LymTerm>, SirDeclaredAccess) -> CheckedAccessPolicy,

@@ -32,14 +32,33 @@ internal fun LymKernel.runtimeDecisionProjection(
     return RuntimeDecisionProjection(field, head.levels, parameters, term, type)
 }
 
-/** A heap law may follow only the registered, data-valued projections of a record.
- * Replay reconstructs each dependent application from this operand, not an authored type. */
+/** Rebuild each logical selection from the actual operand. A named pure
+ * selector can hide the private projections of an opaque family. It must
+ * accept exactly that family's indices and the receiver, just like a
+ * record accessor. It never grants a runtime projection. */
 internal fun SirHeapReceiver.Parameter.select(
     kernel: LymKernel, scope: CoreContext, argument: LymTerm, accessor: (LName) -> RecordFieldBinding?,
+    record: ((LName) -> Unit)? = null,
 ): LymTerm = projections.fold(argument) { receiver, projection ->
+    fun reject(): Nothing = throw CoreKernelException("invalid record projection '$projection' in heap observation")
     val name = RecordFieldBinding.accessorName(projection)
-    kernel.runtimeDecisionProjection(scope, name, receiver, accessor)?.takeIf { it.field.projection == projection }?.term
-        ?: throw CoreKernelException("invalid record projection '$projection' in heap observation")
+    val field = accessor(name)
+    if (field != null) {
+        val checked = kernel.runtimeDecisionProjection(scope, name, receiver) { field }
+            ?.takeIf { it.field.projection == projection } ?: reject()
+        record?.invoke(name)
+        checked.term
+    } else {
+        val declaration = kernel.environment.lookup(projection)?.takeIf { it.kind.definition } ?: reject()
+        val domain = kernel.whnf(scope, kernel.infer(scope, receiver))
+        val (head, arguments) = domain.constantApplication() ?: reject()
+        if (head.levels.size != declaration.universeParameters.size || kernel.isProposition(scope, domain)) reject()
+        val selected = applyConstant(projection, head.levels, arguments + receiver)
+        val type = kernel.infer(scope, selected)
+        if (kernel.isProposition(scope, type) || kernel.isTypeBinding(scope, type)) reject()
+        record?.invoke(projection)
+        selected
+    }
 }
 
 /** Install checked recursor definitions for source field reads. */

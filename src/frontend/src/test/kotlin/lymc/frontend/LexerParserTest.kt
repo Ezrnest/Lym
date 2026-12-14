@@ -1,6 +1,7 @@
 package lymc.frontend
 
 import lymc.frontend.ast.*
+import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.render
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -159,6 +160,27 @@ class LexerParserTest {
         val unspecified = assertIs<FunDecl>(program.declarations[3])
         assertEquals(null, unspecified.reads)
         assertEquals(null, unspecified.modifies)
+    }
+
+    @Test
+    fun aGenericFootprintSelectorHasTheSameCallSyntaxInADeclarationAndACallback() {
+        val source = SourceFile("selector.lym", """
+            fun step(box: Store, action: fun(p: Store): Unit #modifies { items<A,B>(p.buffer)[lo..<hi] }, k: Nat): Unit
+                #reads { box.buffer, items<A,B>(box.buffer) }
+                #modifies { items<A,B>(box.buffer)[lo..<hi] } = action(box)
+        """.trimIndent())
+        val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
+        assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+        val step = assertIs<FunDecl>(program.declarations.single())
+        val action = assertIs<TypeAst.Callable>(step.params[1].type)
+        assertEquals(2, step.reads?.places?.size)
+        for (bound in listOf(step.modifies, action.modifies)) {
+            val place = assertIs<Expr.Index>(bound?.places?.single())
+            val call = assertIs<Expr.Call>(place.target)
+            assertEquals(2, assertIs<Expr.TypeApply>(call.callee).args.size)
+            assertEquals("buffer", assertIs<Expr.Field>(call.args.single()).name)
+            assertIs<Expr.Range>(place.index)
+        }
     }
 
     @Test

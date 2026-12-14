@@ -599,8 +599,13 @@ class CheckedModule private constructor(
         }
         val publishedClasses = nominalClasses.values.filter { it.name in exports }.map { it to it.publicLayout() }
         val constructorNames = publishedClasses.mapNotNullTo(hashSetOf()) { it.second.opaqueConstructor }
+        val callbackReferences = linkedSetOf<LName>()
         val effects = effectPrograms.filterKeys { it in exports || it in constructorNames }.map { (name, program) ->
             val source = program.sourceInterface
+            for (path in source.callbackPaths()) {
+                callbackReferences.addAll(path.recordProjections)
+                path.fields.mapTo(callbackReferences) { it.owner }
+            }
             PublishedEffectSignature(name, source.contract, program.nominalOwner, declarationAxioms(name),
                 program.virtualMethod, source.universeParameters, program.returnedClosureDepth,
                 program.fieldCallbackNormalAdmissions().map { it.path }, program.virtualAccessAdmissions)
@@ -647,7 +652,7 @@ class CheckedModule private constructor(
         val surface = PublishedModuleInterface(core.entries, effects, signatures, accessors, ghostParameters.filterKeys { it in exports },
             publishedClasses.map { it.second }, pureNominalOwners = pureNominalOwners, purePostconditions = purePostconditions,
             constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies)
-        return ModuleInterfaceProjection(surface, core.externalReferences + tacticReferences)
+        return ModuleInterfaceProjection(surface, core.externalReferences + tacticReferences + callbackReferences)
     }
 
     private fun openEffectExecutionEntry(program: CheckedEffectProgram): CheckedEffectExecutionEntry {
@@ -1464,6 +1469,16 @@ class InstallationTransaction internal constructor(
                 findRecordAccessor(accessor)?.takeIf { it.projection in publicNames || publicName(it.projection) }
             })
             val source = CheckedEffectInterface.imported(signature, kernel, errorBound, observationLayouts)
+            fun publicSelection(projection: LName) {
+                if (projection !in publicNames && !publicName(projection)) {
+                    throw CoreKernelException("public contract '$name' exposes private declaration '$projection'")
+                }
+            }
+            val paths = source.access?.reads.orEmpty() + source.access?.modifies.orEmpty() + source.callbackPaths()
+            for (path in paths) path.recordProjections.forEach(::publicSelection)
+            for (claim in source.postconditions.filterIsInstance<SirHeapPost>()) {
+                for (input in claim.observations) input.receiver.projections.forEach(::publicSelection)
+            }
             if (ReferencePublication.check(kernel, source.access, source.arguments, ::findNominalClass) != null && virtual != null) {
                 throw CoreKernelException("#noescape is unavailable on a virtual slot")
             }
@@ -2655,15 +2670,9 @@ class InstallationTransaction internal constructor(
     private fun checkPublicEffectInterface(name: LName, source: CheckedEffectInterface) {
         checkPublicReferences(name, source.type)
         val access = source.access
-        for ((position, shape) in source.arguments.callbackParameters) {
-            val bound = shape.bounds?.access((0 until position).reversed().map(::bound)) ?: continue
-            for (path in bound.reads.orEmpty() + bound.modifies.orEmpty()) {
-                for (member in path.recordProjections) checkPublicReferences(name, LymTerm.Const(member), component = "contract")
-            }
-        }
         fun publicObservation(field: NominalFieldName) =
             publicName(field.owner) && findNominalClass(field.owner)?.publicProjectionFields?.contains(field) == true
-        val paths = access?.reads.orEmpty() + access?.modifies.orEmpty()
+        val paths = access?.reads.orEmpty() + access?.modifies.orEmpty() + source.callbackPaths()
         for (path in paths) for (member in path.recordProjections) {
             checkPublicReferences(name, LymTerm.Const(member), component = "contract")
         }
@@ -3994,6 +4003,7 @@ class InstallationTransaction internal constructor(
             (claim as? SirValuePost)?.let { IndexedValue(index, it) }
         } else emptyList()
         // Validate the declared bounds even when this body only passes the callback through.
+        for (path in source.callbackPaths()) path.recordProjections.forEach(::checkReference)
         val callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor)
         val completion = if (needsCompletion) certifyCompletion(kernel, linkedWorkers, certificateReferences,
             supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, source.contract,
