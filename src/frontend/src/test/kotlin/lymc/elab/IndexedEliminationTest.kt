@@ -562,6 +562,111 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun aLaterFixedIndexUsesTheEarlierEqualityAtItsActualCarrier() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Tag: Type {
+                case off: Tag
+                case on: Tag
+            }
+            public inductive class Code<t: Tag>: Type {
+                case idle: Code<Tag.off>
+                case cold: Code<Tag.on>
+                case hot: Code<Tag.on>
+            }
+            public inductive class Packed<t: Tag, c: Code<t>>: Type {
+                case rest: Packed<Tag.off, Code.idle>
+                case cool: Packed<Tag.on, Code.cold>
+                case warm(value: Tag): Packed<Tag.on, Code.hot>
+            }
+            public fun read(p: Packed<Tag.on, Code.hot>): Tag =
+                when (p) { case Packed.warm(x) => x }
+            public theorem atHot(goal: (t: Tag, c: Code<t>, p: Packed<t, c>) -> Prop,
+                step: (x: Tag) -> goal(Tag.on, Code.hot, Packed.warm(x)),
+                p: Packed<Tag.on, Code.hot>): goal(Tag.on, Code.hot, p) by proof {
+                @induct(p) { case Packed.warm(x) => @exact(step(x)) }
+            }
+        """
+        check(source)
+        val missing = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case warm(value:", "case also: Packed<Tag.on, Code.hot>\n                case warm(value:"))
+        }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Packed.also'")
+        val explicit = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case Packed.warm(x) => x", "case Packed.cool => Tag.off\n                    case Packed.warm(x) => x"))
+        }
+        assertContains(explicit.message.orEmpty(), "case 'lym.core.Packed.cool' is unreachable")
+        assertFailsWith<LogicDiagnostic> { check(source.replace("@exact(step(x))", "@exact(step(Tag.on))")) }
+        val open = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("read(p: Packed<Tag.on, Code.hot>", "read<c: Code<Tag.on>>(p: Packed<Tag.on, c>"))
+        }
+        assertContains(open.message.orEmpty(), "missing constructor case 'lym.core.Packed.cool'")
+    }
+
+    @Test
+    fun aPairOfEqualWrittenTagsStillTransportsAlongTwoDifferentSlots() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Flag: Type { case on: Flag; case off: Flag }
+            public inductive class Edge<a: Flag, b: Flag>: Type {
+                case up: Edge<Flag.off, Flag.on>
+                case stop: Edge<Flag.on, Flag.on>
+                case stay: Edge<Flag.on, Flag.on>
+            }
+            public inductive class Hop<a: Flag, b: Flag, e: Edge<a, b>>: Type {
+                case first: Hop<Flag.off, Flag.on, Edge.up>
+                case last: Hop<Flag.on, Flag.on, Edge.stop>
+                case again(x: Flag): Hop<Flag.on, Flag.on, Edge.stay>
+            }
+            public fun extract(p: Hop<Flag.on, Flag.on, Edge.stay>): Flag #transparent =
+                when (p) { case Hop.again(x) => x }
+            public theorem saved(x: Flag): extract(Hop.again(x)) == x by proof { @exact(refl) }
+        """
+        check(source)
+        val missing = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("p: Hop<Flag.on, Flag.on, Edge.stay>", "p: Hop<Flag.on, Flag.on, Edge.stop>"))
+        }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Hop.last'")
+    }
+
+    @Test
+    fun anExplicitDependentParameterCanBeRebasedWithoutAnEqualityForAnOpenIndex() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Code<A: Type u>: Type {
+                case left: Code<A>
+                case right: Code<A>
+            }
+            public inductive class Packed<T: Type u, c: Code<T>>: Type (u + 1) {
+                case choose<T: Type u>(value: T): Packed<T, Code.left<T>>
+                case other<T: Type u>(value: T): Packed<T, Code.right<T>>
+            }
+            public ghost fun choose<A: Type u>(p: Packed<A, Code.left<A>>): A =
+                when (p) { case Packed.choose(T, x) => x }
+        """
+        check(source)
+        assertFailsWith<LogicDiagnostic> { check(source.replace("p: Packed<A, Code.left<A>>", "p: Packed<A, Code.right<A>>")) }
+    }
+
+    @Test
     fun fixedIndexProofRefinesTheScrutineeInItsGoal() {
         val source = """
             package lym.core

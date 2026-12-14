@@ -21,8 +21,11 @@ internal data class Equality(
 ) : RewriteRelation {
     fun proposition(): LymTerm = CorePrelude.eqType(carrier, left, right, level)
 
-    /** Build the implication between the predicate at the two ends of the equality. */
-    fun transport(evidence: LymTerm, predicate: LymTerm, fromRight: Boolean = false): LymTerm {
+    /** Move a value along the equality in a family of the indicated sort.
+     * For a propositional family this is the usual rewrite implication. */
+    fun transport(
+        evidence: LymTerm, predicate: LymTerm, fromRight: Boolean = false, resultLevel: CoreLevel = PROP_SORT_LEVEL,
+    ): LymTerm {
         val motivePredicate = predicate.weaken(3)
         val atLeft = LymTerm.App(motivePredicate, bound(2))
         val atRight = LymTerm.App(motivePredicate, bound(1))
@@ -33,7 +36,7 @@ internal data class Equality(
             LymTerm.Lam("path", path, LymTerm.Pi(input, output.weaken(1)))))
         val reflexiveCase = LymTerm.Lam("at", carrier,
             LymTerm.Lam("evidence", LymTerm.App(predicate.weaken(1), bound(0)), bound(0)))
-        val recursor = LymTerm.Const(CorePrelude.EQ_REC, listOf(level, PROP_SORT_LEVEL))
+        val recursor = LymTerm.Const(CorePrelude.EQ_REC, listOf(level, resultLevel))
         return listOf(carrier, motive, reflexiveCase, left, right, evidence)
             .fold<LymTerm, LymTerm>(recursor, LymTerm::App)
     }

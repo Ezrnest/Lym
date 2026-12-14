@@ -142,12 +142,21 @@ internal class LogicElimination(
         fun indexBinders(
             depth: Int,
             localPosition: (LymTerm) -> Int? = { (it as? LymTerm.BVar)?.let { local -> depth - 1 - local.index } },
+            telescope: List<CoreBinding> = emptyList(),
         ): Map<Int, Int> = buildMap {
             for ((offset, term) in indices.withIndex()) {
                 val position = localPosition(term) ?: continue
                 val index = depth - 1 - position
                 if (parameters.any { it.usesOuterBinder(index) }) continue
-                if (indices.withIndex().any { it.index != offset && it.value.usesOuterBinder(index) }) continue
+                // In Packed<A, Code.left<A>> the second slot is typed over
+                // the first. Its checked guard rebases the constructor at the
+                // fresh type. Independent repetitions still do not pick a slot.
+                fun repeats(other: Int): Boolean {
+                    if (other == offset || !indices[other].usesOuterBinder(index)) return false
+                    if (other < offset || indices[other] is LymTerm.BVar) return true
+                    return telescope.getOrNull(other)?.type?.usesOuterBinder(other - offset - 1) != true
+                }
+                if (indices.indices.any(::repeats)) continue
                 put(position, offset)
             }
         }
@@ -1191,13 +1200,14 @@ internal class LogicElimination(
     ): Motive? {
         val subjectPosition = outer.localPosition(subject)
         val written = subjectPosition?.let { bound(outer.bindings.lastIndex - it) } ?: subject
-        val generalized = family.indexBinders(outer.bindings.size, outer::localPosition)
+        val binders = scope.bindings.drop(outer.bindings.size)
+        val generalized = family.indexBinders(outer.bindings.size, outer::localPosition, binders)
         val moved = generalized.keys.associateWithTo(linkedMapOf()) { it }
         if (subjectPosition != null) moved[subjectPosition] = subjectPosition
         val telescope = caseTelescope(outer, outer, moved, emptyList(), expected, forwarded)
         val resultType = telescope.close(telescope.rebase(outer, expected))
         val result = FixedIndexMotive(kernel, outer.context, family.indices, generalized.values,
-            written, resultType, canAccessConstructor).build(scope.context, scope.bindings.drop(outer.bindings.size)) ?: return null
+            written, resultType, canAccessConstructor).build(scope.context, binders) ?: return null
         return motive(outer, scope, result.body, generalized,
             subjectPosition?.let { outer.sourceName(it) }, subjectPosition, telescope.parameters, span)
             .copy(guard = CaseGuard.FixedIndices(result.proofs))

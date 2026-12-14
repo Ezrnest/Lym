@@ -17,6 +17,7 @@ import lymc.core.instantiateArguments
 import lymc.core.sameStructure
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
+import lymc.elab.proof.Equality
 
 internal data class FixedIndexResult(val body: LymTerm, val proofs: List<LymTerm>)
 
@@ -40,21 +41,68 @@ internal class FixedIndexMotive(
     private data class Equation(val type: LymTerm, val proof: LymTerm)
 
     private fun equations(scope: CoreContext): List<Equation> = buildList {
+        var local = scope
         for ((i, original) in written.withIndex()) {
-            val index = bound(written.size - i)
+            val index = bound(written.size - i + size)
             // A repeated variable imposes equality between its two slots. An
             // independent variable must still range over every constructor.
             val endpoint = if (original is LymTerm.BVar) {
                 val prior = (0 until i).firstOrNull { written[it].sameStructure(original) } ?: continue
-                bound(written.size - prior)
-            } else original.weaken(arity)
+                bound(written.size - prior + size)
+            } else original.weaken(arity + size)
             val carrier = kernel.infer(outer, original)
-            val lifted = carrier.weaken(arity)
-            if (!kernel.isTypeDefEq(scope, kernel.infer(scope, index), lifted) ||
-                !kernel.isTypeDefEq(scope, kernel.infer(scope, endpoint), lifted)) continue
+            val lifted = carrier.weaken(arity + size)
             val level = (kernel.whnf(outer, kernel.infer(outer, carrier)) as LymTerm.Sort).level
-            add(Equation(CorePrelude.eqType(lifted, index, endpoint, level), CorePrelude.eqRefl(carrier, original, level)))
+            val proof = CorePrelude.eqRefl(carrier, original, level)
+            val actual = kernel.infer(local, index)
+            val type = if (kernel.isTypeDefEq(local, actual, lifted) &&
+                kernel.isTypeDefEq(local, kernel.infer(local, endpoint), lifted)) {
+                CorePrelude.eqType(lifted, index, endpoint, level)
+            } else dependentEquation(local, i, index, actual, endpoint, level, proof, this) ?: continue
+            add(Equation(type, proof))
+            local = local.extend(null, type)
         }
+    }
+
+    /** The next index may have type Code<i> while its written endpoint has type
+     * Code<on>. Move the endpoint back along the earlier guard i == on. Both
+     * the general equation and its reflexive application must typecheck. */
+    private fun dependentEquation(
+        scope: CoreContext, position: Int, index: LymTerm, carrier: LymTerm, endpoint: LymTerm,
+        level: CoreLevel, proof: LymTerm, earlier: List<Equation>,
+    ): LymTerm? {
+        fun checked(candidate: LymTerm): LymTerm? = try {
+            kernel.checkTerm(scope, candidate, carrier)
+            val equation = CorePrelude.eqType(carrier, index, candidate, level)
+            kernel.checkTerm(outer, proof, equation.instantiateArguments(written + subject + earlier.map { it.proof }))
+            equation
+        } catch (error: CoreKernelException) {
+            if (error.missingDeclaration != null) throw error
+            null
+        }
+
+        checked(endpoint)?.let { return it }
+        // A constructor may itself receive the earlier index as a parameter.
+        // Rebase explicit arguments before attempting transport under a guard.
+        val original = written[position]
+        if (original !is LymTerm.BVar) {
+            val prior = (0 until position).map { written[it] to bound(written.size - it + earlier.size) }
+            val rebased = CoreOccurrenceSpecialization(prior, arity + earlier.size)(original)
+            if (!rebased.sameStructure(endpoint)) checked(rebased)?.let { return it }
+        }
+        if (!visible(CorePrelude.EQ_REC)) return null
+        val transports = mutableListOf<LymTerm>()
+        var current = carrier
+        for (slot in earlier.indices.reversed()) {
+            val evidence = bound(earlier.lastIndex - slot)
+            val equality = Equality.read(kernel.infer(scope, evidence)) ?: continue
+            val family = current.abstractOccurrences(equality.left) ?: continue
+            transports.add(equality.transport(evidence, LymTerm.Lam(equality.carrier, family),
+                fromRight = true, resultLevel = level))
+            current = family.instantiateArguments(listOf(equality.right))
+        }
+        if (transports.isEmpty()) return null
+        return checked(transports.foldRight(endpoint) { move, value -> LymTerm.App(move, value) })
     }
 
     fun build(scope: CoreContext, binders: List<CoreBinding>): FixedIndexResult? {
@@ -90,8 +138,8 @@ internal class FixedIndexMotive(
         val result = specialize(projections) ?: checked { direct }
             ?: (if (constructors.size > projections.size) specialize(constructors) else null)
             ?: return null
-        val guarded = equations.foldRightIndexed(result.weaken(equations.size)) { position, equation, body ->
-            LymTerm.Pi(equation.type.weaken(position), body)
+        val guarded = equations.foldRight(result.weaken(equations.size)) { equation, body ->
+            LymTerm.Pi(equation.type, body)
         }
         return FixedIndexResult(guarded, equations.map { it.proof })
     }
