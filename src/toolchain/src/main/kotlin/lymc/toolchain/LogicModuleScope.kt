@@ -68,7 +68,7 @@ internal class PackageScopes(name: String, val files: List<ReplayFileScope>) {
     private val sharedSymbols = symbols.filter { it.visibility != Visibility.PRIVATE }
     val shared by lazy(LazyThreadSafetyMode.NONE) { bindLogicNames(name.ifEmpty { null }, sharedSymbols) }
     val publicNames = symbols.filter { it.visibility == Visibility.PUBLIC }.mapTo(mutableSetOf()) { it.name }
-    val sharedNames = sharedSymbols.mapTo(implicitCoreReferences.toMutableSet()) { it.name }
+    val sharedNames: Set<LName> = java.util.Set.copyOf(sharedSymbols.mapTo(implicitCoreReferences.toMutableList()) { it.name })
     val explicitAxioms = files.flatMapTo(mutableSetOf()) { it.explicitAxioms }
 }
 

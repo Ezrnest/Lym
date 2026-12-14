@@ -50,7 +50,6 @@ internal class EffectDispatchImage(
     val entry: CheckedEffectProgram,
     private val publication: LymKernel,
     implementation: LymKernel,
-    private val visibleNames: Set<LName>,
     private val findProgram: (LName) -> CheckedEffectProgram?,
     private val findAccessor: (LName) -> LName?,
 ) {
@@ -225,7 +224,7 @@ internal class EffectDispatchImage(
         }.toMap()
     }
 
-    fun run(arguments: List<LymTerm>): ComputationExecution {
+    fun run(arguments: List<LymTerm>, visibleNames: Set<LName>): ComputationExecution {
         val context = CoreContext.empty
         val inputs = java.util.List.copyOf(arguments)
         val domains = entry.sir.arguments.workerDomains

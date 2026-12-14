@@ -432,12 +432,22 @@ class ModuleInstallationTest {
                 assertNull(environment.lookup(claim))
             }
             val shared = mutableSetOf(sibling)
-            val client = sourceFile(setOf(selected), sharedNames = shared)
+            val imports = mutableSetOf(selected)
+            val client = sourceFile(imports, sharedNames = shared)
+            imports.clear()
+            imports.add(other)
             client.declaration {
                 theorem(UncheckedDeclaration(claim, identity, LymTerm.Const(selected)))
             }
             assertEquals(setOf(sibling), shared)
             val peer = sourceFile(sharedNames = shared)
+            shared.clear()
+            shared.add(other)
+            for (file in listOf(client, peer)) {
+                assertFailsWith<CoreKernelException> {
+                    file.declaration { theorem(UncheckedDeclaration(LName("pkg.hidden"), identity, LymTerm.Const(other))) }
+                }
+            }
             assertFailsWith<CoreKernelException> {
                 peer.declaration { theorem(UncheckedDeclaration(LName("pkg.leak"), identity, LymTerm.Const(claim))) }
             }

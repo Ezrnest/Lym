@@ -711,7 +711,8 @@ class CheckedModule private constructor(
     }
 
     /** Prepare the installed source worker for standalone reference execution from an empty state. */
-    fun effectRunOf(name: LName, arguments: List<LymTerm> = emptyList()): ComputationExecution = effectDispatchImage(name).run(arguments)
+    fun effectRunOf(name: LName, arguments: List<LymTerm> = emptyList()): ComputationExecution =
+        effectDispatchImage(name).run(arguments, executionNames())
 
     /** Check deployment of an exported worker's access law for arbitrary source arguments and entry heap. */
     fun linkedEffectAccessOf(name: LName): CheckedLinkedAccess {
@@ -746,7 +747,7 @@ class CheckedModule private constructor(
         val entry = (effectPrograms[name] as? CheckedEffectProgram)?.takeIf { name in exports && it.virtualMethod == null }
             ?: throw CoreKernelException("no exported effectful program '$name'")
         val modules = executionModules()
-        return EffectDispatchImage(entry, checked, implementation, executionNames(),
+        return EffectDispatchImage(entry, checked, implementation,
             { target -> modules.firstNotNullOfOrNull { it.effectPrograms[target] as? CheckedEffectProgram } },
             { projection -> modules.firstNotNullOfOrNull { it.recordAccessors[projection]?.accessor } })
     }
@@ -1109,18 +1110,24 @@ class InstallationFileScope internal constructor(
     private val decisionReexports: Map<LName, Set<LName>>,
     sharedNames: Set<LName>,
 ) {
-    // Successful declarations extend only this file, in addition to its imports and package scope.
-    private val visible = java.util.LinkedHashSet.newLinkedHashSet<LName>(visibleNames.size + sharedNames.size).apply {
-        addAll(visibleNames)
-        addAll(sharedNames)
-    }
+    // Package names are frozen once by the producer. Keep mutable imports supplied
+    // by other callers isolated too, and extend only this file after a successful check.
+    private val shared = java.util.Set.copyOf(sharedNames)
+    private val names = visibleNames.toMutableSet()
     private val opaque = mutableSetOf<LName>()
+
+    internal operator fun contains(name: LName): Boolean = name in names || name in shared
+
+    internal fun visibleNames(): Sequence<LName> = names.asSequence() + shared.asSequence().filterNot(names::contains)
+
+    internal fun allowsDecision(program: LName, authority: LName): Boolean =
+        packageDeclarations == null || authority in packageDeclarations || authority in decisionReexports[program].orEmpty()
 
     fun <T> declaration(build: InstallationTransaction.() -> T): T = declaration(null, build = build)
 
     fun <T> declaration(
         onEquationRead: ((LName) -> Unit)?, includeLocalEquations: Boolean = false, build: InstallationTransaction.() -> T,
-    ): T = transaction.checkInFile(visible, opaque, packageDeclarations, decisionReexports, onEquationRead, includeLocalEquations, build)
+    ): T = transaction.checkInFile(this, names, opaque, onEquationRead, includeLocalEquations, build)
 }
 
 data class NominalMemberDeclaration(val spelling: String, val exported: Boolean, val kind: NominalMemberKind = NominalMemberKind.FINAL)
@@ -1189,7 +1196,7 @@ class InstallationTransaction internal constructor(
     private val explicitAxioms: Set<LName>,
     private val checkpoint: () -> Unit,
     private val outer: InstallationTransaction? = null,
-    private val visibleNames: Set<LName> = importedExports,
+    private val fileScope: InstallationFileScope? = null,
     private val importedPrograms: Map<LName, ProgramBinding> = emptyMap(),
     private val importedAccessors: Map<LName, RecordFieldBinding> = emptyMap(),
     private val importedLogicalSignatures: Map<LName, CallableSignature> = emptyMap(),
@@ -1198,8 +1205,6 @@ class InstallationTransaction internal constructor(
     private val importedEffects: Map<LName, EffectCallBinding> = emptyMap(),
     private val importedDecisions: Map<LName, CheckedDecision> = emptyMap(),
     private val importedPureCalls: Map<LName, ImportedPureCall> = emptyMap(),
-    private val packageDeclarations: Set<LName>? = null,
-    private val decisionReexports: Map<LName, Set<LName>> = emptyMap(),
     private val prelude: PreludeOrigin? = outer?.prelude,
     private val importedTacticImplementations: Map<LName, CheckedCoreImplementation> = emptyMap(),
 ) {
@@ -1259,7 +1264,7 @@ class InstallationTransaction internal constructor(
         val program = findEffectProgram(name) as? CheckedEffectProgram ?: return null
         val type = logicalEntryType(program.sourceInterface) ?: return null
         if (program.virtualMethod != null) return null
-        val image = EffectDispatchImage(program, kernel, kernel.implementationKernel(), visibleNames,
+        val image = EffectDispatchImage(program, kernel, kernel.implementationKernel(),
             { findEffectProgram(it) as? CheckedEffectProgram }, { findRecordAccessor(it)?.accessor })
         return image.logicalEntry(symbol, type)
     }
@@ -1272,7 +1277,8 @@ class InstallationTransaction internal constructor(
         ensureOpen()
         val (family, arguments) = goal.constantApplication() ?: return null
         if (family.name != LName("lym.program.heap.SeparatedObjectFieldLayout") || arguments.size != 1) return null
-        val layouts = visibleNames.asSequence().mapNotNull(::findNominalClass).filter { referenceVisible(it.name) }
+        val names = fileScope?.visibleNames() ?: importedExports.asSequence()
+        val layouts = names.mapNotNull(::findNominalClass).filter { referenceVisible(it.name) }
             .mapNotNull(CheckedNominalClass::layoutEvidence).associateBy(NominalLayoutEvidence::descriptor)
         if (layouts.isEmpty()) return null
         val checker = kernel.copy()
@@ -1607,7 +1613,9 @@ class InstallationTransaction internal constructor(
     private fun findDecision(name: LName): CheckedDecision? =
         decisions[name] ?: outer?.findDecision(name) ?: importedDecisions[name]
 
-    private fun decisionNameVisible(name: LName): Boolean = name in visibleNames || name in localNames
+    private fun visibleInFile(name: LName): Boolean = fileScope?.contains(name) ?: (name in importedExports)
+
+    private fun decisionNameVisible(name: LName): Boolean = visibleInFile(name) || name in localNames
 
     private fun decisionVisible(decision: CheckedDecision): Boolean =
         (decisionNameVisible(decision.program) || publicName(decision.program)) &&
@@ -1690,7 +1698,7 @@ class InstallationTransaction internal constructor(
         importedPrograms[name] ?: importedPureCalls[name] ?: findKernelQuotientCall(name)
 
     private fun findKernelQuotientCall(name: LName): KernelQuotientCall? =
-        if (bundledPrelude && name in visibleNames) KernelQuotientCall.find(kernel, name) else null
+        if (bundledPrelude && visibleInFile(name)) KernelQuotientCall.find(kernel, name) else null
 
     fun queryPureNominalMember(ownerName: LName, spelling: String): PureNominalMember? {
         ensureOpen()
@@ -2503,10 +2511,10 @@ class InstallationTransaction internal constructor(
     private fun referenceVisible(name: LName): Boolean {
         if (priorEnvironment.lookup(name) != null) {
             val source = sourceNameOfReference(name)
-            if (source !in visibleNames) {
+            if (!visibleInFile(source)) {
                 val owner = findPureCallBinding(source)?.nominalOwner ?: findEffectProgram(source)?.nominalOwner
-                val visibleMember = owner != null && owner in visibleNames && publicName(name)
-                val visibleLayout = nominalLayoutTheoremOwner(name)?.let { it in visibleNames } == true
+                val visibleMember = owner != null && visibleInFile(owner) && publicName(name)
+                val visibleLayout = nominalLayoutTheoremOwner(name)?.let(::visibleInFile) == true
                 if (!visibleMember && !visibleLayout && !visibleEliminator(name)) return false
             }
         }
@@ -2517,7 +2525,7 @@ class InstallationTransaction internal constructor(
     private fun visibleEliminator(name: LName): Boolean {
         if (name !in importedExports && outer?.exports?.contains(name) != true) return false
         val family = priorEnvironment.lookupRecursorByName(name)?.inductiveName ?: return false
-        return family in visibleNames
+        return visibleInFile(family)
     }
 
     private fun sourceNameOfReference(name: LName): LName =
@@ -2744,8 +2752,7 @@ class InstallationTransaction internal constructor(
         }
         decisionFor?.let { proposition ->
             decisions[sir.name] = checkDecisionBinding(kernel, sir, proposition) { authority ->
-                owns(authority) && (packageDeclarations == null || authority in packageDeclarations ||
-                    authority in decisionReexports[sir.name].orEmpty())
+                owns(authority) && fileScope?.allowsDecision(sir.name, authority) != false
             }
         }
         programs[sir.name] = ProgramBinding(sir, checked, certificate?.name, body, arrayBinding, nominalOwner,
@@ -5119,10 +5126,9 @@ class InstallationTransaction internal constructor(
         sourceFile(visibleNames).declaration(build)
 
     internal fun <T> checkInFile(
+        fileScope: InstallationFileScope,
         visibleNames: MutableSet<LName>,
         fileOpaque: MutableSet<LName>,
-        packageDeclarations: Set<LName>?,
-        decisionReexports: Map<LName, Set<LName>>,
         onEquationRead: ((LName) -> Unit)?,
         includeLocalEquations: Boolean,
         build: InstallationTransaction.() -> T,
@@ -5132,8 +5138,7 @@ class InstallationTransaction internal constructor(
         val fork = kernel.copy()
         fork.finishModule(opaque, equations, fileTheorems.asSequence())
         fork.resumeFileDefinitions(fileOpaque)
-        val child = InstallationTransaction(fork, importedExports, explicitAxioms, checkpoint, this, visibleNames,
-            packageDeclarations = packageDeclarations, decisionReexports = decisionReexports)
+        val child = InstallationTransaction(fork, importedExports, explicitAxioms, checkpoint, this, fileScope)
         checking = true
         try {
             val result = fork.observeSourceEquations(onEquationRead, includeLocalEquations) { child.build() }
