@@ -40,6 +40,51 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallReplayTest {
     @TempDir lateinit var root: Path
 
+    @Test fun replayKeepsBothTheRegisteredModelAndThePerCallIndex() {
+        val providerRoot = root.resolve("producer")
+        val provider = source("producer/ranks/Args.lym", """
+            package ranks
+            import lym.core.*
+            public inductive class Model(shape: Type): Type 1
+            public fun keep<i: Nat, a: Model, b: Model>(n: Nat): Nat #nothrow
+                #requires static { same: i == n } = n
+            public fun entry(n: Nat): Nat #nothrow = keep<n,Model(Nat),Model(Bool)>(n)
+        """)
+        val name = provider.functionName("ranks.entry")
+        val archive = root.resolve("ranks.snapshot")
+        CompilationSession().use { session ->
+            val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
+            val valid = LogicLibraryInput.localSnapshot(archive, digest)
+            Files.delete(provider)
+            session.replaceLibraries(listOf(valid))
+            assertNotNull(session.checkLibraryFor(name.value).effectExecutionEntry("ranks.entry"))
+            val contents = PublishedLogicLibrary.read(valid).contents
+            val module = contents.modules.getValue("ranks")
+            val step = module.steps.single { it.candidate.replayName == name }
+            val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
+            val sir = candidate.sir
+            val call = sir.blocks.map { it.end }.filterIsInstance<SirEffectTerminator.Invoke>().single()
+            assertEquals(2, call.typeArguments.size)
+            assertEquals(1, call.valueIndices.size)
+            for ((index, wrong) in listOf(
+                SirEffectTerminator.Invoke(call.target, call.arguments, call.next, typeArguments = call.typeArguments.reversed(),
+                    valueIndices = call.valueIndices, packsValueIndices = true),
+                SirEffectTerminator.Invoke(call.target, call.arguments, call.next, typeArguments = call.typeArguments,
+                    valueIndices = listOf(CorePrelude.natLiteral(java.math.BigInteger.ZERO)), packsValueIndices = true),
+                SirEffectTerminator.Invoke(call.target, call.arguments, call.next, typeArguments = call.valueIndices + call.typeArguments),
+            ).withIndex()) {
+                val blocks = sir.blocks.map { if (it.end === call) it.copy(end = wrong) else it }
+                val altered = module.copy(steps = module.steps.map {
+                    if (it === step) it.copy(candidate = candidate.copy(sir = sir.replacingBlocks(blocks))) else it
+                })
+                val bytes = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + ("ranks" to altered)))
+                val file = Files.write(root.resolve("wrong-$index.snapshot"), bytes)
+                session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(file, ArtifactIdentity.content(bytes).hex)))
+                assertFailsWith<LogicInputError>("variant $index") { session.checkLibraryFor(name.value) }
+            }
+        }
+    }
+
     @Test fun replayBindsEachLogicalArgumentToItsOwnSignedPosition() {
         val providerRoot = root.resolve("producer")
         val provider = source("producer/ranks/Args.lym", """

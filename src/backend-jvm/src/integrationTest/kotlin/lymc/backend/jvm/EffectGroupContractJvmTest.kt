@@ -9,13 +9,71 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import lymc.backend.jvm.application.LibrarySnapshot
 import lymc.erasure.lowerEffectToMir
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
+import org.jetbrains.org.objectweb.asm.Type
 import org.junit.jupiter.api.io.TempDir
 
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun anAbstractStateProtocolAndItsLemmaAreStaticWhileEachCallChoosesItsIndex() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("protocols").createDirectories().resolve("Protocol.lym")
+        Files.copy(Path.of("../../tests/fixtures/program-contracts/surface/IndexedProtocol.lym"), provider)
+        val (logic, library, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("contracts.jar"),
+            listOf("protocols.apply", "protocols.relay")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val abi = LibrarySnapshot.read(library).exports.getValue(functions["protocols.relay"])
+        assertEquals(5, Type.getArgumentTypes(abi.getValue("descriptor")).size)
+
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        val source = """
+            package use
+            import protocols.*
+            import lym.core.*
+            import lym.program.semantics.*
+            public ghost fun counted(): Protocol<Nat,Nat> #transparent =
+                StateContract<unary<Nat,Nat>(),Nat,RuntimeException>({ _ -> True },
+                    { x,before,y,after -> (after == Nat.Succ(before)) ∧ (y == Nat.Succ(x)) },{ _,_,_,_ -> False })
+            public theorem admitted(): (x: Nat) -> counted().accepts(x) by proof {
+                @intro(x) @exact(True.intro)
+            }
+            public fun run(c: Counter, n: Nat): Nat #throws RuntimeException
+                #ensures { c.value == Nat.Succ(old(c.value)) } #ensures { result == Nat.Succ(n) }
+                #ensures throws { False } {
+                return relay<Nat,n,Nat,counted(),admitted(),Bool>(c,{ x -> c.value = Nat.Succ(c.value); Nat.Succ(x) },n,n,true)
+            }
+            public fun entry(n: Nat): List<Nat> #nothrow {
+                val c = Counter(10)
+                val m = try { run(c,n) } catch { case caught: RuntimeException => 99 }
+                return [m,c.value]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { session ->
+            client.writeText(source)
+            val module = session.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf(
+                source.replace("},n,n,true)", "},n,0,true)"),
+                source.replace("c.value = Nat.Succ(c.value)", "c.value = c.value"),
+                source.replace("; Nat.Succ(x)", "; x"),
+                source.replace("counted(),admitted()", "counted(),True.intro"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<IllegalArgumentException>(bad) { session.check(listOf(client), listOf(clientRoot)) }
+            }
+            module
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[42, 11]", runtime.display(41)) }
+    }
 
     @Test fun aPublishedStateProtocolKeepsTheOriginalFailureAndBothWrites() {
         val providerRoot = root.resolve("provider")

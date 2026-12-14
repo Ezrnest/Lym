@@ -714,7 +714,7 @@ internal fun checkEffectProgramCorrespondence(
         registeredCalls[instance] = call
         bindParameter(apply(coreHead(EffectCore.publishedCode), staticTypes(context.size)))
         val owner = apply(callee.ownerAccessor.copy(levels = listOf(workUniverse)), staticTypes(context.size) + bound(0))
-        bindParameter(CorePrelude.eqType(canonicalTextType, owner, callee.ownerText))
+        bindParameter(CorePrelude.eqType(canonicalTextType, owner, callee.registeredOwner(context.size - typeScope)))
         val readyFamily = call.familyAt(context.size)
         bindParameter(apply(coreHead(EffectCore.registeredName), staticTypes(context.size) + readyFamily.domain + readyFamily + bound(1)))
     }
@@ -2867,13 +2867,19 @@ internal fun checkEffectProgramCorrespondence(
                     if (virtual == null) {
                         val instance = (end as? SirEffectTerminator.Invoke)?.takeIf { registered != null }?.instance
                         val typeArguments = if (instance == null) emptyMap() else {
-                            val parameters = callees.getValue(end.target).arguments.typeParameters
-                            val positions = parameters.indices.filter { isEffectTypeParameter(parameters[it].type) }
-                            // Runtime classifiers use the checked erased caller telescope. The decoded
-                            // packet has lifted equivalents in the larger scope of this computation point.
-                            if (instance.packsValueIndices) positions.withIndex().associate { (packet, authored) ->
-                                authored to instance.typeArguments[packet]
-                            } else positions.associateWith(instance.typeArguments::get)
+                            val declaration = callees.getValue(end.target)
+                            val parameters = declaration.arguments.typeParameters
+                            val moved = if (instance.packsValueIndices) declaration.valueIndexPositions else emptyList()
+                            // Only type arguments supply classifiers. Other fixed slots can hold
+                            // contracts and proofs, interleaved with types in the registered prefix.
+                            buildMap {
+                                var fixed = 0
+                                for (position in parameters.indices) {
+                                    if (position in moved) continue
+                                    val actual = instance.typeArguments[fixed++]
+                                    if (isEffectTypeParameter(parameters[position].type)) put(position, actual)
+                                }
+                            }
                         }
                         val instantiated = instance != null && (instance.typeArguments.isNotEmpty() || instance.packsValueIndices)
                         // An open receiver can also occur under a record, a variant or a function.

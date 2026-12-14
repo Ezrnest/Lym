@@ -109,7 +109,7 @@ class EffectPacketCorrespondenceTest {
             parameterSorts = listOf(indexSort), entryObservations = listOf(observation)).withValueIndexSorts(listOf(indexSort))
 
         val specialized = authored.atUniverses(mapOf(u.id to level(2)))
-        val (packet, _) = specialized.moveValueIndices(listOf(bound(0)), valueDomain)
+        val (packet, _) = specialized.moveValueIndices(listOf(bound(0)), valueDomain, listOf(1))
         val scope = CoreContext.empty.extend("A", type(1)).extend("index", bound(0)).extend("value", bound(1))
             .extend("observed", bound(2))
         val entered = packet.weakenAmbient(3)

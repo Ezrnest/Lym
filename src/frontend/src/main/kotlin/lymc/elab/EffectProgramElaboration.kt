@@ -828,7 +828,7 @@ internal fun elaborateEffectBody(
     val typeCount = telescope.typeParameters.size
     val authoredTypeScope = telescope.typeParameters.fold(LogicScope()) { scope, binder ->
         if (!kernel.isEffectCallableStaticDomain(scope.context, binder.type)) {
-            throw LogicDiagnostic(declaration.span, "erased effect parameters require a Sort binder or a Type 0 index")
+            throw LogicDiagnostic(declaration.span, "erased effect parameters require a sort or an index type in the preceding parameter scope")
         }
         scope.extend(binder.nameHint, binder.type)
     }
@@ -5728,7 +5728,8 @@ internal fun elaborateEffectBody(
             workerAmbient = workerAmbient.extend(null, coreCall(EffectCore.publishedCode, ambientArgs(workerAmbient)))
             val owner = (ambientArgs(workerAmbient) + bound(0)).fold(
                 call.signature.ownerAccessor.copy(levels = listOf(encodingUniverse)) as LymTerm, LymTerm::App)
-            workerAmbient = workerAmbient.extend(null, CorePrelude.eqType(languageText, owner, call.signature.ownerText))
+            val registeredOwner = call.signature.registeredOwner(workerAmbient.bindings.size - typePrefixDepth)
+            workerAmbient = workerAmbient.extend(null, CorePrelude.eqType(languageText, owner, registeredOwner))
             linkedSlots[call.slot + 1] = workerAmbient.bindings.size
             val added = workerAmbient.bindings.size - typePrefixDepth
             workerAmbient = workerAmbient.extend(null, coreCall(EffectCore.registeredName,

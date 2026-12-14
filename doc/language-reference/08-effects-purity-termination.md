@@ -178,7 +178,13 @@ mutual {
 
 **分组程序函数。** 无论是否声明前提和后置条件，`#throws` 都约束最后一组执行的函数体。保存前几组时，调用方只需考虑当前实参求值产生的异常。把带契约的[部分应用作为程序回调](10-contracts.md#部分应用作为程序回调)时，检查器还会核验其余各组的前提和异常上界。
 
-**泛型程序调用。** 在声明了 `B: Type` 的程序中，可以直接调用 `pass<Option<B>>(item)`，也可以把 `pass<Option<B>>` 绑定为回调。两种写法都在当前静态参数的作用域中核对复合类型实参，再按实例化后的签名检查前提和后件。调用方声明 `#terminating` 时，仍可使用这次调用的正常后件证明自己的返回值性质。
+### 泛型程序调用
+
+在声明了 `B: Type` 的程序中，可以直接调用 `pass<Option<B>>(item)`，也可以把 `pass<Option<B>>` 绑定为回调。两种写法都在当前静态参数的作用域中核对复合类型实参，再按实例化后的签名检查前提和后件。调用方声明 `#terminating` 时，仍可使用这次调用的正常后件证明自己的返回值性质。
+
+程序函数的尖括号参数也能传递契约值和证明。例如 [`relay`](../../tests/fixtures/program-contracts/surface/IndexedProtocol.lym) 接收 `law: Protocol<A,B>` 和 `ready: (x: A) -> law.accepts(x)`，用 `ready(x)` 满足另一次调用的前提。声明中可交错排列类型、规格、引理和值索引。检查器按它们在源码中的顺序处理依赖。
+
+类型、证明、层级高于 `Type 0` 或层级尚未确定的实参在登记函数实例时固定。它们依赖的前置索引也一同固定。这些实参可使用调用者的静态参数，不能依赖运行时的局部值。其余 `Type 0` 值索引可以随每次调用变化，例如从本次输入取得数组长度。两类静态信息都不占用 JVM 值参数。重放时会核对固定模型的实参次序，即使返回类型中没有出现这些模型。 [重放反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) ·[独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt) · [混合索引](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)
 
 ### 回调签名与异常上界
 

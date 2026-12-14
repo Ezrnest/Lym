@@ -32,14 +32,14 @@ data class EffectCallInstance(
     val packsValueIndices: Boolean = false,
 )
 
-private val erasedReceiver = LymTerm.Const(CorePrelude.UNIT.child("unit"))
+private val unusedBinderValue = LymTerm.Const(CorePrelude.UNIT.child("unit"))
 
 /** Remove the unused receiver while preserving binders from the applied class and preceding operands. */
 internal fun LymTerm.withoutVirtualReceiver(preceding: Int): LymTerm? =
     when {
         maxLooseBVarIndex < preceding -> this
         usesOuterBinder(preceding) -> null
-        else -> instantiateArgumentsUnder(listOf(erasedReceiver), preceding)
+        else -> instantiateArgumentsUnder(listOf(unusedBinderValue), preceding)
     }
 
 /** Worker operand order and the actual arguments of the declaration, including repacked value indices. */
@@ -93,12 +93,17 @@ class EffectCallSignature internal constructor(
 
     val parameterTypes: List<LymTerm> get() = arguments.parameterTypes
     val noThrow: Boolean = contract?.guarantees?.noThrow ?: noThrow
-    val valueIndexPositions: List<Int> get() = arguments.typeParameters.indices.filter { !isEffectTypeParameter(arguments.typeParameters[it].type) }
+    val valueIndexPositions: List<Int> get() = arguments.valueIndexPositions
 
     fun resultFor(values: List<LymTerm>): LymTerm {
         require(values.size == parameterTypes.size)
         return returnType.instantiateArguments(values)
     }
+
+    /** Keep the registered specialization in the checked owner equation, including
+     * fixed models that need not occur in the input or result. The lets reduce to
+     * the original owner text and introduce no runtime fields. */
+    fun registeredOwner(added: Int): LymTerm = arguments.registeredOwner(ownerText, added)
 
     /** The result is indexed by the value fields of the actual call packet. */
     fun resultFamily(accessor: (LName) -> LName): LymTerm.Lam = arguments.resultFamily(returnType, accessor)
@@ -133,7 +138,7 @@ class EffectCallSignature internal constructor(
     /** Fix registration-static arguments, leaving value indices to the actual logical packet. */
     fun packetize(universes: List<CoreLevel>, staticArgs: List<LymTerm>): EffectCallSignature {
         val signature = specializeUniverses(universes)
-        val (telescope, result) = signature.arguments.moveValueIndices(staticArgs, signature.returnType)
+        val (telescope, result) = signature.arguments.moveValueIndices(staticArgs, signature.returnType, valueIndexPositions)
         return EffectCallSignature(name, telescope, result, ownerText, ownerAccessor, errorBound, mayEscape, nominalOwner,
             noThrow, workerCarrier, signature.instance.copy(typeArguments = java.util.List.copyOf(staticArgs), packsValueIndices = true),
             contract = contract, indexedOperation = indexedOperation)
@@ -326,14 +331,56 @@ class EffectArgumentTelescope private constructor(
 
     private class TypeApplication(val declaration: EffectArgumentTelescope, val actual: List<LymTerm>)
 
-    private class PackedTypes(val declaration: EffectArgumentTelescope, val actual: List<LymTerm>) {
-        val indices = declaration.typeParameters.map { !isEffectTypeParameter(it.type) }
-        val width = indices.count { it }
+    private class PackedTypes(val declaration: EffectArgumentTelescope, val actual: List<LymTerm>, val moving: List<Int>) {
+        val width = moving.size
 
         fun arguments(values: List<LymTerm>): List<LymTerm> {
             val fixed = actual.iterator()
             val moved = values.iterator()
-            return indices.map { if (it) moved.next() else fixed.next() }
+            return declaration.typeParameters.indices.map { if (it in moving) moved.next() else fixed.next() }
+        }
+    }
+
+    /** Fix types, propositions, higher-universe specifications and their dependencies
+     * at registration. Only independent Type 0 indices vary with each invocation.
+     * Decide before specializing universes, so the public calling convention is stable. */
+    internal val valueIndexPositions: List<Int> get() {
+        val data = typeParameters.indices.filter { !isEffectTypeParameter(typeParameters[it].type) }
+        if (valueIndexSorts.all { it.equivalentTo(level(1)) }) return data
+        val fixed = data.filterIndexedTo(mutableSetOf()) { index, _ -> !valueIndexSorts[index].equivalentTo(level(1)) }
+        for (index in data.asReversed()) {
+            if (index in fixed) typeParameters[index].type.outerBinders().mapTo(fixed) { index - 1 - it }
+        }
+        return data.filterNot(fixed::contains)
+    }
+
+    /** Project the authored prefix onto its registration slots. Each retained domain
+     * is independent of every removed binder and still sees all preceding fixed ones. */
+    internal fun registrationParameters(moving: List<Int>): List<CoreBinding> = buildList {
+        val prior = mutableListOf<LymTerm>()
+        for ((slot, binding) in typeParameters.withIndex()) {
+            if (slot in moving) {
+                prior.add(unusedBinderValue)
+                continue
+            }
+            check(moving.none { it < slot && binding.type.usesOuterBinder(slot - 1 - it) })
+            add(binding.copy(type = binding.type.instantiateArguments(prior)))
+            prior.replaceAll { it.weaken(1) }
+            prior.add(bound(0))
+        }
+    }
+
+    internal fun registeredOwner(owner: LymTerm, added: Int): LymTerm {
+        val fixed = when {
+            typeApplication != null -> typeApplication.declaration.typeParameters
+            packedTypes != null -> packedTypes.declaration.registrationParameters(packedTypes.moving)
+            else -> return owner
+        }
+        if (fixed.all { isEffectTypeParameter(it.type) }) return owner
+        val actual = typeApplication?.actual ?: checkNotNull(packedTypes).actual
+        return fixed.foldRightIndexed(owner) { slot, binder, tail ->
+            val domain = binder.type.instantiateArguments(actual.take(slot))
+            LymTerm.Let(domain.weaken(added + slot), actual[slot].weaken(added + slot), tail)
         }
     }
 
@@ -439,16 +486,22 @@ class EffectArgumentTelescope private constructor(
             callbackParameters.mapValues { (position, shape) -> shape.instantiate(types, under = position) })
     }
 
-    internal fun moveValueIndices(fixed: List<LymTerm>, result: LymTerm): Pair<EffectArgumentTelescope, LymTerm> {
+    internal fun moveValueIndices(
+        fixed: List<LymTerm>, result: LymTerm, moving: List<Int>,
+    ): Pair<EffectArgumentTelescope, LymTerm> {
         check(capture == null && typeApplication == null && packedTypes == null)
-        val layout = PackedTypes(this, fixed)
+        val layout = PackedTypes(this, fixed, java.util.List.copyOf(moving))
         require(layout.width != 0 && fixed.size + layout.width == typeParameters.size)
-        check(valueIndexSorts.size == layout.width) { "an index packet needs the checked domain sorts" }
+        val data = typeParameters.indices.filter { !isEffectTypeParameter(typeParameters[it].type) }
+        check(valueIndexSorts.size == data.size && moving == data.filter { it in moving }) {
+            "an index packet needs its ordered checked domains"
+        }
+        val sorts = valueIndexSorts.filterIndexed { index, _ -> data[index] in moving }
         val positions = ArrayList<LymTerm>(typeParameters.size)
         val domains = buildList {
             val static = fixed.iterator()
             for ((ordinal, binding) in typeParameters.withIndex()) {
-                if (layout.indices[ordinal]) {
+                if (ordinal in moving) {
                     add(binding.type.instantiateArguments(positions))
                     positions.replaceAll { it.weaken(1) }
                     positions.add(bound(0))
@@ -464,7 +517,7 @@ class EffectArgumentTelescope private constructor(
         val proofDomains = requirements.mapIndexed { index, requirement ->
             requirement.copy(proposition = substitute(requirement.proposition, values.size + observations.size + index), runtime = null)
         }
-        val packet = EffectArgumentTelescope(domains + values, proofDomains, parameterSorts = valueIndexSorts + parameterSorts,
+        val packet = EffectArgumentTelescope(domains + values, proofDomains, parameterSorts = sorts + parameterSorts,
             entryObservations = observations, ghostParameters = callSignature.ghostParameters.map { it - fixed.size })
         return EffectArgumentTelescope(packet.sourceParameters, packet.sourceRequirements, null, packet.callSignature,
             emptyList(), packet.parameterSorts, packedTypes = layout, sourceObservations = packet.sourceObservations) to substitute(result, values.size)
@@ -489,7 +542,7 @@ class EffectArgumentTelescope private constructor(
         val types = typeApplication?.let { TypeApplication(it.declaration, it.actual.map { type -> type.weaken(count) }) }
         return EffectArgumentTelescope(domains, requirements, receiver, callSignature, typeParameters, parameterSorts, types,
             callbackParameters.mapValues { (position, shape) -> shape.weaken(count, under = typeParameters.size + position) },
-            packedTypes?.let { PackedTypes(it.declaration, it.actual.map { term -> term.weaken(count) }) }, valueIndexSorts, observations)
+            packedTypes?.let { PackedTypes(it.declaration, it.actual.map { term -> term.weaken(count) }, it.moving) }, valueIndexSorts, observations)
     }
 
     val parameterTypes: List<LymTerm> = if (capture == null) sourceParameters else java.util.List.copyOf(
@@ -576,7 +629,7 @@ class EffectArgumentTelescope private constructor(
         }
         return EffectArgumentTelescope(operands, premises, parameterSorts = parameterSorts.drop(1),
             entryObservations = observations).withCallbackParameters(callbackParameters.filterKeys { it > 0 }.map { (index, shape) ->
-                (index - 1) to shape.instantiate(listOf(erasedReceiver), under = index - 1)
+                (index - 1) to shape.instantiate(listOf(unusedBinderValue), under = index - 1)
             }.toMap())
     }
 

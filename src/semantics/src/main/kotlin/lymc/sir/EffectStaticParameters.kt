@@ -11,7 +11,6 @@ import lymc.core.level
 import lymc.core.max
 import lymc.core.normalize
 import lymc.core.succ
-import lymc.core.type
 
 /** A safe computation payload universe for a value type in the supplied sort. */
 fun effectPayloadUniverse(sort: CoreLevel): CoreLevel {
@@ -32,19 +31,18 @@ private fun CoreLevel.payloadUpperBound(): CoreLevel = when (this) {
 fun isEffectTypeParameter(domain: LymTerm): Boolean = domain is LymTerm.Sort
 
 private fun LymKernel.effectStaticDataSort(scope: CoreContext, domain: LymTerm): CoreLevel? {
-    if (domain.maxUniverseParameterId >= 0 || domain.maxLooseBVarIndex >= scope.size ||
+    if (domain.maxLooseBVarIndex >= scope.size ||
         whnf(scope, domain) is LymTerm.Sort) return null
     val sort = whnf(scope, infer(scope, domain)) as? LymTerm.Sort ?: return null
-    return sort.level.normalize().takeIf { it == level(1) }
+    return sort.level.normalize()
 }
 
-fun LymKernel.isEffectStaticDataType(scope: CoreContext, domain: LymTerm): Boolean = effectStaticDataSort(scope, domain) != null
+/** Closed-universe data types for a fixed Type 0 argument or a reference index. */
+fun LymKernel.isEffectStaticDataType(scope: CoreContext, domain: LymTerm): Boolean =
+    domain.maxUniverseParameterId < 0 && effectStaticDataSort(scope, domain) == level(1)
 
-/** Erased indices have ordinary Type 0 data domains in the preceding authored prefix. */
-fun LymKernel.isEffectStaticParameterDomain(scope: CoreContext, domain: LymTerm): Boolean =
-    domain == type(0) || isEffectStaticDataType(scope, domain)
-
-/** Effect callable type binders may have an open sort. Static indices retain their existing domain rule. */
+/** Check each erased binder in its actual prefix. A contract depending on an
+ * earlier type can live above Type 0, and a composition lemma can be a proof. */
 fun LymKernel.isEffectCallableStaticDomain(scope: CoreContext, domain: LymTerm): Boolean =
     effectCallableStaticDomainSort(scope, domain) != null
 

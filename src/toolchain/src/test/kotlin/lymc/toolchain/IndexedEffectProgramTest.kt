@@ -234,6 +234,33 @@ class IndexedEffectProgramTest {
         assertContains(wrong.message.orEmpty(), "type mismatch")
     }
 
+    @Test fun fixedSpecificationsKeepTheirPrerequisitesButNotAnIndependentRuntimeIndex() {
+        val source = root.resolve("indexed/Choose.lym")
+        source.parent.createDirectories()
+        val program = """
+            package indexed
+            import lym.core.*
+            public inductive class Model<n: Nat>(shape: Type): Type 1
+            public fun choose<n: Nat, k: Nat, m: Model<n>, A: Type>(
+                value: A, index: Nat, other: Nat
+            ): A #nothrow #requires static { same: index == n } #requires static { eq: k == other }
+                #ensures { result == value } = value
+            public fun run(n: Nat): Nat #nothrow #ensures { result == n } =
+                choose<1,n,Model<1>(Nat),Nat>(n,1,n)
+        """.trimIndent()
+        Files.writeString(source, program)
+        CompilationSession().use { compiler ->
+            val module = compiler.check(listOf(source), listOf(root)).modules.single()
+            val worker = assertNotNull(module.effectProgramOf(source.functionNames()("indexed.run")))
+            val call = worker.blocks.mapNotNull { it.end as? SirEffectTerminator.Invoke }.single()
+            assertEquals(3, call.typeArguments.size)
+            assertEquals(1, call.valueIndices.size)
+            Files.writeString(source, program.replace("1,n,Model<1>", "n,n,Model<n>").replace(">(n,1,n)", ">(n,n,n)"))
+            val wrong = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(source), listOf(root)) }
+            assertContains(wrong.message.orEmpty(), "independent of the caller's runtime values")
+        }
+    }
+
     @Test fun anErasedSizeIndexDeterminesTheResultTypeAndCannotBeReturnedAsData() {
         val source = root.resolve("indexed/Keep.lym")
         source.parent.createDirectories()

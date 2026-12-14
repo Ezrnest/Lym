@@ -3277,8 +3277,8 @@ class InstallationTransaction internal constructor(
             val signature = authored.specializeUniverses(instance.universeArguments)
             val staticParameters = signature.arguments.typeParameters.let { parameters ->
                 if (instance.packsValueIndices) {
-                    if (signature.valueIndexPositions.isEmpty()) throw CoreKernelException("call to '${instance.target}' has no value indices")
-                    parameters.filter { lymc.sir.isEffectTypeParameter(it.type) }
+                    if (authored.valueIndexPositions.isEmpty()) throw CoreKernelException("call to '${instance.target}' has no value indices")
+                    signature.arguments.registrationParameters(authored.valueIndexPositions)
                 } else parameters
             }
             if (instance.typeArguments.size != staticParameters.size) {

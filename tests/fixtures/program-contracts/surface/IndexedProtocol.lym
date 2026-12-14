@@ -1,0 +1,28 @@
+package protocols
+
+import lym.core.*
+import lym.program.computation.Signature
+import lym.program.semantics.*
+
+public class Counter(var value: Nat)
+
+public ghost fun unary<A: Type, B: Type>(): Signature.{0} #transparent =
+    Signature.{0}(A, { _ -> B })
+public type Protocol(A: Type, B: Type) = StateContract<unary<A,B>(),Nat,RuntimeException>
+public type Action(A: Type, B: Type, c: Counter, law: Protocol<A,B>) =
+    fun(x: A): B #throws RuntimeException #satisfies(law, state = c.value) #effects(editEffect([c.value]))
+
+public fun apply<A: Type, B: Type, law: Protocol<A,B>>(
+    c: Counter, f: Action<A,B,c,law>, x: A
+): B #throws RuntimeException #effects(editEffect([c.value]))
+    #requires static { start: law.accepts(x) }
+    #ensures { law.returned(x,old(c.value),result,c.value) }
+    #ensures throws { law.raised(x,old(c.value),error,c.value) } = f(x)
+
+public fun relay<A: Type, i: Nat, B: Type, law: Protocol<A,B>, ready: (x: A) -> law.accepts(x), D: Type>(
+    c: Counter, f: Action<A,B,c,law>, x: A, index: Nat, tag: D
+): B #throws RuntimeException #effects(editEffect([c.value]))
+    #requires static { same: i == index }
+    #ensures { law.returned(x,old(c.value),result,c.value) }
+    #ensures throws { law.raised(x,old(c.value),error,c.value) } =
+    apply<A,B,law>(c,f,x) using (ready(x))

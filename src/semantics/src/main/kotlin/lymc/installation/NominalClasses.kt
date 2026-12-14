@@ -45,7 +45,7 @@ import lymc.sir.NominalStorage
 import lymc.sir.RecordFieldBinding
 import lymc.sir.SirHeapReceiver
 import lymc.sir.SirValue
-import lymc.sir.isEffectCallableStaticDomain
+import lymc.sir.isEffectStaticDataType
 import lymc.sir.nominalTypeHead
 import lymc.sir.preludeText
 
@@ -529,7 +529,7 @@ private fun installNominalLayout(
     val family = NominalTelescope(generics, universes)
     var context = CoreContext.empty
     for (binder in generics) {
-        val valid = if (referenceOnly) kernel.isEffectCallableStaticDomain(context, binder.type)
+        val valid = if (referenceOnly) binder.type is LymTerm.Sort || kernel.isEffectStaticDataType(context, binder.type)
             else kernel.whnf(context, kernel.infer(context, binder.type)) is LymTerm.Sort
         if (!valid) {
             reject("class parameter '${binder.nameHint}' does not have a type")
