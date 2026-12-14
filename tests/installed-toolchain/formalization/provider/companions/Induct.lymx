@@ -19,11 +19,16 @@ private fun finish(rules: List<ProofRef>): ProofStep<Unit, ProofPlan> = when (ru
         ProofAction.sequence([ProofAction.simpOnly(rules), ProofAction.refl]), unit)
 }
 
-@tactic
-public fun simplifyInduction(subject: ProofRef, companion: ProofRef): ProofPlan =
-    ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(subject, [companion])]),
+private fun simplify(subject: ProofRef, companions: List<ProofRef>): ProofPlan =
+    ProofPlan.sequencePlans([ProofPlan.sequence([ProofAction.inductionWith(subject, companions)]),
         ProofPlan.allGoals(ProofPlan.complete(proofStepping(unit,
             { _: Unit -> { goal: ProofGoal -> finish(hypotheses(goal.locals())) } })))])
+
+@tactic
+public fun simplifyInduction(subject: ProofRef, companion: ProofRef): ProofPlan = simplify(subject, [companion])
+
+@tactic
+public fun simplifyBoth(subject: ProofRef, first: ProofRef, second: ProofRef): ProofPlan = simplify(subject, [first, second])
 
 @tactic
 public fun paired(subject: ProofRef, companion: ProofRef, left: ProofRef, right: ProofRef): ProofPlan =

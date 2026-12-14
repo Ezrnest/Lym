@@ -992,3 +992,11 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 - `unshiftedGuard` 的对象和态射层级都是两个参数的最大值。由 `imax` 的零点推断右侧后，与指定层级的调用比较。换成 `imax(uC,vC)` 和已知左侧 `uC` 时，`vC` 与整个 `imax(uC,vC)` 均可作右侧，拒绝省略第 2 个实参。
 
 两个附件分别为 48,560 和 48,200 字节，新进程复核分别用 1.88 和 1.93 秒。实际公理和待补定理均为空。包内仍有 `funExt`，两个证明各依赖一个只公开签名的定义，分别为 `category.through` 和 `category.guardedTarget`。这检验了在没有计算方程时选择的声明实例，不满足要求所有定义均公开的完整复核条件。原函子和自然变换结合律的独立补证仍通过。
+
+## 同一棵树中的不同容器
+
+[提供方](../../../tests/installed-toolchain/formalization/provider/shapes/Tree.lymx)用嵌套消去器实现 `rebuild`。它分别重建连接节点的两列孩子，对另外四种容器直接保留字段。两个容器的普通消去器次序相反。任意两列上的一步方程 `joinEquation` 以 `refl` 闭合。[客户](../../../tests/installed-toolchain/formalization/client/branching/Shapes.lymx)手写三个动机共同归纳，又从另一发布物导入[策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)重做同一证明。两条路线都对任意层级的标签和任意树证明 `rebuild(t) == t`。
+
+安装版 `--case shapes --case nestedTree --profile --jobs 2` 共用 65.48 秒。新客户首次定型五项用时 1,145 毫秒，同会话复查与独立恢复分别为 5 和 1,008 毫秒，均未重新定型。两次策略记录逐项一致，十个分支中仅连接节点和两个非空容器各使用两次改写。给另外四种字段逐一添加孩子假设、遗漏空分支、把第二个容器的动机写成第一个、取错成对字段，都在客户处拒绝。
+
+手写证明 30,181 字节，单独复核留下 `shapes.joinEquation`，补入其 11,686 字节的附件后完整复核用时 1.82 秒。策略直接使用透明方程，32,800 字节的证明独立复核用时 1.80 秒。对普通字段取值与以 `Type` 为标签的计算例也分别完整复核。以上证明均无公理依赖。这是逻辑计算，未给嵌套递归增加 JVM 实现。

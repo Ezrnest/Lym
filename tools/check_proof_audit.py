@@ -18,7 +18,7 @@ from check_library_changes import (
 from check_structure_proofs import category_case, context_case, subgroup_case, unit_rules_case
 from check_tactic_traces import (check_dependent, check_frames, check_grid, check_grouped, check_images, check_indexed, check_levels,
                                  check_polynomial, check_repeated, check_retry,
-                                 check_schedule, check_search, check_simplification, check_transfers)
+                                 check_schedule, check_search, check_shapes, check_simplification, check_transfers)
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -815,6 +815,10 @@ CASES = {
         "customer.explicitUniverse", variants=(("group", "customer.groupedAppend"),),
         controls=(("computation", "customer.selectedFoldResults"), ("dictionary", "customer.abstractRightUnit"),
                   ("abstraction", "customer.everyRightUnit"))),
+    "shapes": example("shapes", ["shapes/Tree.lymx"], "branching/Shapes.lymx",
+        "shapes.joinEquation", "branching.rebuilt",
+        controls=(("planned", "branching.planned"), ("fields", "branching.children"), ("higher", "branching.higher")),
+        independent=(("companions", "companions/Induct.lymx"),), inspect_client=check_shapes),
     "nestedTree": example("trees", ["trees/Tree.lymx"],
         ["customer/TreeProofs.lymx", "client/Children.lymx", "client/Paths.lymx"],
         "trees.mapSize", "customer.preservedSize", check_mismatch=True,

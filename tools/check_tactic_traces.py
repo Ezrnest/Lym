@@ -302,6 +302,30 @@ def check_grid(checker, inputs, issuer, environment, record):
     record("grid", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_shapes(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    trace, = traces
+    if trace["tactic"] != "simplifyBoth" or trace["result"] != "closed" or trace["events"][0]["operation"] != "inductWith":
+        raise RuntimeError("expected induction over the tree and both child collections")
+    closed = [e["branch"] for e in trace["events"] if e["operation"] == "refl"]
+    steps = [e["branch"] for e in trace["events"] if e["operation"] == "rewrite"]
+    nodes = ["shapes.Tree." + case for case in ("leaf", "optional", "pair", "layers", "indexed", "join")]
+    if (closed != [*nodes, "lym.core.List.nil", "lym.core.List.cons", "shapes.Chain.stop", "shapes.Chain.link"]
+            or steps != [nodes[-1]] * 2 + ["lym.core.List.cons"] * 2 + ["shapes.Chain.link"] * 2):
+        raise RuntimeError(f"unexpected nested induction branches: {closed} and rewrites: {steps}")
+    changes = [(case, f"case Tree.{case}({field})", f"case Tree.{case}({field}) with unexpected",
+                [f"constructor 'shapes.Tree.{case}' has only 0 induction hypotheses"])
+               for case, field in [("optional", "c"), ("pair", "p"), ("layers", "rows"), ("indexed", "n, row")]]
+    changes.extend([
+        ("wrongSpine", "{ ys: Chain<Tree<A>> -> Eq<Chain<Tree<A>>>(rebuildChain(ys), ys) }",
+         "{ ys: List<Tree<A>> -> Eq<List<Tree<A>>>(rebuildList(ys), ys) }", ["invalid companion motive for 'shapes.Chain'"]),
+        ("omittedEmpty", "case Chain.stop => @exact(refl)", "", ["missing constructor case 'shapes.Chain.stop'"]),
+        ("wrongChild", "children.second", "children.first", ["type mismatch"]),
+    ])
+    check_rejections(checker, inputs, issuer, environment, elapsed, changes)
+    record("shapes", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_grouped(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     if sorted(t["tactic"] for t in traces) != [

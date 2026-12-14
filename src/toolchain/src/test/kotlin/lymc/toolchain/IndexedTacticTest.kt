@@ -265,6 +265,74 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun mixedContainersGetHypothesesOnlyForTheCheckedTraversals() {
+        fun library(relative: String) = publish(relative, formal.resolve("provider/$relative").readText())
+        val inputs = listOf(library("companions/Induct.lymx"), library("shapes/Tree.lymx"))
+        val text = formal.resolve("client/branching/Shapes.lymx").readText()
+        val file = source("branching/Shapes.lymx", text)
+        CompilationSession(inputs).use { session ->
+            val log = LogicObservations(recordTactics = true)
+            val checked = session.inspect(listOf(file), roots, log)
+            for (name in listOf("rebuilt", "planned", "children", "higher")) {
+                val target = LName("branching.$name")
+                val report = checked.selectExport(target.value).owner.replayDependencies(target)
+                assertEquals(emptySet(), report.axioms)
+                val pending = if (name == "rebuilt") setOf(LName("shapes.joinEquation")) else emptySet()
+                assertEquals(pending, report.opaqueTheorems)
+            }
+            val trace = checkNotNull(log.tacticTrace).single()
+            assertEquals("simplifyBoth", trace.tactic)
+            assertEquals(listOf("shapes.Tree.join", "lym.core.List.cons", "shapes.Chain.link"),
+                trace.events.filter { it.operation == "simp" }.map { it.branch })
+            assertEquals(10, trace.events.count { it.operation == "refl" })
+            fun reject(before: String, after: String, reason: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), reason)
+            }
+            for (pattern in listOf("optional(c)", "pair(p)", "layers(rows)", "indexed(n, row)")) {
+                reject("case Tree.$pattern", "case Tree.$pattern with unexpected", "has only 0 induction hypotheses")
+            }
+            reject("case Chain.stop => @exact(refl)", "", "missing constructor case 'shapes.Chain.stop'")
+            reject("right: rebuildChain(ys) == ys", "right: rebuildList(xs) == xs",
+                "induction hypothesis depends on a different constructor field")
+            reject("{ ys: Chain<Tree<A>> -> Eq<Chain<Tree<A>>>(rebuildChain(ys), ys) }",
+                "{ ys: List<Tree<A>> -> Eq<List<Tree<A>>>(rebuildList(ys), ys) }",
+                "invalid companion motive for 'shapes.Chain'")
+            file.writeText(text)
+            session.check(listOf(file), roots)
+        }
+    }
+
+    @Test fun aPositiveOuterWrapperCannotHideANegativeInnerArgument() {
+        val text = """
+            package example
+            import lym.core.*
+            universe u
+            public inductive class Box<A: Type u>(pass: A -> Nat): Type u
+            public inductive class Bad<A: Type u>: Type u {
+                case node(children: List<Option<Box<Bad<A>>>>): Bad<A>
+            }
+        """
+        val error = assertFailsWith<LogicDiagnostic> { publish("example/Bad.lymx", text) }
+        assertContains(error.message.orEmpty(), "non-positive argument of example.Box")
+        val good = text.replace("A -> Nat", "Nat -> A")
+        val checked = publish("example/Bad.lymx", good)
+        val client = source("client/Use.lymx", """
+            package client
+            import lym.core.*
+            import example.*
+            public theorem ordinary<A: Type>(x: Bad<A>): x == x by proof {
+                @induct(x) { case Bad.node(children) => @exact(refl) }
+            }
+        """)
+        CompilationSession(listOf(checked)).use { session ->
+            val result = session.check(listOf(client), roots)
+            assertEquals(false, "example.Bad.nestedRec" in result.libraryOrigins)
+            result.selectExport("client.ordinary").owner.replay(LName("client.ordinary"))
+        }
+    }
+
     @Test fun onlyContradictoryPrimaryCasesAreSkippedWhenCompanionsAreExplicit() {
         val input = publish("paths/Types.lymx", formal.resolve("provider/paths/Types.lymx").readText())
         val client = source("client/Fixed.lymx", """

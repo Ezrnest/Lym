@@ -145,6 +145,8 @@ public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
 
 节点分支用 `childrenIH` 的类型指定孩子列表的动机。空列表分支直接证明该命题。非空列表分支中的 `childIH` 针对当前孩子，`tailIH` 针对剩余列表。
 
+[混合容器的树](../../tests/installed-toolchain/formalization/client/branching/Shapes.lymx)在同一节点上取得两个独立的伴随假设，分别关于 `List` 和另一种列表形容器 `Chain`。提供 `ProofAction.inductionWith` 的伴随动机时，按容器在受检字段中首次出现的次序排列。`Option`、一对孩子、两层列表和带长度索引的行仍可用普通 `when` 检查，但没有针对内部孩子的归纳假设。
+
 ## 11.4 实现边界
 
 通过 `@apply`、`@rewrite`、`@rewriteBack` 或 `@simpOnly` 点名源码函数时，按其 `total` 接口检查。已检查的定理和当前作用域内的证据按各自的类型使用。 [类型与证明中的调用](08-effects-purity-termination.md#83-错误类型与调用)

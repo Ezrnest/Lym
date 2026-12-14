@@ -162,6 +162,8 @@ lymc publish --module middle --source-root "$src" --output middle.lymlib \
 
 `indexed` 对照显式消去器、手写归纳、生成计划、外层归纳中的调用和依赖参数泛化后的分支。五个目标都须只补入 `balanced.join`，固定高度为零的对照 `fixed` 单独通过。脚本还核对两次运行中实际进入的构造器及三处错误证明。
 
+`shapes` 对[同一棵树中的多种字段](../tests/installed-toolchain/formalization/provider/shapes/Tree.lymx)检查受检的嵌套遍历。验证两种列表形容器的动机和归约次序，核对每次改写的位置。手写归纳使用已发布定理，策略直接使用透明方程，独立复核分别检查其依赖。
+
 `grid` 和 `frames` 分别检查行列、阶段与帧头。通过 `--case transfers` 复核[传输方向与帧头](../tests/installed-toolchain/indexed/client/Transfer.lymx)共同确定的长度。逐项放开方向、帧头、阶段后，检查实际的归纳分支和独立证明依赖。
 
 `simplification` 记录两组规则在客户中的实际顺序。禁用前提所需的组或更换局部假设时检查相应失败。`clientOnly`、`After_boxes.remove`、`withProvider` 分别核对补入零份、一份和两份证据时的待证定理和发布摘要。

@@ -63,10 +63,23 @@
 | 机制 | 生产入口已有的行为 | 下一步的判断依据 |
 | --- | --- | --- |
 | 互归纳 | 源码 `mutual` 中各族共享统一参数，各有索引。各自的 `rec` 共享动机和构造器分支。`when` 以及生成的 `cases` 只要求覆盖当前族。[有状态的匹配](acceptance.md#有状态的互归纳匹配)可逐层拆解分支字段，也可对[带索引的主体](acceptance.md#带索引消息的有状态匹配)做完整匹配，或按[索引前提](acceptance.md#带索引队列的分支覆盖)排除不可能的构造器。[跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)核对实际索引、可见性和重放 | [手写和生成归纳](acceptance.md#多动机归纳)均能限制主族的索引，回到主族时保留索引等式。继续检查复合索引和依赖字段，删除不可达分支必须有矛盾证据 |
-| 嵌套递归字段 | 独立无索引族的字段形如 `C<I<P>>`，`P` 和层级原样传入。若 `C` 是单参数、无索引、可大消去的空与头尾两构造器容器，内核可额外生成 `I.nestedRec`。按实际形状检查，构造器次序可变。[容器规则](../../../src/kernel/src/main/kotlin/lymc/core/CoreNestedSpine.kt) | 对 `Option<Tree<A>>`、成对孩子、`List<List<Tree<A>>>` 和带索引的容器分别说明需要的动机、内部假设、归约与类型保持。能通过严格正性检查的字段仍可使用普通消去器，未建立遍历规则时不能给出内部假设 |
+| 嵌套递归字段 | 独立无索引族的字段形如 `C<I<P>>`，`P` 和层级原样传入。若 `C` 是单参数、无索引、可大消去的空与头尾两构造器容器，内核可额外生成 `I.nestedRec`。按实际形状检查，构造器次序可变。[容器规则](../../../src/kernel/src/main/kotlin/lymc/core/CoreNestedSpine.kt) | [混合容器](#混合容器的归纳假设)验证两种遍历和四种普通字段可在同一族中共存。增加遍历形状前需核对动机、归约和类型保持 |
 | 源码归纳 | 手写 `@induct` 从目标取得主族动机，从归纳假设标注取得伴随动机。[树例](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)在节点取得整列假设，在非空列表分支分别取得孩子和尾部的假设 | [生成计划](acceptance.md#多动机归纳)已有单族 `ProofAction.induction` 和多动机 `ProofAction.inductionWith`，错误动机与误用外层树的假设被拒绝。后续检验复合索引和多层嵌套 |
 
 [固定索引](../../implementation/dependent-constructor-indices.md)的单族实例已覆盖复合后继和紧凑自然数字面量。值匹配可以抽象索引的整个字段，手写和生成归纳都要求对省去的分支给出矛盾证据。重复字段不产生额外等式。[行列实例](acceptance.md#多索引与重复变量)还核对两维的前驱、一个自由维度与重复变量。生成等式要求两端在新上下文中同型。[后续参数](../../implementation/dependent-constructor-indices.md#后续参数)按依赖次序在分支内重新量化。[依赖索引](../../implementation/dependent-constructor-indices.md#后一索引依赖前一索引)可使用已引入的等式搬运后一索引，也可在新的参数上重新实例化显式构造器。[三层和四层依赖](../../implementation/dependent-constructor-indices.md#多层依赖)在逐项搬运无法成型时，先检查完整载体的等式。[分支中的编号](../../implementation/dependent-constructor-indices.md#分支中的编号)不同也能按构造器区分方向。若多个索引记录了同一长度，还要[核对每个位置](../../implementation/dependent-constructor-indices.md#多个位置共同确定的字段)在分支中给出的值。
+
+### 混合容器的归纳假设
+
+[树](../../../tests/installed-toolchain/formalization/provider/shapes/Tree.lymx)的 `join` 节点同时保存一个 `List<Tree<A>>` 和一个 `Chain<Tree<A>>`。给定树的命题 `P(t)`，两类容器分别需要 `Q(xs)` 和 `R(ys)`。节点分支取得 `Q(xs)`、`R(ys)`，空分支分别证明各自的空容器命题，头尾分支用 `P(head)` 和本容器的尾部假设证明整个容器的命题。`Chain` 在声明时把非空构造器放在前面，嵌套消去器仍约定每组先空后非空。实际归约调用 `Chain.rec` 时按它的声明次序传参。[客户证明](acceptance.md#同一棵树中的不同容器)同时检验这两种次序。
+
+下列四种字段已经可以拆解。对它们做 `@induct` 时没有孩子假设。表中列出若扩充嵌套消去器必须另行论证的规则，`Q` 只指相应容器上的动机。
+
+| 字段 | 若要取得内部假设，需建立的分支与归约 |
+| --- | --- |
+| `Option<Tree<A>>` | `none` 给 `Q(none)`，`some(x)` 用 `P(x)` 得 `Q(some(x))`。空分支不调用树的递归，非空分支只递归一次 |
+| `Pair<Tree<A>, Tree<A>>` | 对 `Pair(x,y)` 同时以 `P(x)`、`P(y)` 得 `Q(Pair(x,y))`。两项来自实际两个字段，不能用一个字段的假设代替另一个 |
+| `List<List<Tree<A>>>` | 内层列表用 `P` 和内层尾部假设，外层用整行假设和外层尾部假设。两套列表动机以不同的元素类型实例化，按实际内外层空与非空构造器分别归约 |
+| `Row<Tree<A>, n>` | `Q(n,row)` 依赖长度和行。空行在零处，`more` 用 `P(x)` 和 `Q(k,tail)` 得 `Q(Succ(k),more(x,tail))`。整个节点取得与该字段的实际 `n` 相符的命题 |
 
 新增嵌套形状时先在内核检查生成签名和每条归约前后的类型，再验证源码声明、导入、重新发布及重放。容器定义或消去权限变化后，重新检查依赖它的族。 [嵌套消去跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt) · [索引匹配](../../implementation/dependent-constructor-indices.md)
 
