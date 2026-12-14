@@ -1283,7 +1283,10 @@ internal data class LogicScope(
     fun hideBindings(positions: List<Int>) = if (positions.isEmpty()) this else copy(hiddenBindings = hiddenBindings + positions)
 
     fun usesBinding(position: Int, target: LymTerm?): Boolean {
-        if (recursion != null || target?.usesOuterBinder(bindings.lastIndex - position) == true) return true
+        // Recursive calls use the checked field-to-hypothesis mapping. The presence
+        // of a recursion scope does not turn its unnamed hypotheses into data.
+        if (recursion != null && inductionOrigin(position) == null) return true
+        if (target?.usesOuterBinder(bindings.lastIndex - position) == true) return true
         if (aliases.values.any { it.depth > position && it.term?.usesOuterBinder(it.depth - 1 - position) != false }) return true
         if (facts.any { it.depth > position && it.proof.usesOuterBinder(it.depth - 1 - position) }) return true
         return (position + 1 until bindings.size).any { bindings[it].type.usesOuterBinder(it - 1 - position) }

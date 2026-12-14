@@ -100,6 +100,34 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun nestedMatchForwardsTheDependentCallbackButNotTheStructuralHypothesis() {
+        val source = """
+            package lym.core
+            public inductive class Length: Type {
+                case zero: Length
+                case next(k: Length): Length
+            }
+            public inductive class Chain<n: Length>: Type {
+                case empty: Chain<Length.zero>
+                case link<k: Length>(tail: Chain<k>): Chain<Length.next(k)>
+            }
+            public fun build<W: Length -> Type>(n: Length, w: W(n),
+                call: (k: Length, W(n)) -> Chain<k>): Chain<n> = when (n) {
+                case Length.zero => Chain.empty
+                case Length.next(m) => when (m) {
+                    case Length.zero => Chain.link<Length.zero>(Chain.empty)
+                    case Length.next(k) => Chain.link<Length.next(k)>(Chain.link<k>(call(k, w)))
+                }
+            }
+        """
+        installMatches("Build.lymx", source)
+        val error = assertFailsWith<LogicDiagnostic> {
+            installMatches("Build.lymx", source.replace("call(k, w)", "build<W>(k, w, call)"))
+        }
+        assertContains(error.message.orEmpty(), "recursive call needs a direct smaller constructor field")
+    }
+
+    @Test
     fun explicitLevelsAndTypeArgumentsDescribeTheSameApplication() {
         val source = parseLogic(SourceFile("Levels.lymx", """
             universe u
