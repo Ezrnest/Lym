@@ -298,7 +298,7 @@ internal class LogicTerms(
     private val onLookup: (String, SourceSpan, List<LName>) -> Unit,
     private val onGoal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
     private val checkedCallable: (LName) -> CallableSignature?,
-    private val checkedAccessor: (LName) -> RecordFieldBinding?,
+    private val recordBinding: (LName) -> RecordFieldBinding?,
     private val ghostParametersOf: (LName) -> Set<Int>,
     private val isNominalClass: (LName) -> Boolean,
     private val defaultDecisions: (LName, Map<Int, LName>, SourceSpan) -> List<DefaultDecisionCandidate>,
@@ -518,7 +518,7 @@ internal class LogicTerms(
             typeTerm(ast, scope)
         }
     private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, ::namedRuleGroup, visibleNames, onGoal,
-        ::proofCheckpoint, ::sourceTacticPlan, tacticLimits, onTactic) { type, field, span ->
+        ::proofCheckpoint, ::sourceTacticPlan, tacticLimits, onTactic, ::visibleProofName) { type, field, span ->
             val projection = findProjection(type, field, span)
             onLookup(field, span, listOfNotNull(projection?.field?.projection))
             projection
@@ -1238,6 +1238,14 @@ internal class LogicTerms(
         var cursor = term
         while (cursor is LymTerm.App) cursor = cursor.function
         return cursor as? LymTerm.Const
+    }
+
+    private fun checkedAccessor(projection: LName): RecordFieldBinding? =
+        recordBinding(projection)?.takeIf { it.projection == projection }
+
+    private fun visibleProofName(name: LName): LName? {
+        val source = recordBinding(name)?.projection ?: name
+        return source.takeIf { it in visibleNames }
     }
 
     private fun findProjection(receiverType: LymTerm, field: String, span: SourceSpan): ResolvedProjection? {

@@ -243,6 +243,118 @@ class OpenTermTacticTest {
         }
     }
 
+    @Test fun aPublishedQueryCanReturnALargeNumberAndDistinguishSyntaxFromEta() {
+        val source = root.resolve("producer/probes").createDirectories().resolve("Compute.lymx")
+        source.writeText("""
+            package probes
+            import lym.core.*
+            import lym.proof.plan.*
+            import lym.text.textEqual
+            private type Step = ProofStep<Unit, ProofPlan>
+            private fun fail(): Step = ProofStep.fail<Unit, ProofPlan>("unexpected comparison")
+            private fun finish(): Step = ProofStep.perform<Unit, ProofPlan>(ProofAction.refl, unit)
+
+            private fun big(): Nat = Nat.Succ(4294967296)
+            @tactic public fun atBig(h: ProofRef): ProofPlan = proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+                ProofStep.queryTerm<Unit, ProofPlan>(ProofTermQuery.natural(big()), { answer -> when (answer) {
+                    case Option.some(n) => ProofStep.perform<Unit, ProofPlan>(ProofAction.exactWith(h, [n]), unit)
+                    case Option.none => fail()
+                } })
+            } })
+
+            @tactic public fun compare(f: ProofRef, g: ProofRef): ProofPlan = proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+                ProofStep.sameHeadForm<Unit, ProofPlan>(f, g, { identical ->
+                    if (identical) fail()
+                    else ProofStep.sameTerm<Unit, ProofPlan>(f, g, { equal -> if (equal) finish() else fail() })
+                })
+            } })
+
+            @tactic public fun projectName(value: ProofRef, owner: ProofRef, field: String): ProofPlan =
+                proofStepping(unit, { _: Unit -> { goal: ProofGoal -> when (goal.target()) {
+                    case ProofTerm.equality(ProofTerm.application(ProofTerm.declaration(name), _), _) =>
+                        if (textEqual(field, name)) ProofStep.queryTerm<Unit, ProofPlan>(ProofTermQuery.argumentOf(value),
+                            { answer -> when (answer) {
+                                case Option.some(receiver) => ProofStep.sameHeadForm<Unit, ProofPlan>(owner, receiver,
+                                    { same -> if (same) finish() else fail() })
+                                case Option.none => fail()
+                            } })
+                        else fail()
+                    case _ => fail()
+                } } })
+        """.trimIndent())
+        val path = root.resolve("probes.lymlib")
+        val digest = CompilationSession().use { it.publishInterface(listOf(source), listOf(root.resolve("producer")), path).sha256 }
+        Files.delete(source)
+        val consumer = root.resolve("consumer")
+        val file = consumer.resolve("client").createDirectories().resolve("Check.lymx")
+        val text = """
+            package client
+            import probes.*
+            import lym.core.*
+            public inductive class Box(value: Nat): Type
+            public theorem at(P: Nat -> Prop, h: (i: Nat) -> P(i)): P(4294967297) by proof { @atBig(h) }
+            public theorem eta(f: Nat -> Nat, g: Nat -> Nat): f == f by proof { @compare(f, { x: Nat -> f(x) }) }
+            public theorem member(x: Box, y: Box): x.value == x.value by proof { @projectName(x.value, x, "client.Box.value") }
+        """.trimIndent()
+        CompilationSession(listOf(LogicLibraryInput(path, digest))).use { session ->
+            fun check(program: String): CheckedCompilation {
+                file.writeText(program)
+                return session.check(listOf(file), listOf(consumer))
+            }
+            val checked = check(text)
+            checked.selectExport("client.at").owner.replay(LName("client.at"))
+            assertFailsWith<LogicDiagnostic> { check(text.replace("4294967297", "1")) }
+            for ((before, after) in listOf(
+                "{ x: Nat -> f(x) }" to "f",
+                "{ x: Nat -> f(x) }" to "g",
+                "x.value, x," to "x.value, y,",
+                "client.Box.value" to "client.Box.value.\$accessor",
+            )) {
+                val failure = assertFailsWith<LogicDiagnostic> { check(text.replace(before, after)) }
+                assertContains(failure.message.orEmpty(), "unexpected comparison")
+            }
+        }
+    }
+
+    @Test fun queryOutputIncludesComputedPayloadsAndExcludesTheUnemittedContinuation() {
+        val client = root.resolve("client").createDirectories().resolve("Payload.lymx")
+        val message = "x".repeat(17_000)
+        val text = """
+            package client
+            import lym.core.*
+            import lym.proof.plan.*
+            private fun key(): String = "$message"
+            private fun close(): ProofStep<Unit, ProofPlan> =
+                ProofStep.perform<Unit, ProofPlan>(ProofAction.refl, unit)
+            private fun query(_: Unit)(_: ProofGoal): ProofStep<Unit, ProofPlan> =
+                ProofStep.queryTerm<Unit, ProofPlan>(ProofTermQuery.target, { result -> when (result) {
+                    case Option.some(_) => close()
+                    case Option.none => ProofStep.fail<Unit, ProofPlan>("$message")
+                } })
+            @tactic private fun unused(): ProofPlan = proofStepping(unit, query)
+            @tactic private fun computed(x: ProofRef): ProofPlan = proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+                ProofStep.queryTerm<Unit, ProofPlan>(ProofTermQuery.project(x, key()), { _ -> close() })
+            } })
+            public theorem payload(x: Nat): x == x by proof { @unused() }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            fun check(program: String) {
+                client.writeText(program)
+                session.check(listOf(client), listOf(root))
+            }
+            check(text)
+            for (changed in listOf(
+                text.replace("@unused()", "@computed(x)"),
+                text.replace("case Option.some(_) => close()", "case Option.some(_) => ProofStep.fail<Unit, ProofPlan>(\"$message\")"),
+                text.replace("proofStepping(unit, query)", "proofStepping(unit, { _: Unit -> { _: ProofGoal -> " +
+                    "ProofStep.fail<Unit, ProofPlan>(\"$message\") } })"),
+            )) {
+                val failure = assertFailsWith<LogicDiagnostic> { check(changed) }
+                assertContains(failure.message.orEmpty(), "output budget exhausted")
+            }
+        }
+    }
+
     @Test fun computedHandlesExpireBeforeTheNextStepEvenWhenTheTypeStillFits() {
         val client = root.resolve("client").createDirectories().resolve("Expired.lymx")
         client.writeText("""

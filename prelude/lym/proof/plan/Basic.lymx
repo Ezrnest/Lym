@@ -40,6 +40,7 @@ public inductive class ProofTermQuery: Type {
     case argumentOf(application: ProofRef): ProofTermQuery
     case project(receiver: ProofRef, field: String): ProofTermQuery
     case apply(function: ProofRef, arguments: List<ProofRef>): ProofTermQuery
+    case natural(value: Nat): ProofTermQuery
 }
 
 // Opening a binder extends only the current term query, not the proof's actual goal.
@@ -156,6 +157,7 @@ public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case runPlanWithResult(plan: Plan, resume: ProofPlanResult -> State): ProofStep<State, Plan>
     case queryTerm(query: ProofTermQuery, resume: Option<ProofRef> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case sameTerm(left: ProofRef, right: ProofRef, resume: Bool -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case sameHeadForm(left: ProofRef, right: ProofRef, resume: Bool -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case matchRules(groups: List<ProofRuleGroup>, resume: List<ProofRuleMatch> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case previewWithDependencies(rule: ProofAction, resume: Option<ProofPreview> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case save(resume: ProofBranch -> State): ProofStep<State, Plan>

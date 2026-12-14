@@ -42,7 +42,7 @@ private val optionFamily = LName("lym.core.Option")
 /** Projects the checked telescope and syntax of one actual goal into ordinary Prelude data. */
 internal class SourceProofGoal(
     private val queries: CoreTypeQueries,
-    private val visibleNames: Set<LName>,
+    private val visibleName: (LName) -> LName?,
     private val evaluator: SourceProofPlan,
     private val span: SourceSpan,
     private val recordField: (LymTerm, String) -> ResolvedProjection?,
@@ -119,7 +119,7 @@ internal class SourceProofGoal(
         private fun visibleApplication(index: Int): LymTerm.App? {
             val term = resolve(index) as? LymTerm.App ?: return null
             evaluator.chargeInspection(term)
-            if (termDependencies(term, null).any { it !in visibleNames }) return null
+            if (termDependencies(term, null).any { visibleName(it) == null }) return null
             for (slot in term.outerBinders()) {
                 val position = termContext.size - 1 - slot
                 if (position < scope.context.size && position !in references) return null
@@ -132,6 +132,7 @@ internal class SourceProofGoal(
             val context = termContext
             val term = when (query) {
                 SourceTermQuery.Target -> return option(proofReferenceName, reference(goal.goal.proposition))
+                is SourceTermQuery.Natural -> query.value?.let(CorePrelude::natLiteral)
                 is SourceTermQuery.TypeOf -> queries.infer(context, resolve(query.term))
                 is SourceTermQuery.FunctionOf -> visibleApplication(query.application)?.function
                 is SourceTermQuery.ArgumentOf -> visibleApplication(query.application)?.argument
@@ -150,6 +151,16 @@ internal class SourceProofGoal(
                 }
             }
             return option(proofReferenceName, term?.let { referenceAt(context, it) })
+        }
+
+        fun sameHeadForm(left: Int, right: Int): LymTerm {
+            charge(1)
+            val context = termContext
+            val a = queries.whnf(context, resolve(left))
+            val b = queries.whnf(context, resolve(right))
+            evaluator.chargeInspection(a)
+            evaluator.chargeInspection(b)
+            return LymTerm.Const(if (queries.hasSameStructure(a, b)) trueConstructor else falseConstructor)
         }
 
         fun sameTerm(left: Int, right: Int): LymTerm {
@@ -301,8 +312,9 @@ internal class SourceProofGoal(
     }
 
     private fun declaration(name: LName): LymTerm {
-        if (name !in visibleNames || queries.environment.lookup(name) == null) return data(termFamily, "opaque")
-        val display = name.value.split('.').filterNot { it.startsWith("\$private") }.joinToString(".")
+        val source = visibleName(name) ?: return data(termFamily, "opaque")
+        if (queries.environment.lookup(name) == null) return data(termFamily, "opaque")
+        val display = source.value.split('.').filterNot { it.startsWith("\$private") }.joinToString(".")
         return data(termFamily, "declaration", text(display))
     }
 

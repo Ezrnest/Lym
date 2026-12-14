@@ -50,6 +50,7 @@ internal sealed interface SourceTermQuery {
     data class ArgumentOf(val application: Int) : SourceTermQuery
     data class Project(val receiver: Int, val field: String) : SourceTermQuery
     data class Apply(val function: Int, val arguments: List<Int>) : SourceTermQuery
+    data class Natural(val value: BigInteger?) : SourceTermQuery
 }
 
 internal class SourceStepInput(
@@ -59,6 +60,7 @@ internal class SourceStepInput(
     val matchRules: (List<Int>) -> LymTerm,
     val queryTerm: (SourceTermQuery) -> LymTerm,
     val sameTerm: (Int, Int) -> LymTerm,
+    val sameHeadForm: (Int, Int) -> LymTerm,
     val openBinder: (Int) -> LymTerm,
     val closeBinder: (Int, Int) -> LymTerm,
     val requireGoal: () -> Unit,
@@ -310,13 +312,16 @@ internal class SourceProofPlan(
     ): SourceTacticStep = generate(implementation) {
         val input = enter()
         queries.checkTerm(CoreContext.empty, input.goal, LymTerm.Const(proofGoalName))
-        var decision = checkedDecision(LymTerm.App(LymTerm.App(plan.next, plan.state), input.goal))
+        var decision = variant(proofStepName, LymTerm.App(LymTerm.App(plan.next, plan.state), input.goal))
         while (true) {
+            chargeOutput(1)
             val (answer, type) = when (decision.name) {
                 proofStepName.child("preview"), proofStepName.child("previewWithDependencies") -> {
                     input.requireGoal()
                     val detailed = decision.name == proofStepName.child("previewWithDependencies")
-                    val action = decode(decision.fields[decision.fields.lastIndex - 1], 0) as? SourcePlanAction.Apply
+                    val rule = decision.fields[decision.fields.lastIndex - 1]
+                    chargeTree(rule, ::chargeOutput)
+                    val action = decode(rule, 0) as? SourcePlanAction.Apply
                         ?: throw CoreKernelException("tactic rule preview expects an apply or rule action")
                     input.preview(action, detailed) to queryType(optionName, if (detailed) proofPreviewName else proofApplicationName)
                 }
@@ -334,9 +339,10 @@ internal class SourceProofPlan(
                     val request = termQuery(decision.fields[decision.fields.lastIndex - 1])
                     input.queryTerm(request) to queryType(optionName, proofReferenceName)
                 }
-                proofStepName.child("sameTerm") -> {
+                proofStepName.child("sameTerm"), proofStepName.child("sameHeadForm") -> {
                     val (left, right) = decision.fields.takeLast(3)
-                    input.sameTerm(referenceIndex(left), referenceIndex(right)) to CorePrelude.boolType()
+                    val compare = if (decision.name == proofStepName.child("sameTerm")) input.sameTerm else input.sameHeadForm
+                    compare(referenceIndex(left), referenceIndex(right)) to CorePrelude.boolType()
                 }
                 proofStepName.child("openBinder") -> {
                     val slot = referenceIndex(decision.fields[decision.fields.lastIndex - 1])
@@ -348,9 +354,13 @@ internal class SourceProofPlan(
                 }
                 else -> break
             }
+            // Only the request crosses the query boundary. Its continuation stays in the
+            // generator and is metered by normalization when resumed, including captured terms.
+            chargeOutput(decision.fields.size - 1)
             queries.checkTerm(CoreContext.empty, answer, type)
-            decision = checkedDecision(LymTerm.App(decision.fields.last(), answer))
+            decision = variant(proofStepName, LymTerm.App(decision.fields.last(), answer))
         }
+        decision.fields.forEach { chargeTree(it, ::chargeOutput) }
         if (decision.name != proofStepName.child("fail")) input.requireGoal()
         when (decision.name) {
             proofStepName.child("save") -> {
@@ -397,16 +407,12 @@ internal class SourceProofPlan(
         }
     }
 
-    private fun checkedDecision(term: LymTerm): CoreConstructorView = variant(proofStepName, term).also { decision ->
-        chargeOutput(1)
-        decision.fields.forEach { chargeTree(it, ::chargeOutput) }
-    }
-
     private fun queryType(family: LName, element: LName): LymTerm =
         LymTerm.App(LymTerm.Const(family, listOf(level(0))), LymTerm.Const(element))
 
     private fun termQuery(term: LymTerm): SourceTermQuery {
         val request = variant(proofTermQueryName, term)
+        chargeOutput(1 + request.fields.size)
         return when (request.name) {
             proofTermQueryName.child("target") -> SourceTermQuery.Target
             proofTermQueryName.child("typeOf") -> SourceTermQuery.TypeOf(referenceIndex(request.fields.single()))
@@ -418,16 +424,43 @@ internal class SourceProofPlan(
                 val text = literal?.value as? CoreLiteral.TextValue
                     ?: throw CoreKernelException("a tactic projection needs a computed field name")
                 chargeGeneration(text.payloadWords())
+                chargeOutput(text.payloadWords())
                 SourceTermQuery.Project(referenceIndex(receiver), text.value)
             }
             proofTermQueryName.child("apply") ->
                 SourceTermQuery.Apply(referenceIndex(request.fields[0]), references(request.fields[1]))
+            proofTermQueryName.child("natural") -> {
+                val value = computedNatural(request.fields.single())
+                if (value != null) chargeOutput(CoreLiteral.NatValue(value).payloadWords())
+                SourceTermQuery.Natural(value)
+            }
             else -> throw CoreKernelException("unknown checked proof term query '${request.name}'")
+        }
+    }
+
+    // Transport a value only. A suspended strategy expression may contain private equations.
+    private fun computedNatural(source: LymTerm): BigInteger? {
+        val recursor = queries.environment.lookupRecursorForInductive(CorePrelude.NAT) ?: return null
+        var term = source
+        var successors = 0L
+        while (true) {
+            chargeGeneration(1)
+            val exposed = evaluation.whnf(CoreContext.empty, term)
+            val literal = (exposed as? LymTerm.Literal)?.value as? CoreLiteral.NatValue
+            if (literal != null) {
+                chargeGeneration(literal.payloadWords())
+                return literal.value.add(BigInteger.valueOf(successors))
+            }
+            val constructor = evaluation.constructorView(CoreContext.empty, recursor, exposed) ?: return null
+            if (constructor.fields.isEmpty()) return BigInteger.valueOf(successors)
+            term = constructor.fields.single()
+            successors++
         }
     }
 
     private fun typePattern(term: LymTerm): SourceTypePattern {
         val pattern = variant(proofTypePatternName, term)
+        pattern.fields.forEach { chargeTree(it, ::chargeOutput) }
         return when (pattern.name) {
             proofTypePatternName.child("goal") -> SourceTypePattern.Goal
             proofTypePatternName.child("sameType") -> SourceTypePattern.SameType(referenceIndex(pattern.fields.single()))

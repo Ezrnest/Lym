@@ -225,7 +225,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | `finish`、`fail(message)` | 前者把剩余目标交还外层证明，后者使当前尝试失败。 |
 | [`matchLocals`、`preview`、`previewWithDependencies`](#查找证据与预览规则) | 在本步查询局部证据或预览规则应用，还可读取待补项目之间的依赖。 |
 | [`matchRules`](#按目标查询规则组) | 从本次调用传入的组中选择候选，取得本步可用的定理引用、原位置和预览。 |
-| [`queryTerm`、`sameTerm`](#当前目标中的项) | 在本步的局部绑定下构造项、查询类型和比较定义相等。 |
+| [`queryTerm`、`sameTerm`、`sameHeadForm`](#当前目标中的项) | 在本步的局部绑定下构造项、查询类型和比较定义相等。 |
 | [`openBinder`、`closeBinder`](#在绑定器内构造项) | 在查询中引入新变量，核对构造的体，并把函数带回外层。 |
 | [`runPlan`](#子计划和多目标组合) | 在当前目标上运行子计划，成功和普通失败分别进入指定状态。 |
 | [`runPlanWithResult`](#子计划和多目标组合) | 在当前目标上运行子计划，按成功、普通失败或耗尽的子额度选择下一状态。 |
@@ -248,6 +248,11 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | `functionOf(app)`、`argumentOf(app)` | 将可见的核心应用 `f(a)(b)` 拆成函数 `f(a)` 和最后一个实参 `b`。不展开定义，也不丢弃类型参数。非应用、含不可见声明或已被遮住的外层绑定时返回 `none` |
 | `project(receiver, field)` | 从实际记录读取客户可见的字段，保留依赖于接收者的类型。字段不存在或不可见时返回 `none` |
 | `apply(function, arguments)` | 依次显式应用各个引用的项，允许部分应用。应用不成立时返回 `none`，不自动插入转换或字典 |
+| `natural(value)` | 将策略算出的自然数作为客户项返回，保留完整位宽。不能归约为具体自然数时返回 `none`。引用不携带计算它的私有表达式 |
+
+对于公开字段，应用拆分和 `ProofTerm.declaration` 视图按安装时核验的记录字段对应关系判断可见性。视图使用字段的逻辑名称，例如 `client.Box.value`。客户无权读取的字段仍不可见。
+
+`ProofStep.sameHeadForm(left, right, resume)` 在当前上下文中把两项分别归约到弱头正规形，比较这两个结果的完整语法结构。结果为 `false` 时仍可能定义相等。例如，变量 `f` 和函数 `{ x: Nat -> f(x) }` 的弱头正规形不同，按函数类型比较则相等。策略可用这项查询筛选运算，最终证明仍需单独核验。
 
 `ProofStep.sameTerm(left, right, resume)` 先比较两个项的类型，再按共同类型比较定义相等，把 `Bool` 交给 `resume`。此查询不产生等式证据。过期引用会报告错误。查询计入生成额度，生成的决定与载荷计入输出额度。已发布策略的私有实现只供计算策略，不能用它展开客户无权使用的方程。
 
@@ -268,7 +273,7 @@ public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, 
 | `ProofBinder.pi(domain, variable, codomain)` | 函数类型的定义域、新变量和该变量下的结果类型 |
 | `ProofBinder.lambda(domain, variable, body)` | 函数项的定义域、新变量和该变量下的函数体 |
 
-其他项返回 `Option.none`，上下文不变。定义域引用属于进入前的上下文。变量和体只在本层及其内层有效。`queryTerm` 和 `sameTerm` 可使用外层引用，`ProofTermQuery.target` 仍指原证明目标。可以嵌套打开绑定器，打开操作本身不改变证明树。
+其他项返回 `Option.none`，上下文不变。定义域引用属于进入前的上下文。变量和体只在本层及其内层有效。`queryTerm`、`sameTerm` 和 `sameHeadForm` 可使用外层引用，`ProofTermQuery.target` 仍指原证明目标。可以嵌套打开绑定器，打开操作本身不改变证明树。
 
 `ProofStep.closeBinder(variable, body, resume)` 需要最内层打开时取得的变量引用。检查器用 `body` 构造函数，对照原函数类型检查。若打开的是函数项，则用该项的类型检查。无论检查是否匹配都退出本层，成功时交给续体的是外层可用的函数引用，类型不匹配返回 `Option.none`。退出后再次打开同名同类型的变量也不能沿用旧引用。
 
@@ -377,6 +382,8 @@ theorem closeIntroduced(flag: Bool): (given: flag == true) -> flag == true by pr
 | 生成 | 65536 | 实参和尾随证明块的展开与求值、分步视图的构造与查询、字面量处理 |
 | 输出 | 4096 | 展开后计划和决定的节点与载荷。整数按位宽、文本按 UTF-16 码元计量。 |
 | 执行 | 16384 | 调度、动作、匹配、搜索和证书试验 |
+
+一步内的查询按实际发出的请求计量输出，包括查询种类、参数、列表元素、显式规则或类型模板、算出的字段名和数字载荷。留在生成器内等待回答的函数及其捕获值在求值时计入生成工作。同一后续函数不随每次中间查询重复输出。最终决定及其携带的动作、状态和子计划仍需计量。
 
 `ProofPlan.withBudget(generation, output, execution, body)` 在开始运行 `body` 时设置子额度，三个 `Nat` 实参均须在 `1..2147483647`。包装节点的生成由外层计量。子计划执行中的嵌套调用、重复和备选累计使用已生效的各层额度，回滚时保留已发生的开销。把 `withBudget` 放在 `repeat` 内会在每次重复时建立新子额度，放在 `repeat` 外则所有重复共享同一子额度。
 

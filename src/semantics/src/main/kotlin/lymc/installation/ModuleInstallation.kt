@@ -2002,9 +2002,13 @@ class InstallationTransaction internal constructor(
         }
     }
 
-    fun queryRecordAccessor(projection: LName): RecordFieldBinding? {
+    fun queryRecordAccessor(projection: LName): RecordFieldBinding? =
+        queryRecordBinding(projection)?.takeIf { it.projection == projection }
+
+    /** Checked association in either direction. Visibility remains attached to the source projection. */
+    fun queryRecordBinding(name: LName): RecordFieldBinding? {
         ensureOpen()
-        return findRecordAccessor(projection)?.takeIf { it.projection == projection }
+        return findRecordAccessor(name)
     }
 
     fun queryRuntimeDecisionProjection(scope: CoreContext, accessor: LName, receiver: LymTerm): RuntimeDecisionProjection? {

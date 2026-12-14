@@ -79,6 +79,7 @@ internal class LogicProofScripts(
     private val sourceTactic: (ProofStmt.Action, LogicScope, SourceProofPlan) -> SourceTacticCall,
     private val tacticLimits: TacticLimits,
     private val onTactic: ((TacticTrace) -> Unit)?,
+    private val visibleProofName: (LName) -> LName?,
     private val recordField: (LymTerm, String, SourceSpan) -> ResolvedProjection?,
 ) {
     fun prove(script: ProofBlock, initialScope: LogicScope, goal: LymTerm): LymTerm =
@@ -574,7 +575,7 @@ internal class LogicProofScripts(
     ): ProofProgress<LogicScope> {
         var plan = initial
         var open = start
-        val view = SourceProofGoal(queries, visibleNames, run.evaluator, run.span) { type, field ->
+        val view = SourceProofGoal(queries, visibleProofName, run.evaluator, run.span) { type, field ->
             recordField(type, field, run.span)
         }
         while (true) {
@@ -620,7 +621,7 @@ internal class LogicProofScripts(
                         groups[it.groupPosition - 1].members[it.memberPosition - 1].value
                     })
                     projection.ruleMatches(matches)
-                }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm,
+                }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm, sameHeadForm = projection::sameHeadForm,
                     openBinder = projection::openBinder, closeBinder = projection::closeBinder, requireGoal = projection::requireGoal)
             }
             when (step) {
