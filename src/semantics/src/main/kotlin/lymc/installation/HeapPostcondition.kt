@@ -125,7 +125,7 @@ internal fun checkHeapPostcondition(
 
 /** The logical projection takes a heap and the typed position of the same installed object. */
 internal class HeapObservationReader(
-    val place: CompletionObjectPlace, private val root: HeapReadProjection,
+    val place: CompletionObjectPlace, val root: HeapReadProjection,
 ) {
     val type get() = root.type
     val nominalField get() = root.nominal
@@ -199,6 +199,12 @@ internal data class HeapReadProjection(
     fun read(rank: CoreLevel, state: LymTerm, position: LymTerm): LymTerm =
         applyConstant(readPart, listOf(rank), listOf(world, whole, type, state, reference, path, position))
 
+    fun holdAt(rank: CoreLevel, state: LymTerm, position: LymTerm, saved: LymTerm, same: LymTerm): LymTerm =
+        applyConstant(partHoldsAt, listOf(rank), listOf(world, whole, type, reference, path, saved, state, position, same))
+
+    fun heldRead(rank: CoreLevel, state: LymTerm, position: LymTerm, saved: LymTerm, held: LymTerm): LymTerm =
+        applyConstant(partHoldsRead, listOf(rank), listOf(world, whole, type, reference, path, saved, state, held, position))
+
     fun afterWrites(
         kernel: LymKernel, scope: CoreContext, rank: CoreLevel, state: LymTerm, objectAt: CompletionObject,
         changes: List<CompletedProjectionChange>, facts: () -> ExitObservationProofs,
@@ -218,6 +224,12 @@ internal data class HeapReadProjection(
             val slot = (before - 1 downTo 0).firstOrNull { kernel.isDefEq(scope, heapType, at, changes[it].after) } ?: return null
             val write = when (val change = changes[slot]) {
                 is CompletedProjectionChange.Write -> change
+                is CompletedProjectionChange.Framed -> {
+                    val actual = read(rank, at, position)
+                    return change.reads.firstOrNull { it.actual == actual } ?: change.reads.firstOrNull {
+                        kernel.isTypeDefEq(scope, type, it.type) && kernel.isDefEq(scope, type, actual, it.actual)
+                    }?.copy(actual = actual)
+                }
                 is CompletedProjectionChange.Allocate -> {
                     val old = findCompletionObject(kernel, scope, known.place, change.previousObjects) ?: return null
                     val frame = applyConstant(readPartAfterAllocation, levels, listOf(world, whole, type, change.cell,
@@ -271,9 +283,7 @@ internal data class HeapReadProjection(
             if (backing == null) {
                 val written = applyConstant(readUpdatedPart, levels, listOf(world, whole, type, write.before, reference, path, write.at, value))
                 val proof = if (write.at == position) written else {
-                    val observation = listOf(world, whole, type, reference, path, value, at)
-                    val known = applyConstant(partHoldsAt, levels, observation + listOf(write.at, written))
-                    applyConstant(partHoldsRead, levels, observation + listOf(known, position))
+                    heldRead(rank, at, position, value, holdAt(rank, at, write.at, value, written))
                 }
                 return ObservedHeapEquality(type, read(rank, at, position), value, proof)
             }

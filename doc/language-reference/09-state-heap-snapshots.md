@@ -125,6 +125,8 @@ public class Box<A: Type>(private var data: MutableArray<A,3>) {
 
 若存储记录同时保存长度和数组，可以通过[逻辑选择函数](10-contracts.md#程序回调的读写和终止保证)取得数组，在属性里把长度和快照装入同一个依赖记录。每次观察都在同一个堆上确定长度和数组。替换存储后，出口观察会读新数组，只有独立的复制或保持证明才能说明内容相同。公开接口保留选取方式和类型依赖，客户不能执行私有字段访问。[依赖记录、替换与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
 
+在调用 `makeMutableArray` 这类承诺 `#modifies {}` 的函数时，调用方可以分别证明旧对象的字段和它指向的数组内容保持。这些证明保留调用前的实际值。例如在调用前已改写一个槽位，返回或抛出后保持的是更新后的数组。若允许写入该数组，单靠访问范围无法证明同一结论。[两种出口与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt) · [投影保持定理](../../prelude/lym/program/semantics/callable/ReturnedObjectFrame.lymx)
+
 目前含这种快照的属性可用于参数的出口契约和读写范围。入口判定与类不变式仍需直接字段输入。方法体内的局部证明可先取得实际数组，再显式绑定该数组的快照。
 
 ### 私有存储的公开观察

@@ -136,10 +136,25 @@ internal class ReachedHeapPostcondition(
     fun atExitValue(value: LymTerm): HeapStatePredicate =
         HeapStatePredicate(proposition, inputs + value, observations.map { it.atExitValue(value) })
 
-    fun reachedFields(): List<HeapObservationReader> =
-        observations.filterIsInstance<HeapPostObservation.Fixed>()
-            .mapNotNull { (it.observation as? HeapObservationValue.Reached)?.reader }
-            .filter { it.nominalField != null }
+    /** A nested post can require both the entry field and the allocation
+     * it selects. Resolve the latter at the actual call site. */
+    fun framedReads(current: (HeapObservationReader) -> LymTerm?): List<HeapObservationReader> {
+        val fixed = observations.map { (it as? HeapPostObservation.Fixed)?.observation }
+        return fixed.mapNotNull { item ->
+            when (item) {
+                is HeapObservationValue.Reached -> item.reader
+                is HeapObservationValue.Selected -> {
+                    val value = when (val input = fixed[item.source]) {
+                        is HeapObservationValue.Saved -> input.value
+                        is HeapObservationValue.Reached -> current(input.reader)
+                        else -> null
+                    } ?: return@mapNotNull null
+                    item.reader.map { it.instantiateArguments(listOf(value)) }
+                }
+                else -> null
+            }
+        }
+    }
 }
 
 /** Use the authored value order for the position and description premises of a heap contract. */

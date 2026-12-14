@@ -28,38 +28,34 @@ private val truth = LName("lym.core.True")
 private val frameExitPost = frameModule.child("addNominalExitFrame")
 private val frameCompletion = frameModule.child("addCompletedNominalFrame")
 private val frameExit = frameModule.child("addReachedNominalFrame")
-private val openNominalFrame = frameModule.child("openedNominalFrame")
-private val nominalFieldHoldsAt = LName("lym.program.semantics.nominalFieldHoldsAt")
-private val nominalFieldPlace = LName("lym.program.semantics.nominalFieldPlace")
-private val readNominalField = LName("lym.program.semantics.readNominalField")
 
 internal val linkedHeapFrameReferences = setOf(outsideAddress, observedFieldAtExit, trivialAtExit, conjoinAtExit,
     exitType, exitType.child("ok"), exitType.child("failed"))
 
-internal val completionFrameReferences = setOf(outsideAddress, outsideReceiver, addressObject, frameExitPost, frameCompletion, frameExit, openNominalFrame,
-    nominalFieldHoldsAt, readNominalField, nominalFieldPlace, placeAddress.child("whole"), placeAddress.child("slot")) +
-    callSiteAccessReferences + addressSeparationReferences
+internal val completionFrameReferences = setOf(outsideAddress, outsideReceiver, addressObject, frameExitPost, frameCompletion, frameExit,
+    LName("lym.program.semantics.partHolds"), LName("lym.program.semantics.nominalFieldPlace"),
+    placeAddress.child("whole"), placeAddress.child("slot")) + callSiteAccessReferences + addressSeparationReferences
 
-/** A checked access law can frame the actual value at a field of an allocation it cannot write. */
+/** A checked access law frames a typed observation of an allocation it cannot write. */
 internal class InvocationNominalFrame(
-    val place: CompletionObjectPlace, private val field: CompletionField, private val saved: LymTerm,
+    val place: CompletionObjectPlace, private val read: HeapReadProjection, private val saved: LymTerm,
     private val held: LymTerm, private val away: LymTerm,
 ) {
     fun map(transform: (LymTerm) -> LymTerm): InvocationNominalFrame =
-        InvocationNominalFrame(place.map(transform), field.map(transform), transform(saved), transform(held), transform(away))
+        InvocationNominalFrame(place.map(transform), read.map(transform), transform(saved), transform(held), transform(away))
 
     fun extendPost(rank: List<CoreLevel>, parameters: List<LymTerm>, post: LymTerm): LymTerm =
-        applyConstant(frameExitPost, rank, parameters + listOf(field.fieldType, post, field.address, field.key, saved))
+        applyConstant(frameExitPost, rank, parameters + listOf(read.whole, read.type, post, read.reference, read.path, saved))
 
     fun extendProof(
         proof: RunProof, rank: List<CoreLevel>, parameters: List<LymTerm>, program: LymTerm, before: LymTerm,
         terms: AccessBoundaryTerms, checked: LymTerm, post: LymTerm, finished: LymTerm,
-    ): LymTerm = applyConstant(proof.rule(frameCompletion, frameExit), rank, parameters + listOf(field.fieldType,
-        program, before, terms.reads, terms.writes, checked, field.address, field.key, saved, held, away, post, finished))
+    ): LymTerm = applyConstant(proof.rule(frameCompletion, frameExit), rank, parameters + listOf(read.whole, read.type,
+        program, before, terms.reads, terms.writes, checked, read.reference, read.path, saved, held, away, post, finished))
 
-    fun open(rank: List<CoreLevel>, world: LymTerm, heap: LymTerm, actual: CompletionObject, evidence: LymTerm): LymTerm =
-        applyConstant(openNominalFrame, rank, listOf(world, field.fieldType, heap, field.address, field.key, saved,
-            field.at(heap, actual), evidence))
+    fun open(rank: CoreLevel, heap: LymTerm, actual: CompletionObject, evidence: LymTerm): ObservedHeapEquality =
+        ObservedHeapEquality(read.type, read.read(rank, heap, actual.position), saved,
+            read.heldRead(rank, heap, actual.position, saved, evidence))
 }
 
 internal fun frameNominalRead(
@@ -67,10 +63,9 @@ internal fun frameNominalRead(
     reader: HeapObservationReader, actual: CompletionObject, facts: List<LymTerm>, changes: List<CompletedProjectionChange>,
     objects: List<CompletionObject>,
 ): InvocationNominalFrame? {
-    val field = checkNotNull(reader.nominalField)
     val address = applyConstant(placeAddress, emptyList(), listOf(world))
     val outside = LymTerm.Lam(address,
-        applyConstant(outsideAddress, emptyList(), listOf(world.weaken(1), field.address.weaken(1), bound(0))))
+        applyConstant(outsideAddress, emptyList(), listOf(world.weaken(1), reader.place.address.weaken(1), bound(0))))
     val apart = proveFrozenInclusion(kernel, scope, world, writes, outside) { inner, goal ->
         val premise = kernel.whnf(inner, goal) as? LymTerm.Pi ?: return@proveFrozenInclusion null
         val (head, terms) = premise.domain.constantApplication() ?: return@proveFrozenInclusion null
@@ -97,18 +92,15 @@ internal fun frameNominalRead(
             applyConstant(outsideReceiver, emptyList(), listOf(system, observed, other, distinct, address, bound(0)))
         }
     } ?: return null
-    val rank = listOf(universe)
-    val operands = listOf(world, before, field.address, field.view, field.key)
-    val location = field.at(before, actual)
     // A prior write may be the only reason the caller knows which value
     // this frame preserves. Use its proof at the invocation's own entry.
     val reached = reader.afterWrites(kernel, scope, universe, before, actual, changes) {
         ExitObservationProofs(kernel, scope, facts, includeLocalProofs = true)
     }
-    val saved = reached?.value ?: applyConstant(readNominalField, rank, operands + location)
-    val same = reached?.proof ?: CorePrelude.eqRefl(field.fieldType, saved, universe.succ())
-    val held = applyConstant(nominalFieldHoldsAt, rank, operands + listOf(location, saved, same))
-    return InvocationNominalFrame(reader.place, field, saved, held, apart)
+    val saved = reached?.value ?: reader.observe(universe, before, actual.position)
+    val same = reached?.proof ?: CorePrelude.eqRefl(reader.type, saved, universe.succ())
+    val held = reader.root.holdAt(universe, before, actual.position, saved, same)
+    return InvocationNominalFrame(reader.place, reader.root, saved, held, apart)
 }
 
 internal enum class HeapFrameExit(val member: String) {

@@ -251,7 +251,7 @@ internal class ExitObservationProofs(
         return LymTerm.Lam(equality, LymTerm.App(reverse.weaken(1), symmetric))
     }
 
-    private fun findProof(goal: LymTerm): LymTerm? {
+    fun findProof(goal: LymTerm): LymTerm? {
         val shape = shape(goal)
         val previous = answers.getOrPut(shape) { mutableListOf() }
         previous.firstOrNull { it.type == goal }?.let { return it.proof }

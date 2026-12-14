@@ -131,6 +131,15 @@ internal sealed interface CompletedProjectionChange {
             previousObjects.map { it.map(transform) })
     }
 
+    /** An invocation only preserves projections independently framed by its
+     * access law. Every other projection has unknown contents at this exit. */
+    data class Framed(
+        override val before: LymTerm, override val after: LymTerm, val reads: List<ObservedHeapEquality>,
+    ) : CompletedProjectionChange {
+        override fun map(transform: (LymTerm) -> LymTerm): Framed =
+            Framed(transform(before), transform(after), reads.map { it.map(transform) })
+    }
+
     data class SameHeap(
         override val before: LymTerm, override val after: LymTerm, val equality: LymTerm, val previousObjects: List<CompletionObject>,
     ) : CompletedProjectionChange {

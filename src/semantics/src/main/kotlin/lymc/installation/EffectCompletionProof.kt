@@ -466,16 +466,13 @@ private fun linkedCompletionGoal(
         else linkedFactoryCompletionLaw(kernel, scope, reference, callObjects[signature.name], admissions, accessor,
             posts[instance].takeIf { instance in boundTargets }, runProof)
     }
-    // A value-only conclusion can use a callee's exit observation of a
-    // field. Its frame then belongs to this invocation, even when the
-    // final goal does not mention that field.
-    fun SirHeapPost.observesField() = observations.any {
-        it.phase == SirHeapPhase.EXIT && it.projection is SirHeapProjection.Field
-    }
-    val needsFrames = heapPosts?.first?.any { it.value.observesField() } == true
+    // A value-only conclusion can use a callee's exit observation. Its
+    // frame belongs to the invocation even when the final goal is pure.
+    fun SirHeapPost.readsExit() = observations.any { it.phase == SirHeapPhase.EXIT }
+    val needsFrames = heapPosts?.first?.any { it.value.readsExit() } == true
     val frameAccess = if (!observingCalls) emptySet() else targets.filterTo(linkedSetOf()) { target ->
         val callee = linkedWorkers.callee(target.target)
-        if (!needsFrames && posts[target]?.claims?.any { it.observesField() } != true) return@filterTo false
+        if (!needsFrames && posts[target]?.claims?.any { it.readsExit() } != true) return@filterTo false
         callee.callbackPolicies.isEmpty() && callee.accessPolicy?.let { it.contract.modifies != null && it.prefixes.isEmpty() } == true
     }
     val calls = LinkedWorkerCalls.prepare(body.context, linkedWorkers, requirements, accessor, factoryCompletion = factoryLaws,
@@ -1492,13 +1489,13 @@ private sealed interface CompletionDemand {
 
     fun at(machine: CompletionMachine, result: LymTerm): RequiredCompletion = RequiredCompletion(this, post(machine, result))
 
-    fun framedReads(): List<HeapObservationReader> = when (this) {
-        is Observed -> contracts.flatMap { it.value.reachedFields() }
-        is Continue -> tail.demand.framedReads()
-        is EnterCleanup -> tail.demand.framedReads()
-        is ResumeCleanup -> tail.demand.framedReads()
-        is Iteration -> invariant?.exit?.demand?.framedReads().orEmpty()
-        is MeasuredIteration -> exit.demand.framedReads()
+    fun framedReads(current: (HeapObservationReader) -> LymTerm?): List<HeapObservationReader> = when (this) {
+        is Observed -> contracts.flatMap { it.value.framedReads(current) }
+        is Continue -> tail.demand.framedReads(current)
+        is EnterCleanup -> tail.demand.framedReads(current)
+        is ResumeCleanup -> tail.demand.framedReads(current)
+        is Iteration -> invariant?.exit?.demand?.framedReads(current).orEmpty()
+        is MeasuredIteration -> exit.demand.framedReads(current)
         else -> emptyList()
     }
 }
@@ -1809,6 +1806,14 @@ private class EffectCompletionProof(
         fun solve(): LymTerm {
             val known = ExitObservationProofs(kernel, scope, state.facts + updates.mapNotNull { it.value.readBack },
                 includeLocalProofs = true)
+            // An explicit lemma may consume a local fact about the exact
+            // frozen reads. Rewriting its inputs first can move the premise
+            // away from that fact, especially across a framed call.
+            val explicit = assertion.proof as? SirHeapAssertionProof.Explicit
+            if (explicit != null && updates.isNotEmpty()) {
+                val proofs = explicit.premises.map { known.findProof(it.applyKnownLambdas(args)) }
+                if (proofs.all { it != null }) return (args + proofs.filterNotNull()).fold(explicit.term, LymTerm::App)
+            }
             val weakened = if (updates.isEmpty()) proposition else proposition.weaken(1)
             return proveWithHeapObservations(rank, args, updates, weakened::applyKnownLambdas) { actual ->
                 when (val proof = assertion.proof) {
@@ -2854,10 +2859,15 @@ private class EffectCompletionProof(
         val rank = listOf(universe)
         val entryHeap = heapAt(machine, before)
         val system = machine.parameters.first()
-        val readers = target.demand.framedReads().toMutableList()
+        val known by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, before.facts, includeLocalProofs = true) }
+        val readers = target.demand.framedReads { reader ->
+            val owner = knownPosition(scope, before, reader.place) ?: return@framedReads null
+            reader.afterWrites(kernel, scope, universe, entryHeap, owner, before.projectionChanges) { known }?.value
+                ?: reader.observe(universe, entryHeap, owner.position)
+        }.toMutableList()
         if (posts != null && observation != null) {
             for (input in posts.claims.flatMap { it.observations }.distinct()) {
-                if (input.phase != SirHeapPhase.EXIT || input.projection !is SirHeapProjection.Field) continue
+                if (input.phase != SirHeapPhase.EXIT) continue
                 val parameter = input.receiver as? SirHeapReceiver.Parameter ?: continue
                 val place = observation.arguments[parameter] ?: continue
                 val selected = posts.layouts.select(kernel, scope, parameter, arguments.values[parameter.index])
@@ -2865,7 +2875,7 @@ private class EffectCompletionProof(
                     input.projection, posts.layouts))
             }
         }
-        val fields = readers.distinctBy { it.place.address to checkNotNull(it.nominalField).key }.mapNotNull { reader ->
+        val fields = readers.distinctBy { it.root.reference to it.root.path }.mapNotNull { reader ->
             val actual = knownPosition(scope, before, reader.place) ?: return@mapNotNull null
             frameNominalRead(kernel, scope, system, universe, entryHeap, terms.writes, reader, actual, before.facts,
                 before.projectionChanges, before.objects)
@@ -3090,7 +3100,7 @@ private class EffectCompletionProof(
                 val moved = frame.map { it.weaken(scopedDepth) }
                 val actualObject = findCompletionObject(kernel, reached, moved.place, restored)
                     ?: reject("signed call frame needs the preserved allocation")
-                moved.open(levels, world.weaken(depth), reachedHeap.weaken(depth), actualObject, held)
+                moved.open(rank, reachedHeap.weaken(depth), actualObject, held)
             }
             val reentry = captured.reentry?.let { active ->
                 val called = if (call.observation?.measuredReentry == true && !raised) {
@@ -3100,7 +3110,8 @@ private class EffectCompletionProof(
             }
             val atReach = actual.map { it.weaken(depth) }
             val factory = call.observation?.factoryCompletion?.takeUnless { raised }?.map { it.weaken(scopedDepth) }
-            var history = emptyList<CompletedProjectionChange>()
+            var history: List<CompletedProjectionChange> = if (frameFacts.isEmpty()) emptyList() else listOf(
+                CompletedProjectionChange.Framed(priorHeap.weaken(depth), reachedHeap.weaken(depth), frameFacts))
             val issued = factory?.let { receipt ->
                 val registry = atReach.registryAt(after.value.weaken(depth), heapAccessors::getValue)
                 val (_, clauses) = checkNotNull(kernel.whnf(reached, knownType).constantApplication())
@@ -3111,7 +3122,7 @@ private class EffectCompletionProof(
                     receipt.ready, receipt.model.postFamily(receipt.guard, receipt.ready), level(0))
             }
             val observedAfter = after.mapWithObjects(restored) { it.weaken(depth) }
-                .copy(facts = captured.facts + frameFacts, frozen = captured.frozen, reentry = reentry,
+                .copy(facts = captured.facts + frameFacts.map { it.proof }, frozen = captured.frozen, reentry = reentry,
                     projectionChanges = history,
                     issuedCallbacks = captured.issuedCallbacks.map { it.copy(readiness = null) } + listOfNotNull(issued))
             val state = carryVirtualReceipts(atReach, captured, observedAfter, bound(0), delta?.let { bound(depth - 1) })

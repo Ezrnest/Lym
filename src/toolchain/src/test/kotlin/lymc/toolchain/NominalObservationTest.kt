@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import lymc.artifact.ArtifactIdentity
 import lymc.core.CoreKernelException
 import lymc.elab.DeclarationCandidate
@@ -65,6 +66,58 @@ class NominalObservationTest {
         public fun tag(c: Counter): Nat #nothrow #ensures { result == c.mark } = c.tag
         public fun stored(c: Box<Nat>,value: Nat): Unit #nothrow #ensures { c.current == value } = put(c,value)
     """.trimIndent()
+
+    @Test fun anAccessFramePreservesTheCurrentProjectionOnBothExits() {
+        val file = root.resolve("kept").createDirectories().resolve("Box.lym")
+        val program = """
+            package kept
+            import lym.core.*
+            import lym.collections.array.*
+            public fun inspect<A: Type,n: Size>(src: MutableArray<A,n>,fail: Bool): Unit #terminating
+                #ensures { src.snapshot() == old(src.snapshot()) }
+                #ensures throws { src.snapshot() == old(src.snapshot()) } {
+                val first = makeMutableArray<Nat>(2,0)
+                if (fail) { throw RuntimeException("stop") }
+                val second = makeMutableArray<Nat>(3,1)
+            }
+            public class Box<A: Type>(private var data: MutableArray<A,3>) {
+                public ghost val contents: Array<A,3> = this.data.snapshot()
+                public fun hold(i: Index<3>,v: A,fail: Bool): Unit #terminating
+                    #ensures { this.contents == old(this.contents).updatedIndexed(i,v) }
+                    #ensures throws { this.contents == old(this.contents).updatedIndexed(i,v) } {
+                    this.data.setIndexed(i,v)
+                    val first = makeMutableArray<Nat>(2,0)
+                    if (fail) { throw RuntimeException("stop") }
+                    val second = makeMutableArray<Nat>(3,1)
+                }
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("kept.snapshot")
+        val published = CompilationSession().use { session ->
+            file.writeText(program)
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for (bad in listOf(
+                program.replace("val second = makeMutableArray<Nat>(3,1)\n    }", "this.data.setIndexed(i,other)\n    }")
+                    .replace("v: A,fail", "v: A,other: A,fail"),
+                program.replace("throws { this.contents == old(this.contents).updatedIndexed(i,v)", "throws { this.contents == old(this.contents)"),
+                program.replace("src: MutableArray<A,n>,fail", "src: MutableArray<A,n>,i: Index<n>,x: A,fail")
+                    .replaceFirst("val first = makeMutableArray<Nat>(2,0)", "src.setIndexed(i,x)"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(published)).use { compiler ->
+            val hold = compiler.checkLibraryFor("kept.Box").selectExport("kept.Box.hold")
+            hold.owner.replay(hold.name)
+            val proof = hold.owner.replayDependencies(hold.name)
+            assertEquals(emptySet(), proof.axioms)
+            assertTrue(proof.certificates.keys.any { it.value.endsWith(".returnedPart") })
+        }
+    }
 
     @Test fun anImageOfAnOpaqueRecordUsesTheSelectedArrayAtEachHeap() {
         val providerRoot = root.resolve("provider")
