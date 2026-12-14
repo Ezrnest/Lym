@@ -105,7 +105,7 @@ class EffectCallReplayTest {
             public fun pre(c: Cell, op: Start): Nat #terminating #nothrow #reads {c} #modifies {c.n}
                 #requires static { c.n == 0 } #requires static { c.other == 0 }
                 #ensures { c.n == Nat.Succ(old(c.n)) } = op(c)
-            public fun enter(c: Cell,d: Cell,f: Start,g: Start): Nat #throws Exception = f(c)
+            public fun enter(c: Cell,d: Cell,f: Start,g: Start): Nat = f(c)
         """)
         val name = provider.functionName("cells.enter")
         val archive = root.resolve("callback-entry.snapshot")

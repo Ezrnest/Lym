@@ -248,7 +248,7 @@ public fun apply(c: Cell, op: Start): Nat #nothrow =
     try { op(c) } catch { case caught: Failed => caught.code }
 ```
 
-若 `op` 把 `n` 从零改成一并返回一，对同一对象连续执行两次 `apply` 会先得到一，再得到 41。第二次判定看到更新后的值，跳过回调体。`#nothrow` 约束满足前提后进入的回调体。当前外层可以就地处理判定失败，或用 `#throws Exception` 允许它向外传播。其他[异常上界](08-effects-purity-termination.md#回调签名与异常上界)仍受链接证明能力限制。 [判定与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [错误句柄反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+若 `op` 把 `n` 从零改成一并返回一，对同一对象连续执行两次 `apply` 会先得到一，再得到 41。第二次判定看到更新后的值，跳过回调体。`#nothrow` 约束满足前提后进入的回调体。上例也可以省略外层的 `#nothrow` 和处理器，让 `Failed` 按默认的 [`RuntimeException` 上界](08-effects-purity-termination.md#回调签名与异常上界)向外传播。 [判定与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [错误句柄反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
 ### 程序回调的正常后件
 

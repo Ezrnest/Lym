@@ -3861,7 +3861,8 @@ class InstallationTransaction internal constructor(
         val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }
             .mapValues { (target, _) ->
                 val callee = checkedCallees.getValue(target)
-                callee.hasNormalExitProof || callee.sourceInterface.contract.exceptions.singleOrNull() == exceptionRoot
+                val signature = callee.sourceInterface
+                callee.hasNormalExitProof || signature.contract.exceptions.singleOrNull() == signature.errorBound
             } +
             group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
         // A handler may consume every failure even though the body needs a failure carrier.
@@ -3877,12 +3878,13 @@ class InstallationTransaction internal constructor(
             body.calls.directSites.any { it.target in callbackCallees }
         val localReceiptProof = !noThrow && needsReceipts && group == null && memberOwner == null &&
             constructorOwner == null && !escapesWithoutProof
-        // An open Exception bound can forward every exit of an admitted argument.
-        // Match the declared alternative, never the common carrier of narrower siblings.
-        // Correspondence still requires an issued handle or an actual callback parameter.
-        // This path creates no normal-exit certificate and cannot discharge a narrower bound.
-        val acceptsCallbackExits = noThrow || localReceiptProof ||
-            (group == null && declaredErrors.singleOrNull() == exceptionRoot)
+        // A checked worker with a fixed E can only return Exit<E, A>. Its entire E must
+        // fit one admitted alternative, not just the join of the declared roots. The
+        // lexical carrier of a polymorphic worker says nothing about an escaping error.
+        // This discharges no normal-exit obligation and grants no receipt to a caller.
+        val acceptsCarrier = declaredErrors.singleOrNull() == exceptionRoot ||
+            (coreException != null && carrier != null && installedExceptionLineage(carrier).any(declaredErrors::contains))
+        val acceptsCallbackExits = noThrow || localReceiptProof || group == null && acceptsCarrier
         if (!acceptsCallbackExits && body.calls.callbackInvocations.values.any { it.parameter != null }) {
             throw CoreKernelException("invoking an effect callback parameter needs a normal-exit proof to carry its receipt")
         }

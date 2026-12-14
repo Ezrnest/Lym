@@ -20,6 +20,30 @@ import org.junit.jupiter.api.io.TempDir
 class CallbackExceptionBoundTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anEscapingGuardMustFitOneAlternativeOfThePublicBound() {
+        val file = root.resolve("cells").createDirectories().resolve("Apply.lym")
+        val source = """
+            package cells
+            import lym.core.*
+            public class Cell(var n: Nat, var other: Nat)
+            public class Failed(var code: Nat): Exception("guard")
+            public type Start = fun(c: Cell): Nat #nothrow #requires { active: c.n == 0 } else throw Failed(41)
+            public fun apply(c: Cell, op: Start): Nat #throws Failed = op(c)
+            public class Other(): Exception("other")
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val compiled = session.check(listOf(file), listOf(root))
+            val signature = assertNotNull(compiled.effectExecutionEntry("cells.apply")).sourceInterface
+            assertEquals(false, signature.noThrow)
+            assertEquals(setOf(LName("lym.core.RuntimeException"), LName("cells.Failed")), signature.contract.exceptions.toSet())
+            for (bound in listOf("#throws Other", "", "#nothrow")) {
+                file.writeText(source.replace("#throws Failed", bound))
+                assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun onlyTheLastApplicationCarriesTheBodyBoundAcrossAStoredModule() {
         val file = root.resolve("api").createDirectories().resolve("Factory.lym")
         file.writeText("""

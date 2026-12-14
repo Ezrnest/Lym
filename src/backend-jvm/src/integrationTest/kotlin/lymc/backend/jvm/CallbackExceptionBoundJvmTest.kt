@@ -1,5 +1,6 @@
 package lymc.backend.jvm
 
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -13,6 +14,46 @@ import org.junit.jupiter.api.io.TempDir
 
 class CallbackExceptionBoundJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun forwardedGuardsEscapeAtTheirCheckedRuntimeTypeAcrossAThinInterface() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Apply.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            public class Cell(var n: Nat, var other: Nat)
+            public class Failed(var code: Nat): RuntimeException("guard")
+            public type Start = fun(c: Cell): Nat #nothrow #requires { active: c.n == 0 } else throw Failed(41)
+            public fun apply(c: Cell, op: Start): Nat = op(c)
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"),
+            listOf("cells.apply"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Use.lym")
+        client.writeText("""
+            package use
+            import lym.core.*
+            import cells.*
+            public fun relay(c: Cell, op: Start): Nat = apply(c, op)
+            public fun entry(): List<Nat> #nothrow {
+                val c = Cell(0,0)
+                val f: Start = { x -> { x.n = Nat.Succ(x.n); x.n } }
+                val a = try { relay(c,f) } catch { case e: RuntimeException => 99 }
+                val b = try { relay(c,f) } catch {
+                    case e: Failed => e.code
+                    case other: RuntimeException => 99
+                }
+                return [a,b,c.n]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("use.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("[1, 41, 1]", it.display()) }
+    }
 
     @Test fun anExceptionalFinalGroupPreservesItsCapturedReceiverAndFailure() {
         val source = root.resolve("callbacks").createDirectories().resolve("Entry.lym")
