@@ -58,6 +58,7 @@ import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
 import lymc.sir.EffectCallOperands
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectMeasure
 import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectLoopArguments
 import lymc.sir.EffectValueRefinement
@@ -3169,6 +3170,9 @@ class InstallationTransaction internal constructor(
             if (measured && candidates.any { it.sir.measure == null || !it.terminating }) {
                 throw CoreKernelException("a measured recursive group needs a measure and termination contract on every member")
             }
+            if (candidates.size > 1 && candidates.any { it.sir.measure is EffectMeasure.Relational }) {
+                throw CoreKernelException("a mutual effect group requires natural measures")
+            }
             val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet())
             val proofs = candidates.map { member ->
                 installEffectProgram(member.sir, member.definition, member.exported, member.noThrow, access = member.access,
@@ -3317,7 +3321,13 @@ class InstallationTransaction internal constructor(
         }.orEmpty()
         sir.measure?.let {
             if (!terminating) throw CoreKernelException("a recursive measure needs a #terminating declaration")
-            checkReferences(it)
+            when (it) {
+                is EffectMeasure.Natural -> checkReferences(it.term)
+                is EffectMeasure.Relational -> {
+                    checkReferences(it.relation)
+                    checkReferences(it.witness)
+                }
+            }
         }
         val boundedAccess = access?.takeIf { it.reads != null || it.modifies != null }
         val reads = boundedAccess?.reads

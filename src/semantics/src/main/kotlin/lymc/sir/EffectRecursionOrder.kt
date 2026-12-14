@@ -4,7 +4,27 @@ import java.math.BigInteger
 import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.instantiateArguments
+import lymc.core.usesOuterBinder
 import lymc.signature.preludeName
+
+/** Terms are scoped over the authored telescope. Direct relational recursion
+ * selects one data argument of a monomorphic worker and fixes a closed order. */
+sealed interface EffectMeasure {
+    fun at(arguments: List<LymTerm>): LymTerm
+    fun uses(position: Int, size: Int): Boolean
+
+    data class Natural(val term: LymTerm) : EffectMeasure {
+        override fun at(arguments: List<LymTerm>) = term.instantiateArguments(arguments)
+        override fun uses(position: Int, size: Int) = term.usesOuterBinder(size - 1 - position)
+    }
+
+    data class Relational(val parameter: Int, val relation: LymTerm, val witness: LymTerm) : EffectMeasure {
+        override fun at(arguments: List<LymTerm>) = arguments[parameter]
+        override fun uses(position: Int, size: Int) = position == parameter
+        fun goal(child: LymTerm, parent: LymTerm): LymTerm = LymTerm.App(LymTerm.App(relation, child), parent)
+    }
+}
 
 /** The declaration order, never the order in which the caller happens to use its handles. */
 class EffectRecursionOrder(members: List<LName>) {

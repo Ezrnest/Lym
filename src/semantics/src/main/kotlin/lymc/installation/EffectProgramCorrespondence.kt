@@ -47,6 +47,7 @@ import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectIterationResult
 import lymc.sir.EffectLoopBack
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectMeasure
 import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.EffectValueRefinement
@@ -771,7 +772,7 @@ internal fun checkEffectProgramCorrespondence(
         return EffectProofStep.Bind(handleType, candidate[4], next, methodCreation = creation) to next
     }
     val recursiveSlots = linkedMapOf<LName, Int>()
-    val recursionOrder = if (sir.measure != null) EffectRecursionOrder(peers.keys.toList()) else null
+    val recursionOrder = if (sir.measure is EffectMeasure.Natural) EffectRecursionOrder(peers.keys.toList()) else null
     fun peerTelescope(name: LName): EffectArgumentTelescope = peerArguments[name] ?: peers.getValue(name).arguments
     for (instance in recursiveTargets) {
         val name = instance.target
@@ -933,15 +934,8 @@ internal fun checkEffectProgramCorrespondence(
         bindParameter(proposition)
     }
     val authoredMeasureSlots = typeSlots + (firstAuthoredValueSlot until context.size)
-    fun measureAtEntry(measure: LymTerm, depth: Int): LymTerm =
-        measure.instantiateArguments(authoredMeasureSlots.map { bound(depth - 1 - it) })
-    sir.measure?.let { measure ->
-        if (measure.maxLooseBVarIndex >= authoredMeasureSlots.size ||
-            measure.firstUniverseParameterOutside(sir.universeParameters) != null) {
-            reject("recursive measure uses a binder outside its authored telescope")
-        }
-        kernel.checkTerm(context, measureAtEntry(measure, context.size), LymTerm.Const(CorePrelude.NAT))
-    }
+    fun entryArguments(depth: Int) = authoredMeasureSlots.map { bound(depth - 1 - it) }
+    if (sir.measure != null) checkWorkerMeasure(kernel, context, sir, entryArguments(context.size))
     val erasedEntrySlots = typeSlots.toSet() + (firstErasedValueSlot until context.size)
     val scopeSize = context.size
     val (systemType, errorType, workerResult) = operands(signature, coreHead(EffectCore.computation), 3)
@@ -2800,20 +2794,33 @@ internal fun checkEffectProgramCorrespondence(
                                     reject("recursive descent evidence uses a universe outside the worker's scope")
                                 }
                                 checkStaticFactReferences?.invoke(supplied, supplied)
-                                val parent = measureAtEntry(parentMeasure, scope.size)
-                                val child = childMeasure.instantiateArguments(decoded.all)
+                                val parent = parentMeasure.at(entryArguments(scope.size))
                                 val proof = specializeReply(supplied, scope.size)
-                                val order = checkNotNull(recursionOrder).relation(sir.name, end.target)
-                                try {
-                                    kernel.checkTerm(scope, proof, order.goal(child, parent))
-                                } catch (failure: CoreKernelException) {
-                                    val required = when (order) {
-                                        EffectRecursionOrder.Relation.SMALLER -> "strict decrease"
-                                        EffectRecursionOrder.Relation.AT_MOST -> "non-increase"
+                                when (parentMeasure) {
+                                    is EffectMeasure.Relational -> {
+                                        if (end.target != sir.name || childMeasure != parentMeasure) {
+                                            reject("a recursive relation must call the same registered worker")
+                                        }
+                                        val child = parentMeasure.at(decoded.all)
+                                        kernel.checkTerm(scope, proof, parentMeasure.goal(child, parent))
+                                        CheckedRecursiveDescent(child, parent, proof)
                                     }
-                                    reject("actual recursive call to '${end.target}' needs $required in registration order: ${failure.message}")
+                                    is EffectMeasure.Natural -> {
+                                        if (childMeasure !is EffectMeasure.Natural) reject("recursive call changes the measure type")
+                                        val child = childMeasure.at(decoded.all)
+                                        val order = checkNotNull(recursionOrder).relation(sir.name, end.target)
+                                        try {
+                                            kernel.checkTerm(scope, proof, order.goal(child, parent))
+                                        } catch (failure: CoreKernelException) {
+                                            val required = when (order) {
+                                                EffectRecursionOrder.Relation.SMALLER -> "strict decrease"
+                                                EffectRecursionOrder.Relation.AT_MOST -> "non-increase"
+                                            }
+                                            reject("actual recursive call to '${end.target}' needs $required in registration order: ${failure.message}")
+                                        }
+                                        CheckedRecursiveDescent(child, parent, proof)
+                                    }
                                 }
-                                CheckedRecursiveDescent(child, parent, proof)
                             } else {
                                 if (evidence != null || parentMeasure != childMeasure) {
                                     reject("recursive call to '${end.target}' changes its group's termination discipline")

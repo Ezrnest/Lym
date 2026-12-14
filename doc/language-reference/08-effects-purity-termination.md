@@ -57,11 +57,13 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 每次直接自调用都要按实参检查下降及 `#requires`。需要补充下降证据时可在调用前使用 `check { relation(smaller, current) } by proof { ... }`。 [关系与递归契约示例](../../tests/fixtures/language/checked-well-founded-recursion.lym)
 
-按语义，有状态的直接自递归也可使用这三种下降方式。例如，可以指定按游标 `Pair<Nat,Bool>` 的第一分量下降的关系。入口核验实参的可达性见证，每条递归边要证明新旧游标满足该关系。完成证明和访问范围证明分别对同一登记行、实际调用及到达的堆归纳。抛出异常时保留此前的写入。 [完成规则](../../prelude/lym/program/semantics/MeasuredGroup.lymx) · [前缀权限](../../prelude/lym/program/semantics/GroupDataAccess.lymx)
+[有状态的直接自递归](../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)也可使用关系子句。例如 `#decreases (c, Nearer, access(c))` 指定按游标 `Pair<Nat,Bool>` 的第一分量下降。入口核验实参的可达性见证，每条递归边要证明新旧游标满足该关系。完成证明和访问范围证明分别对同一登记行、实际调用及到达的堆归纳。抛出异常时保留此前的写入。 [单工作体完成规则](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [前缀权限](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx)
 
 **当前支持范围。** [全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)的单组普通形参可用关系形式，含前提和依赖返回值。下降参数须有数据类型。载体和关系可使用固定的泛型参数，不能依赖每次重新传入的值形参。见证在入口的完整上下文检查，递归调用沿实际子树继续。必要的下降证明可以是局部事实或定义相等的反身性证明。递归调用须传入全部普通实参，调用前提也须静态成立。[序列](../../tests/installed-toolchain/recursion/step/Series.lymx)把下降参数放在种子值之后，返回类型带有同一长度索引。
 
-带堆观察的前提、`ghost` 值形参、扩展方法、分组形参、互递归和[有状态程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)暂未接入关系子句。显式传递关系与可达性见证的库接口见 [`wellFoundedRec`](#库提供的递归函数与关系)。
+[有状态程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)的关系子句用于单个带 `#terminating` 的单态顶层函数。关系闭合，下降形参的类型不依赖其他实参。可逐层匹配该参数及其字段，分支内的下降证明须能沿实际匹配等式传回原参数。已验证静态前提、显式读写范围和涉及结果与可变字段的后件。
+
+全函数带堆观察的前提、`ghost` 值形参、扩展方法、分组形参和互递归暂未接入关系子句。显式传递关系与可达性见证的库接口见 [`wellFoundedRec`](#库提供的递归函数与关系)。
 
 ### 互递归
 

@@ -12,6 +12,7 @@ import lymc.core.CoreLiteral
 import lymc.core.LymTerm
 import lymc.signature.NominalFieldName
 import lymc.signature.ParameterField
+import lymc.sir.EffectMeasure
 import lymc.sir.EffectRequirement
 import lymc.sir.RecordFieldBinding
 import lymc.sir.SirCase
@@ -250,7 +251,20 @@ internal fun ReplayWriter.sirEffectFunction(function: SirEffectFunction, hasRequ
     values(function.universeParameters, ::writeInt)
     universes(function.arguments.parameterSorts)
     values(function.arguments.entryObservations, ::entryObservation)
-    optional(function.measure, ::term)
+    // Tags 0 and 1 retain the wire representation of an optional natural measure.
+    when (val measure = function.measure) {
+        null -> writeByte(0)
+        is EffectMeasure.Natural -> {
+            writeByte(1)
+            term(measure.term)
+        }
+        is EffectMeasure.Relational -> {
+            writeByte(2)
+            writeInt(measure.parameter)
+            term(measure.relation)
+            term(measure.witness)
+        }
+    }
     values(function.declaredExceptions, ::name)
     values(function.staticCalls.sorted(), ::name)
     values(function.virtualEntryRequirements) { effectRequirement ->
@@ -672,7 +686,12 @@ internal fun ReplayReader.sirEffectFunction(carrier: LymTerm?, coreCarrier: LymT
     val parameterSorts = universes()
     format(parameterSorts.size == parameters.size, "invalid effect parameter sorts")
     val entryObservations = values(::entryObservation)
-    val measure = optional(::term)
+    val measure = when (readUnsignedByte()) {
+        0 -> null
+        1 -> EffectMeasure.Natural(term())
+        2 -> EffectMeasure.Relational(index(), term(), term())
+        else -> throw IOException("unknown recursive measure")
+    }
     val declaredExceptions = values(::name)
     val staticCalls = values(::name).toSet()
     val virtualEntryRequirements = values { EffectRequirement(requirement(), term()) }

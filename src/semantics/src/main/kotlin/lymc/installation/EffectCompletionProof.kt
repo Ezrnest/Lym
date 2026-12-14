@@ -81,8 +81,8 @@ private val linkedKnownVirtualInvokeCompletion = callable.child("linkedKnownVirt
 private val linkedAllocatedPostWithGrowth = callable.child("linkedAllocatedCompletionPostWithGrowth")
 private val linkedAllocatedCapturePostWithGrowth = callable.child("linkedAllocatedCaptureCompletionPostWithGrowth")
 private val entryHeapKeepsDescriptions = semantics.child("entryHeapStepKeepsDescriptions")
-private val linkedSmallerCompletion = callable.child("LinkedSmallerWorkerCompletion")
-private val linkedMeasuredCompletion = callable.child("linkedMeasuredWorkerCompletion")
+private val linkedSmallerCompletion = callable.child("LinkedPriorWorkerCompletion")
+private val linkedMeasuredCompletion = callable.child("linkedWellFoundedWorkerCompletion")
 private val selectedWorkerFrom = callable.child("SelectedWorkerFrom")
 private val linkedGrowth = callable.child("LinkedCompletionGrowth")
 private val linkedPost = callable.child("linkedCompletionPost")
@@ -127,7 +127,7 @@ private val tableShape = semantics.child("tableShape")
 
 internal val effectCompletionReferences = setOf(codeSpec, machineType, hasCompletion, completionPost, doneCompletion,
     raisedCompletion, EffectCore.exit, truth, truth.child("intro"), linkedCompletes, linkedGrowth, linkedPost,
-    linkedSmallerCompletion, linkedMeasuredCompletion, selectedWorkerFrom,
+    linkedSmallerCompletion, linkedMeasuredCompletion, selectedWorkerFrom, naturalAccessibility, EffectLoopOperands.less,
     linkedCapturePost, entryState, entryMachine, codeKey, tableShape, measuredCompletion, measuredStateCompletion,
     measuredIterationPost, bindCompletionWithPost,
     bindDoneCompletion, bindObservedDoneCompletion, cleanupCompletionPost, continueAfterCleanupCompletion,
@@ -617,15 +617,15 @@ private fun measuredWorkerCompletionGoal(
     val link = checkNotNull(machine.linked)
     val arguments = listOf(linkedWorkers.systemAt(initial), machine.errorType, link.table, domain, family, initial.termAt(self))
     val unpacked = telescope.unpack(bound(0), accessor)
-    val measure = LymTerm.Lam(domain, checkNotNull(sir.measure).instantiateArguments(unpacked))
     val worker = LymTerm.Lam(domain, applyConstant(sir.name, sir.workerUniverses,
         List(first) { initial.termAt(it).weaken(1) } + unpacked))
     val actualArguments = List(telescope.workerDomains.size) { initial.termAt(first + it) }
+    val induction = WorkerInduction.forWorker(sir, domain, unpacked, actualArguments)
     val packet = telescope.pack(actualArguments, accessor)
     val selectedType = applyConstant(selectedWorkerFrom, levels, arguments + listOf(worker, link.base))
     val selected = initial.extend("selectedWorker", selectedType)
     val objectInputs = RecursiveObjectInputs(ownObjects.entries.toSortedMap(), admissions, heapAccessors[liveHeapProjection])
-    val theoremLevels = listOf(rank, if (ownObjects.entries.isEmpty()) level(0) else rank.succ())
+    val theoremLevels = listOf(rank, if (ownObjects.entries.isEmpty()) level(0) else rank.succ(), induction.level)
     val claims = heapPosts?.first.orEmpty()
     if (claims.isNotEmpty()) checkCompletionHeapClaims(kernel, sir, claims, checkNotNull(heapLayouts))
     val observedCalls = heapPosts?.let { (posts, layouts) -> CompletionCallPosts(posts.map { it.value }, layouts) }
@@ -671,7 +671,7 @@ private fun measuredWorkerCompletionGoal(
         val admitted = at.extend("prepared", prepared.packet.type)
         val extra = admitted.size - initial.size
         val smallerType = applyConstant(linkedSmallerCompletion, theoremLevels,
-            (arguments + listOf(link.base, measure, ready, post)).map { it.weaken(extra) } + admitted.termAt(selected.size))
+            (arguments + link.base + induction.parameters + listOf(ready, post)).map { it.weaken(extra) } + admitted.termAt(selected.size))
         val inside = admitted.extend("smaller", smallerType)
         val actual = values.map { it.weaken(2) }
         val actualMachine = current.map { it.weaken(2) }
@@ -713,9 +713,9 @@ private fun measuredWorkerCompletionGoal(
     val projections = (demand as? CompletionDemand.Observed)?.projections(current, result, computation, before).orEmpty()
     return EffectCompletionGoal(context, proposition, projections) {
         applyConstant(linkedMeasuredCompletion, theoremLevels,
-            (arguments + listOf(worker, link.base, measure, ready, post)).map { it.weaken(added) } +
+            (arguments + listOf(worker, link.base) + induction.parameters + listOf(ready, post)).map { it.weaken(added) } +
                 listOf(context.termAt(initial.size), applyEach().weaken(added - 1), packet.weaken(added), before, bound(extra),
-                    rootInputs.pack(objects, addedBinders = extra)))
+                    rootInputs.pack(objects, addedBinders = extra), induction.witness.weaken(added)))
     }
 }
 
@@ -771,7 +771,7 @@ internal class MeasuredPeer(
     private val domain = family.domain
     private val unpacked = arguments.unpack(bound(0), accessor)
     val worker = LymTerm.Lam(domain, applyConstant(name, emptyList(), prefix.map { it.weaken(1) } + unpacked))
-    val measure = LymTerm.Lam(domain, order.rank(name, checkNotNull(linked.sir.measure).instantiateArguments(unpacked)))
+    val measure = LymTerm.Lam(domain, order.rank(name, checkNotNull(linked.sir.measure).at(unpacked)))
     private val entries = admissions.parameters(arguments).toSortedMap()
     private val inputs = RecursiveObjectInputs(entries, admissions, heapAccessors[liveHeapProjection])
     private val returned = admissions.layoutOf(linked.sir.returnType)

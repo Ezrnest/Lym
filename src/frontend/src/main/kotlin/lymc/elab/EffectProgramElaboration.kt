@@ -19,6 +19,7 @@ import lymc.core.LymTerm
 import lymc.core.UncheckedDeclaration
 import lymc.core.abstractOccurrences
 import lymc.core.bound
+import lymc.core.dataUniverse
 import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
 import lymc.core.leq
@@ -34,9 +35,6 @@ import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.core.withoutUnusedLets
-import lymc.elab.proof.Equality
-import lymc.elab.proof.RewriteDirection
-import lymc.elab.proof.rewriteEqualityGoal
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.AssignStmt
 import lymc.frontend.ast.BreakStmt
@@ -85,7 +83,7 @@ import lymc.sir.EffectCleanupOperands
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.EffectIterationResult
 import lymc.sir.EffectLoopOperands
-import lymc.sir.EffectRecursionOrder
+import lymc.sir.EffectMeasure
 import lymc.sir.EffectLoopBack
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.EffectValueRefinement
@@ -713,9 +711,35 @@ internal fun prepareEffectSource(
     }
     val workerArguments = if (checkAtEntry) telescope(emptyList()) else authored
     val workerScope = if (checkAtEntry) parameters else contractParameters
-    val measure = declaration.decreases?.takeIf { declaration.requiresTermination }?.let {
-        val nat = LymTerm.Const(CorePrelude.NAT)
-        terms.expr(it.expr, workerScope, nat).also { term -> kernel.checkTerm(workerScope.context, term, nat) }
+    val measure = when {
+        !declaration.hasDecreaseClause -> null
+        !declaration.requiresTermination -> throw LogicDiagnostic(declaration.span, "an effect #decreases needs #terminating")
+        declaration.wellFoundedDecrease != null -> {
+            val clause = declaration.wellFoundedDecrease
+            if (virtual || typeParameters.isNotEmpty() || declaration.extensionMemberName != null || declaration.mutualGroup != null) {
+                throw LogicDiagnostic(clause.span, "an effect relation needs a single monomorphic top-level function")
+            }
+            val parameter = parameters.lastNamedPosition(clause.parameter)
+            if (parameter !in valueParameters.indices) {
+                throw LogicDiagnostic(clause.span, "#decreases needs the name of a value parameter")
+            }
+            val carrier = valueParameters[parameter].type.withoutInnerBinders(parameter)
+                ?: throw LogicDiagnostic(clause.span, "the decreasing parameter type must be fixed across recursive calls")
+            val universe = parameterSorts[parameter].dataUniverse()
+            if (universe == null || kernel.typeQueries().isTypeBinding(workerScope.context, carrier)) {
+                throw LogicDiagnostic(clause.span, "the decreasing parameter must have a data type")
+            }
+            val witness = recursionWitness(terms, kernel.typeQueries(), workerScope, 0, clause, carrier, universe,
+                workerScope.valueAt(parameter))
+            EffectMeasure.Relational(parameter, witness.relation, witness.tree)
+        }
+        else -> {
+            val clause = checkNotNull(declaration.decreases)
+            val nat = LymTerm.Const(CorePrelude.NAT)
+            val term = terms.expr(clause.expr, workerScope, nat)
+            kernel.checkTerm(workerScope.context, term, nat)
+            EffectMeasure.Natural(term)
+        }
     }
     return PreparedEffectSource(declaration, parameters, workerScope, EffectPeerSignature(name, workerArguments, result, measure),
         (inheritedUniverses + terms.usedUniverses()).distinct().sorted(), declaredExceptions, requirements.takeIf { checkAtEntry }.orEmpty())
@@ -751,8 +775,6 @@ internal fun elaborateEffectBody(
     }
     if ((declaration.modifiers - setOf(FunModifier.PURE, FunModifier.TERMINATING, FunModifier.EXTENSION)).isNotEmpty() ||
         declaration.params.any { it.isGhost || it.coercionRoles.isNotEmpty() } ||
-        declaration.wellFoundedDecrease != null ||
-        declaration.decreases != null && prepared.signature.measure == null ||
         declaration.noEscape.isNotEmpty() || declaration.transparent ||
         (declaration.intrinsic != null && indexedOperation == null) ||
         declaration.decisionFor != null || declaration.tacticAnnotation != null ||
@@ -1080,31 +1102,9 @@ internal fun elaborateEffectBody(
     val typePrefix = bindTypeParameters(ambient)
     val parameters = bindWorkerValues(typePrefix).let { groupAdapter?.bind(it, typePrefixDepth) ?: it }
     fun resultAt(depth: Int): LymTerm = workerResult.weaken(depth - parameters.bindings.size)
-    fun usesMeasuredParameter(position: Int): Boolean =
-        position in typePrefixDepth until parameters.bindings.size &&
-            prepared.signature.measure?.usesOuterBinder(parameters.bindings.lastIndex - position) == true
-
-    val recursionOrder = if (prepared.signature.measure != null) EffectRecursionOrder(peers.keys.toList()) else null
-    fun descent(scope: LogicScope, target: LName, child: LymTerm, current: LymTerm, span: SourceSpan): LymTerm {
-        val relation = checkNotNull(recursionOrder).relation(prepared.signature.name, target)
-        fun direct(goal: LymTerm): LymTerm? =
-            terms.assumption(scope, goal) ?: terms.naturalReflexivity(scope, goal, child)
-        fun prove(goal: LymTerm): LymTerm? = direct(goal) ?: scope.localEvidence().firstNotNullOfOrNull { evidence ->
-            val equality = Equality.read(kernel.infer(scope.context, evidence)) ?: return@firstNotNullOfOrNull null
-            val position = scope.localPosition(equality.left) ?: return@firstNotNullOfOrNull null
-            if (!usesMeasuredParameter(position)) return@firstNotNullOfOrNull null
-            val rewritten = rewriteEqualityGoal(kernel.typeQueries(), scope.context, goal, equality, evidence,
-                RewriteDirection.FORWARD) ?: return@firstNotNullOfOrNull null
-            direct(rewritten.goal)?.let { proof -> LymTerm.App(rewritten.transport, proof) }
-        }
-        prove(relation.goal(child, current))?.let { return it }
-        if (relation == EffectRecursionOrder.Relation.AT_MOST) {
-            val strict = prove(EffectRecursionOrder.Relation.SMALLER.goal(child, current))
-            if (strict != null) return listOf(child, current, strict).fold(
-                LymTerm.Const(EffectRecursionOrder.weakenStrict) as LymTerm, LymTerm::App)
-            throw LogicDiagnostic(span, "recursive call to later member '$target' needs evidence that its actual measure does not increase")
-        }
-        throw LogicDiagnostic(span, "recursive call to '$target' needs evidence that its actual measure decreases")
+    val descent = prepared.signature.measure?.let {
+        EffectDescent(terms, kernel.typeQueries(), it, name, peers.keys.toList(),
+            typePrefixDepth until parameters.bindings.size, parameters.bindings.size)
     }
 
     fun elaborateRegion(
@@ -2670,9 +2670,9 @@ internal fun elaborateEffectBody(
                         val callerMeasure = checkNotNull(prepared.signature.measure)
                         val callerArguments = callerTypesAt(scope) +
                             prepared.signature.arguments.workerDomains.indices.map { scope.valueAt(typePrefixDepth + it) }
-                        val current = callerMeasure.instantiateArguments(callerArguments)
-                        val child = measure.instantiateArguments(packetArguments)
-                        descent(scope, invocation.name, child, current, span)
+                        val current = callerMeasure.at(callerArguments)
+                        val child = measure.at(packetArguments)
+                        checkNotNull(descent).proof(scope, invocation.name, child, current, span)
                     }
                     val linked = bodyEmission.peers[invocation.name] ?: EncodedPeerCall(bodyEmission.slots, invocation.target.resultFamily(::accessor)).also {
                         bodyEmission = bodyEmission.copy(peers = bodyEmission.peers.put(invocation.name, it), slots = bodyEmission.slots + 1)
@@ -3783,7 +3783,7 @@ internal fun elaborateEffectBody(
             checked: CheckedMatchSubject = checkedMatchSubject(expression),
             enterCase: ((EffectMatchCase, CheckedMatchSubject) -> RegionMatchArm)? = null,
             naturalCase: LName? = null, terminal: Boolean = false,
-            observesSubject: Boolean = expression.observesSubject() || usesMeasuredParameter(checked.value.operand.index) ||
+            observesSubject: Boolean = expression.observesSubject() || descent?.observes(scope, checked.value.operand.index) == true ||
                 (expression.subject as? Expr.Name)?.value in mutable && expression.cases.any { it.body.hasBranchCheck() } ||
                 steps.any { it.end is SirEffectTerminator.ReadField && it.observedField?.at(scope.bindings.size) == checked.value.term },
         ): CheckedControl {
@@ -3826,8 +3826,8 @@ internal fun elaborateEffectBody(
             val evaluated = conditionValue(conditional.condition, booleanOnly)
             val (guard, isDecision, local) = evaluated
             val naturalExit = onFalse == LoopTransfer.NATURAL_EXIT
-            val observesGuard = !isDecision && !booleanOnly && local != null &&
-                (observesGuardContinuation || conditional.thenBranch.hasBranchCheck() || conditional.elseBranch.hasBranchCheck())
+            val observesGuard = !isDecision && local != null && (descent?.observes(scope, local.operand.index) == true ||
+                !booleanOnly && (observesGuardContinuation || conditional.thenBranch.hasBranchCheck() || conditional.elseBranch.hasBranchCheck()))
             if (!isDecision && (naturalExit || observesGuard)) {
                 return selectObservedBoolean(evaluated, conditional.condition.span, before, expected, loopTail, allowsReturn,
                     EffectRegionBody.Source(conditional.thenBranch), EffectRegionBody.Source(conditional.elseBranch), naturalExit,
@@ -5372,13 +5372,12 @@ internal fun elaborateEffectBody(
     }
     val hasObservedExits = observedCalls || authoredPosts.any { it is SirHeapPost &&
         (it.exit == SirPostExit.RAISED || it.observations.isNotEmpty()) }
-    // The measured-loop rule proves all exit observations together. Keep the same
+    // Measured loops and recursive calls prove all exit observations together. Keep the same
     // proposition for a field equality as for any other clause referring to that field.
-    val observesLoop = authoredPosts.isNotEmpty() && effectTerminators(region.blocks).any {
-        it is SirEffectTerminator.Loop && it.control is SirLoopControl.Measured
-    }
+    val observesInduction = authoredPosts.isNotEmpty() && (descent != null && bodyEmission.peers.isNotEmpty() ||
+        effectTerminators(region.blocks).any { it is SirEffectTerminator.Loop && it.control is SirLoopControl.Measured })
     val postconditions: List<SirEffectPost> = when {
-        observesLoop -> authoredPosts.mapIndexed { index, post ->
+        observesInduction -> authoredPosts.mapIndexed { index, post ->
             if (post is SirFieldPost) heapPost(authoredClauses[index].expr, normalScope, SirPostExit.RETURNED) else post
         }
         hasObservedExits -> authoredPosts

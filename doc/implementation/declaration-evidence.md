@@ -95,4 +95,6 @@ formal function/context value 子记录展示该成员对应的真实产物；�
 
 互递归的交付单位与登记单位相同。只要到达一个成员，整个组都要按原顺序登记，包括没有直接调用边的成员。实现摘要同时记录组边界和成员次序。复核复用[源模块回放](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt)的组安装路径，逐条核验调用、对应的证明和实际实参。未声明终止的组仍可发散。`#nothrow` 仅约束异常出口。[回归](../roadmap/v0.1.1/acceptance.md#互递归登记与终止证据)覆盖多成员正常退出证明、带度量的自递归和双向严格下降。
 
+[下降子句](../../src/semantics/src/main/kotlin/lymc/sir/EffectRecursionOrder.kt)在[重放编码](../../src/toolchain/src/main/kotlin/lymc/toolchain/ReplaySirCodec.kt)中用 0 表示未指定，用 1 加一个核心项表示自然数度量，用 2 加形参位置、闭合关系和入口见证表示关系下降。复核器在原参数和静态前提的作用域中[检查见证](../../src/semantics/src/main/kotlin/lymc/installation/WorkerInduction.kt)，即使没有递归边也要通过。每个调用点另按解出的实参验证下降。完成证明和访问证明使用同一形参投影和顺序。
+
 跨成员组的 `termination` 附件携带每个工作体的归纳步骤。安装时的[整组归纳](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)固定同一组调用句柄、代码表和注册表。对每个上界 `n`，归纳命题是所有成员在[阶段秩](../../prelude/lym/math/nat/recursion/Phase.lymx)小于 `n` 的实参上调用完成的合取。`linkedWorkerBelowStep` 按本次调用时的注册表查找已选工作体，用实际入口堆证据和更小的整组结论执行该成员的步骤。各成员可有不同的参数包和依赖结果。核验器重新构造 `natStrongRec` 证明，并将其应用于每个成员的实际入口秩。最后的 `$termination` 定理保留工作体选择和入口条件，不再假定递归调用完成。每个步骤、整组证明和各成员结论都须经 kernel 检查，任一失败则整组不能安装。

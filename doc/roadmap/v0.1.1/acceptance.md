@@ -365,6 +365,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 | `peers` | 10,963 与 24,179 | 1,530、2、1,427 | 2.31 秒 | 451 MiB |
 | `phases` | 10,499 与 25,946 | 1,520、2、1,468 | 2.00 秒 | 463 MiB |
 
+### 有状态游标的关系递归
+
+[提供方](../../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)用 `#decreases (c, Nearer, access(c))` 指定下降关系。每一步从 `(Succ(k), light)` 进入 `(k, !light)` 并把计数加一。到达零时写入并返回标志。源码同时声明静态调用前提、允许读写的字段及退出时字段与结果相等。调用者分配新对象，从真值开始，返回计数、调用结果和读回的标志。[客户定理](../../../tests/installed-toolchain/worker-evidence/relations/used/Prepared.lymx)证明两个相等的起点得到相同的准备结果。工作体的完成和访问范围由实现附件分别复核。
+
+安装版 `--profile --case relations --jobs 1` 用时 18.49 秒。客户证明 14,033 字节，单交时仍须补实现。移走源码、库及缓存后，补入 86,332 字节的实现附件，完整核验用时 1.81 秒，峰值 RSS 475 MiB，未留下公理或不透明依赖。首次、原会话复查、新进程恢复分别用 956、2、947 毫秒，分别定型 1、0、0 条客户声明。
+
+错误的准备参数、入口见证、不下降的调用、假前提、错误的退出性质或少列一个写入字段均被拒绝。[重放回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)还检查替换下降参数、关系、见证及改为每次加二的实现。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)以距离 0、1、2、5、10、23 运行，计数等于距离，返回值与对象中的标志都只在距离为偶数时为真。针对这些输入的运行观察与一般的退出契约分别核对。
+
 ### 带度量分支的依赖返回
 
 [依赖返回](../../../tests/fixtures/program-contracts/surface/MeasuredPeerReturns.lym)和[共享计数器](../../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)两个原例都以 `left(n)` 同度量调用后续成员，在 `right` 的后继分支以 `k` 调回。两者都保留静态布尔前提，结果长度由输入决定。安装版分别用 2.55、4.54 秒检查源码，未使用公理。

@@ -2722,6 +2722,28 @@ class JvmEffectValidationTest {
         }
     }
 
+    @Test fun relationalRecursionRebuildsTheCursorAndWritesEveryReachedState() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym")
+        val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
+        val walk = FixtureFunctions(source)["nested.walk"]
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        Files.delete(source)
+        val entry = assertNotNull(checked.effectExecutionEntry("nested.caller"))
+        val mir = lowerEffectToMir(entry)
+        val verified = CheckedEffectMir.verifyErasure(entry, mir)
+        assertEquals(3, mir.functions.single { it.name == walk }.parameterTypes.size)
+        val erased = setOf("access", "measureAccessibility")
+        assertTrue(mir.functions.none { it.name.substringAfterLast('.').substringBefore('$') in erased })
+        val jar = root.resolve("route.jar")
+        generateJvmFixture(verified).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10, 23)) {
+                val finalLight = n % 2 == 0
+                assertEquals("($n, ($finalLight, $finalLight))", executable.display(n))
+            }
+        }
+    }
+
     @Test fun measuredPeersPreserveEveryReturnedIndexAndTheSharedCounter() {
         val fixture = Path.of("../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym")
         val source = Files.copy(fixture, root.resolve("ranked").createDirectories().resolve(fixture.fileName))

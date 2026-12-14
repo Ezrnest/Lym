@@ -242,7 +242,7 @@ internal class VirtualEntryView(
 
 /** An authored signature available to a peer before the group has been installed. */
 data class EffectPeerSignature(
-    val name: LName, val arguments: EffectArgumentTelescope, val returnType: LymTerm, val measure: LymTerm? = null,
+    val name: LName, val arguments: EffectArgumentTelescope, val returnType: LymTerm, val measure: EffectMeasure? = null,
 ) {
     fun resultFamily(accessor: (LName) -> LName): LymTerm.Lam = arguments.resultFamily(returnType, accessor)
 

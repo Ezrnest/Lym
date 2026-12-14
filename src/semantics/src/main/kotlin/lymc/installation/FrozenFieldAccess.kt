@@ -14,6 +14,7 @@ import lymc.core.instantiateLevels
 import lymc.core.level
 import lymc.core.weaken
 import lymc.signature.NominalFieldName
+import lymc.sir.EffectLoopOperands
 import lymc.sir.NominalFieldOperand
 import lymc.sir.SirAccessBound
 import lymc.sir.SirAccessPath
@@ -35,8 +36,8 @@ private val linkedWorkerContinueAfterCleanupIndexedAccess = LName("lym.program.s
 private val linkedWorkerHandleAccess = LName("lym.program.semantics.callable.linkedWorkerHandleAccess")
 private val linkedWorkerHandleAccessWithPost = LName("lym.program.semantics.callable.linkedWorkerHandleAccessWithPost")
 private val selectedAccessWorker = LName("lym.program.semantics.callable.SelectedWorkerFrom")
-private val linkedSmallerWorkerAccess = LName("lym.program.semantics.callable.LinkedSmallerWorkerAccess")
-private val linkedMeasuredWorkerAccess = LName("lym.program.semantics.callable.linkedMeasuredWorkerAccess")
+private val linkedSmallerWorkerAccess = LName("lym.program.semantics.callable.LinkedPriorWorkerAccess")
+private val linkedMeasuredWorkerAccess = LName("lym.program.semantics.callable.linkedWellFoundedWorkerAccess")
 private val workerDataAccessWithoutEntry = LName("lym.program.semantics.workerDataAccessWithoutEntry")
 private val measuredAccess = LName("lym.program.loop.measuredComputationAccess")
 private val measuredLinkedAccess = LName("lym.program.loop.measuredComputationLinkedAccess")
@@ -79,7 +80,7 @@ internal val fieldAccessReferences = setOf(
     workerBindAccess, workerDataAccessWithoutEntry, measuredAccess, measuredLinkedAccess, measuredLinkedAccessFramed,
     nominalFieldHolds, nominalFieldView, fieldKey, heap, and.child("left"), and.child("right"),
     linkedWorkerHandleAccess, linkedWorkerHandleAccessWithPost,
-    selectedAccessWorker, linkedSmallerWorkerAccess, linkedMeasuredWorkerAccess,
+    selectedAccessWorker, linkedSmallerWorkerAccess, linkedMeasuredWorkerAccess, naturalAccessibility, EffectLoopOperands.less,
     workerHandleAccess, workerContinueAfterCleanupIndexedAccess, linkedWorkerContinueAfterCleanupIndexedAccess,
 ) + linkedCallAccessReferences + callSiteAccessReferences + frozenSlotAccessReferences + frozenReceiverAccessReferences +
     linkedHeapFrameReferences + readOnlyHeapReferences
@@ -410,10 +411,12 @@ private fun measuredFieldAccessGoal(
     val parameters = listOf(system, error, linked.calls.tableAt(initial), domain, family, initial.termAt(self))
     val unpacked = telescope.decode(bound(0), accessor)
     val packetIndices = indices.map { it.weaken(1) }
-    val measure = LymTerm.Lam(domain, checkNotNull(sir.measure).instantiateArguments(packetIndices + unpacked.workerOperands))
+    val actualArguments = List(telescope.workerDomains.size) { initial.termAt(first + it) }
+    val induction = WorkerInduction.forWorker(sir, domain, packetIndices + unpacked.workerOperands, indices + actualArguments)
+    val theoremLevels = rank + induction.level
     val worker = LymTerm.Lam(domain, applyConstant(sir.name, sir.workerUniverses,
         List(first) { initial.termAt(it).weaken(1) } + unpacked.workerOperands))
-    val packet = telescope.pack(List(telescope.workerDomains.size) { initial.termAt(first + it) }, accessor)
+    val packet = telescope.pack(actualArguments, accessor)
     val packetTerms = policy.boundary.at(body.workUniverse, system.weaken(1), unpacked.values, emptyList(), packetIndices)
     val boundary = listOf(packetTerms.reads, packetTerms.writes, packetTerms.pre).map { LymTerm.Lam(domain, it) }
     val selection = applyConstant(selectedAccessWorker, rank, parameters + listOf(worker, base))
@@ -429,8 +432,8 @@ private fun measuredFieldAccessGoal(
 
     return FieldAccessGoal(context, proposition, linked, validRanges) {
         val atPacket = context.extend("argument", domain.weaken(1))
-        val smaller = applyConstant(linkedSmallerWorkerAccess, rank,
-            (parameters + listOf(base, measure) + boundary).map { it.weaken(2) } + bound(0))
+        val smaller = applyConstant(linkedSmallerWorkerAccess, theoremLevels,
+            (parameters + base + induction.parameters + boundary).map { it.weaken(2) } + bound(0))
         val inside = atPacket.extend("smaller", smaller)
         fun atSmaller(term: LymTerm): LymTerm = term.weaken(1, 1).weaken(1)
         val actual = unpacked.map(::atSmaller)
@@ -449,8 +452,9 @@ private fun measuredFieldAccessGoal(
         val step = proveFrozenAccess(kernel, inside, listOf(system.weaken(3), error.weaken(3), actualResult, reads, writes), code,
             HeapFacts(pre, emptyList()), linked.underInduction(hypothesis), body.workUniverse, requirements)
         val each = LymTerm.Lam(domain.weaken(1), LymTerm.Lam(smaller, step))
-        applyConstant(linkedMeasuredWorkerAccess, rank,
-            (parameters + listOf(worker, base, measure) + boundary).map { it.weaken(1) } + listOf(bound(0), each, packet.weaken(1)))
+        applyConstant(linkedMeasuredWorkerAccess, theoremLevels,
+            (parameters + listOf(worker, base) + induction.parameters + boundary).map { it.weaken(1) } +
+                listOf(bound(0), each, packet.weaken(1), induction.witness.weaken(1)))
     }
 }
 

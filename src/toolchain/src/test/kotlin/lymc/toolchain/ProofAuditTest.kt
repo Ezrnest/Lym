@@ -20,11 +20,14 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.UncheckedConstructor
 import lymc.core.UncheckedInductive
+import lymc.core.bound
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
 import lymc.installation.EvidenceDeclaration
+import lymc.sir.EffectMeasure
 import lymc.sir.NominalClassRecipe
+import lymc.sir.SirEffectFunction
 import org.junit.jupiter.api.io.TempDir
 
 class ProofAuditTest {
@@ -609,6 +612,38 @@ class ProofAuditTest {
         val wrong = EffectProofs(proofs.normalExits, proofs.dataAccess, proofs.postconditions,
             termination = LymTerm.Const(LName("lym.core.Nat")), completionPoints = proofs.completionPoints)
         assertContains(fixture.check(selected.copy(steps = listOf(step.copy(effectProofs = wrong)))), "#terminating")
+    }
+
+    @Test fun workerEvidenceChecksTheActualRelationEntryWitnessAndAccessLaw() {
+        val fixture = WorkerFixture("relations", "Route.lym", "Prepared.lymx", "prepared")
+        val selected = fixture.selected
+        val step = selected.steps.single { it.candidate.replayName.value.substringBefore('$') == "nested.walk" }
+        val candidate = step.candidate as DeclarationCandidate.EffectProgram
+        val sir = candidate.sir
+        val measure = sir.measure as EffectMeasure.Relational
+        assertEquals(1, measure.parameter)
+        val proofs = checkNotNull(step.effectProofs)
+        assertNotNull(proofs.termination)
+        assertNotNull(proofs.dataAccess)
+        assertEquals(1, proofs.postconditions.size)
+        fixture.rejectSource(fixture.original.replace("#modifies { m.count, m.light }", "#modifies { m.light }"),
+            "#reads/#modifies")
+        fixture.rejectSource(fixture.original.replace("walk(m, (k, !light)", "walk(m, (Succ(k), !light)"),
+            "declared decrease")
+        fixture.rejectSource(fixture.original.replace("Nearer, access(c)", "Nearer, access((0, false))"), "AccessibilityTree")
+        val other = fixture.altered(fixture.original.replace("Succ(m.count)", "Succ(Succ(m.count))"))
+        fixture.verifyInIsolation()
+        assertContains(fixture.check(other), "worker implementation differs")
+        fun changed(order: EffectMeasure): String {
+            val edited = SirEffectFunction(sir.name, sir.parameterTypes, sir.returnType, sir.blocks,
+                sir.errorType, sir.arguments.requirements, coreErrorType = sir.coreErrorType, measure = order)
+            val revised = step.copy(candidate = candidate.copy(sir = edited))
+            return fixture.check(selected.copy(steps = selected.steps.map { if (it === step) revised else it }))
+        }
+        assertContains(changed(measure.copy(parameter = 3)), "fixed value parameter")
+        assertContains(changed(measure.copy(parameter = 2)), "type mismatch")
+        assertContains(changed(measure.copy(relation = bound(0))), "outside its authored telescope")
+        assertContains(changed(measure.copy(witness = bound(0))), "type mismatch")
     }
 
     @Test fun workerEvidenceRebuildsSimultaneousDescentForDistinctPackets() {

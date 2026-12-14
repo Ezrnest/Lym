@@ -551,6 +551,15 @@ CASES = {
     ], provider_rejections=[
         ("secondEdge", "Succ(caller(k))", "Succ(caller(n))", ["actual measure decreases"]),
     ]),
+    "relations": implementation_case("relations", "nested/Route.lym", "used/Prepared.lymx", "used.prepared", [
+        ("wrongPreparation", "prepare)(alternate)", "prepare)(Nat.Succ(alternate))", ["type mismatch"]),
+    ], provider_rejections=[
+        ("wrongWitness", "Nearer, access(c)", "Nearer, access((0, true))", ["AccessibilityTree"]),
+        ("unchanged", "walk(m, (k, !light)", "walk(m, (Succ(k), !light)", ["declared decrease"]),
+        ("wrongPremise", "(k, !light), true)", "(k, !light), false)", ["precondition"]),
+        ("wrongExit", "m.light = light", "m.light = !light", ["#ensures"]),
+        ("wrongFootprint", "#modifies { m.count, m.light }", "#modifies { m.light }", ["#reads/#modifies"]),
+    ]),
     "peers": implementation_case("peers", "nested/Peers.lym", "used/Peers.lymx", "used.decreasing", [
         ("wrongPreparation", "entry(m).prepare)(base)", "entry(m).prepare)(Nat.Succ(base))", ["type mismatch"]),
     ], provider_rejections=[

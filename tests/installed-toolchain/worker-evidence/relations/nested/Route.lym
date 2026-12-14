@@ -1,0 +1,44 @@
+package nested
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.wellfounded.AccessibilityTree
+import lym.math.nat.order.*
+import lym.math.nat.recursion.measureAccessibility
+import lym.program.linking.LinkedComputation
+
+public type Cursor = Pair<Nat, Bool>
+public type Nearer(next: Cursor, at: Cursor) = Lt<next.first, at.first>
+
+private fun access(c: Cursor): AccessibilityTree<Cursor, Nearer, c> #total =
+    measureAccessibility<Cursor>({ x -> x.first }, c)
+
+public class Meter(var count: Nat, var light: Bool)
+
+public fun walk(m: Meter, c: Cursor, enabled: Bool): Bool #terminating #nothrow
+    #requires static { enabled == true }
+    #decreases (c, Nearer, access(c))
+    #reads { m.count } #modifies { m.count, m.light }
+    #ensures { m.light == result }
+= when (c) {
+    case Pair(distance, light) => when (distance) {
+        case Zero => {
+            m.light = light
+            light
+        }
+        case Succ(k) => {
+            check { Nearer((k, !light), (Succ(k), light)) } by proof { @exact(ltSucc(k)) }
+            m.count = Succ(m.count)
+            walk(m, (k, !light), true)
+        }
+    }
+}
+
+public fun caller(n: Nat): Pair<Nat, Pair<Bool, Bool>> #terminating #nothrow {
+    val meter = Meter(0, true)
+    val answer = walk(meter, (n, true), true)
+    return (meter.count, (answer, meter.light))
+}
+
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Pair<Nat, Pair<Bool, Bool>>> #transparent = caller(n)

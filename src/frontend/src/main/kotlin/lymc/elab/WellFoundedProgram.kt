@@ -75,11 +75,12 @@ private class RecursionOperator(
     val name: LName, val types: List<LymTerm>, val inputs: List<PureValue>,
 )
 
-private fun relationOperator(
-    terms: LogicTerms, kernel: CoreTypeQueries, root: RecursiveParameters, clause: WellFoundedDecreaseClause,
-    carrier: LymTerm, universe: CoreLevel, motive: LymTerm, input: PureValue,
-): RecursionOperator {
-    val scope = root.scope
+internal class RecursionWitness(val relation: LymTerm, val tree: LymTerm)
+
+internal fun recursionWitness(
+    terms: LogicTerms, kernel: CoreTypeQueries, scope: LogicScope, staticCount: Int, clause: WellFoundedDecreaseClause,
+    carrier: LymTerm, universe: CoreLevel, input: LymTerm,
+): RecursionWitness {
     // Resolve in the original scope first. A local relation can shadow a global
     // one even if it is subsequently rejected as a varying argument.
     val relationType = LymTerm.Pi(carrier, LymTerm.Pi(carrier.weaken(1), prop()))
@@ -87,17 +88,16 @@ private fun relationOperator(
     kernel.checkArgument(scope.context, relation, relationType, clause.relation.span) {
         "#decreases needs a binary relation on the decreasing parameter type"
     }
-    if (relation.withoutInnerBinders(scope.bindings.size - root.prefix.bindings.size) == null) {
+    if (relation.withoutInnerBinders(scope.bindings.size - staticCount) == null) {
         throw LogicDiagnostic(clause.relation.span, "the relation must be fixed across recursive calls")
     }
     val tree: LymTerm = LymTerm.Const(LName("lym.logic.wellfounded.AccessibilityTree"), listOf(universe))
-    val access = listOf(carrier, relation, input.term).fold(tree, LymTerm::App)
+    val access = listOf(carrier, relation, input).fold(tree, LymTerm::App)
     val witness = terms.expr(clause.witness, scope, access)
     kernel.checkArgument(scope.context, witness, access, clause.witness.span) {
         "#decreases needs an AccessibilityTree for the declared relation and entry argument"
     }
-    return RecursionOperator(wellFoundedRecursor, listOf(carrier, relation, motive), listOf(
-        input, PureValue(SirValue.Ghost(witness), witness)))
+    return RecursionWitness(relation, witness)
 }
 
 private fun recursiveStep(
@@ -192,7 +192,9 @@ internal fun wellFoundedProgram(
     val levels = listOf(inputs.universe, resultSort.level)
     val input = inputs.initial()
     val operator = if (clause != null) {
-        relationOperator(terms, kernel, root, clause, carrier, inputs.universe, motive, input)
+        val witness = recursionWitness(terms, kernel, scope, count, clause, carrier, inputs.universe, input.term)
+        RecursionOperator(wellFoundedRecursor, listOf(carrier, witness.relation, motive), listOf(
+            input, PureValue(SirValue.Ghost(witness.tree), witness.tree)))
     } else {
         RecursionOperator(measureRecursor, listOf(carrier, motive, inputs.rank(checkNotNull(measure))), listOf(input))
     }

@@ -56,6 +56,8 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 [效果程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt) 先由 `prepareEffectSource` 准备参数、前提和结果，再由 `elaborateEffectBody` 构造核心计算与 `SirEffectFunction`。可变局部以独立身份跟踪当前槽位。分支汇合传递外层仍可见的状态，循环区分回边、退出和函数返回。异常路径保留抛出前的更新，清理代码须处理实际到达的出口。安装时根据声明要求核验访问范围、退出、终止和后件证据。支持范围见[效果与终止](../language-reference/08-effects-purity-termination.md)。
 
+对声明关系的单个效果工作体，前端共用全函数的见证检查，在原参数作用域保留关系和可达性见证。[调用点的下降证明](../../src/frontend/src/main/kotlin/lymc/elab/EffectDescent.kt)以实际子参数和入口参数为目标。若入口参数或其字段经过多层构造器匹配，按从外到内的顺序使用匹配等式，将分支中的证明逐层传回原目标。对自然数度量的登记组仍按声明次序决定每条边需要严格下降还是允许相等。
+
 ## 未实现声明
 
 [普通接口](../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt) 支持父记录、方法、规律和 `context val` 字段，拒绝默认实现、默认证明及默认字段值。`object` 必须给出具体目标接口类型，按记录构造器的字段顺序核对方法实现和规律证明。缺失、重复或未知成员会产生诊断。引用协议经 `elaborateReferenceProtocol` 单独处理。见[接口与规律](checked-interface-laws.md#方法与规律)。
