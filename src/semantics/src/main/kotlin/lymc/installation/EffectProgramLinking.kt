@@ -4,9 +4,7 @@ import java.math.BigInteger
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
-import lymc.core.CoreOccurrenceSpecialization
 import lymc.core.CorePrelude
-import lymc.core.LDeclarationKind
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
@@ -14,6 +12,7 @@ import lymc.core.UncheckedDeclaration
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.level
+import lymc.core.substituteConstants
 import lymc.core.termDependencies
 import lymc.core.weaken
 import lymc.signature.preludeName
@@ -271,33 +270,32 @@ internal class EffectDispatchImage(
     /** Inline only the checked code missing from the author's public imports. The
      * resulting entry must still typecheck there, without installing any private names. */
     private fun closeDeployment(type: LymTerm, raw: LymTerm, external: Collection<CheckedModule>): LymTerm {
-        val definitions = linkedMapOf<LName, LymTerm>()
-        val pending = ArrayDeque(termDependencies(raw, null))
+        val active = mutableMapOf<LName, UncheckedDeclaration>()
+        val closed = mutableMapOf<LName, UncheckedDeclaration>()
+        val pending = ArrayDeque<LName>()
+        fun visit(body: LymTerm) {
+            for (name in termDependencies(body, null)) {
+                if (name in closed || publication.environment.lookup(name) != null || external.none { it.ownsDeclaration(name) }) continue
+                if (name in active) reject("cyclic private deployment equation '$name'")
+                pending.addLast(name)
+            }
+        }
+        visit(raw)
         while (pending.isNotEmpty()) {
-            val name = pending.removeFirst()
-            if (name in definitions || publication.environment.lookup(name) != null || external.none { it.ownsDeclaration(name) }) continue
-            val declaration = kernel.environment.lookup(name)
-            if (declaration?.kind != LDeclarationKind.CHECKED_DEFINITION || declaration.universeParameters.isNotEmpty()) {
-                reject("cannot close private deployment reference '$name'")
+            val name = pending.removeLast()
+            if (name in closed) continue
+            val ready = active.remove(name)
+            if (ready != null) {
+                closed[name] = ready.copy(value = checkNotNull(ready.value).substituteConstants(closed))
+                continue
             }
-            val body = declaration.value ?: reject("missing deployment equation '$name'")
-            definitions[name] = body
-            pending.addAll(termDependencies(body, null))
+            val declaration = external.firstNotNullOfOrNull { it.workerEquation(name) }
+                ?: reject("cannot close private deployment reference '$name'")
+            active[name] = declaration
+            pending.addLast(name)
+            visit(checkNotNull(declaration.value))
         }
-        val closed = mutableMapOf<LName, LymTerm>()
-        fun substitute(term: LymTerm, dependencies: Collection<LName>): LymTerm {
-            if (dependencies.isEmpty()) return term
-            return CoreOccurrenceSpecialization(dependencies.map { LymTerm.Const(it) to closed.getValue(it) }, 0)(term)
-        }
-        val dependencies = definitions.mapValues { (_, body) -> termDependencies(body, null).intersect(definitions.keys) }
-        while (closed.size < definitions.size) {
-            val before = closed.size
-            for ((name, required) in dependencies) if (name !in closed && required.all(closed::containsKey)) {
-                closed[name] = substitute(definitions.getValue(name), required)
-            }
-            if (closed.size == before) reject("cyclic private deployment equations")
-        }
-        val result = substitute(raw, termDependencies(raw, null).intersect(closed.keys))
+        val result = raw.substituteConstants(closed)
         if (!kernel.isDefEq(CoreContext.empty, type, raw, result)) reject("closing a deployment changes the checked computation")
         return result
     }
@@ -661,10 +659,8 @@ internal class EffectDispatchImage(
             val declaration = checkNotNull(kernel.environment.lookup(program.name))
             // Publish the actual deployment after delta-reducing precisely its checked static edges.
             // No private effect symbols are required to use the resulting computation equation.
-            val worker = program.staticCalls.sorted().fold(checkNotNull(declaration.value)) { body, target ->
-                val leaf = checkNotNull(kernel.environment.lookup(target)?.value)
-                CoreOccurrenceSpecialization(LymTerm.Const(target), leaf, 0)(body)
-            }
+            val leaves = program.staticCalls.associateWith { checkNotNull(kernel.environment.lookup(it)) }
+            val worker = checkNotNull(declaration.value).substituteConstants(leaves)
             if (!kernel.isDefEq(CoreContext.empty, declaration.type, head, worker)) {
                 reject("closed static worker '${program.name}' changes its checked computation")
             }

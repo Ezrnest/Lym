@@ -8,6 +8,28 @@ import kotlin.test.assertSame
 
 class CoreTelescopeSubstitutionTest {
     @Test
+    fun closedConstantsUseEachOccurrencesUniverseArgumentsWithoutCapturingBinders() {
+        val name = LName("helpers.choose")
+        val retained = LName("helpers.other")
+        fun body(u: CoreLevel, v: CoreLevel) = LymTerm.Lam(LymTerm.Sort(u),
+            LymTerm.App(LymTerm.Const(retained, listOf(v)), bound(0)))
+        val original = body(CoreLevel.Param(7), CoreLevel.Param(2))
+        val helper = UncheckedDeclaration(name, prop(), original, universeParameters = listOf(7, 2))
+        val also = UncheckedDeclaration(retained, prop(), prop(), universeParameters = listOf(5))
+        val first = LymTerm.Const(name, listOf(level(0), level(3)))
+        val second = LymTerm.Const(name, listOf(CoreLevel.Param(2), level(0)))
+        val source = LymTerm.Lam(first, LymTerm.App(second, first))
+        val actual = source.substituteConstants(mapOf(name to helper, retained to also)) as LymTerm.Lam
+        assertEquals(body(level(0), level(3)), actual.domain)
+        assertEquals(body(CoreLevel.Param(2), level(0)), (actual.body as LymTerm.App).function)
+        assertSame(actual.domain, actual.body.argument)
+        for (invalid in listOf(helper.copy(value = null), helper.copy(value = bound(0)),
+            helper.copy(universeParameters = listOf(2)), helper.copy(name = retained))) {
+            assertFailsWith<IllegalArgumentException> { source.substituteConstants(mapOf(name to invalid)) }
+        }
+    }
+
+    @Test
     fun substitutesBelowRetainedBindersWithoutOpeningUnusedArguments() {
         val shared = LymTerm.App(bound(1), bound(4))
         val source = LymTerm.App(shared, LymTerm.Lam(shared, LymTerm.Pi(shared, shared)))

@@ -195,6 +195,26 @@ fun LymTerm.abstractOccurrences(occurrence: LymTerm): LymTerm? {
 /** Instantiate a declaration's numbered universe parameters in an untrusted candidate term. */
 fun LymTerm.instantiateLevels(levels: Map<Int, CoreLevel>): LymTerm = substituteLevelParams(levels)
 
+/** Simultaneous syntactic substitution on a candidate. Instantiate each closed
+ * body at the occurrence's own universe arguments. No equation is registered. */
+fun LymTerm.substituteConstants(replacements: Map<LName, DeclarationShape>): LymTerm {
+    if (replacements.isEmpty()) return this
+    val instances = hashMapOf<LymTerm.Const, LymTerm>()
+    return transformScoped(0) { part, _ ->
+        if (part !is LymTerm.Const) return@transformScoped if (part.childCount == 0) part else null
+        val declaration = replacements[part.name] ?: return@transformScoped part
+        instances.getOrPut(part) {
+            val parameters = declaration.universeParameters
+            val body = declaration.value
+            require(part.name == declaration.name && part.levels.size == parameters.size) {
+                "mismatched constant substitution for '${part.name}'"
+            }
+            require(body != null && body.maxLooseBVarIndex < 0) { "expected a closed body for '${part.name}'" }
+            body.substituteLevelParams(parameters, part.levels)
+        }
+    }
+}
+
 internal fun LymTerm.substituteLevelParams(replacements: Map<Int, CoreLevel>): LymTerm {
     if (replacements.isEmpty() || maxUniverseParameterId < 0) return this
     return transformScoped(0) { term, _ ->

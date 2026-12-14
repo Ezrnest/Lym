@@ -398,6 +398,20 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [源码回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)另在底层放入一个私有程序和一个私有全函数。它们只随底层交付。外层能独立导出本地定理和实现。去掉实现再次检查发布方、改写发布身份后重算文件摘要、重复提交、用实现文件作为输出或向只用公开接口的客户传入实现都会失败。
 
+### 跨发布调用中的私有泛型函数和证明
+
+`--case specializedDeployment` 分别发布[定理](../../../tests/installed-toolchain/worker-evidence/external/laws/Exchange.lymx)、[底层程序](../../../tests/installed-toolchain/worker-evidence/specialized/origin/Advance.lym)和[外层程序](../../../tests/installed-toolchain/worker-evidence/specialized/outer/Forward.lym)。私有的 `keep<A>` 在程序里接收 `Nat` 值，在静态证明中接收 `Type` 层级的 `Nat` 类型。把后一处实参改为 `Bool` 会在源码处失败。生成外层计算入口时，每处引用都使用其实际层级。静态参数的证明从底层重新核对的证书取得，私有声明不会加入外层的接口。
+
+安装版 `--case specializedDeployment --case separateDeployment --case externalWorker --profile --jobs 3` 通过。底层和外层实现分别为 15677、5351 字节。移走签发目录后，客户证明只能确认外层入口的签发方申报过 `propExt`。此时直接提交 `laws.exchange` 会被判为无关。补入两份实现后，实际依赖到达底层的私有引理 `reorder` 和它调用的 `laws.exchange`。该定理仍待复核，`--complete` 拒绝。再补入定理证明才得到以下实际公理路径。完整复核独立进程耗时约 1.96 秒，峰值常驻内存约 484 MiB。
+
+```text
+used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
+  → origin.advance.$linkedEntry → origin.advance → reorder
+  → laws.exchange → lym.logic.extensionality.propExt
+```
+
+为便于阅读，以上省略重载摘要和私有文件标识。验收脚本按完整标识核对每个端点和各段路径。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

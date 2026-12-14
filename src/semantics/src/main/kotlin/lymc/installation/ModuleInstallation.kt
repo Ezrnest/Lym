@@ -877,6 +877,18 @@ class CheckedModule private constructor(
         return workerDeclarations(target, entry)
     }
 
+    /** A checked theorem's original proof may be needed inside a private static argument.
+     * The caller still checks the substituted candidate in its own public environment. */
+    internal fun workerEquation(name: LName): UncheckedDeclaration? {
+        val declaration = checked.environment.lookup(name) ?: return null
+        val body = when (declaration.kind) {
+            LDeclarationKind.CHECKED_DEFINITION -> declaration.value
+            LDeclarationKind.CHECKED_THEOREM -> certificates[name]
+            else -> null
+        } ?: return null
+        return UncheckedDeclaration(name, declaration.type, body, universeParameters = declaration.universeParameters)
+    }
+
     private val workerTypes by lazy {
         WorkerTypes(checked.environment, nominalClasses.values, exports, ghostParameters, constructorParameters, ::ownsDeclaration)
     }

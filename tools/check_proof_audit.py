@@ -234,6 +234,50 @@ def verify_deployment(audit, target, outer, middle, leaf):
         audit.verify(stage, target, required_workers=workers, workers=workers, paths=paths)
 
 
+def specialized_deployment_case(checker, record, *, profile=False):
+    """Check a private polymorphic helper and the external theorem used by its calling worker."""
+    project = IMPLEMENTATIONS / "specialized"
+    target, law = "used.prepared", "laws.exchange"
+    axiom = "lym.logic.extensionality.propExt"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            inputs, pin = issuer.publish("laws", IMPLEMENTATIONS / "external", ["laws/Exchange.lymx"], "laws")
+            issuer.export(law, inputs, pin)
+            shutil.rmtree(issuer.directory / "provider")
+            origin, signature = issuer.publish("origin", project, ["origin/Advance.lym"], "origin",
+                                               dependencies=issuer.libraries)
+            check_rejections(checker, origin, issuer.directory, issuer.environment, audit.elapsed, [
+                ("wrongType", "keep<Type>(Nat)", "keep<Type>(Bool)", ["type mismatch"]),
+            ])
+            inner = issuer.export_worker("origin.advance", origin, signature)
+            shutil.rmtree(issuer.directory / "provider")
+            code = ["--with-worker", *audit.workers[inner]]
+            source, owner = issuer.publish("outer", project, ["outer/Forward.lym"], "outer",
+                                           dependencies=[*issuer.libraries, *code])
+            outer = issuer.export_worker("outer.caller", source, owner)
+            shutil.rmtree(issuer.directory / "provider")
+            client = issuer.sources(IMPLEMENTATIONS / "linked", "customer", ["used/Prepared.lymx"], issuer.libraries)
+            issuer.export(target, client)
+
+        symbol = f"{outer}.$linkedEntry"
+        entry = f"dependency {target} -> outer.entry -> {symbol}"
+        nested = f"{entry} -> {outer} -> {inner}.$linkedEntry"
+        workers = [outer, inner]
+        audit.verify("clientOnly", target, package=[axiom], definitions=[symbol],
+                     required_workers=[outer], claims={symbol: [axiom]}, paths=[entry])
+        audit.reject("premature", target, [law], f"unrelated proof for '{law}'")
+        audit.reject("missingLaw", target, [], f"unverified external theorems: [{law}]", workers=workers)
+        paths = audit.verify("implementationFirst", target, workers=workers, required_workers=workers,
+                             package=[axiom], pending={law: pin}, claims={law: [axiom]})
+        path, = [line for line in paths if line.endswith(f" -> {law}")]
+        private = path.removeprefix(f"{nested} -> {inner} -> ").removesuffix(f" -> {law}")
+        if entry not in paths or nested not in paths or not re.fullmatch(r"origin\.\$private[0-9a-f]+\.reorder", private):
+            raise RuntimeError(f"unexpected deployment proof dependency: {paths}")
+        audit.verify("completeEvidence", target, [law], verified=[law], required_workers=workers, workers=workers,
+                     package=[axiom], actual=[axiom], paths=[f"{path} -> {axiom}", nested, entry])
+
+
 def external_worker_case(checker, record, *, profile=False):
     """Only the worker body knows which third-party theorem justifies the static argument."""
     project = IMPLEMENTATIONS / "external"
@@ -414,6 +458,7 @@ CASES = {
     "linkedWorker": linked_worker_case,
     "deployment": deployment_case,
     "separateDeployment": separate_deployment_case,
+    "specializedDeployment": specialized_deployment_case,
     "layouts": implementation_case("layouts", "nested/Workers.lym", "used/Client.lymx", "used.retained", [
         ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
         ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),
