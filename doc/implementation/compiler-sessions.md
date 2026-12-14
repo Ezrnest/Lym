@@ -27,6 +27,7 @@
 - `lym-maintenance check-session FILE` 在同一个检查会话中对相同的显式源文件请求检查两次。输出 JSON 的 `first` 和 `repeat` 分别给出带 `moduleChecks` 工作量的完整报告。`--timings` 另记 `session-first` 与 `session-repeat` 两次请求的耗时，包含各自的输入检查、定型或恢复和发布。不强制第一轮重建，须查看 `rebuilt`、`restored` 和 `reused`。
 - `check-session` 可用一个或多个 `--next-library FILE SHA256` 指定下一次检查的**完整库集合**。在原会话中调用 `replaceLibraries`，核对每份输入的摘要，保持源码列表和策略预算不变，再检查一次。结果记入 `replaced`，计时阶段 `session-replaced` 包括读入新库。未变化的库也要列在新集合中。第一轮检查失败时没有 `repeat`，仍会尝试显式指定的替换。检查阶段的失败记录在对应报告的 `diagnostics`，任一阶段失败都以非零状态退出。
 - `--proof NAME` 要求在每次检查后用该次结果回放指定的公开源码定理。报告的 `proofReplay` 保存实际声明名、长度受限的命题文字、完整核心类型编码的摘要、回放的证书数、到达的不透明定理和公理。各次回放单独计时，例如 `proof-replaced`。类型摘要用于对照同一工具链下的同一输入，发布身份仍由库摘要固定。此处复用本次检查环境，独立复核见[证明附件](../../tools/README.md#单独验收安装版证明附件)。
+- `--proof` 还会输出 `declarationWork`。每项含客户源码模块、声明身份和操作。`elaborate` 表示一次定型尝试，前向依赖未就绪时同一声明可出现多次。`replay` 表示成功回放一组证明。带副作用的函数可能同时有两种记录，先重新定型函数体，再检查已保存的条件证明。整模块复用或恢复没有逐条事件。检查失败时仍保留已发生的工作，不代表这些声明已发布。记录不参与缓存选择，未指定 `--proof` 时不收集。
 - `--timings` 向标准错误报告实际进入的阶段。源码检查、降级、宿主编译和独立运行需分别测量。[检查输出](../../src/toolchain/src/main/kotlin/lymc/cli/check/CheckOutput.kt) · [性能和资源验收](performance-validation.md#冷热会话)
 
 ## 定位启动成本

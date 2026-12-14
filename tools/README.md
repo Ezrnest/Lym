@@ -151,7 +151,7 @@ python tools/check_proof_audit.py src/toolchain/build/install/lymc-checker/bin/l
 
 [资源记录](proof_resources.py)在临时用户目录中运行 `lym-maintenance check-session --timings`，一次进程内对同一客户请求两次检查。随包的 Prelude 保持可用，客户缓存初始为空。随后在同一临时目录启动另一进程运行 `lymc check --timings --work --json`。脚本要求首次重建并发布客户，第二次复用，另一进程恢复。三次核对导出、规则、所用接口和信任汇总。发布和补证另用独立的用户目录。
 
-更换依赖时，可在同一会话另列一套完整的库输入。以下示例中，首次和第二次使用第一份规则库，`replaced` 使用新库。每次回放的目标名、命题摘要和实际依赖见 `proofReplay`。[会话报告字段](../doc/implementation/compiler-sessions.md)
+更换依赖时，可在同一会话另列一套完整的库输入。以下示例中，首次和第二次使用第一份规则库，`replaced` 使用新库。每次回放的目标名、命题摘要和实际依赖见 `proofReplay`。`declarationWork` 逐条列出重新定型的尝试和成功回放，即使随后发生错误也能比对。[会话报告字段](../doc/implementation/compiler-sessions.md)
 
 ```sh
 lym-maintenance check-session --timings --proof client.pick \

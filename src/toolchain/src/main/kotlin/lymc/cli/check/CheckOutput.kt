@@ -7,6 +7,7 @@ import lymc.frontend.Diagnostic
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticTrace
 import lymc.toolchain.CheckedCompilation
+import lymc.toolchain.DeclarationWork
 import lymc.toolchain.LogicObservations
 import lymc.toolchain.ProofReplaySummary
 
@@ -16,6 +17,7 @@ internal fun renderCheckReport(
     includeWork: Boolean = false,
     observations: LogicObservations? = null,
     replay: ProofReplaySummary? = null,
+    declarationWork: List<DeclarationWork>? = null,
 ): String = jsonObject(
     "schemaVersion" to "2",
     "stage" to jsonString("check"),
@@ -60,6 +62,11 @@ internal fun renderCheckReport(
         observations?.dependencyReads?.let { "dependencyReads" to jsonStrings(it) },
         observations?.tacticTrace?.let { "tacticTrace" to jsonArray(it.map(::tacticJson)) },
         observations?.contextTrace?.let { "contextTrace" to jsonArray(it.map(::contextJson)) },
+        declarationWork?.let { events -> "declarationWork" to jsonArray(events.map { event ->
+            jsonObject("module" to jsonString(event.module),
+                "action" to jsonString(if (event.replayed) "replay" else "elaborate"),
+                "declaration" to (event.name?.value?.let(::jsonString) ?: "null"))
+        }) },
         replay?.let { "proofReplay" to jsonObject(
             "target" to jsonString(it.name), "type" to jsonString(it.type), "typeSha256" to jsonString(it.typeSha256),
             "certificates" to it.certificates.toString(), "opaque" to jsonStrings(it.opaque), "axioms" to jsonStrings(it.axioms),

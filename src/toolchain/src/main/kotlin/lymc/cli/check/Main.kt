@@ -198,6 +198,11 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             val check = CompilationSession.forProject(libraries, extension, persist = observations == null && !cold, timings = timings,
                 tacticLimits = limits, verifyPrelude = replay)
             check.use { session ->
+                if (sessionReport) {
+                    return reportSession(session, nextLibraries, sessionProof, timings, out) { work ->
+                        session.checkForReport(files, roots, module, work)
+                    }
+                }
                 fun inspect() = when {
                     libraryOnly -> session.checkLibraryFor(checkNotNull(symbol))
                     sourceLookup -> session.lookupSource(files.single(), roots, checkNotNull(symbol), module)
@@ -206,9 +211,6 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                     observations != null -> session.inspect(files, roots, observations, module)
                     module != null -> session.checkModule(module, files, roots)
                     else -> session.check(files, roots)
-                }
-                if (sessionReport) {
-                    return reportSession(session, ::inspect, nextLibraries, sessionProof, timings, out)
                 }
                 inspect()
             }

@@ -6,6 +6,7 @@ import kotlin.system.exitProcess
 import lymc.toolchain.CheckedCompilation
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.CompilationTimings
+import lymc.toolchain.DeclarationWork
 import lymc.toolchain.LogicLibraryInput
 import lymc.toolchain.ProofInput
 import lymc.toolchain.measurePhase
@@ -32,21 +33,24 @@ internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStre
 /** A replacement is a complete new selection of pinned libraries in the same session.
  * Report each checked result before changing the selection. Failed checks never become cache hits. */
 internal fun reportSession(
-    session: CompilationSession, inspect: () -> CheckedCompilation, next: List<LogicLibraryInput>,
-    proof: String?, timings: CompilationTimings?, out: PrintStream,
+    session: CompilationSession, next: List<LogicLibraryInput>, proof: String?, timings: CompilationTimings?, out: PrintStream,
+    inspect: (MutableList<DeclarationWork>?) -> CheckedCompilation,
 ): Int {
     val reports = mutableListOf<Pair<String, String>>()
-    fun check(stage: String, prepare: () -> Unit = {}): Int = logicDiagnostics(reject = { diagnostic, _ ->
-        reports += stage to renderCheckReport(diagnostic = diagnostic)
-        1
-    }) {
-        val result = timings.measurePhase("session-$stage") {
-            prepare()
-            inspect()
+    fun check(stage: String, prepare: () -> Unit = {}): Int {
+        val work = proof?.let { mutableListOf<DeclarationWork>() }
+        return logicDiagnostics(reject = { diagnostic, _ ->
+            reports += stage to renderCheckReport(diagnostic = diagnostic, declarationWork = work)
+            1
+        }) {
+            val result = timings.measurePhase("session-$stage") {
+                prepare()
+                inspect(work)
+            }
+            val summary = proof?.let { timings.measurePhase("proof-$stage") { result.replaySummary(it) } }
+            reports += stage to renderCheckReport(result, includeWork = true, replay = summary, declarationWork = work)
+            0
         }
-        val summary = proof?.let { timings.measurePhase("proof-$stage") { result.replaySummary(it) } }
-        reports += stage to renderCheckReport(result, includeWork = true, replay = summary)
-        0
     }
     val first = check("first")
     val repeated = if (first == 0) check("repeat") else 0

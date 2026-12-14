@@ -33,6 +33,9 @@ data class ModuleCheckWork(
     val replayedProofGroups: Int = 0,
 )
 
+/** Request-local source work, including retries and work before a diagnostic. No replay authority. */
+internal data class DeclarationWork(val module: String, val name: LName?, val replayed: Boolean)
+
 internal data class TrustedInterfacePublication(val module: String, val interfaceSha256: String, val sha256: String)
 
 /** Checked packages and the work performed by this request, including their reached modules. */
@@ -341,6 +344,11 @@ class CompilationSession internal constructor(
         files: List<Path>, roots: List<Path> = emptyList(), checkpoint: () -> Unit = {},
     ): CheckedCompilation = compile(files, roots, checkpoint, observations = null) { it }
 
+    // Unlike elaborator observations, this records only work already required by a normal cached check.
+    internal fun checkForReport(
+        files: List<Path>, roots: List<Path>, module: String?, work: MutableList<DeclarationWork>?,
+    ): CheckedCompilation = compile(files, roots, {}, observations = null, requestedModule = module, workTrace = work) { it }
+
     fun checkProject(plan: ProjectPlan, checkpoint: () -> Unit = {}): CheckedProject =
         compileProject(plan, checkpoint, observations = null) { CheckedProject(it, plan) }
 
@@ -601,6 +609,7 @@ class CompilationSession internal constructor(
         project: ProjectPlan? = null,
         sourceLookup: SourceDeclarationLookup? = null,
         standardLibrarySources: StandardLibrarySources? = null,
+        workTrace: MutableList<DeclarationWork>? = null,
         finish: (CheckedCompilation) -> T,
     ): T {
         check(!closed) { "compilation session is closed" }
@@ -660,7 +669,7 @@ class CompilationSession internal constructor(
                 }
                 val driver = ModuleChecker(sources, observations, previous, checkpoint, artifacts, libraries, publication, sourceLookup,
                     bundledPrelude = bootstrapOrigin, tacticLimits = tacticLimits,
-                    onPreludeInstalled = publishPrelude, timings = timings)
+                    onPreludeInstalled = publishPrelude, timings = timings, workTrace = workTrace)
                 val requested = driver.checkRequested(if (prelude) sources.preludeModule.packages else packages)
                 val nativeTargets = project?.let(driver::checkNativeTargets).orEmpty()
                 checkpoint()

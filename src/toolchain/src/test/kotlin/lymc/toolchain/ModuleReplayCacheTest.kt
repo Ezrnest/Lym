@@ -174,6 +174,33 @@ internal class ModuleReplayCacheTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun sourceWorkRecordsFreshEffectElaborationEvenWhenItsConditionsReplay() {
+        val source = """
+            package counts
+            public fun keep(): Nat #terminating #nothrow = 5
+            public theorem stable(n: Nat): n == n by proof { @exact(refl) }
+        """.trimIndent()
+        val input = source("counts/Work.lym", source)
+        clientSession().use { session ->
+            val roots = listOf(root.resolve("sources"))
+            session.check(listOf(input), roots)
+            input.writeText(source + "\npublic theorem more(n: Nat): n == n by proof { @exact(refl) }")
+            val events = mutableListOf<DeclarationWork>()
+            val edited = session.checkForReport(listOf(input), roots, null, events)
+            val counts = edited.moduleWork.getValue("counts")
+            assertEquals(counts.elaborationAttempts, events.count { !it.replayed })
+            assertEquals(counts.replayedProofGroups, events.count { it.replayed })
+            val keep = edited.selectExport("counts.keep").name
+            assertEquals(listOf(false, true), events.filter { it.name == keep }.map { it.replayed })
+            assertEquals(listOf(true), events.filter { it.name == LName("counts.stable") }.map { it.replayed })
+            assertEquals(listOf(false), events.filter { it.name == LName("counts.more") }.map { it.replayed })
+            events.clear()
+            val repeated = session.checkForReport(listOf(input), roots, null, events)
+            assertContains(repeated.reusedModules, "counts")
+            assertTrue(events.isEmpty())
+        }
+    }
+
     @Test fun proofGroupsReplayAcrossProviderChangesOnlyWhileTheirActualReadsMatch() {
         val original = """
             package api

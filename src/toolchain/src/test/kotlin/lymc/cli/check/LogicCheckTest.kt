@@ -75,6 +75,7 @@ class LogicCheckTest {
         for (report in listOf(first, second)) {
             assertContains(report, "\"exports\":[\"kept\"]")
             assertFalse("timing " in report)
+            assertFalse("declarationWork" in report)
         }
         assertEquals(2, timing.toString().lines().count { it == "timing source-check started" })
         for (phase in listOf("session-first", "session-repeat")) {
@@ -106,6 +107,7 @@ class LogicCheckTest {
         val src = source("customer/client/Pick.lymx", """
             package client
             import laws.choose
+            public theorem stable(n: Nat): n == n by proof { @exact(refl) }
             public theorem pick(n: Nat): n == n by proof { @solve(choose) }
         """)
         fun replace(exit: Int, before: List<String>, after: List<String>) = maintain(exit, "check-session",
@@ -120,6 +122,13 @@ class LogicCheckTest {
         assertEquals(64, types.first().length)
         assertEquals(1, types.distinct().size)
         assertContains(parts[0], "\"opaque\":[\"laws.initial\"]")
+        val select = """{"module":"client","action":"elaborate","declaration":"client.pick"}"""
+        val keep = """{"module":"client","action":"replay","declaration":"client.stable"}"""
+        assertContains(parts[0], select)
+        assertContains(parts[0], keep.replace("replay", "elaborate"))
+        assertContains(parts[1], "\"declarationWork\":[]")
+        assertContains(parts[2], select)
+        assertContains(parts[2], keep)
         assertContains(parts[1], "\"opaque\":[\"laws.initial\"]")
         assertContains(parts[1], "\"module\":\"client\",\"rebuilt\":false,\"reused\":true")
         assertContains(parts[2], "\"opaque\":[\"laws.later\"]")
@@ -129,6 +138,7 @@ class LogicCheckTest {
         val failed = replace(1, initial, guarded).substringAfter("\"replaced\":")
         assertContains(failed, "\"passed\":false")
         assertContains(failed, "premise")
+        assertContains(failed, select)
         assertFalse("proofReplay" in failed)
         val recovered = replace(1, guarded, later)
         assertFalse("\"repeat\":" in recovered)

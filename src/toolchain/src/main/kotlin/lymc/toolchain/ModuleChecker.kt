@@ -183,6 +183,7 @@ internal class ModuleChecker(
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val onPreludeInstalled: ((CheckedModuleSnapshot) -> Unit)? = null,
     private val timings: CompilationTimings? = null,
+    private val workTrace: MutableList<DeclarationWork>? = null,
 ) {
     private val installation = ModuleInstallation()
     private val complete = linkedMapOf<String, CheckedModuleSnapshot>()
@@ -441,7 +442,8 @@ internal class ModuleChecker(
             restored.add(source.name)
             restoredModule
         } else {
-            val work = SourceModuleWork().also { sourceWork[source.name] = it }
+            val work = SourceModuleWork(source.name, if (source.isToolchainOwned) null else workTrace)
+            sourceWork[source.name] = work
             val prelude = complete["<prelude>"]
             val hasGroups = sources.cacheProofGroups && prelude != null && parsed.any { it.proofGroupSources.isNotEmpty() }
             val groupIdentity = if (hasGroups && artifacts != null) {
@@ -870,7 +872,9 @@ internal class ModuleChecker(
                     if (memberCount != 0) {
                         val declarations = program.declarations.subList(index, index + memberCount).map { it as FunDecl }
                         val checked = scopes[file].declaration {
-                            work.elaborationAttempts += declarations.size
+                            for (offset in declarations.indices) {
+                                work.attempt(fileScope.declarations[index + offset].firstOrNull()?.name)
+                            }
                             checkRecursiveGroup(elab, declarations, file, index) { proposition, nominals, span ->
                                 decisions(null, null, proposition, nominals, span)
                             }
@@ -888,7 +892,7 @@ internal class ModuleChecker(
                     var freshEffect: DeclarationCandidate.EffectProgram? = null
                     val recovered = saved?.let { group ->
                         restoreProofGroup(group, elab, scopes[file]) {
-                            work.elaborationAttempts++
+                            work.attempt(current)
                             freshEffect = elaborateSource(elab, declaration, { proposition, nominals, span ->
                                 decisions(current, null, proposition, nominals, span)
                             }) as? DeclarationCandidate.EffectProgram
@@ -896,7 +900,7 @@ internal class ModuleChecker(
                         }
                     }
                     val step = if (recovered != null) {
-                        work.replayedProofGroups++
+                        work.replay(recovered.candidate.replayName)
                         groups.checked.add(checkNotNull(saved))
                         recovered
                     } else {
@@ -909,7 +913,7 @@ internal class ModuleChecker(
                         var group: ProofGroupReplay? = null
                         try {
                             scopes[file].declaration(onEquationRead, includeLocalEquations = read != null) {
-                                if (freshEffect == null) work.elaborationAttempts++
+                                if (freshEffect == null) work.attempt(current)
                                 val checked = checkDeclaration(elab, declaration, file, index, file == quotientFile, freshEffect) {
                                     proposition, nominals, span -> decisions(current, read, proposition, nominals, span)
                                 }
@@ -1079,11 +1083,23 @@ private fun EffectProofs.conditionCount(): Int {
     return count
 }
 
-private class SourceModuleWork {
+private class SourceModuleWork(private val module: String, private val trace: MutableList<DeclarationWork>?) {
     var elaborationAttempts: Int = 0
+        private set
     var replayedProofGroups: Int = 0
+        private set
     var generatedContractConditions: Int = 0
         private set
+
+    fun attempt(name: LName?) {
+        elaborationAttempts++
+        trace?.add(DeclarationWork(module, name, replayed = false))
+    }
+
+    fun replay(name: LName) {
+        replayedProofGroups++
+        trace?.add(DeclarationWork(module, name, replayed = true))
+    }
 
     fun recordConditions(step: ModuleReplayStep) {
         when (val item = step.candidate) {
