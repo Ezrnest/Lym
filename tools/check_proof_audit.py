@@ -1,7 +1,6 @@
 """Check installed proof receipts and replay the evidence without any generation inputs."""
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -10,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from threading import Lock
 
-from check_installed_toolchain import maintenance_tool, receipt, run
+from proof_attachments import ProofAudit
 from check_tactic_traces import (check_grouped, check_indexed, check_polynomial, check_retry, check_schedule,
                                  check_search, check_simplification)
 
@@ -21,150 +20,62 @@ HEURISTIC = TESTS / "installed-toolchain/heuristic"
 SIMPLIFICATION = TESTS / "installed-toolchain/simplification"
 INDEXED = TESTS / "installed-toolchain/indexed"
 POLYNOMIAL = TESTS / "installed-toolchain/polynomial"
+FINITE = TESTS / "installed-toolchain/finite"
 PACKAGES = TESTS / "fixtures/language/packages"
-
-
-def isolated_environment(directory):
-    home = directory / "state"
-    home.mkdir()
-    options = os.environ.get("JAVA_OPTS", "-Xmx512m")
-    return {**os.environ, "JAVA_OPTS": f'{options} "-Duser.home={home}" "-Dlymc.home={directory / "installation"}"'}
 
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
                provider_control=None, theorem_axiom="", variants=(), independent=(), inspect_client=None,
                additional_proofs=()):
-    maintenance = maintenance_tool(checker)
-    elapsed = {}
-    files = {}
-
+    package = {theorem_axiom} if theorem_axiom else set()
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
-        receiver = Path(temporary)
-        with tempfile.TemporaryDirectory(prefix="lym-issuer-") as staging:
-            issuer = Path(staging)
-            environment = isolated_environment(issuer)
-
-            def copy(root, side, relative):
-                path = issuer / side / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                return str(shutil.copy2(root / relative, path))
-
-            def export(name, inputs, publication=None):
-                path = receiver / f"{name}.lymproof"
-                pin = ["--publication", publication] if publication else []
-                output, elapsed[name] = run(maintenance, [
-                    "export-proof", name.split(".")[-1], "--output", str(path), *pin, *inputs,
-                ], issuer, environment)
-                digest = receipt(output, "sha256")
-                owner = receipt(output, "publication")
-                if f"exported proof {name}" not in output or publication and owner != publication:
-                    raise RuntimeError(f"incorrect export identity for {name}: {output}")
-                if digest != hashlib.sha256(path.read_bytes()).hexdigest():
-                    raise RuntimeError(f"incorrect proof digest for {name}")
-                files[name] = {"publication": owner, "sha256": digest, "bytes": path.stat().st_size}
-                record(name, seconds=elapsed.copy(), attachments=files.copy())
-                return [str(path), digest]
-
-            libraries = []
-
-            def publish(owner, paths, stage):
-                library = issuer / f"{owner}.lymlib"
-                inputs = ["--module", owner, "--source-root", str(issuer / "provider"),
-                          *(copy(provider_root, "provider", source) for source in paths)]
-                published, elapsed[stage] = run(checker, [
-                    "publish", "--output", str(library), *inputs,
-                ], issuer, environment)
-                digest = receipt(published, "sha256")
-                identity = receipt(published, "publication")
-                if digest != hashlib.sha256(library.read_bytes()).hexdigest():
-                    raise RuntimeError(f"incorrect published file digest for {owner}")
-                libraries.extend(["--library", str(library), digest])
-                fields = {"publication": identity, "sha256": digest}
-                record(stage, seconds=elapsed.copy(), **(fields if stage == "publish" else {stage: fields}))
-                return inputs, identity
-
-            # Each package is published independently, without any of the other libraries on its search path.
-            supplements = {}
+        audit = ProofAudit(checker, record, Path(temporary))
+        supplements = {}
+        with audit.issue() as issuer:
+            # Independent packages cannot import each other, even implicitly through a shared source root.
             for other, source, *proofs in independent:
-                other_inputs, identity = publish(other, [source], f"publish_{other}")
+                inputs, identity = issuer.publish(other, provider_root, [source], f"publish_{other}")
                 for name in proofs:
-                    supplements[name] = export(name, other_inputs, identity)
-                shutil.rmtree(issuer / "provider")
-            provider, publication = publish(module, sources, "publish")
-            supplement = export(theorem, provider, publication)
-            supplements[theorem] = supplement
+                    issuer.export(name, inputs, identity)
+                    supplements[name] = identity
+                shutil.rmtree(issuer.directory / "provider")
+            provider, publication = issuer.publish(module, provider_root, sources)
             included = dict(additional_proofs)
-            for name in included:
-                supplements[name] = export(name, provider, publication)
+            for name in [theorem, *included]:
+                issuer.export(name, provider, publication)
+                supplements[name] = publication
             if provider_control:
-                provider_computation = export(provider_control, provider, publication)
+                issuer.export(provider_control, provider, publication)
             if check_mismatch:
-                wrong = ("1" if publication[0] == "0" else "0") + publication[1:]
-                _, elapsed["wrongPublication"] = run(maintenance, [
-                    "export-proof", theorem, "--output", supplement[0], "--publication", wrong, *provider,
-                ], issuer, environment, rejection=[f"publication mismatch for '{theorem}'", publication, wrong])
-                if hashlib.sha256(Path(supplement[0]).read_bytes()).hexdigest() != supplement[1]:
-                    raise RuntimeError("rejected export replaced the existing proof")
-                record("wrongPublication", rejectedMismatchedPublication=True, seconds=elapsed.copy())
-            shutil.rmtree(issuer / "provider")
+                issuer.reject_wrong_publication(theorem, provider)
+            shutil.rmtree(issuer.directory / "provider")
             clients = [client] if isinstance(client, str) else client
-            inputs = ["--source-root", str(issuer / "client"), *libraries,
-                      *(copy(client_root, "client", source) for source in clients)]
+            inputs = issuer.sources(client_root, "client", clients, issuer.libraries)
             if inspect_client:
-                inspect_client(checker, inputs, issuer, environment, record)
-            customer = export(target, inputs)
-            customers = [(stage, name, export(name, inputs)) for stage, name in variants]
-            computations = [(stage, name, export(name, inputs)) for stage, name in controls]
-
-        # Only the independent digests and attachments survive. Each invocation gets a new JVM.
-        environment = isolated_environment(receiver)
-        rules = None
-
-        def verify(stage, name, arguments, dependencies, required, *, actual="", reported=""):
-            nonlocal rules
-            lines, elapsed[stage] = run(maintenance, ["verify-proof", name, *arguments], receiver, environment)
-            header = f"verified proof {name} publication={files[name]['publication']}"
-            verified = f"verified=[{', '.join(sorted(required))}]"
-            current = next((line for line in lines if line.startswith("kernelRules=[")), None)
-            if not current or current == "kernelRules=[]" or rules is not None and current != rules:
-                raise RuntimeError(f"inconsistent kernel rules for {name}")
-            rules = current
-            claims = [f"issuer {theorem} axioms=[{reported}]"] if reported else []
-            opaque = f"opaque=[{', '.join(sorted(dependencies))}]"
-            if (header not in lines or verified not in lines or opaque not in lines
-                    or "opaqueDefinitions=[]" not in lines or f"axioms=[{actual}]" not in lines
-                    or f"reportedAxioms=[{reported}]" not in lines or f"packageAxioms=[{theorem_axiom}]" not in lines
-                    or [line for line in lines if line.startswith("issuer ")] != claims):
-                raise RuntimeError(f"unexpected {stage} proof audit: {lines}")
-            if theorem_axiom:
-                path = [f"dependency {name} -> {theorem}"] if dependencies else (
-                    [f"dependency {name} -> {theorem} -> {actual}"] if actual else [])
-                if [line for line in lines if line.startswith("dependency ")] != path:
-                    raise RuntimeError(f"unexpected {stage} dependency path: {lines}")
-            pending = [f"opaque {dependency} publication={files[dependency]['publication']}"
-                       for dependency in sorted(dependencies)]
-            if [line for line in lines if line.startswith("opaque ")] != pending:
-                raise RuntimeError(f"unmatched imported publications for {name}: {pending}")
-            record(stage, seconds=elapsed.copy(), **{stage: lines})
+                inspect_client(checker, inputs, issuer.directory, issuer.environment, record)
+            for _, name in [("", target), *variants, *controls]:
+                issuer.export(name, inputs)
 
         if provider_control:
-            verify("computation", provider_control, [*provider_computation, "--complete"], (), {provider_control})
-        for stage, name, proof in [("", target, customer), *customers]:
-            verify(f"{stage}Only" if stage else "clientOnly", name, proof, supplements, {name}, reported=theorem_axiom)
-            arguments = list(proof)
-            required = {name}
-            for dependency, evidence in supplements.items():
-                arguments.extend(["--with-proof", *evidence])
-                required.add(dependency)
-                required.update(included.get(dependency, ()))
-                pending = supplements.keys() - required
+            audit.verify("computation", provider_control, package=package)
+        for stage, name in [("", target), *variants]:
+            audit.verify(f"{stage}Only" if stage else "clientOnly", name, pending=supplements,
+                         package=package, claims={theorem: package} if package else {},
+                         paths=[f"dependency {name} -> {theorem}"] if package else None)
+            additions, verified = [], set()
+            for dependency in supplements:
+                additions.append(dependency)
+                verified.add(dependency)
+                verified.update(included.get(dependency, ()))
+                pending = {key: value for key, value in supplements.items() if key not in verified}
                 if pending:
-                    verify(f"{stage}After_{dependency}", name, arguments, pending, required)
-            verify(f"{stage}WithProvider" if stage else "withProvider", name,
-                   [*arguments, "--complete"], (), required, actual=theorem_axiom)
-        for stage, name, proof in computations:
-            verify(stage, name, [*proof, "--complete"], (), {name})
+                    audit.verify(f"{stage}After_{dependency}", name, additions, pending=pending, verified=verified)
+            audit.verify(f"{stage}WithProvider" if stage else "withProvider", name, additions,
+                         verified=verified, actual=package, package=package,
+                         paths=[f"dependency {name} -> {theorem} -> {theorem_axiom}"] if package else None)
+        for stage, name in controls:
+            audit.verify(stage, name, package=package)
 
 
 def polynomial_case(checker, record):
@@ -180,6 +91,81 @@ def polynomial_case(checker, record):
                additional_proofs=(("algebra.normalizedAdd", shared),
                                   ("algebra.normalizedMul", (*shared, "algebra.evaluateExpansion"))),
                provider_root=POLYNOMIAL, client_root=POLYNOMIAL, inspect_client=check_polynomial)
+
+
+def finite_case(checker, record):
+    base = "fixture.quotient"
+    prop, sound = "lym.logic.extensionality.propExt", "lym.quotient.quotSound"
+    package = {prop, sound}
+    ext, contains, decide = "finite.finsetExt", "finite.containsInsert", "finite.hasIff"
+    growth, repeat, swap = "finite.sizeInsertFresh", "finite.sizeInsertPresent", f"{base}.swapAdjacent"
+    equality, commute, observed = "client.equalByMembers", "client.insertCommutes", "client.observed"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary))
+        with audit.issue() as issuer:
+            multiset, lower = issuer.publish(base, PACKAGES, ["fixture/quotient/Multiset.lymx"],
+                                              "publishMultiset", side="base")
+            finite, upper = issuer.publish("finite", FINITE, ["finite/Predicates.lymx", "finite/Extensionality.lymx",
+                                                              "finite/Insert.lymx"], dependencies=issuer.libraries)
+            client = issuer.sources(FINITE, "client", ["client/Extensionality.lymx", "client/Insert.lymx",
+                                                       "client/Run.lymx"], issuer.libraries)
+            issuer.export(observed, client)
+            requests = issuer.dependencies(observed)
+
+            def private(module, publication, field):
+                matches = [name for name, owner in requests.items() if owner == publication
+                           and name.startswith(f"{module}.$private") and name.endswith(f".{field}")]
+                if len(matches) != 1:
+                    raise RuntimeError(f"expected one support request for {module}.{field}: {requests}")
+                return matches[0]
+
+            right, left, size = (private(base, lower, field)
+                                 for field in ("appendRightStable", "leftCompatible", "sizeStable"))
+            fresh = private("finite", upper, "freshPrepend")
+            agree = private("finite", upper, "decisionsAgree")
+            issuer.export(swap, multiset, lower)
+            for name in (right, left, size):
+                issuer.export(name, multiset, lower, support=True)
+            for name in (ext, contains, decide, growth, repeat):
+                issuer.export(name, finite, upper)
+            issuer.export(fresh, finite, upper, support=True)
+            for name in (equality, commute, "client.freshSize", "client.repeatedSize"):
+                issuer.export(name, client)
+
+        # The same two private multiset obligations arise both directly and inside the new proofs.
+        predicates = {"finite.distinctStable", "finite.inListStable"}
+        predicate_claims = {name: {prop} for name in predicates}
+        ext_proofs = {*predicates, ext, "finite.memberPrepend"}
+        insert_proofs = {*predicates, decide, "finite.nodupPrepend"}
+        lower_pending = {right: lower, left: lower, swap: lower}
+        lower_claims = {left: {sound}, swap: {sound}}
+        audit.verify("equalityOnly", equality, package=package, pending={key: upper for key in [*predicates, ext]},
+                     claims={**predicate_claims, ext: package})
+        audit.verify("equalityWithFinite", equality, [ext], package=package, actual=package, verified=ext_proofs,
+                     pending=lower_pending, claims=lower_claims)
+        audit.verify("equalityComplete", equality, [ext, swap, right, left], package=package, actual=package,
+                     verified={*ext_proofs, swap})
+
+        direct = {right: lower, left: lower, **{key: upper for key in [*predicates, agree, fresh, decide]}}
+        claims = {**predicate_claims, left: {sound}, fresh: package, decide: {prop}}
+        both = {*ext_proofs, *insert_proofs, contains}
+        audit.verify("commuteOnly", commute, package=package, actual={sound},
+                     pending={**direct, ext: upper, contains: upper}, claims={**claims, ext: package, contains: package})
+        audit.verify("commuteWithFinite", commute, [ext, contains], package=package, actual=package, verified=both,
+                     pending=lower_pending, claims=lower_claims)
+        audit.verify("commuteComplete", commute, [ext, contains, swap, right, left], package=package, actual=package,
+                     verified={*both, swap})
+
+        if requests != {**direct, size: lower}:
+            raise RuntimeError(f"unexpected support requests for {observed}: {requests}")
+        audit.verify("observedOnly", observed, package=package, actual={sound}, pending=requests, claims=claims)
+        audit.reject("missingSize", observed, [decide, fresh, right, left], f"unverified external theorems: [{size}]")
+        audit.verify("observedComplete", observed, [decide, fresh, right, left, size], package=package,
+                     actual=package, verified=insert_proofs)
+        for stage, theorem, helper in [("freshSize", growth, "finite.cardPrepend"),
+                                       ("repeatedSize", repeat, "finite.insertPresent")]:
+            audit.verify(stage, f"client.{stage}", [theorem, right, left, size], package=package, actual=package,
+                         verified={*insert_proofs, theorem, helper})
 
 
 def main():
@@ -210,6 +196,7 @@ def main():
     save()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         tasks = [
+            pool.submit(finite_case, checker, reporter("finiteSets")),
             pool.submit(polynomial_case, checker, reporter("polynomial")),
             pool.submit(check_case, checker, reporter("indexed"), "balanced", ["balanced/Tree.lymx"],
                         "client/Mirror.lymx", "balanced.join", "client.generated",

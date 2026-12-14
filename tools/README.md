@@ -72,7 +72,7 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[索引归纳](../tests/installed-toolchain/indexed)和[多项式正规化](../tests/installed-toolchain/polynomial)共九个项目，导出三十九份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[索引归纳](../tests/installed-toolchain/indexed)、[多项式正规化](../tests/installed-toolchain/polynomial)和[有限集](../tests/installed-toolchain/finite)共十个项目，导出五十四份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
 
 `polynomial` 分别发布策略与代数库，检查十二次 `@ring` 调用及四个反例。`sharedParents` 和 `roundTrip` 单独核对共享父路径和从父结构重建原值的证明。抽象与自然数客户的平方展开式都只需补入 `algebra.agree`、`algebra.normalizedAdd`、`algebra.normalizedMul`。每次补入一份时核对剩余依赖和已复核引理，共享的插入排序引理在最终报告中只出现一次。
 
@@ -97,6 +97,8 @@ Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典�
 | `computation` | 单独核验 `cardOfList` | 空 | 空 | 空 |
 | `clientOnly` | 只核验客户的 `useSwap` | `fixture.quotient.swapAdjacent` | 空 | `lym.quotient.quotSound` |
 | `withProvider` | 给同一客户证明补入 `swapAdjacent` 附件 | 空 | `lym.quotient.quotSound` | 空 |
+
+`finiteSets` 先发布多重集，再使用它发布有限集。签发时从 `client.observed` 的待补清单取得私有定理的完整名字和所属发布摘要。移走生成目录后，[附件检查](proof_attachments.py)要求独立核验得到同一份清单。分别检查外延性、插入次序、具体观察、新旧元素的基数，移除 `sizeStable` 后要求完整复核只报这一处缺证。详见[分层补证记录](../doc/roadmap/v0.1.1/acceptance.md#有限集的独立复核)。
 
 按仓库的构建环境安装检查器后，使用 JDK 28 运行验收脚本。每个阶段通过后更新报告，保留定理、发布物与附件摘要、字节数、补证前后的信任清单、计算对照和各阶段耗时。中途失败或超时时 `complete` 保持为 `false`。只有整组核对通过后才改为 `true`。
 

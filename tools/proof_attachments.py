@@ -1,0 +1,152 @@
+"""Publish isolated fixtures, then check exact proof identities and dependency reports."""
+
+import hashlib
+import os
+import shutil
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from check_installed_toolchain import maintenance_tool, receipt, run
+
+
+def isolated_environment(directory):
+    home = directory / "state"
+    home.mkdir()
+    options = os.environ.get("JAVA_OPTS", "-Xmx512m")
+    return {**os.environ, "JAVA_OPTS": f'{options} "-Duser.home={home}" "-Dlymc.home={directory / "installation"}"'}
+
+
+def digest_of(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class Issuer:
+    def __init__(self, audit, directory):
+        self.audit = audit
+        self.directory = directory
+        self.environment = isolated_environment(directory)
+        self.libraries = []
+
+    def sources(self, root, side, names, libraries=()):
+        source_root = self.directory / side
+        files = []
+        for name in names:
+            path = source_root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            files.append(str(shutil.copy2(root / name, path)))
+        return ["--source-root", str(source_root), *libraries, *files]
+
+    def publish(self, owner, root, paths, stage="publish", *, side="provider", dependencies=()):
+        library = self.directory / f"{owner}.lymlib"
+        inputs = ["--module", owner, *self.sources(root, side, paths, dependencies)]
+        lines, self.audit.elapsed[stage] = run(self.audit.checker, [
+            "publish", "--output", str(library), *inputs,
+        ], self.directory, self.environment)
+        digest, identity = receipt(lines, "sha256"), receipt(lines, "publication")
+        if digest != digest_of(library):
+            raise RuntimeError(f"incorrect published file digest for {owner}")
+        self.libraries.extend(["--library", str(library), digest])
+        fields = {"publication": identity, "sha256": digest}
+        self.audit.record(stage, **(fields if stage == "publish" else {stage: fields}))
+        return inputs, identity
+
+    def export(self, name, inputs, publication=None, *, support=False):
+        if name in self.audit.files or support and not publication:
+            raise ValueError(f"duplicate or unpinned support export for {name}")
+        # Canonical private names may contain an entire encoded source path.
+        path = self.audit.receiver / f"{len(self.audit.files)}.lymproof"
+        pin = ["--publication", publication] if publication else []
+        if support:
+            pin.append("--support")
+        lines, self.audit.elapsed[name] = run(self.audit.maintenance, [
+            "export-proof", name if support else name.split(".")[-1], "--output", str(path), *pin, *inputs,
+        ], self.directory, self.environment)
+        digest, owner = receipt(lines, "sha256"), receipt(lines, "publication")
+        if f"exported proof {name}" not in lines or publication and owner != publication:
+            raise RuntimeError(f"incorrect export identity for {name}: {lines}")
+        if digest != digest_of(path):
+            raise RuntimeError(f"incorrect proof digest for {name}")
+        self.audit.files[name] = {"publication": owner, "sha256": digest, "bytes": path.stat().st_size}
+        self.audit.proofs[name] = [str(path), digest]
+        self.audit.record(name, attachments=self.audit.files.copy())
+
+    def reject_wrong_publication(self, name, inputs):
+        path, digest = self.audit.proofs[name]
+        publication = self.audit.files[name]["publication"]
+        wrong = ("1" if publication[0] == "0" else "0") + publication[1:]
+        _, self.audit.elapsed["wrongPublication"] = run(self.audit.maintenance, [
+            "export-proof", name, "--output", path, "--publication", wrong, *inputs,
+        ], self.directory, self.environment, rejection=[f"publication mismatch for '{name}'", publication, wrong])
+        if digest_of(Path(path)) != digest:
+            raise RuntimeError("rejected export replaced the existing proof")
+        self.audit.record("wrongPublication", rejectedMismatchedPublication=True)
+
+    def dependencies(self, name):
+        """Learn the exact support names requested by the customer before the issuer goes away."""
+        output, self.audit.elapsed["requests"] = run(self.audit.maintenance, [
+            "verify-proof", name, *self.audit.proofs[name],
+        ], self.directory, self.environment)
+        return {line.split()[1]: receipt(line.split(), "publication") for line in output if line.startswith("opaque ")}
+
+
+def names(values):
+    return f"[{', '.join(sorted(values))}]"
+
+
+class ProofAudit:
+    def __init__(self, checker, record, receiver):
+        self.checker, self.maintenance = checker, maintenance_tool(checker)
+        self.report, self.receiver = record, receiver
+        self.files, self.proofs, self.elapsed = {}, {}, {}
+        self.rules = None
+        self.environment = isolated_environment(receiver)
+
+    def record(self, stage, **fields):
+        self.report(stage, seconds=self.elapsed.copy(), **fields)
+
+    @contextmanager
+    def issue(self):
+        with tempfile.TemporaryDirectory(prefix="lym-issuer-") as staging:
+            yield Issuer(self, Path(staging))
+
+    def command(self, name, additions, complete):
+        args = ["verify-proof", name, *self.proofs[name]]
+        for dependency in additions:
+            args.extend(["--with-proof", *self.proofs[dependency]])
+        if complete:
+            args.append("--complete")
+        return args
+
+    def reject(self, stage, name, additions, diagnostic):
+        _, self.elapsed[stage] = run(self.maintenance, self.command(name, additions, True), self.receiver,
+                                     self.environment, rejection=[diagnostic])
+        self.record(stage, **{stage: diagnostic})
+
+    def verify(self, stage, name, additions=(), *, pending=None, verified=(), package=(), actual=(), claims=None,
+               paths=None):
+        # The issuer's source, libraries and cache must already have been deleted. Each run gets a new JVM.
+        pending, claims = pending or {}, claims or {}
+        lines, self.elapsed[stage] = run(self.maintenance, self.command(name, additions, not pending),
+                                         self.receiver, self.environment)
+        rules = [line for line in lines if line.startswith("kernelRules=[")]
+        if len(rules) != 1 or rules == ["kernelRules=[]"] or self.rules is not None and rules != self.rules:
+            raise RuntimeError(f"inconsistent kernel rules for {name}")
+        self.rules = rules
+        reported = {axiom for values in claims.values() for axiom in values}
+        expected = [
+            f"verified proof {name} publication={self.files[name]['publication']}",
+            f"verified={names({name, *verified})}", f"opaque={names(pending)}",
+            *(f"opaque {entry} publication={pending[entry]}" for entry in sorted(pending)),
+            "opaqueDefinitions=[]", f"packageAxioms={names(package)}", f"axioms={names(actual)}",
+            f"reportedAxioms={names(reported)}",
+            *(f"issuer {entry} axioms={names(claims[entry])}" for entry in sorted(claims)),
+        ]
+        dependency_lines = [line for line in lines if line.startswith("dependency ")]
+        endpoints = [line.split(" -> ")[-1] for line in dependency_lines]
+        if (lines != [*expected, *dependency_lines, *rules]
+                or sorted(endpoints) != sorted([*pending, *actual])
+                or any(not line.startswith(f"dependency {name} -> ") for line in dependency_lines)
+                or paths is not None and dependency_lines != paths):
+            raise RuntimeError(f"unexpected {stage} proof audit: {lines}")
+        self.record(stage, **{stage: lines})
