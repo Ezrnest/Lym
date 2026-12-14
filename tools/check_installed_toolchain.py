@@ -576,6 +576,74 @@ private theorem wrongChild<A: Type u, B: Type v>(transform: A -> B, other: Tree<
     }
 
 
+def check_finite_sets(checker, compiler, launcher, directory, environment):
+    tests = Path(__file__).resolve().parents[1] / "tests"
+    fixture = tests / "installed-toolchain/finite"
+    project = directory / "finite-sets"
+    base = project / "base/fixture/quotient"
+    base.mkdir(parents=True)
+    shutil.copy2(tests / "fixtures/language/packages/fixture/quotient/Multiset.lymx", base)
+    shutil.copytree(fixture / "finite", project / "provider/finite")
+    shutil.copytree(fixture / "client", project / "customer/client")
+    libraries, implementations = [], []
+    receipts, seconds = {}, {}
+
+    def publish(module, source_root, entries):
+        interface, jar = f"{module}.lymlib", f"{module}.jar"
+        sources = sorted((project / source_root).rglob("*.lymx"))
+        args = ["publish-jvm", "--module", module, "--source-root", source_root, "--interface", interface, "--jar", jar]
+        for entry in entries:
+            args.extend(["--main", f"{module}.{entry}"])
+        lines, seconds[module] = run(compiler, [*args, *libraries, *implementations, *map(str, sources)], project,
+                                     isolated_home(environment, project / f"{module}-state"))
+        logical, executable = receipt(lines, "interface-sha256"), receipt(lines, "sha256")
+        for artifact, digest in ((interface, logical), (jar, executable)):
+            if hashlib.sha256((project / artifact).read_bytes()).hexdigest() != digest:
+                raise RuntimeError(f"publication receipt does not match {artifact}")
+        if receipt(lines, "publication") != logical:
+            raise RuntimeError(f"unexpected publication identity for {module}")
+        receipts[module] = {"interfaceSha256": logical, "jvmSha256": executable}
+        libraries.extend(["--library", interface, logical])
+        implementations.extend(["--jvm-library", jar, executable])
+        shutil.rmtree(project / source_root)
+
+    publish("fixture.quotient", "base", ["ofList", "multisetAdd", "card"])
+    publish("finite", "provider", ["insert", "size", "has"])
+    shutil.copytree(fixture / "negative", project / "negative")
+    _, seconds["choiceRejected"] = run(checker, [
+        "check", *libraries, "--source-root", "negative", "negative/example/Choice.lymx",
+    ], project, isolated_home(environment, project / "choice"), rejection=[
+        "Choice.lymx:16:12:", "'typeChoice' is not a constructor, field access or checked total program call",
+    ])
+    shutil.rmtree(project / "negative")
+    inputs = [*libraries, "--source-root", "customer", *map(str, sorted((project / "customer/client").glob("*.lymx")))]
+    report, seconds["check"] = check_fresh_client(checker, inputs, project, isolated_home(environment, project / "check"))
+    trust, publications = report["trustSummary"], report["trustedInterfacePublications"]
+    expected_axioms = ["lym.logic.extensionality.propExt", "lym.quotient.quotSound"]
+    if (trust != {"entries": [{"kind": "axiom", "detail": name} for name in expected_axioms], "executionTargets": []}
+            or sorted((p["module"], p["sha256"]) for p in publications)
+            != sorted((name, data["interfaceSha256"]) for name, data in receipts.items())):
+        raise RuntimeError(f"unexpected finite set dependencies: {trust}, {publications}")
+    exported, seconds["compile"] = run(compiler, ["--main", "client.results", "--link-input", "Sets.link", *inputs],
+                                        project, isolated_home(environment, project / "compile"))
+    shutil.rmtree(project / "customer")
+    for module in receipts:
+        (project / f"{module}.lymlib").unlink()
+    link_digest = receipt(exported, "sha256")
+    _, seconds["link"] = run(compiler, ["link-jvm", "Sets.link", link_digest, *implementations, "--jar", "Sets.jar"],
+                             project, isolated_home(environment, project / "link"))
+    for module in receipts:
+        (project / f"{module}.jar").unlink()
+    output, seconds["launch"] = run(launcher, ["Sets.jar"], project, isolated_home(environment, project / "run"))
+    observations = "[(2, [true, true, false, false]), (3, [true, true, true, false]), (2, [true, true, false, false])]"
+    expected = f"result: ({observations}, {observations})"
+    if [line for line in output if line.startswith("result: ")] != [expected]:
+        raise RuntimeError("unexpected finite set observations\n" + "\n".join(output))
+    print(f"Installed finite set libraries verified membership and size in both orders in {sum(seconds.values()):.2f}s")
+    return {"libraries": receipts, "trustSummary": trust, "trustedInterfacePublications": publications,
+            "linkInputSha256": link_digest, "result": expected, "seconds": seconds}
+
+
 def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
          prelude_source_root, prelude_manifest, opt_in_manifest, destination, prelude_only=False):
     destination = Path(destination)
@@ -666,6 +734,7 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
                                      "replayedIdentity": identity, "overloadedEntries": picks}
         report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, directory, environment)
         report["nestedTree"] = check_nested_tree(checker, maintenance, directory, environment)
+        report["finiteSets"] = check_finite_sets(checker, compiler, launcher, directory, environment)
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
         destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
 

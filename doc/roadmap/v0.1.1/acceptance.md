@@ -156,12 +156,13 @@
 
 ### 已有的安装版记录
 
-[验收脚本](../../../tools/check_installed_toolchain.py)包含两组可重复使用的项目。下表给出脚本要核对的结果，便于在接口格式变化后重跑。历史记录只适用于当时的工具链和发布物。
+[验收脚本](../../../tools/check_installed_toolchain.py)包含以下可重复使用的项目。下表给出脚本要核对的结果，便于在接口格式变化后重跑。历史记录只适用于当时的工具链和发布物。
 
 | 项目 | 提供方与客户 | 需要观察的结果 |
 | --- | --- | --- |
 | Fold | 发布 [Monoid 与折叠定理](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)和[泛型策略](../../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)，移走提供方源码。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)调用 `@applyTo<List<Nat>>` 和 `@applyTo.{0}<List<Nat>>` | `customer.explicitUniverse` 重放列出 `opaque=[algebra.monoidFoldAppend]`。`customer.selectedFoldResults` 通过 `refl` 核对 `(5,6)`，`opaque=[]`、`axioms=[]` |
 | Tree | 提供方先从[源码](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)重放 `trees.mapSize`，再发布并移走源码。[客户](../../../tests/installed-toolchain/formalization/client/customer/TreeProofs.lymx)核对叶节点归约、节点方程与映射保持大小 | 提供方重放的 `opaque` 和 `axioms` 都为空。`customer.preservedSize` 的 `opaque=[trees.mapSize]`、`axioms=[]` |
+| Finset | 依次发布多重集与有限集，移走两端源码。[运行客户](../../../tests/installed-toolchain/finite/client/Run.lymx)只用薄接口编译，凭两个 JVM 库链接 | [两种顺序](#多重集与有限集)的成员与基数检查结果和实际运行一致。拒绝用经典选择提供运行时判定 |
 
 Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入口及私有辅助函数和数据类型。泛型幺半群推广到 `Type u` 后，安装版还调用 `@applyLaw` 验证抽象字典、自然数加法和乘法的右单位律，用 `@fromGroup(foldRules)` 验证拼接律。[验收脚本](../../../tools/check_installed_toolchain.py)逐项核对十个拒绝例的诊断和位置，覆盖层级实参数量错误、证明实参类型错误、误用另一种运算、给错载体、字段不存在、全称目标中误用左单位律、对非绑定器目标请求抽象、搜索时未选用规则、同时启用加法和乘法后省略字典、客户导入私有的 `planFor`。
 
@@ -267,6 +268,18 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 [外延性证明](../../../tests/installed-toolchain/finite/finite/Extensionality.lymx)从左边的代表列表取出表头。利用成员逐点等价，在右边以存在量词给出同一元素移到表头的排列。用两侧的无重复性排除尾部成员落在对方表头的情形，再对尾列表归纳。存在证据始终在命题内消去。[客户](../../../tests/installed-toolchain/finite/client/Extensionality.lymx)对任意 `A : Type u` 从两个方向的包含证明得到集合相等，实例化到类型的有限集，并证明两个相异元素构成的集合与次序无关。无需相等判定或经典选择。只给同一个方向两遍，或用同一端的成员关系代替另一端，均被拒绝。
 
 给出可执行的元素相等判定后，插入须保持无重复并满足 `x ∈ insert(a,s) ↔ x = a ∨ x ∈ s`。用不同顺序的代表元分别插入新元素和已有元素，验证成员一致、新元素使基数增加一、重复插入保持原基数。归档实际执行结果和对应定理，不能只比较代表列表的顺序。缺少无重复证明的构造应失败。仅有经典选择时，可在逻辑中使用其结论，运行通用插入算法须有实际判定。 [mathlib 的有限集](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Data/Finset/Defs.html)
+
+[通用插入](../../../tests/installed-toolchain/finite/finite/Insert.lymx)已证明成员等价、插入已有元素的集合相等以及新旧两种情形的基数定理。[客户](../../../tests/installed-toolchain/finite/client/Insert.lymx)还用成员等价和外延性证明连续插入任意两个元素时次序无关，包括两元素相等的情形。把“尚未包含”换成“已包含”、修改插入后的基数或偷换查询元素，客户检查均失败。
+
+[具体客户](../../../tests/installed-toolchain/finite/client/Run.lymx)用 `refl` 核对从 `[1,2]` 和 `[2,1]` 构造的两个商值及 `client.observed` 的结果。分别在原集合上操作，按 1、2、3、4 的顺序观察成员。两个代表元在独立 JVM 应用上都得到下表。
+
+| 操作 | 基数 | 成员 |
+| --- | ---: | --- |
+| 原集合 | 2 | `[true, true, false, false]` |
+| 插入 3 | 3 | `[true, true, true, false]` |
+| 插入 2 | 2 | `[true, true, false, false]` |
+
+一次安装版定向运行中，发布多重集和有限集分别用时 2.53、2.61 秒。各阶段使用独立用户目录。移走两层库源码后，客户检查用时 1.17 秒，只列出 `propExt` 和 `quotSound`。编译客户用时 3.13 秒。移走客户源码及薄接口后链接用时 0.14 秒，移走两个库 JAR 后启动用时 0.10 秒。[选择反例](../../../tests/installed-toolchain/finite/negative/example/Choice.lymx)在 1.07 秒内按预期失败。逻辑中可显式引用 `typeChoice`，全函数中调用它生成判定会定位到调用行。这组具体运行与证明结果吻合，未对 JVM 编译链本身作形式化证明。
 
 ### 范畴、函子与自然变换
 

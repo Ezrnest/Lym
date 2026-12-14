@@ -91,6 +91,8 @@ val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
     inputs.dir(installedToolchain.dir("lymc"))
     inputs.dir(runtime)
     inputs.dir(layout.projectDirectory.dir("tests/installed-toolchain/formalization"))
+    inputs.dir(layout.projectDirectory.dir("tests/installed-toolchain/finite"))
+    inputs.file(layout.projectDirectory.file("tests/fixtures/language/packages/fixture/quotient/Multiset.lymx"))
     inputs.property("javaRuntime", previewJava.map { it.metadata.javaRuntimeVersion })
     outputs.file(report)
     environment("JAVA_HOME", previewJava.get().metadata.installationPath.asFile)

@@ -64,6 +64,14 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 [独立审计](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)移走两端源码和三个库后，`client.cancelInside` 需要 `subgroup.memberExt`。`client.imageAdd` 先报告缺 `hom.mapSubAdd`，补入后才出现 `subgroup.memberExt`。只提交第二份附件会被拒为无关证明。两份一起提交时，任一顺序均通过完整复核，无额外公理。
 
+## 有限集与判定
+
+[有限集](../../../tests/installed-toolchain/finite/finite/Predicates.lymx)由按排列取商的多重集和无重复证明组成。[外延性](../../../tests/installed-toolchain/finite/finite/Extensionality.lymx)只要求两个方向的成员包含。将等元素移到表头的存在性用于命题内的归纳，运行代码无从提取代表列表。
+
+[插入算法](../../../tests/installed-toolchain/finite/finite/Insert.lymx)额外要求 `Equality<A> = (x: A, y: A) -> Decidable<x == y>`。先在列表上遇到相等即返回。用成员命题的相容性证明两次判定的布尔结果相等，再把布尔值提升到商。由商归纳得到 `hasIff`，恢复依赖于成员命题的判定。插入已有元素直接返回原集合。只有在得到不属于原集合的证据后，才在头部添加一个元素。
+
+[客户](../../../tests/installed-toolchain/finite/client/Insert.lymx)用成员定理和外延性证明插入次序可以交换，另核对新元素和已有元素各自的基数定理。[安装版验收](acceptance.md#多重集与有限集)把这些普遍结论与两个具体列表上得到的检查和执行结果分开记录。
+
 ## 正反例验收
 
 | 样本 | 应通过的组合用例 | 应有明确诊断的例子 |

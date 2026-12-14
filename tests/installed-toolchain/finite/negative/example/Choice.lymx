@@ -1,0 +1,16 @@
+package example
+
+import finite.*
+import lym.core.*
+import lym.logic.*
+import lym.logic.choice.typeChoice
+
+universe u
+
+public theorem logical<A: Type u>(possible: Nonempty<Equality<A>>, x: A, a: A, s: Finset<A>):
+    Iff<contains(x, insert(typeChoice<Equality<A>>(possible), a, s)), Or<x == a, contains(x, s)>> by proof {
+    @exact(containsInsert(typeChoice<Equality<A>>(possible), x, a, s))
+}
+
+public fun usingChoice<A: Type u>(possible: Nonempty<Equality<A>>, a: A, s: Finset<A>): Finset<A> #total =
+    insert(typeChoice<Equality<A>>(possible), a, s)

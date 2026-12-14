@@ -31,7 +31,7 @@ internal class FiniteSetInterfaceTest : ReplayCacheFixture() {
 
     private fun libraries(): List<LogicLibraryInput> {
         val base = base()
-        val files = listOf("Predicates", "Extensionality").map { file ->
+        val files = listOf("Predicates", "Extensionality", "Insert").map { file ->
             source("finite/$file.lymx", finite.resolve("finite/$file.lymx").readText())
         }
         return listOf(base, publish("finite", files, listOf(base)))
@@ -118,6 +118,56 @@ internal class FiniteSetInterfaceTest : ReplayCacheFixture() {
             assertContains(failure.message.orEmpty(), "type mismatch")
         }
         check(original).selectExport("client.pairUnordered")
+    }
+
+    @Test fun insertionAndCardinalityUseAnActualEqualityDecision() {
+        val inputs = libraries()
+        val insert = finite.resolve("client/Insert.lymx").readText()
+        val run = finite.resolve("client/Run.lymx").readText()
+        val laws = source("client/Insert.lymx", insert)
+        val executable = source("client/Run.lymx", run)
+        CompilationSession(inputs).use { session ->
+            fun check() = session.check(listOf(laws, executable), roots)
+            val checked = check()
+            for (name in listOf("insertedMembers", "freshSize", "repeatedSize", "insertCommutes", "firstOrder",
+                "secondOrder", "observed")) {
+                val theorem = checked.selectExport("client.$name")
+                theorem.owner.replay(theorem.name)
+            }
+            val order = checked.selectExport("client.insertCommutes")
+            val used = order.owner.replayDependencies(order.name).opaqueTheorems
+            assertContains(used, LName("finite.finsetExt"))
+            assertContains(used, LName("finite.containsInsert"))
+            checked.executable("client.results")
+            fun reject(path: Path, text: String, from: String, to: String) {
+                assertContains(text, from)
+                path.writeText(text.replaceFirst(from, to))
+                val failure = assertFailsWith<LogicDiagnostic> { check() }
+                assertContains(failure.message.orEmpty(), "type mismatch")
+                path.writeText(text)
+            }
+            reject(laws, insert, "fresh: Not<contains(a, s)>", "fresh: contains(a, s)")
+            reject(laws, insert, "Nat.Succ(size(s))", "size(s)")
+            reject(laws, insert, "Or<x == a, contains(x, s)>", "Or<x == a, contains(a, s)>")
+            reject(executable, run, "insert(natDecidableEq, a,", "insert({ (l: Nat, r: Nat) -> true }, a,")
+            reject(executable, run, "(3, [true, true, true, false])", "(2, [true, true, true, false])")
+            reject(executable, run, "(3, [true, true, true, false])", "(3, [true, true, false, false])")
+            check().selectExport("client.observed")
+        }
+    }
+
+    @Test fun choiceCannotSupplyAComparisonForExecution() {
+        val inputs = libraries()
+        val example = finite.resolve("negative/example/Choice.lymx").readText()
+        val file = source("example/Choice.lymx", example.substringBefore("public fun usingChoice"))
+        CompilationSession(inputs).use { session ->
+            fun check() = session.check(listOf(file), roots)
+            val claim = check().selectExport("example.logical")
+            assertContains(claim.owner.replayDependencies(claim.name).axioms, LName("lym.logic.choice.typeChoice"))
+            file.writeText(example)
+            val failure = assertFailsWith<LogicDiagnostic> { check() }
+            assertContains(failure.message.orEmpty(), "'typeChoice' is not a constructor, field access or checked total program call")
+        }
     }
 
     @Test fun binaryLiftRequiresCompatibilityInBothArguments() {

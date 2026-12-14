@@ -28,6 +28,8 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 
 `./gradlew checkInstalledToolchain` 核对三份安装物的版本和许可证，并验证公开命令、独立库和启动行为。 [安装版验证脚本](check_installed_toolchain.py)
 
+报告 `build/reports/installed-toolchain/evidence.json` 中的 `finiteSets` 记录[多重集与有限集](../doc/roadmap/v0.1.1/acceptance.md#多重集与有限集)两次发布的接口和 JVM 库摘要、客户信任汇总、链接输入摘要、各阶段耗时及实际运行结果。两种代表元顺序必须给出相同的成员与基数观察。将经典选择用于运行时判定的客户必须在调用处被拒绝。
+
 ## 维护入口
 
 本地静态证明复验使用轻量发行包 `lymc-checker` 内的维护入口。先执行 `./gradlew :toolchain:installDist`，再指定需要复验的定理和本地源码。
