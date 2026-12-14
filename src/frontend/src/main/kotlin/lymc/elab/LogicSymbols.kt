@@ -2,6 +2,7 @@ package lymc.elab
 
 import java.util.HexFormat
 import lymc.core.LName
+import lymc.core.LymEnvironment
 import lymc.frontend.CallableSignatureScope
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceShape
@@ -11,6 +12,7 @@ import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
 import lymc.frontend.ordinaryCallableSpelling
 import lymc.frontend.sourceCallableSignature
+import lymc.signature.CallableSignature
 import lymc.sir.NominalMemberKind
 
 /** A lexically resolved name whose declaration has not yet been checked in this package transaction. */
@@ -23,6 +25,33 @@ data class ReceiverMember(
     val arity: Int, val kind: ReceiverMemberKind, val nominalKind: NominalMemberKind = NominalMemberKind.FINAL,
 ) {
     val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY
+}
+
+/** Separate the source namespaces even if a token, member and lexical name are spelled alike. */
+sealed interface BindingQuery {
+    val spelling: String
+
+    data class Direct(override val spelling: String) : BindingQuery
+    data class Operator(override val spelling: String) : BindingQuery
+    data class Receiver(override val spelling: String, val arity: Int, val property: Boolean) : BindingQuery {
+        internal fun candidates(
+            names: Map<String, List<LogicNameBinding>>, environment: LymEnvironment,
+            callable: (LName) -> CallableSignature?,
+        ): List<LogicNameBinding> = names[spelling].orEmpty().filter {
+            it.member?.nominalKind?.virtual != true && it.acceptsMemberArity(arity, property, environment, callable)
+        }
+    }
+}
+
+internal fun LogicNameBinding.acceptsMemberArity(
+    arity: Int, property: Boolean, environment: LymEnvironment, callable: (LName) -> CallableSignature?,
+): Boolean {
+    val target = member ?: return false
+    if (target.property != property) return false
+    if (target.arity == arity) return true
+    if (property || arity !in 0 until target.arity) return false
+    val signature = callable(name) ?: return environment.lookup(name) == null
+    return arity == target.arity - signature.contextParameters.size
 }
 
 /** Source distinctions that cannot be recovered from a checked term's type. */

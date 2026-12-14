@@ -794,6 +794,22 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 同会话结果与独立进程恢复、空缓存检查逐项一致，拒绝位置也相同。[另一组客户](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedTacticReplayTest.kt)分别用外部配置、策略自己的默认值和局部证据。改动前两项各只重查一条定理。改两者共用的私有选择函数则重查两条，局部证据证明仍能回放。两次更换选择条件都改变了实际使用的定理，公理列表始终为空。
 
+### 多项式策略的替换
+
+[六条客户定理](../../../tests/installed-toolchain/polynomial/client/Basic.lymx)通过字典中的函数字段调用加法和乘法，统一用 `@ring(certificates(s))` 证明。固定代数库和客户文件，只替换独立的[策略库](../../../tests/installed-toolchain/polynomial/strategy/Ring.lymx)。安装版 `--case ringReads --profile --jobs 1` 共 42.83 秒。下表的时间单位是毫秒。每次从新会话和空客户缓存开始，三列用时来自同一进程。
+
+| 改动 | 换库时的实际工作 | 首查 | 重复 | 换库 |
+| --- | --- | ---: | ---: | ---: |
+| 同包增加未调用的策略入口 | 六条全部回放 | 1075 | 2 | 50 |
+| 私有正规化深度由 16 减至 12 | 六条重新定型并通过 | 1043 | 2 | 97 |
+| 私有正规化深度改为 0 | 第一条 `addZeroRight` 失败，未检查其余五条 | 1001 | 2 | 23 |
+
+成功时，`client.automatedSquare` 的类型摘要、引用和信任报告均与新进程恢复和空缓存重查一致。失败时三个入口均在第 10 行的 `@ring` 处报告表达式超过深度限制。恢复原库仍能取得原客户证明。
+
+移走全部源码、逻辑库和缓存后，70,523 字节的平方展开证明需补 `agree`、`normalizedAdd` 和 `normalizedMul`。三份附件还携带同包的 `orderedSumSound`、`evaluateSum` 和 `evaluateExpansion`。完整复核 1.76 秒，未使用公理。
+
+[调用回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/CallBindingReplayTest.kt)另固定含函数字段的 `Box`。给 `b.op(n)` 加入实参数量不符的扩展函数，原证明仍可回放。新增可用扩展后，只有依赖这次选择的等式被拒绝。前缀与中缀 `+` 的候选分别核对。只改 `⋆` 的优先级或 `<` 的反射关系，均会使相应的原证明失效。
+
 ### 互归纳声明的替换
 
 [客户](../../../tests/installed-toolchain/library-changes/client/Paths.lymx)从[路径库](../../../tests/installed-toolchain/formalization/provider/paths/Types.lymx)导入互归纳的 `Left<n>` 和 `Right<flag>`。[发布脚本](../../../tools/check_library_changes.py)在该库内增加透明的 `origin() = Left.zero`。另一份独立发布的[策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)按实际构造器分类，再用自反性解决所有分支。客户证明任意 `x: Left<0>` 都等于 `origin()`，并分别为自然数和右侧族保留一条自反性证明。

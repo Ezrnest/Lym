@@ -83,7 +83,7 @@ class Customer:
         return {key: result[key] for key in ("packages", "kernelRules", "trustSummary",
                                              "trustedInterfacePublications", "proofReplay")}
 
-    def exercise(self, stage, before, after, *, initial=(), changed=None, replayed=(), rejection=None):
+    def exercise(self, stage, before, after, *, initial=(), changed=None, replayed=(), rejection=None, attempted=None):
         reason = rejection[0] if rejection else None
         if len(before) != len(after) or sum(a[1] != b[1] for a, b in zip(before, after)) != 1:
             raise ValueError(f"{stage} must change exactly one library digest")
@@ -104,9 +104,10 @@ class Customer:
             raise RuntimeError("the customer changed across library selections")
         if reason:
             self.check_failure(stage, rejection[1], edit["replaced"], restore, clean)
+            reached = self.names if attempted is None else attempted
             for report in (edit["replaced"], restore["first"]):
-                self.check_work(report, self.names, replayed)
-            self.check_work(clean["first"], self.names, ())
+                self.check_work(report, reached, replayed)
+            self.check_work(clean["first"], reached, ())
             return
         selected = initial if changed is None else changed
         result = self.checked(edit["replaced"], selected, after, "rebuilt", replayed)
@@ -187,6 +188,42 @@ def replacement_case(checker, record, *, profile=False):
         audit.verify("clientOnly", TARGET, pending={"zero.atZero": pin})
         audit.reject("unselected", TARGET, ["one.atOne"], "unrelated proof for 'one.atOne'")
         audit.verify("completeEvidence", TARGET, ["zero.atZero"], verified=["zero.atZero"])
+
+
+def ring_reads_case(checker, record, *, profile=False):
+    """Run the original six abstract identities after changing only the normalizer's publication."""
+    root = FIXTURES / "polynomial"
+    source = "strategy/Ring.lymx"
+    strategy = (root / source).read_text()
+    extra = strategy + "\n@tactic public fun spare(): ProofPlan = ProofPlan.sequence([ProofAction.refl])\n"
+    laws = ("algebra.agree", "algebra.normalizedAdd", "algebra.normalizedMul")
+    shared = ("algebra.orderedSumSound", "algebra.evaluateSum", "algebra.evaluateExpansion")
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            inputs, pin = issuer.publish("algebra", root, [
+                RING, "algebra/SortedFold.lymx", "algebra/Polynomial.lymx", "algebra/Certificates.lymx",
+            ])
+            algebra = tuple(issuer.libraries[-2:])
+            for law in laws:
+                issuer.export(law, inputs, pin)
+            shutil.rmtree(issuer.directory / "provider")
+            original, _ = publish_version(issuer, "initial", source, strategy)
+            spare, _ = publish_version(issuer, "spare", source, extra)
+            shorter, _ = publish_version(issuer, "shorter", source, strategy.replace("normalize(16,", "normalize(12,"))
+            empty, _ = publish_version(issuer, "empty", source, strategy.replace("normalize(16,", "normalize(0,"))
+            client = issuer.sources(root, "client", ["client/Basic.lymx"])
+            customer = Customer(issuer, client, "client.automatedSquare", [
+                "addZeroRight", "mulOneRight", "mulZeroRight", "commute", "automatedSquare", "distribute",
+            ])
+            before = [algebra, original]
+            issuer.export(customer.target, [*selection(before), *client])
+            customer.exercise("unused", before, [algebra, spare], initial=laws, replayed=customer.names)
+            customer.exercise("depth", before, [algebra, shorter], initial=laws)
+            customer.exercise("exhausted", before, [algebra, empty], initial=laws,
+                              rejection=(["ring: expression depth exceeded"], "@ring"), attempted=["client.addZeroRight"])
+        audit.verify("clientOnly", customer.target, pending=dict.fromkeys(laws, pin))
+        audit.verify("completeEvidence", customer.target, laws, verified=[*laws, *shared])
 
 
 def family_case(checker, record, *, profile=False):

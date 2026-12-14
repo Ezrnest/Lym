@@ -338,7 +338,7 @@ internal class LogicTerms(
 ) {
     private val onLookup: (String, SourceSpan, List<LName>) -> Unit = if (reads == null) observeLookup
         else { spelling, span, options ->
-            reads.lookup(spelling, options)
+            reads.lookup(BindingQuery.Direct(spelling), options)
             observeLookup(spelling, span, options)
         }
 
@@ -830,20 +830,12 @@ internal class LogicTerms(
         return LexicalCallHead(spelling, shadowed, if (shadowed) emptyList() else lexicalCandidates(spelling, where))
     }
 
-    private fun acceptsMemberArity(binding: LogicNameBinding, arity: Int, property: Boolean): Boolean {
-        val member = binding.member ?: return false
-        if (member.property != property) return false
-        if (member.arity == arity) return true
-        if (property || arity !in 0 until member.arity) return false
-        val signature = checkedCallable(binding.name)
-            ?: return kernel.environment.lookup(binding.name) == null
-        return arity == member.arity - signature.contextParameters.size
+    private fun receiverCandidates(member: String, arity: Int, property: Boolean): List<LName> {
+        val query = BindingQuery.Receiver(member, arity, property)
+        val names = query.candidates(receiverNames, kernel.environment, checkedCallable).map { it.name }.distinct()
+        reads?.lookup(query, names)
+        return names
     }
-
-    private fun receiverCandidates(member: String, arity: Int, property: Boolean): List<LName> =
-        receiverNames[member].orEmpty().filter {
-            it.member?.nominalKind?.virtual != true && acceptsMemberArity(it, arity, property)
-        }.map { it.name }.distinct()
 
     private fun rejectVirtualCall(name: LName, span: SourceSpan): Nothing =
         throw LogicDiagnostic(span, "virtual member '$name' needs checked receiver dispatch")
@@ -865,7 +857,9 @@ internal class LogicTerms(
         if (visible.size <= 1 || !ordinaryFamily && visible.any { it.member == null }) {
             return withinCall { elaborate(resolveLogicName(spelling, span, visible, onLookup)) }
         }
-        val candidates = visible.filter { ordinaryFamily || acceptsMemberArity(it, arity - 1, property = false) }.map { it.name }
+        val candidates = visible.filter {
+            ordinaryFamily || it.acceptsMemberArity(arity - 1, false, kernel.environment, checkedCallable)
+        }.map { it.name }
         onLookup(spelling, span, candidates)
         return overload(spelling, span, candidates, evaluation = evaluation, elaborate = elaborate)
     }
@@ -874,7 +868,7 @@ internal class LogicTerms(
         if (spelling == null || scope.local(spelling.substringBefore('.')) != null) return false
         val qualified = lexicalCandidates(spelling, where)
         // A later import can turn a projection of a global into a qualified name.
-        if (qualified.isEmpty()) reads?.lookup(spelling, emptyList())
+        if (qualified.isEmpty()) reads?.lookup(BindingQuery.Direct(spelling), emptyList())
         return qualified.isNotEmpty()
     }
 
@@ -1241,7 +1235,8 @@ internal class LogicTerms(
         }
         val canonical = SourceOperators.canonicalNameForToken(token, operands.size)
         val candidates = canonical?.let(operators::get).orEmpty()
-        onLookup(token, span, candidates)
+        if (canonical != null) reads?.lookup(BindingQuery.Operator(canonical), candidates) else reads?.unsupported()
+        observeLookup(token, span, candidates)
         val literalType = literalOperandType(token, operands, scope, expected, evaluation)
         // The result may supply a numeric literal's context, but cannot select a declaration.
         val result = overload(token, span, candidates, evaluation = evaluation, preserveLiteralRange = literalType != null) {
@@ -1611,9 +1606,8 @@ internal class LogicTerms(
             }
             nominalTypeHead(receiverType)?.let { checkNominalCall(it.name, field, span) }
         }
-        reads?.unsupported()
         val candidates = receiverCandidates(field, 0, property = true)
-        onLookup(field, span, candidates)
+        observeLookup(field, span, candidates)
         return overload(field, span, candidates) {
             val argument = if (value == null) receiver else receiver.copy(build = { type ->
                 parentView(scope, value, type)?.term ?: value
@@ -1630,8 +1624,6 @@ internal class LogicTerms(
         args: List<LogicArgument>, scope: LogicScope, span: SourceSpan, expected: LymTerm?,
         using: List<RequireArgument> = emptyList(), labels: List<String?> = emptyList(),
     ): LymTerm {
-        // The extension lookup runs before the fallback to a function-valued field.
-        reads?.unsupported()
         nominalReceiver(scope, member, span, { receiver.build?.invoke(null) }, { it })?.let { (value, method) ->
             rejectNamedArguments(labels, span)
             onLookup(member, span, listOf(method.name))
@@ -1643,7 +1635,7 @@ internal class LogicTerms(
             }
         }
         val candidates = receiverCandidates(member, args.size, property = false)
-        onLookup(member, span, candidates)
+        observeLookup(member, span, candidates)
         val typedReceiver = if (candidates.size > 1) synthesize { receiver.build?.invoke(null) } else null
         val receiverOperand = if (typedReceiver == null) receiver else receiver.copy(build = { type ->
             parentView(scope, typedReceiver, type)?.term ?: typedReceiver

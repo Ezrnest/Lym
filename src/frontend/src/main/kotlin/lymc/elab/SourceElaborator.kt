@@ -68,7 +68,7 @@ data class LexicalBindingRead(
 /** Reads made while checking one declaration, including trials that did not win. A projection
  * selected from a receiver and an ordered parent search have different invalidation rules. */
 interface DeclarationReads {
-    fun lookup(spelling: String, choices: List<LName>)
+    fun lookup(query: BindingQuery, choices: List<LName>)
     fun visibility(name: LName)
     fun projection(name: LName)
     fun parents(family: LName)
@@ -292,9 +292,16 @@ class SourceElaborator(
         receiverNames = receivers.mapValues { it.value.toList() }
     }
 
-    /** The ordered lexical bucket used to resolve a direct spelling in this file. */
-    fun lexicalBindings(spelling: String): List<LexicalBindingRead> = visibleBindings(spelling).map {
-        LexicalBindingRead(it, implicitParameterCount(it.name), it.name in primary)
+    /** Reissue a source lookup against this file's current imports and checked callable slots. */
+    fun bindings(
+        query: BindingQuery, environment: LymEnvironment, callable: (LName) -> CallableSignature?,
+    ): List<LexicalBindingRead> {
+        val selected = when (query) {
+            is BindingQuery.Direct -> visibleBindings(query.spelling)
+            is BindingQuery.Operator -> operators[query.spelling].orEmpty().map(sourceBindings::getValue)
+            is BindingQuery.Receiver -> query.candidates(receiverNames, environment, callable)
+        }
+        return selected.map { LexicalBindingRead(it, implicitParameterCount(it.name), it.name in primary) }
     }
 
     fun implicitParameterCount(name: LName): Int = generics[name] ?: 0
