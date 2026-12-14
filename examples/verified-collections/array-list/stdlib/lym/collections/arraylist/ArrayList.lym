@@ -12,6 +12,7 @@ import lym.collections.array.*
 import lym.collections.List.map
 import lym.collections.listAppend
 import lym.collections.listSize
+import lym.collections.sorting.*
 
 // Only the owner can build or replace a backing store. The array length
 // is indexed by the capacity in this same immutable record.
@@ -573,6 +574,122 @@ private fun collectSlots<A: Type,B: Type,n: Size,m: Size>(src: MutableArray<Opti
         }
     }
     return Size(j)
+}
+
+private fun insertSlot<A: Type,n: Size>(o: Order<A>,data: MutableArray<Option<A>,n>,position: Index<n>,end: Nat): Unit
+    #nothrow #terminating
+    #requires static { live: Lt<position.value.toNat,end> }
+    #requires static { fits: natLe(end,n.toNat) }
+    #reads {data[0 ..< end]} #modifies {data[0 ..< end]}
+    #ensures { placedAt(o,old(data.snapshot()),position.value.toNat,data.snapshot()) } {
+    ghost val before = data.snapshot()
+    ghost val start = position.value.toNat
+    var i: Nat = position.value.toNat
+    check { Lt<i,n.toNat> } by proof { @exact(position.valid) }
+    check { pendingSort(o,before,start,before,i) } by proof { @intro(after) @intro(done) @exact(done) }
+    check { Lt<i,end> } by proof { @exact(live) }
+    while (true)
+        #invariant { Lt<i,end> }
+        #invariant { Lt<i,n.toNat> }
+        #invariant { pendingSort(o,before,start,data.snapshot(),i) }
+        #decreases { i } {
+        ghost val prior = i
+        ghost val current = data.snapshot()
+        when (i) {
+            case Zero => {
+                val base = check { pendingSort(o,before,start,current,Nat.Zero) } by proof { @assumption() }
+                check { placedAt(o,before,start,current) } by proof {
+                    @exact(base(current,leftmost(o,current)))
+                }
+                break
+            }
+            case Succ(k) => {
+                val pending = check { pendingSort(o,before,start,current,Nat.Succ(k)) } by proof { @assumption() }
+                val hi = check { Lt<Nat.Succ(k),n.toNat> } by proof { @assumption() }
+                val lo = check { Lt<k,n.toNat> } by proof { @exact(natLeOfSucc(Nat.Succ(k),n.toNat,hi)) }
+                val within = check { Lt<Nat.Succ(k),end> } by proof { @assumption() }
+                check { Lt<k,end> } by proof { @exact(natLeOfSucc(Nat.Succ(k),end,within)) }
+                val a = Index<n>(Size(k),lo)
+                val b = Index<n>(Size(Nat.Succ(k)),hi)
+                val left = data.getIndexed(a)
+                val right = data.getIndexed(b)
+                val first = check { current.getIndexed(a) == left } by proof { @assumption() }
+                val second = check { current.getIndexed(b) == right } by proof { @assumption() }
+                val x = check { slot(current,k) == left } by proof { @rewrite(slotRead(current,k,lo)) @exact(first) }
+                val y = check { slot(current,Nat.Succ(k)) == right } by proof {
+                    @rewrite(slotRead(current,Nat.Succ(k),hi)) @exact(second)
+                }
+                if (settled(o,left,right)) {
+                    val stop = check { settled(o,left,right) == true } by proof { @assumption() }
+                    check { placedAt(o,before,start,current) } by proof {
+                        @exact(pending(current,inOrderAt(o,current,k,left,right,x,y,stop)))
+                    }
+                    break
+                } else {
+                    val move = check { settled(o,left,right) == false } by proof { @assumption() }
+                    data.setIndexed(b,left)
+                    data.setIndexed(a,right)
+                    ghost val after = current.updatedIndexed(b,left).updatedIndexed(a,right)
+                    check { pendingSort(o,before,start,after,k) } by proof {
+                        @exact(chainInsert(o,before,start,current,k,after,pending,
+                            insertEarlier(o,current,after,k,left,right,x,y,move,wroteAdjacent(current,k,lo,hi,left,right))))
+                    }
+                    i = k
+                    check { Lt<i,prior> } by proof { @exact(ltSucc(k)) }
+                    continue
+                }
+            }
+        }
+    }
+}
+
+private fun sortSlots<A: Type,n: Size>(o: Order<A>,data: MutableArray<Option<A>,n>,count: Nat): Unit #nothrow #terminating
+    #requires static { fits: natLe(count,n.toNat) }
+    #reads {data[0 ..< count]} #modifies {data[0 ..< count]}
+    #ensures { SortedAs<A,o,prefixValues(old(data.snapshot()),count),prefixValues(data.snapshot(),count)> }
+    #ensures { sameFrom(old(data.snapshot()),data.snapshot(),count) } {
+    ghost val before = data.snapshot()
+    var i: Nat = Nat.Zero
+    var remaining: Nat = count
+    check { plus(remaining,i) == count } by proof { @exact(plusZeroRight(count)) }
+    check { prefixSorted(o,before,before,i) } by proof { @exact(emptySorted(o,before)) }
+    while (true)
+        #invariant { plus(remaining,i) == count }
+        #invariant { prefixSorted(o,before,data.snapshot(),i) }
+        #decreases { remaining } {
+        ghost val prior = remaining
+        ghost val current = data.snapshot()
+        val sorted = check { prefixSorted(o,before,current,i) } by proof { @assumption() }
+        when (remaining) {
+            case Zero => {
+                val end = check { plus(Nat.Zero,i) == count } by proof { @assumption() }
+                check { prefixSorted(o,before,current,count) } by proof {
+                    @rewriteBack(end)
+                    @exact(sorted)
+                }
+                break
+            }
+            case Succ(k) => {
+                val same = check { plus(Nat.Succ(k),i) == count } by proof { @assumption() }
+                val live = check { Lt<i,count> } by proof { @exact(pendingIndex(count,i,k,same)) }
+                val inside = check { Lt<i,n.toNat> } by proof {
+                    @exact(natLeTransitive(Nat.Succ(i),count,n.toNat,live,fits))
+                }
+                val position = Index<n>(Size(i),inside)
+                insertSlot<A,n>(o,data,position,count) using (live = live, fits = fits)
+                ghost val after = data.snapshot()
+                val done = check { placedAt(o,current,i,after) } by proof { @assumption() }
+                check { prefixSorted(o,before,after,Nat.Succ(i)) } by proof {
+                    @exact(sortedOneMore(o,before,current,after,i,sorted,done))
+                }
+                check { plus(k,Nat.Succ(i)) == count } by proof { @exact(advanceIndex(count,i,k,same)) }
+                i = Nat.Succ(i)
+                remaining = k
+                check { Lt<remaining,prior> } by proof { @exact(ltSucc(k)) }
+                continue
+            }
+        }
+    }
 }
 
 private fun updateSlots<A: Type,n: Size,S: Type,plan: Update<A,S>>(slots: MutableArray<Option<A>,n>,count: Size,
@@ -1683,6 +1800,38 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { separateStorage<A,A>(this.allocation,result.allocation) }
         #ensures { result.contents == filterValues(old(this.contents),keep) } =
         this.collectTotal<A>({ x: A -> selectWhen<A>(keep,x) })
+
+    public fun sortTotal(o: Order<A>): Unit #terminating
+        #reads {this,this.contents} #modifies {storageData<A>(this.allocation)}
+        #ensures { this.unlocked }
+        #ensures { this.length == old(this.length) }
+        #ensures { this.limit == old(this.limit) }
+        #ensures { this.allocation == old(this.allocation) }
+        #ensures { old(this.dense) -> this.dense }
+        #ensures { sameFrom(old(storageData<A>(this.allocation).snapshot()),storageData<A>(this.allocation).snapshot(),old(this.length).toNat) }
+        #ensures { SortedAs<A,o,old(this.contents),this.contents> }
+        #ensures throws { this.length == old(this.length) }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.allocation == old(this.allocation) } {
+        val held = this.busy
+        if (held) { throw RuntimeException("cannot modify a list during traversal") }
+        val count = this.count
+        val store = this.backing
+        val slots = store.slots
+        if (count <= store.capacity) {
+            val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
+            val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
+                @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
+            }
+            ghost val before = prefixValues(slots.snapshot(),count.toNat)
+            sortSlots<A,store.capacity>(o,slots,count.toNat) using (fits = fits)
+            ghost val values = prefixValues(slots.snapshot(),count.toNat)
+            val order = check { SortedAs<A,o,before,values> } by proof { @assumption() }
+            check { complete(before,count) -> complete(values,count) } by proof {
+                @exact(sortedLength(o,before,values,count,order))
+            }
+        } else { throw RuntimeException("inconsistent capacity") }
+    }
     public fun fold<B: Type>(initial: B, step: fun(acc: B, item: A): B #throws Exception): B #throws Exception {
         checkWritable(this.busy)
         val n = this.count

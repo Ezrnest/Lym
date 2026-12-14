@@ -96,6 +96,8 @@ check { sum == 63 }
 
 [带状态的遍历证明](../../../examples/verified-collections/README.md#现场遍历)已从每次真实调用的后件推出成功时的顺序折叠。状态转移由客户静态指定。客户分别验证了计数和保留重复项的记录。当前 `forEach` 允许不访问可变状态的回调抛错，`forEachWith` 接受只更新指定状态的无异常回调，`forEachGuarded` 显式保留运行时重入检查。带写入的异常前缀已由下述原地转换证明，统一各类遍历的效果参数仍需继续。
 
+[`sortTotal`](../../../examples/verified-collections/README.md#按受检比较器原地排序)已对任意带全预序证明的纯比较器验证原地插入排序。两个循环均证明终止并限制读写区间。独立客户凭公开后件取得有序性、排列、长度和存储保持。允许比较器抛错的 `sort` 在成对交换前调用用户代码，异常路径目前有执行检查。
+
 [`mapTotal`、`filterTotal` 和 `collectTotal`](../../../examples/verified-collections/README.md#映射和筛选)已证明对全函数的一次顺序扫描、所得序列、有效长度和输出存储分离。客户验证了重复值和变换前后的不同元素类型。现有 `map`、`filter` 的开放效果版本另有运行时重入检查，尚未取得同一组静态后件。
 
 [`findWith`、`anyWith` 和 `allWith`](../../../examples/verified-collections/README.md#首个决定结果的元素)已按入口槽位和逐次回调状态证明首次命中、未命中和停止时的状态。独立客户证明查询返回的值满足指定判定，实测核对空表、重复项、首末和中途停止。当前这三个接口接受只读写指定字段并且不抛错的回调。

@@ -1,0 +1,11 @@
+package app
+import lym.core.*
+import lym.collections.arraylist.*
+import lym.collections.sorting.*
+
+public fun dropAll<A: Type>(xs: ArrayList<A>,o: Order<A>): Unit #terminating
+    #ensures { Perm<A,old(xs.contents),List.nil<A>> } {
+    xs.sortTotal(o)
+}
+
+public fun main(): Unit = Unit.unit

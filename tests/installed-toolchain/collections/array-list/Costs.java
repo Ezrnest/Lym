@@ -174,6 +174,42 @@ public final class Costs {
         }
     }
 
+    private static void sort(int n, int order) {
+        var xs = $Fns.withCapacity(n + 11);
+        Integer[] original = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            original[i] = order == 0 ? i : order == 1 ? n - i : (i * 13 + 3) % 7;
+            $Fns.add(xs, original[i]);
+        }
+        Object[] storage = backing(xs);
+        Object[] expected = storage.clone();
+        int swaps = 0, comparisons = 0;
+        for (int i = 1; i < n; i++) {
+            for (int j = i; j > 0; j--) {
+                comparisons++;
+                if (original[j - 1] <= original[j]) break;
+                swaps++;
+                Integer value = original[j - 1];
+                original[j - 1] = original[j];
+                original[j] = value;
+                Object box = expected[j - 1];
+                expected[j - 1] = expected[j];
+                expected[j] = box;
+            }
+        }
+        int[] calls = {0};
+        reset();
+        $Fns.sortTotal(xs, a -> b -> {
+            calls[0]++;
+            return (int) a <= (int) b;
+        });
+        require(calls[0] == comparisons && reads == 2 * comparisons && writes == 2 * swaps, "insert sort cost");
+        require(arrays == 0 && bulkCopies == 0 && wrappers == 0 && listCells == 0, "sort copied or reboxed an item");
+        require(storage == backing(xs) && n == $Fns.size$(xs), "sort resized");
+        for (int i = 0; i < storage.length; i++) require(storage[i] == expected[i], "slot identity after sorting");
+        slots(xs);
+    }
+
     private static void transform(int n, int stop) {
         var xs = $Fns.withCapacity(n);
         for (int i = 0; i < n; i++) $Fns.add(xs, i);
@@ -284,6 +320,7 @@ public final class Costs {
         for (int n : new int[]{0, 1, 2, 3, 17, 257, 4096, 4097, 65537}) append(n);
         for (int n : new int[]{0, 1, 257, 4097}) appendRanges(n);
         for (int n : new int[]{0, 1, 257, 4097}) visits(n);
+        for (int n : new int[]{0, 1, 2, 17, 257}) for (int order = 0; order < 3; order++) sort(n, order);
         for (int n : new int[]{0, 1, 257, 4097}) {
             collect(n);
             for (int stop : new int[]{0, n / 2, Math.max(0, n - 1), n}) search(n, stop);

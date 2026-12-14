@@ -1,0 +1,356 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.collections.array.*
+import lym.collections.listAppend
+import lym.collections.listSize
+import lym.collections.sorting.*
+
+// Moving the last value left in a sorted prefix leaves its displaced
+// neighbor as an upper bound on the shorter prefix.
+internal ghost fun upper<A>(o: Order<A>,xs: List<A>,y: A): Prop #transparent = when (xs) {
+    case List.nil => True
+    case List.cons(x,tail) => And<o.le(x,y) == true,upper(o,tail,y)>
+}
+
+internal theorem permLast<A,xs: List<A>,ys: List<A>>(p: Perm<A,xs,ys>,x: A):
+    Perm<A,listAppend(xs,List.cons<A>(x,List.nil<A>)),listAppend(ys,List.cons<A>(x,List.nil<A>))> by proof {
+    @induct(p) {
+        case Perm.same(zs) => { @exact(Perm.same(listAppend(zs,[x]))) }
+        case Perm.keep(left,right,y,tail) with ih => { @exact(Perm.keep(y,ih)) }
+        case Perm.swap(y,z,zs) => { @exact(Perm.swap(y,z,listAppend(zs,[x]))) }
+        case Perm.compose(a,b,c,ab,bc) with f,g => { @exact(Perm.compose(f,g)) }
+    }
+}
+
+internal theorem permUpper<A,xs: List<A>,ys: List<A>>(o: Order<A>,p: Perm<A,xs,ys>,y: A):
+    upper(o,xs,y) -> upper(o,ys,y) by proof {
+    @induct(p) {
+        case Perm.same(zs) => { @intro(bound) @exact(bound) }
+        case Perm.keep(left,right,x,tail) with ih => {
+            @intro(bound) @exact(And(bound.left,ih(bound.right)))
+        }
+        case Perm.swap(x,z,zs) => {
+            @intro(bound) @exact(And(bound.right.left,And(bound.left,bound.right.right)))
+        }
+        case Perm.compose(a,b,c,ab,bc) with f,g => { @intro(bound) @exact(g(f(bound))) }
+    }
+}
+
+internal theorem permSwapLast<A>(xs: List<A>,x: A,y: A):
+    Perm<A,listAppend(listAppend(xs,List.cons<A>(x,List.nil<A>)),List.cons<A>(y,List.nil<A>)),
+        listAppend(listAppend(xs,List.cons<A>(y,List.nil<A>)),List.cons<A>(x,List.nil<A>))> by proof {
+    @induct(xs) {
+        case List.nil => { @exact(Perm.swap(x,y,List.nil<A>)) }
+        case List.cons(z,zs) with ih => { @exact(Perm.keep(z,ih)) }
+    }
+}
+
+internal theorem upperAppend<A>(o: Order<A>,xs: List<A>,x: A,y: A):
+    upper(o,xs,y) -> o.le(x,y) == true -> upper(o,listAppend(xs,[x]),y) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(prior) @intro(pair) @exact(And(pair,True.intro)) }
+        case List.cons(z,zs) with ih => {
+            @intro(prior) @intro(pair) @exact(And(prior.left,ih(prior.right,pair)))
+        }
+    }
+}
+
+internal theorem extendBelow<A>(o: Order<A>,x: A,xs: List<A>,y: A):
+    below(o,x,xs) -> o.le(x,y) == true -> below(o,x,listAppend(xs,[y])) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(prior) @intro(pair) @exact(And(pair,True.intro)) }
+        case List.cons(z,zs) with ih => {
+            @intro(prior) @intro(pair) @exact(And(prior.left,ih(prior.right,pair)))
+        }
+    }
+}
+
+internal theorem splitBelow<A>(o: Order<A>,x: A,xs: List<A>,y: A):
+    below(o,x,listAppend(xs,[y])) -> And<below(o,x,xs),o.le(x,y) == true> by proof {
+    @induct(xs) {
+        case List.nil => { @intro(bound) @exact(And(True.intro,bound.left)) }
+        case List.cons(z,zs) with ih => {
+            @intro(bound)
+            @destruct(ih(bound.right),And(rest,last))
+            @exact(And(And(bound.left,rest),last))
+        }
+    }
+}
+
+internal theorem sortedAppend<A>(o: Order<A>,xs: List<A>,y: A):
+    sorted(o,xs) -> upper(o,xs,y) -> sorted(o,listAppend(xs,[y])) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(prior) @intro(bound) @exact(And(True.intro,True.intro)) }
+        case List.cons(x,tail) with ih => {
+            @intro(prior) @intro(bound)
+            @exact(And(extendBelow(o,x,tail,y,prior.left,bound.left),ih(prior.right,bound.right)))
+        }
+    }
+}
+
+internal theorem splitSorted<A>(o: Order<A>,xs: List<A>,y: A):
+    sorted(o,listAppend(xs,[y])) -> And<sorted(o,xs),upper(o,xs,y)> by proof {
+    @induct(xs) {
+        case List.nil => { @intro(done) @exact(And(True.intro,True.intro)) }
+        case List.cons(x,tail) with ih => {
+            @intro(done)
+            @destruct(splitBelow(o,x,tail,y,done.left),And(lower,pair))
+            @destruct(ih(done.right),And(ordered,bound))
+            @exact(And(And(lower,ordered),And(pair,bound)))
+        }
+    }
+}
+
+internal theorem upperTrans<A>(o: Order<A>,xs: List<A>,x: A,y: A):
+    upper(o,xs,x) -> o.le(x,y) == true -> upper(o,xs,y) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(prior) @intro(pair) @exact(True.intro) }
+        case List.cons(z,zs) with ih => {
+            @intro(prior) @intro(pair)
+            @exact(And(o.trans(z,x,y,prior.left,pair),ih(prior.right,pair)))
+        }
+    }
+}
+
+// Empty cells sort last. This keeps the helper total even without a density precondition.
+internal fun settled<A>(o: Order<A>,left: Option<A>,right: Option<A>): Bool #transparent = when (right) {
+    case Option.none => true
+    case Option.some(y) => when (left) {
+        case Option.none => false
+        case Option.some(x) => o.le(x,y)
+    }
+}
+
+internal ghost fun orderedInsert<A>(o: Order<A>,xs: List<A>,next: Option<A>,out: List<A>): Prop #transparent =
+    And<Perm<A,includeSlot(xs,next),out>,sorted(o,xs) -> sorted(o,out)>
+
+internal theorem fitsHere<A>(o: Order<A>,xs: List<A>,left: Option<A>,right: Option<A>):
+    settled(o,left,right) == true ->
+    orderedInsert(o,includeSlot(xs,left),right,includeSlot(includeSlot(xs,left),right)) by proof {
+    when (right) {
+        case Option.none => {
+            @intro(test)
+            @exact(And(Perm.same(includeSlot(xs,left)),{ done: sorted(o,includeSlot(xs,left)) -> done }))
+        }
+        case Option.some(y) => {
+            when (left) {
+                case Option.none => { @intro(impossible) when (impossible) {} }
+                case Option.some(x) => {
+                    @intro(pair)
+                    @have(extend, sorted(o,listAppend(xs,[x])) -> sorted(o,listAppend(listAppend(xs,[x]),[y]))) {
+                        @intro(done)
+                        @destruct(splitSorted(o,xs,x,done),And(prior,bound))
+                        @exact(sortedAppend(o,listAppend(xs,[x]),y,done,
+                            upperAppend(o,xs,x,y,upperTrans(o,xs,x,y,bound,pair),pair)))
+                    }
+                    @exact(And(Perm.same(listAppend(listAppend(xs,[x]),[y])),extend))
+                }
+            }
+        }
+    }
+}
+
+internal theorem displaced<A>(o: Order<A>,xs: List<A>,left: Option<A>,right: Option<A>,ys: List<A>):
+    settled(o,left,right) == false -> orderedInsert(o,xs,right,ys) ->
+    orderedInsert(o,includeSlot(xs,left),right,includeSlot(ys,left)) by proof {
+    when (right) {
+        case Option.none => { @intro(impossible) when (impossible) {} }
+        case Option.some(y) => {
+            when (left) {
+                case Option.none => { @intro(test) @intro(earlier) @exact(earlier) }
+                case Option.some(x) => {
+                    @intro(test) @intro(earlier)
+                    @have(ordered, sorted(o,listAppend(xs,[x])) -> sorted(o,listAppend(ys,[x]))) {
+                        @intro(done)
+                        @destruct(splitSorted(o,xs,x,done),And(prior,bound))
+                        @have(limit, upper(o,listAppend(xs,[y]),x)) {
+                            @exact(upperAppend(o,xs,y,x,bound,o.reverse(x,y,test)))
+                        }
+                        @exact(sortedAppend(o,ys,x,earlier.right(prior),permUpper(o,earlier.left,x,limit)))
+                    }
+                    @exact(And(Perm.compose(permSwapLast(xs,x,y),permLast(earlier.left,x)),ordered))
+                }
+            }
+        }
+    }
+}
+
+public ghost fun sameFrom<A: Type,n: Size,m: Size>(src: Array<Option<A>,n>,now: Array<Option<A>,m>,i: Nat): Prop #transparent =
+    (j: Nat) -> natLe(i,j) -> slot(now,j) == slot(src,j)
+
+public theorem readUnchangedTail<A: Type,n: Size,m: Size>(src: Array<Option<A>,n>,now: Array<Option<A>,m>,i: Nat,
+    same: sameFrom(src,now,i),j: Nat,later: natLe(i,j),here: Lt<j,n.toNat>,there: Lt<j,m.toNat>):
+    now.getIndexed(Index<m>(Size(j),there)) == src.getIndexed(Index<n>(Size(j),here)) by proof {
+    @rewriteBack(slotRead(now,j,there))
+    @rewriteBack(slotRead(src,j,here))
+    @exact(same(j,later))
+}
+
+internal ghost fun placedAt<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>,i: Nat,after: Array<Option<A>,n>): Prop #transparent =
+    And<sameFrom(src,after,Nat.Succ(i)),orderedInsert(o,prefixValues(src,i),slot(src,i),prefixValues(after,Nat.Succ(i)))>
+
+internal ghost fun pendingSort<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>,start: Nat,
+    now: Array<Option<A>,n>,i: Nat): Prop #transparent =
+    (after: Array<Option<A>,n>) -> placedAt(o,now,i,after) -> placedAt(o,src,start,after)
+
+internal theorem leftmost<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>):
+    placedAt(o,src,Nat.Zero,src) by proof {
+    @have(suffix, sameFrom(src,src,Nat.Succ(Nat.Zero))) { @intro(j) @intro(later) @exact(refl) }
+    @have(first, (cell: Option<A>) -> orderedInsert(o,List.nil<A>,cell,includeSlot(List.nil<A>,cell))) {
+        @intro(cell)
+        when (cell) {
+            case Option.none => { @exact(And(Perm.same(List.nil<A>),{ _ : True -> True.intro })) }
+            case Option.some(x) => { @exact(And(Perm.same([x]),{ _ : True -> And(True.intro,True.intro) })) }
+        }
+    }
+    @have(done, orderedInsert(o,prefixValues(src,Nat.Zero),slot(src,Nat.Zero),prefixValues(src,Nat.Succ(Nat.Zero)))) {
+        @rewrite(prefixStep(src,Nat.Zero))
+        @rewrite(emptyValues(src))
+        @exact(first(slot(src,Nat.Zero)))
+    }
+    @exact(And(suffix,done))
+}
+
+internal theorem inOrderAt<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>,k: Nat,left: Option<A>,right: Option<A>,
+    first: slot(src,k) == left,second: slot(src,Nat.Succ(k)) == right,stopped: settled(o,left,right) == true):
+    placedAt(o,src,Nat.Succ(k),src) by proof {
+    @have(suffix, sameFrom(src,src,Nat.Succ(Nat.Succ(k)))) { @intro(j) @intro(later) @exact(refl) }
+    @have(done, orderedInsert(o,prefixValues(src,Nat.Succ(k)),slot(src,Nat.Succ(k)),prefixValues(src,Nat.Succ(Nat.Succ(k))))) {
+        @rewrite(prefixStep(src,Nat.Succ(k)))
+        @rewrite(prefixStep(src,k))
+        @rewrite(first) @rewrite(second)
+        @exact(fitsHere(o,prefixValues(src,k),left,right,stopped))
+    }
+    @exact(And(suffix,done))
+}
+
+internal ghost fun exchanged<A: Type,n: Size>(src: Array<Option<A>,n>,dst: Array<Option<A>,n>,
+    k: Nat,left: Option<A>,right: Option<A>): Prop #transparent =
+    And<prefixValues(dst,k) == prefixValues(src,k),And<slot(dst,k) == right,
+        And<slot(dst,Nat.Succ(k)) == left,sameFrom(src,dst,Nat.Succ(Nat.Succ(k)))>>>
+
+internal theorem wroteAdjacent<A: Type,n: Size>(src: Array<Option<A>,n>,k: Nat,
+    lo: Lt<k,n.toNat>,hi: Lt<Nat.Succ(k),n.toNat>,left: Option<A>,right: Option<A>):
+    exchanged(src,src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left)
+        .updatedIndexed(Index<n>(Size(k),lo),right),k,left,right) by proof {
+    @have(start, prefixValues(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left)
+            .updatedIndexed(Index<n>(Size(k),lo),right),k) == prefixValues(src,k)) {
+        @rewrite(earlierSlots(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left),k,lo,right))
+        @apply(sameValues(src,src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left),k))
+        @intro(j) @intro(earlier)
+        @exact(otherSlot(src,Nat.Succ(k),hi,left,j,{ eq -> separate(j,Nat.Succ(k),
+            natLeStep(Nat.Succ(j),k,earlier))(eqSym(Nat.Succ(k),j,eq)) }))
+    }
+    @have(low, slot(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left)
+            .updatedIndexed(Index<n>(Size(k),lo),right),k) == right) {
+        @rewrite(slotRead(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left)
+            .updatedIndexed(Index<n>(Size(k),lo),right),k,lo))
+        @exact(getUpdatedSame(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left),Index<n>(Size(k),lo),right))
+    }
+    @have(high, slot(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left)
+            .updatedIndexed(Index<n>(Size(k),lo),right),Nat.Succ(k)) == left) {
+        @rewrite(otherSlot(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left),k,lo,right,
+            Nat.Succ(k),separate(k,Nat.Succ(k),ltSucc(k))))
+        @rewrite(slotRead(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left),Nat.Succ(k),hi))
+        @exact(getUpdatedSame(src,Index<n>(Size(Nat.Succ(k)),hi),left))
+    }
+    @have(suffix, sameFrom(src,src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left)
+            .updatedIndexed(Index<n>(Size(k),lo),right),Nat.Succ(Nat.Succ(k)))) {
+        @intro(j) @intro(later)
+        @rewrite(otherSlot(src.updatedIndexed(Index<n>(Size(Nat.Succ(k)),hi),left),k,lo,right,
+            j,separate(k,j,natLeOfSucc(Nat.Succ(k),j,later))))
+        @exact(otherSlot(src,Nat.Succ(k),hi,left,j,separate(Nat.Succ(k),j,later)))
+    }
+    @exact(And(start,And(low,And(high,suffix))))
+}
+
+internal theorem insertEarlier<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>,now: Array<Option<A>,n>,k: Nat,
+    left: Option<A>,right: Option<A>,first: slot(src,k) == left,second: slot(src,Nat.Succ(k)) == right,
+    move: settled(o,left,right) == false,swap: exchanged(src,now,k,left,right)):
+    pendingSort(o,src,Nat.Succ(k),now,k) by proof {
+    @destruct(swap,And(start,slots))
+    @destruct(slots,And(low,rest))
+    @destruct(rest,And(high,tail))
+    @intro(after) @intro(step)
+    @destruct(step,And(fixed,earlier))
+    @have(suffix, sameFrom(src,after,Nat.Succ(Nat.Succ(k)))) {
+        @intro(j) @intro(later)
+        @rewrite(fixed(j,natLeOfSucc(Nat.Succ(k),j,later)))
+        @exact(tail(j,later))
+    }
+    @have(prior, orderedInsert(o,prefixValues(src,k),right,prefixValues(after,Nat.Succ(k)))) {
+        @rewriteBack(start)
+        @rewriteBack(low)
+        @exact(earlier)
+    }
+    @have(ordered, orderedInsert(o,prefixValues(src,Nat.Succ(k)),slot(src,Nat.Succ(k)),prefixValues(after,Nat.Succ(Nat.Succ(k))))) {
+        @rewrite(prefixStep(src,k))
+        @rewrite(first) @rewrite(second)
+        @rewrite(prefixStep(after,Nat.Succ(k)))
+        @rewrite(fixed(Nat.Succ(k),natLeReflexive(Nat.Succ(k))))
+        @rewrite(high)
+        @exact(displaced(o,prefixValues(src,k),left,right,prefixValues(after,Nat.Succ(k)),move,prior))
+    }
+    @exact(And(suffix,ordered))
+}
+
+internal theorem chainInsert<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>,start: Nat,
+    now: Array<Option<A>,n>,k: Nat,next: Array<Option<A>,n>,
+    previous: pendingSort(o,src,start,now,Nat.Succ(k)),moved: pendingSort(o,now,Nat.Succ(k),next,k)):
+    pendingSort(o,src,start,next,k) by proof {
+    @intro(out) @intro(finish)
+    @exact(previous(out,moved(out,finish)))
+}
+
+// The two induction variables have distinct roles. This prefix grows
+// once per input slot, while the position inside insertSlot decreases.
+internal ghost fun prefixSorted<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>,now: Array<Option<A>,n>,i: Nat): Prop #transparent =
+    And<sameFrom(src,now,i),SortedAs<A,o,prefixValues(src,i),prefixValues(now,i)>>
+
+internal theorem emptySorted<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>):
+    prefixSorted(o,src,src,Nat.Zero) by proof {
+    @have(suffix, sameFrom(src,src,Nat.Zero)) { @intro(j) @intro(later) @exact(refl) }
+    @have(empty, SortedAs<A,o,prefixValues(src,Nat.Zero),prefixValues(src,Nat.Zero)>) {
+        @rewrite(emptyValues(src))
+        @exact(And(Perm.same(List.nil<A>),True.intro))
+    }
+    @exact(And(suffix,empty))
+}
+
+internal theorem permEntry<A,xs: List<A>,ys: List<A>>(p: Perm<A,xs,ys>,item: Option<A>):
+    Perm<A,includeSlot(xs,item),includeSlot(ys,item)> by proof {
+    when (item) {
+        case Option.none => { @exact(p) }
+        case Option.some(x) => { @exact(permLast(p,x)) }
+    }
+}
+
+internal theorem sortedOneMore<A: Type,n: Size>(o: Order<A>,src: Array<Option<A>,n>,
+    before: Array<Option<A>,n>,after: Array<Option<A>,n>,i: Nat,
+    prior: prefixSorted(o,src,before,i),done: placedAt(o,before,i,after)):
+    prefixSorted(o,src,after,Nat.Succ(i)) by proof {
+    @destruct(prior,And(fixed,earlier))
+    @destruct(done,And(preserved,step))
+    @destruct(earlier,And(permutation,ordered))
+    @destruct(step,And(changed,extend))
+    @have(suffix, sameFrom(src,after,Nat.Succ(i))) {
+        @intro(j) @intro(later)
+        @rewrite(preserved(j,later))
+        @exact(fixed(j,natLeOfSucc(i,j,later)))
+    }
+    @have(same, Perm<A,prefixValues(src,Nat.Succ(i)),prefixValues(after,Nat.Succ(i))>) {
+        @rewrite(prefixStep(src,i))
+        @rewriteBack(fixed(i,natLeReflexive(i)))
+        @exact(Perm.compose(permEntry(permutation,slot(before,i)),changed))
+    }
+    @exact(And(suffix,And(same,extend(ordered))))
+}
+
+public theorem sortedLength<A>(o: Order<A>,xs: List<A>,ys: List<A>,length: Size,
+    done: SortedAs<A,o,xs,ys>): complete(xs,length) -> complete(ys,length) by proof {
+    @intro(full)
+    @exact(eqTrans(listSize(ys),listSize(xs),length.toNat,sameSize(done.left),full))
+}

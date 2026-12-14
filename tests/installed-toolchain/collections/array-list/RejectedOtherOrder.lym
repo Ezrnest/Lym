@@ -1,0 +1,12 @@
+package app
+import lym.core.*
+import lym.collections.arraylist.*
+import lym.collections.sorting.*
+
+public fun wrongOrder<A: Type>(xs: ArrayList<A>,o: Order<A>,other: Order<A>): Unit #terminating
+    #ensures { Perm<A,old(xs.contents),xs.contents> }
+    #ensures { sorted(other,xs.contents) } {
+    xs.sortTotal(o)
+}
+
+public fun main(): Unit = Unit.unit

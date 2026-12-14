@@ -88,6 +88,14 @@ python3 tools/check_collections.py array-list
 
 客户 `checkBoth` 证明了用头插法处理任意输入时，这两种调用给出相同的列表。`checkedFold` 证明初值 `[9]` 和输入 `[3,2,3,7]` 得到 `[7,3,2,3,9]`，空输入保持 `[9]`。[丢掉初值的声明](../../tests/installed-toolchain/collections/array-list/RejectedFoldInitial.lym)会被拒绝。JVM 探针对每次调用核对输入元素和累计值。遍历自身每项读一次，不写入，不复制源数组。
 
+### 按受检比较器原地排序
+
+`sortTotal(o)` 接收 [`Order<A>`](../../prelude/lym/collections/sorting/Order.lymx)。它包含非严格比较函数 `le`，以及比较失败时反向关系成立和关系传递的证明。比较函数为全函数，不能修改或读取捕获的可变状态。[插入排序的证明](array-list/stdlib/lym/collections/arraylist/Ordering.lymx)使用与[两个纯排序算法](../program-contracts/README.md#一份排序协议两种算法)相同的 `SortedAs`。正常出口的序列是入口序列的排列，且每个元素按 `o` 的比较都排在其后续元素之前或与之等价。正在进行受保护的遍历时，方法在写入前抛错。
+
+内层循环只在相邻两个槽位顺序错误时交换。每次交换后，把当前元素向左移一个位置。证明中的 `pendingSort` 记录如何从更短前缀的插入结论恢复原问题的结论。外层循环每次将有序前缀增大一项。两个循环的读写范围都在入口长度以内。公开后件还保证存储、容量、长度不变，`readUnchangedTail` 给出保留区间中任意有效槽的读取等式。
+
+[客户](array-list-client/src/app/Main.lym)通过别名从同一份后件分别取得排列、有序性和序列长度保持。改用[另一个比较器](../../tests/installed-toolchain/collections/array-list/RejectedOtherOrder.lym)或[把全部元素丢弃](../../tests/installed-toolchain/collections/array-list/RejectedDroppedValues.lym)时无法通过。JVM 探针用空表以及 1、2、17、257 项的顺序、逆序和重复值输入核对实际比较和交换次数。每次比较读两个槽，每次交换写两个槽，已有槽内的包装对象随交换移动，数组和空闲区保持原状。最坏情况下比较和写入次数为二次量级。探针未统计比较函数内部的分配。
+
 ### 映射和筛选
 
 `collectTotal` 接受全函数 `A -> Option<B>`，按下标递增处理每个输入。遇到 `none` 时保留已写前缀，遇到 `some(y)` 时在末尾写入 `y`。输出长度的上界随写入函数返回的下标传递。[前缀定理](array-list/stdlib/lym/collections/arraylist/Collecting.lymx)保证成功时结果恰为按这一规则得到的有序序列。写入函数的 `#modifies` 仅包含目标数组。

@@ -5,6 +5,8 @@ import lym.logic.*
 import lym.collections.List.map
 import lym.collections.listAppend
 import lym.collections.listSize
+import lym.collections.sorting.*
+import lym.collections.array.*
 import lym.collections.listTake
 import lym.collections.listDrop
 import lym.collections.listTakeZero
@@ -443,6 +445,52 @@ private fun transformations(): List<List<Nat>> #nothrow = try {
     xs.set(2,50);
     [initial.snapshot(),first,both,doubled.get(2),[numeric(flags.get(0)),numeric(flags.get(1))],
      kept.snapshot(),xs.snapshot(),ys.snapshot(),zs.snapshot()]
+} catch { case err: Exception => [[99]] }
+
+private fun ascending(): Order<Nat> #total = Order<Nat>(natLeBool,
+    { x,y,h -> natLeBoolComplete(y,x,natLeBoolFalse(x,y,h)) },
+    { x,y,z,xy,yz -> natLeBoolTransitive(x,y,z,xy,yz) })
+
+private fun descending(): Order<Nat> #total = Order<Nat>({ x,y -> natLeBool(y,x) },
+    { x,y,h -> natLeBoolComplete(x,y,natLeBoolFalse(y,x,h)) },
+    { x,y,z,xy,yz -> natLeBoolTransitive(z,y,x,yz,xy) })
+
+private fun sortedAlias<A: Type>(xs: ArrayList<A>,o: Order<A>): Unit #terminating
+    #reads {xs,xs.contents} #modifies {storageData<A>(xs.allocation)}
+    #ensures { sameFrom(old(storageData<A>(xs.allocation).snapshot()),storageData<A>(xs.allocation).snapshot(),old(xs.length).toNat) }
+    #ensures { xs.length == old(xs.length) }
+    #ensures { xs.limit == old(xs.limit) }
+    #ensures { xs.allocation == old(xs.allocation) }
+    #ensures { listSize(xs.contents) == listSize(old(xs.contents)) }
+    #ensures { Perm<A,old(xs.contents),xs.contents> }
+    #ensures { sorted(o,xs.contents) }
+    #ensures throws { xs.contents == old(xs.contents) } {
+    ghost val before = xs.contents
+    val alias = xs
+    alias.sortTotal(o)
+    ghost val after = xs.contents
+    val done = check { SortedAs<A,o,before,after> } by proof { @assumption() }
+    check { listSize(after) == listSize(before) } by proof { @exact(sameSize(done.left)) }
+}
+
+private fun checkedSort(): List<List<Nat>> #nothrow = try {
+    val xs = withCapacity<Nat>(9)
+    val alias = xs
+    sortedAlias(xs,ascending())
+    val empty = alias.snapshot()
+    xs.add(3)
+    sortedAlias(alias,ascending())
+    val single = xs.snapshot()
+    xs.add(1)
+    appendTwice(xs,2,1)
+    appendTwice(xs,3,1)
+    val initial = xs.snapshot()
+    sortedAlias(alias,ascending())
+    val up = xs.snapshot()
+    sortedAlias(xs,descending())
+    val down = alias.snapshot()
+    alias.add(9);
+    [empty,single,initial,up,down,xs.snapshot(),[xs.size().toNat,xs.capacity().toNat]]
 } catch { case err: Exception => [[99]] }
 
 private fun comparedFolds(): List<List<Nat>> #nothrow = try {
@@ -908,4 +956,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      searches(3,4),
      searches(5,4),
      searches(8,4),
-     transformations()]
+     transformations(),
+     checkedSort()]
