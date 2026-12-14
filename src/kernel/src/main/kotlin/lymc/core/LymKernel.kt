@@ -312,7 +312,7 @@ class LymKernel private constructor(
         validateExpectedType(context, expectedType, "typed definitional equality expected type")
         checkCore(context, left, expectedType)
         checkCore(context, right, expectedType)
-        return isDefEqTypedCore(context, expectedType, left, right, checked = true)
+        return isDefEqTypedCore(context, expectedType, left, right)
     }
 
     fun isDefEq(context: CoreContext, left: LymTerm, right: LymTerm): Boolean {
@@ -320,7 +320,7 @@ class LymKernel private constructor(
         val leftType = inferCore(context, left)
         val rightType = inferCore(context, right)
         if (!isTypeDefEqCore(context, leftType, rightType, checked = true)) return false
-        return isDefEqTypedCore(context, leftType, left, right, checked = true)
+        return isDefEqTypedCore(context, leftType, left, right)
     }
 
     fun normalize(context: CoreContext, expectedType: LymTerm, term: LymTerm): LymTerm {
@@ -1339,7 +1339,7 @@ class LymKernel private constructor(
         val leftKind = inferCore(context, leftType)
         val rightKind = inferCore(context, rightType)
         if (!defEqCore(context, leftKind, rightKind, checked = true)) return false
-        return isDefEqTypedCore(context, leftKind, leftType, rightType, checked = true)
+        return isDefEqTypedCore(context, leftKind, leftType, rightType)
     }
 
     private val activeRecordEta = ArrayList<RecordEtaComparison>()
@@ -1357,22 +1357,23 @@ class LymKernel private constructor(
         }
     }
 
+    // Both terms have been checked at the expected type. Projection preserves this
+    // judgement (earlier dependent fields agree), as does application to a fresh binder.
     private fun isDefEqTypedCore(
-        context: CoreContext, expectedType: LymTerm, left: LymTerm, right: LymTerm, checked: Boolean = false,
+        context: CoreContext, expectedType: LymTerm, left: LymTerm, right: LymTerm,
     ): Boolean {
         val typeWhnf = whnfCore(expectedType)
+        // Comparing two stuck projections can lead back to their receivers. The
+        // enclosing comparison already tried ordinary conversion before expanding them.
+        if (activeRecordEta.any { it.matches(context, typeWhnf, left, right) }) {
+            recordEtaCycles++
+            return false
+        }
         if (isProofTypeCore(context, typeWhnf)) return true
-        if (defEqCore(context, left, right, checked)) return true
+        if (defEqCore(context, left, right, checked = true)) return true
 
         val recordTarget = recordEtaTarget(typeWhnf)
         if (recordTarget != null) {
-            // A stuck projection can compare its record operands by congruence,
-            // which reaches the same eta expansion again. Extra binders may
-            // have been introduced when comparing function-valued fields.
-            if (activeRecordEta.any { it.matches(context, typeWhnf, left, right) }) {
-                recordEtaCycles++
-                return false
-            }
             activeRecordEta += RecordEtaComparison(context, typeWhnf, left, right)
             try {
                 val leftFields = recordConstructorFields(recordTarget, left)
@@ -1380,6 +1381,7 @@ class LymKernel private constructor(
                 for (fieldIndex in 0 until recordTarget.fieldCount) {
                     val leftField = leftFields?.get(fieldIndex) ?: recordProjection(recordTarget, left, fieldIndex)
                     val rightField = rightFields?.get(fieldIndex) ?: recordProjection(recordTarget, right, fieldIndex)
+                    if (leftField.sameStructure(rightField)) continue
                     val fieldType = inferCore(context, leftField)
                     if (!isDefEqTypedCore(context, fieldType, leftField, rightField)) return false
                 }
@@ -2069,15 +2071,19 @@ class LymKernel private constructor(
     }
 
     private fun defEqUncached(context: CoreContext, left: LymTerm, right: LymTerm, checked: Boolean): Boolean {
-        if (left is LymTerm.App && right is LymTerm.App) {
+        val early = if (left is LymTerm.App && right is LymTerm.App) {
             if (left.sameStructure(right)) {
                 if (!checked) requireKnownConstantsForStructuralDefEq(left)
                 return true
             }
-            if (!aligningApplications && compareBeforeHeadReduction(context, left, right, checked)) return true
-        }
+            compareBeforeHeadReduction(context, left, right, checked)
+        } else null
+        if (early == true) return true
         val leftWhnf = whnfCore(left)
         val rightWhnf = whnfCore(right)
+        // A reducible head can discard a differing operand. For two unchanged
+        // applications the failed spine comparison would repeat exactly the same work.
+        if (early == false && leftWhnf === left && rightWhnf === right) return false
         if (leftWhnf.sameStructure(rightWhnf)) {
             if (!checked) requireKnownConstantsForStructuralDefEq(leftWhnf)
             return true
@@ -2160,10 +2166,11 @@ class LymKernel private constructor(
         return defEqSpine(context, AlignedHead(left), AlignedHead(right), checked)
     }
 
+    /** Null means that no common application spine was compared. */
     private fun compareBeforeHeadReduction(
         context: CoreContext, left: LymTerm.App, right: LymTerm.App, checked: Boolean,
-    ): Boolean {
-        if (!checked && !bothInferred(context, left, right)) return false
+    ): Boolean? {
+        if (aligningApplications || !checked && !bothInferred(context, left, right)) return null
         if (checkedClosuresEqual(left, right)) return true
         // A common neutral or definition has one declared telescope. Decide
         // proof irrelevance and eta on its original operands before delta
@@ -2172,9 +2179,9 @@ class LymKernel private constructor(
         val second = AlignedHead(right)
         first.inspect()
         second.inspect()
-        return first.arity == second.arity && first.head.sameStructure(second.head) &&
-            (first.head is LymTerm.Const || first.head is LymTerm.BVar) &&
-            defEqSpine(context, first, second, checkedApplications = true)
+        if (first.arity != second.arity || !first.head.sameStructure(second.head) ||
+            first.head !is LymTerm.Const && first.head !is LymTerm.BVar) return null
+        return defEqSpine(context, first, second, checkedApplications = true)
     }
 
     // Alignment is non-reentrant. Resolve declarations through the current environment
@@ -2336,7 +2343,7 @@ class LymKernel private constructor(
                 checkCore(context, first, domain)
                 checkCore(context, second, domain)
             }
-            if (!isDefEqTypedCore(context, domain, first, second, checked = true)) return false
+            if (!isDefEqTypedCore(context, domain, first, second)) return false
         }
         return true
     }

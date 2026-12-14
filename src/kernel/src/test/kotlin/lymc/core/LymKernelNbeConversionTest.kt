@@ -159,6 +159,37 @@ class LymKernelNbeConversionTest {
     }
 
     @Test
+    fun comparingNestedNeutralRecordsDoesNotRetryTheSameFailedApplications() {
+        val kernel = kernelWithPoint()
+        val box = LName("KernelNbe.FunctionBox")
+        val boxType = LymTerm.Const(box)
+        val make = box.child("mk")
+        val get = box.child("get")
+        kernel.checkInductive(lccInductive(box.value, type(0)) {
+            constructor(make.value, lccTerm { (pointType to pointType) to boxType })
+            record("get")
+        })
+        val context = CoreContext.empty.extend("x", boxType).extend("y", boxType)
+        val wrap = LymTerm.Const(LName("KernelNbe.wrap"))
+        kernel.checkDeclaration(lccTrustedAxiom(wrap.name.value, lccTerm { boxType to boxType }))
+        fun nested(value: LymTerm) = (1..16).fold(value) { term, _ -> wrap.app(term) }
+        val left = nested(bound(1))
+        val right = nested(bound(0))
+        val expanded = lccTerm { const(make)(lam("p", pointType) { const(get)(left.weaken(1), "p".v) }) }
+        assertTrue(kernel.isDefEq(context, boxType, left, expanded))
+        assertFalse(kernel.withSpeculativeNormalizationLimit(10_000, 20_000) {
+            kernel.isDefEq(context, boxType, left, right)
+        })
+        assertFailsWith<CoreKernelException> { kernel.isDefEq(context, boxType, left, wrap.app(point)) }
+
+        // Failure of congruence is inconclusive when reduction can discard the argument.
+        val ignore = LymTerm.Const(LName("KernelNbe.ignore"))
+        kernel.checkDeclaration(lccDefinition(ignore.name.value, lccTerm { boxType to pointType },
+            lccTerm { lam("unused", boxType) { point } }))
+        assertTrue(kernel.isDefEq(context, pointType, ignore.app(left), ignore.app(right)))
+    }
+
+    @Test
     fun typedNormalizeKeepsConcreteFieldsAtConvertibleRecordParameters() {
         val kernel = kernelWithPoint()
         val box = LName("KernelNbe.ParameterBox")
