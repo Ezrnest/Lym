@@ -40,7 +40,7 @@ internal class CheckedLoopInvariants(
     private val parts = clauses.map { clause ->
         Part(clause, bind(clause.proposition), clause.position?.family?.let(bind), clause.position?.model?.let(bind))
     }
-    val proposition: LymTerm = LoopConjunction(clauses.map(LoopInvariantClause::proposition)).type
+    val proposition: LymTerm = ContractConjunction(clauses.map(LoopInvariantClause::proposition)).type
     val predicate: LymTerm.Lam = bind(proposition)
 
     private fun atPacket(scope: LogicScope, function: LymTerm.Lam, packet: LymTerm): LymTerm =
@@ -58,7 +58,7 @@ internal class CheckedLoopInvariants(
             }
             proof
         }
-        return LoopConjunction(goals).introduce(proofs)
+        return ContractConjunction(goals).introduce(proofs)
     }
 
     private fun proveAtPosition(terms: LogicTerms, at: LogicScope, part: Part, packet: LymTerm, initial: Boolean): LymTerm? {
@@ -77,7 +77,7 @@ internal class CheckedLoopInvariants(
 
     fun expose(scope: LogicScope, packet: LymTerm, proof: LymTerm): LogicScope {
         val goals = parts.map { atPacket(scope, it.predicate, packet) }
-        return LoopConjunction(goals).open(proof).fold(scope, LogicScope::withFact)
+        return ContractConjunction(goals).open(proof).fold(scope, LogicScope::withFact)
     }
 
     fun exposePosition(terms: LogicTerms, scope: LogicScope, packet: LymTerm,
@@ -98,7 +98,7 @@ internal class CheckedLoopExits(
     clauses: List<Pair<Exits, LymTerm>>, data: LymTerm, private val entryDepth: Int, bind: (LymTerm) -> LymTerm.Lam,
 ) {
     private val parts = clauses.map { (source, proposition) -> source to bind(proposition) }
-    private val refinement = EffectValueRefinement(data, bind(LoopConjunction(clauses.map { it.second }).type))
+    private val refinement = EffectValueRefinement(data, bind(ContractConjunction(clauses.map { it.second }).type))
 
     fun refinementAt(depth: Int): EffectValueRefinement = refinement.weaken(depth - entryDepth)
 
@@ -114,34 +114,12 @@ internal class CheckedLoopExits(
                 terms.checkLocalProof(Expr.Check(source.expr, script, source.span), scope, goal)
             } else terms.assumption(scope, goal) ?: return null
         }
-        return LoopConjunction(goals).introduce(proofs)
+        return ContractConjunction(goals).introduce(proofs)
     }
 
     fun expose(scope: LogicScope, packet: LymTerm, proof: LymTerm): LogicScope {
         val goals = goals(scope, packet)
-        return LoopConjunction(goals).open(proof).fold(scope, LogicScope::withFact)
-    }
-}
-
-private class LoopConjunction(private val goals: List<LymTerm>) {
-    private val and = LName("lym.logic.And")
-    private val suffixes = goals.dropLast(1).asReversed().runningFold(goals.last()) { rest, goal ->
-        apply(LymTerm.Const(and), goal, rest)
-    }.asReversed()
-
-    val type: LymTerm get() = suffixes.first()
-
-    fun introduce(proofs: List<LymTerm>): LymTerm = (goals.lastIndex - 1 downTo 0).fold(proofs.last()) { rest, index ->
-        apply(LymTerm.Const(and.child("intro")), goals[index], suffixes[index + 1], proofs[index], rest)
-    }
-
-    fun open(proof: LymTerm): List<LymTerm> = buildList {
-        var rest = proof
-        for (index in 0 until goals.lastIndex) {
-            add(apply(LymTerm.Const(and.child("left")), goals[index], suffixes[index + 1], rest))
-            rest = apply(LymTerm.Const(and.child("right")), goals[index], suffixes[index + 1], rest)
-        }
-        add(rest)
+        return ContractConjunction(goals).open(proof).fold(scope, LogicScope::withFact)
     }
 }
 

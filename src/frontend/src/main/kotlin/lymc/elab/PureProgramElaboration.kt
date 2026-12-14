@@ -10,6 +10,7 @@ import lymc.core.UncheckedDeclaration
 import lymc.core.bound
 import lymc.core.equivalentTo
 import lymc.core.instantiateArguments
+import lymc.core.instantiateArgumentsUnder
 import lymc.core.prop
 import lymc.core.universeParam
 import lymc.core.weaken
@@ -66,10 +67,10 @@ internal fun elaboratePureProgram(
             exceptionClass, nominalField)
     }
     val postconditions = declaration.contracts.filterIsInstance<Ensures>()
-    if (postconditions.size > 1 || declaration.contracts.any { it !is Requires && it !is Ensures }) {
-        throw LogicDiagnostic(declaration.span, "this program fragment supports preconditions and one success postcondition")
+    if (declaration.contracts.any { it !is Requires && it !is Ensures }) {
+        throw LogicDiagnostic(declaration.span, "a total program supports preconditions and normal postconditions")
     }
-    val ensures = postconditions.singleOrNull()
+    val ensures = postconditions.firstOrNull()
     val finalRequirements = declaration.finalRequirementNames
     val entryDeclaration = if (finalRequirements.isEmpty()) declaration
         else declaration.copy(contracts = postconditions)
@@ -117,30 +118,39 @@ internal fun elaboratePureProgram(
         repeat(finalRequirements.size) { applied = LymTerm.App(applied.weaken(1), bound(0)) }
         return complete.withAlias("result", applied)
     }
-    val postcondition by lazy {
-        ensures?.let { clause ->
+    val exit by lazy { if (remaining == 0) postScope else atFinalApplication(postScope, bound(0)) }
+    val predicates by lazy {
+        postconditions.map { clause ->
             try {
-                val local = if (remaining == 0) postScope else atFinalApplication(postScope, bound(0))
-                val goal = terms.proposition(clause.expr, local)
-                kernel.checkTerm(local.context, goal, prop())
-                local.pi(goal, postScope.bindings.size)
+                terms.proposition(clause.expr, exit).also { kernel.checkTerm(exit.context, it, prop()) }
             } catch (e: CoreKernelException) {
                 throw LogicDiagnostic(clause.span, e.message ?: "kernel rejected the postcondition")
             }
         }
     }
-    if (declaration.comparisonToken != null) checkComparisonContract(declaration, postScope, postcondition, kernel.typeQueries())
-    val checkedReturn: ((LogicScope, PureValue) -> LymTerm)? =
-        ensures?.takeIf { it.proof == null && remaining == 0 }?.let { clause ->
-            { local, returned ->
-                val goal = checkNotNull(postcondition)
-                    .weaken(local.bindings.size - scope.bindings.size, under = 1)
-                    .instantiateArguments(listOf(returned.term))
+    val postcondition by lazy {
+        ensures?.let { exit.pi(ContractConjunction(predicates).type, postScope.bindings.size) }
+    }
+    fun certify(local: LogicScope, returned: PureValue): LymTerm {
+        val added = local.bindings.size - scope.bindings.size
+        val goals = predicates.map { it.weaken(added, under = 1).instantiateArguments(listOf(returned.term)) }
+        val proofs = postconditions.mapIndexed { index, clause ->
+            val goal = goals[index]
+            if (clause.proof != null) {
+                val available = local.withAlias("result", returned.term)
+                val facts = returned.postconditionProof?.let { kernel.typeQueries().resultFacts(local, it) }.orEmpty()
+                terms.prove(clause.proof, facts.fold(available) { scope, proof -> scope.withFact(proof) }, goal)
+            } else {
                 terms.observeGoal(clause.span, local, goal)
                 terms.returnEvidence(local, returned, goal)
                     ?: equalityReflexivity(kernel.whnf(local.context, goal), clause.span)
             }
         }
+        return ContractConjunction(goals).introduce(proofs)
+    }
+    if (declaration.comparisonToken != null) checkComparisonContract(declaration, postScope, postcondition, kernel.typeQueries())
+    val checkedReturn: ((LogicScope, PureValue) -> LymTerm)? =
+        if (ensures != null && postconditions.all { it.proof == null } && remaining == 0) ::certify else null
     fun programValue(expression: Expr): PureProgramBody =
         terms.programDefinition(expression, scope, result, declaration.typeParams.size, name, checkedReturn)
 
@@ -173,23 +183,14 @@ internal fun elaboratePureProgram(
         try {
             val post = checkNotNull(postcondition)
             checkedBody.postconditionProof?.let { return@success post to it }
-            val goal = post.instantiateArguments(listOf(value.term))
-            if (remaining > 0) {
-                val local = atFinalApplication(scope, value.term)
-                var claim = goal
-                repeat(remaining) { claim = (claim as LymTerm.Pi).codomain }
-                val check = Expr.Check(clause.expr, clause.proof, clause.span)
-                val evidence = terms.checkLocalProof(check, local, claim)
-                return@success post to local.lambda(evidence, scope.bindings.size)
+            if (remaining == 0) return@success post to certify(scope, value)
+            val local = atFinalApplication(scope, value.term)
+            val goals = predicates.map { it.instantiateArgumentsUnder(listOf(value.term), under = remaining) }
+            val proofs = postconditions.mapIndexed { index, condition ->
+                val check = Expr.Check(condition.expr, condition.proof, condition.span)
+                terms.checkLocalProof(check, local, goals[index])
             }
-            if (clause.proof == null) terms.observeGoal(clause.span, scope, goal)
-            val returnedFact = value.postconditionProof
-            val evidence = clause.proof?.let { script ->
-                val evidenceScope = scope.withAlias("result", value.term)
-                terms.prove(script, returnedFact?.let(evidenceScope::withFact) ?: evidenceScope, goal)
-            } ?: terms.returnEvidence(scope, value, goal)
-                ?: equalityReflexivity(kernel.whnf(scope.context, goal), clause.span)
-            post to evidence
+            post to local.lambda(ContractConjunction(goals).introduce(proofs), scope.bindings.size)
         } catch (e: CoreKernelException) {
             throw LogicDiagnostic(clause.span, e.message ?: "kernel rejected the postcondition")
         }

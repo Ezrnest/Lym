@@ -263,7 +263,8 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
     preludeName("lym.program.semantics.contractEntry"), preludeName("lym.program.semantics.contractResult"),
-    preludeName("lym.program.semantics.fragmentResult"),
+    preludeName("lym.program.semantics.fragmentResult"), preludeName("lym.core.eqTrans"),
+    LName("lym.logic.And"), LName("lym.logic.And.intro"), LName("lym.logic.And.left"), LName("lym.logic.And.right"),
     EffectValueRefinement.family, EffectValueRefinement.intro.name,
     EffectValueRefinement.family.child("property"), EffectValueRefinement.family.child("value"),
     EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
@@ -2116,10 +2117,27 @@ internal class LogicTerms(
     /** Compose checked result equalities in evaluation order. No application is evaluated for proof search. */
     fun returnEvidence(scope: LogicScope, result: PureValue, goal: LymTerm): LymTerm? {
         implicitEvidence(scope, goal)?.let { return it }
-        var proof = result.postconditionProof ?: return null
         val context = scope.context
-        val actual = kernel.infer(context, proof)
-        if (kernel.isTypeDefEq(context, actual, goal)) return proof
+        val known = result.postconditionProof?.let { kernel.resultFacts(scope, it) }.orEmpty()
+        fun solve(claim: LymTerm, outer: Boolean): LymTerm? {
+            if (!outer) implicitEvidence(scope, claim)?.let { return it }
+            for (fact in known) {
+                val actual = kernel.infer(context, fact)
+                if (kernel.isTypeDefEq(context, actual, claim)) return fact
+                returnEquality(scope, result, claim, actual, fact)?.let { return it }
+            }
+            val parts = ContractConjunction.parts(if (outer) kernel.whnf(context, claim) else claim)
+            if (parts.isEmpty()) return null
+            return ContractConjunction(parts).introduce(parts.map { solve(it, false) ?: return null })
+        }
+        return solve(goal, true)
+    }
+
+    private fun returnEquality(
+        scope: LogicScope, result: PureValue, goal: LymTerm, actual: LymTerm, factProof: LymTerm,
+    ): LymTerm? {
+        val context = scope.context
+        var proof = factProof
         val target = Equality.read(kernel.whnf(context, goal)) ?: return null
         val equality = Equality.read(kernel.whnf(context, actual)) ?: return null
         if (!kernel.isTypeDefEq(context, target.carrier, equality.carrier) ||
@@ -2976,7 +2994,9 @@ internal class LogicTerms(
             else -> local.extend(name, binding.type, parameterGroups = binding.parameterGroups)
         }
         val known = binding.initializer.argumentFacts.fold(bound) { local, fact -> local.withFact(fact.weaken(1)) }
-        binding.initializer.postconditionProof?.let { known.withFact(it.weaken(1)) } ?: known
+        binding.initializer.postconditionProof?.let {
+            kernel.resultFacts(local, it).fold(known) { scope, proof -> scope.withFact(proof.weaken(1)) }
+        } ?: known
     }
 
     internal fun programLet(binding: BlockBinding<PureValue>, body: PureValue): PureValue =
@@ -3452,13 +3472,15 @@ internal class LogicTerms(
 
     /** Facts are scoped to this application. Each operand is evaluated once, before
      * the erased proof slots; its term also instantiates the selected function's law. */
-    private class CallbackEvidence(
+    private inner class CallbackEvidence(
         private val initial: LogicScope, private val current: (() -> LogicScope)?, var postcondition: LymTerm?,
     ) {
         private val facts = mutableListOf<Pair<Int, LymTerm>>()
         fun accept(argument: PureValue, added: Int, depth: Int) {
             argument.argumentFacts.forEach { facts.add(depth to it) }
-            argument.postconditionProof?.let { facts.add(depth to it) }
+            argument.postconditionProof?.let { proof ->
+                kernel.resultFacts(current?.invoke() ?: initial, proof).forEach { facts.add(depth to it) }
+            }
             postcondition = postcondition?.let { LymTerm.App(it.weaken(added), argument.term) }
         }
 

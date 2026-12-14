@@ -21,9 +21,9 @@ internal fun LogicTerms.totalCallbackType(
     ast: TypeAst.Callable, outer: LogicScope, kernel: CoreTypeQueries,
 ): LymTerm {
     if (ast.params.isEmpty() || ast.params.any { it.isContext || it.isGhost } ||
-        ast.ensures.size > 1 || ast.exceptional != null || ast.throwsTypes.isNotEmpty() ||
+        ast.exceptional != null || ast.throwsTypes.isNotEmpty() ||
         ast.reads != null || ast.modifies != null || ast.noEscape.isNotEmpty()) {
-        throw LogicDiagnostic(ast.span, "a total callback needs ordinary parameters and at most one value postcondition")
+        throw LogicDiagnostic(ast.span, "a total callback needs ordinary parameters and value postconditions")
     }
     ast.requirements.firstOrNull { !it.isStatic }?.let {
         throw LogicDiagnostic(it.span, "a total callback type needs a static precondition (#requires static)")
@@ -34,11 +34,12 @@ internal fun LogicTerms.totalCallbackType(
     val start = outer.bindings.size
     val reply = result.weaken(ast.requirements.size)
     val function = entry.pi(reply, start)
-    val post = ast.ensures.singleOrNull() ?: return function
+    if (ast.ensures.isEmpty()) return function
     val rank = (kernel.whnf(outer.context, kernel.infer(outer.context, function)) as LymTerm.Sort).level
     val exit = entry.extend("result", reply)
-    val goal = proposition(post.expr, exit)
-    kernel.checkTerm(exit.context, goal, prop())
+    val goal = ContractConjunction(ast.ensures.map { post ->
+        proposition(post.expr, exit).also { kernel.checkTerm(exit.context, it, prop()) }
+    }).type
 
     // Insert f outside the entire telescope, then substitute f(args, proofs) for result.
     val width = entry.bindings.size - start

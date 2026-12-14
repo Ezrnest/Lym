@@ -167,7 +167,7 @@ public fun run(x: Nat): Nat #total #ensures { result == x } = twice(same,x)
 
 ### 全函数回调的静态前提与后件
 
-显式写出 `#total` 的回调类型可以声明静态前提和一条正常后置条件。下面的 `twice` 只依赖 `Positive`，无需知道 `f` 怎样计算。
+显式写出 `#total` 的回调类型可以声明静态前提和多条正常后置条件。下面的 `twice` 只依赖 `Positive`，无需知道 `f` 怎样计算。
 
 ```lym
 import lym.core.*
@@ -381,7 +381,7 @@ fun keep(flag: Bool): Bool
 
 `result` 是本次正常返回值的别名。每条正常返回路径都要证明 `#ensures`，包括处理器恢复后返回的路径。检查器针对实际函数体建立可复用的定理，获得证书后才能导出后置条件。命名证据的方式见 [`gives`](#传入和取得证据)。
 
-**当前检查器的限制。** 对[普通程序函数](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)，显式的 `by proof` 只适用于不包含堆观察的正常值后置条件。[全函数](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt)至多声明一条正常后置条件。
+**当前检查器的限制。** 对[普通程序函数](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)，显式的 `by proof` 只适用于不包含堆观察的正常值后置条件。[全函数](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt)可并列写多条正常后置条件，各自可以提供证明。检查器按声明顺序把它们合为右结合的合取，放在同一份后置条件定理中。声明和回调类型可以混用[自定义片段](#自定义值契约)与普通后件，每项都必须成立。
 
 对已签发普通后置条件的纯调用，局部值绑定保留关于本次实际结果的证据。证明项 `f.ensures(args)` 使用同一公开签名和前提取得该次调用的后置条件。 [跨源码包的安全下标](../../examples/safe-indexing/lym.project)
 

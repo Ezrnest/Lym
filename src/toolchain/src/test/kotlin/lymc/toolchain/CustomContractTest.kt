@@ -64,6 +64,43 @@ class CustomContractTest {
         }
     }
 
+    @Test fun eachFragmentAndAdditionalGuaranteeMustHold() {
+        val file = root.resolve("steps").createDirectories().resolve("Composed.lym")
+        val source = """
+            package steps
+            import lym.core.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+
+            public ghost fun unary(): Signature.{0} #transparent = Signature.{0}(Nat,{ _: Nat -> Nat })
+            public ghost fun at(v: Nat): ContractFragment<unary()> #transparent =
+                onReturn<unary()>({ _,y -> y == v })
+            public ghost fun fixed(): Contract<unary()> #transparent =
+                complete<unary()>({ _ -> True },bothFragments<unary()>(at(2),at(2)))
+            public fun grouped(first: Nat)(n: Nat): Nat #total #at(2) #ensures { result == 2 } = 2
+            public fun two(n: Nat): Nat #satisfies(fixed()) #at(2)
+                #ensures { result == 2 } by proof { @exact(eqRefl(2)) } = 2
+            public fun use(f: fun(x: Nat): Nat #total #at(2) #ensures { result == 2 }, n: Nat): Nat
+                #total #ensures { result == 2 } = f(n)
+            public fun run(n: Nat): Nat #total #at(2) = use(two,n)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("steps.run")
+            for (bad in listOf(
+                source.replace("at(2),at(2)", "at(1),at(2)"),
+                source.replace("at(2),at(2)", "at(2),at(1)"),
+                source.replace("fixed()) #at(2)", "fixed()) #at(3)"),
+                source.replace("eqRefl(2)", "eqRefl(1)"),
+                source.replace("result == 2 } = 2", "result == 1 } = 2"),
+                source.replace("#total #at(2) #ensures", "#total #at(3) #ensures"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun applicationsShareAContractAndCannotChangeItsEntryOrResult() {
         val file = root.resolve("steps").createDirectories().resolve("Identity.lym")
         val source = """
