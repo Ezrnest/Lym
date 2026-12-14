@@ -61,6 +61,7 @@ lym/logic/decidable/Fact.lymx
 lym/logic/decidable/Negation.lymx
 lym/logic/decidable/Xor.lymx
 lym/logic/bool/Basic.lymx
+lym/logic/bool/Conditional.lymx
 lym/logic/wellfounded/AccessibilityTree.lymx
 lym/logic/wellfounded/Accessibility.lymx
 lym/math/nat/compare/Basic.lymx

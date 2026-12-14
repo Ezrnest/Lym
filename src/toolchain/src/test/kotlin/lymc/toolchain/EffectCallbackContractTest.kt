@@ -827,6 +827,55 @@ class EffectCallbackContractTest {
         }
     }
 
+    @Test fun aPropagatedExitIdentifiesTheOnlyPossibleGuardAndItsState() {
+        val file = root.resolve("guarded").createDirectories().resolve("Propagation.lym")
+        val source = """
+            package guarded
+            import lym.core.*
+            public class Counter(var n: Nat)
+            public fun observe(t: Counter,issue: RuntimeException,fail: Bool,
+                visit: (fun(stop: Bool): Unit #throws RuntimeException
+                    #ensures { t.n == Nat.Succ(old(t.n)) }
+                    #ensures throws { if (stop) ((error == issue) ∧ (t.n == Nat.Succ(old(t.n)))) else False })): Unit
+                #throws RuntimeException
+                #ensures { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
+                #ensures throws { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
+                #ensures throws { fail == true }
+                #ensures throws { error == issue } {
+                visit(false)
+                visit(fail)
+            }
+            public fun converse(fail: Bool, operation: fun(allowed: Bool): Unit #throws RuntimeException
+                #ensures throws { if (allowed) False else True }): Unit #throws RuntimeException
+                #ensures throws { fail == false } = operation(fail)
+        """.trimIndent()
+        val snapshot = root.resolve("guarded.snapshot")
+        val digest = CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for (bad in listOf(
+                source.replace("else False", "else True"),
+                source.replace("if (allowed) False", "if (allowed) True"),
+                source.replace("fail == true", "fail == false"),
+                source.replace("fail == false", "fail == true"),
+                source.replace("visit(false)", "visit(fail)"),
+                source.replaceFirst("error == issue", "error == error"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+            checked
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { restored ->
+            for (name in listOf("guarded.observe", "guarded.converse")) {
+                val checked = restored.checkLibraryFor(name).selectExport(name)
+                assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            }
+        }
+    }
+
     @Test fun resultFollowsTheActualArgumentAndBinding() {
         val file = root.resolve("calls").createDirectories().resolve("Calls.lym")
         val source = """

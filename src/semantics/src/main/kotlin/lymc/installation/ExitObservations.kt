@@ -38,13 +38,15 @@ private val andRight = and.child("right")
 private val eqSym = preludeName("lym.core.eqSym")
 private val eqTrans = preludeName("lym.core.eqTrans")
 private val transport = preludeName("lym.core.transport")
+private val guardedTrue = preludeName("lym.logic.bool.guardedTrue")
+private val guardedFalse = preludeName("lym.logic.bool.guardedFalse")
 private val natEqualFalseIff = LName("lym.math.nat.compare.natEqualFalseIff")
 
 internal val addressSeparationReferences = setOf(ReferenceIdentity.comparison, natEqualFalseIff, andLeft, eqSym)
 
 internal val exitObservationReferences = setOf(LName("lym.program.semantics.valueExit"),
     LName("lym.logic.falseElimProp"), truth, truth.child("intro"), and, andIntro, andLeft, andRight,
-    EffectRegionResult.family.child("rec"), CorePrelude.EQ_REFL, eqSym, eqTrans, transport, alternative, leftCase, rightCase)
+    guardedTrue, guardedFalse, EffectRegionResult.family.child("rec"), CorePrelude.EQ_REFL, eqSym, eqTrans, transport, alternative, leftCase, rightCase)
 
 internal data class ExitObservation(val ok: LymTerm, val failed: LymTerm) {
     fun predicate(error: LymTerm, result: LymTerm, universe: CoreLevel): LymTerm =
@@ -152,10 +154,39 @@ internal class ExitObservationProofs(
         }
 
         fun split(candidate: Candidate) {
-            val (left, right) = candidate.type.constantApplication().andOperands() ?: return
+            val application = candidate.type.constantApplication() ?: return
+            val (left, right) = application.andOperands() ?: return splitConditional(candidate, application)
             val arguments = listOf(left, right, candidate.proof)
             add(applyConstant(andLeft, emptyList(), arguments), left)?.let(::split)
             add(applyConstant(andRight, emptyList(), arguments), right)?.let(::split)
+        }
+
+        // A branch that promises False excludes that value of the test.
+        // Match only the nondependent conditional accepted by the library
+        // lemma. In particular a case-local equality cannot escape its binder.
+        private fun splitConditional(candidate: Candidate, application: Pair<LymTerm.Const, List<LymTerm>>) {
+            val (head, arguments) = application
+            if (head.name != CorePrelude.BOOL.child("rec")) return
+            val recursor = kernel.environment.lookupRecursorByName(head.name) ?: return
+            if (arguments.size != recursor.fixedArgumentCount + 1) return
+            val test = arguments[recursor.targetArgumentOffset]
+            val clauses = recursor.constructorCases.mapIndexed { index, case ->
+                val branch = arguments[recursor.caseArgumentOffset + index] as? LymTerm.Lam ?: return
+                case.constructorName to (branch.body.withoutInnerBinders(1) ?: return)
+            }.toMap()
+            val positive = clauses[CorePrelude.BOOL.child("true")] ?: return
+            val negative = clauses[CorePrelude.BOOL.child("false")] ?: return
+            val (lemma, claim) = when {
+                reduce(negative) == CorePrelude.falseType() -> guardedTrue to positive
+                reduce(positive) == CorePrelude.falseType() -> guardedFalse to negative
+                else -> return
+            }
+            if (!kernel.isProposition(scope, claim)) return
+            val rule = applyConstant(lemma, emptyList(), listOf(test, claim))
+            val premise = kernel.whnf(scope, kernel.infer(scope, rule)) as? LymTerm.Pi ?: return
+            if (!kernel.isTypeDefEq(scope, premise.domain, candidate.type)) return
+            val conclusion = premise.codomain.withoutInnerBinders(1) ?: return
+            add(LymTerm.App(rule, candidate.proof), conclusion)?.let(::split)
         }
     }
 

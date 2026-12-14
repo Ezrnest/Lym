@@ -44,7 +44,7 @@ class NominalObservationJvmTest {
                 #ensures { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
                 #ensures { result == issue } =
                 try { visit(c,t,issue,false); visit(c,t,issue,true); issue } catch { case caught: RuntimeException => caught }
-            public fun propagate(c: Box,t: Counter,issue: RuntimeException,
+            public fun propagate(c: Box,t: Counter,issue: RuntimeException,stopNow: Bool,
                 visit: (fun(x: Box,h: Counter,e: RuntimeException,stop: Bool): Unit #throws RuntimeException #terminating
                     #reads {x.contents,h.n} #modifies {h.n}
                     #ensures { h.n == Nat.Succ(old(h.n)) }
@@ -54,9 +54,10 @@ class NominalObservationJvmTest {
                 #ensures { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
                 #ensures throws { c.contents == old(c.contents) }
                 #ensures throws { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
-                #ensures throws { error == issue } {
+                #ensures throws { error == issue }
+                #ensures throws { stopNow == true } {
                 visit(c,t,issue,false)
-                visit(c,t,issue,true)
+                visit(c,t,issue,stopNow)
             }
         """.trimIndent()
         provider.writeText(source)
@@ -98,7 +99,7 @@ class NominalObservationJvmTest {
                 val failure = RuntimeException("stop")
                 val caught = observe(c,t,failure,record)
                 val other = Counter(10)
-                val again = try { propagate(c,other,failure,record); RuntimeException("unexpected") }
+                val again = try { propagate(c,other,failure,true,record); RuntimeException("unexpected") }
                     catch { case raised: RuntimeException => raised }
                 return ([t.n,other.n,a.getIndexed(Index<3>(1,True.intro))],sameRef(caught,failure) && sameRef(again,failure))
             }

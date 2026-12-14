@@ -1,0 +1,21 @@
+package lym.logic.bool
+
+import lym.core.*
+import lym.logic.*
+
+// Keep the evidence of the selected branch together with the value of the test.
+public ghost fun guardedFact(test: Bool,P: Prop,Q: Prop): Prop #transparent = if (test) P else Q
+
+public theorem guardedTrue(test: Bool,P: Prop): guardedFact(test,P,False) -> And<test == true,P> by proof {
+    when (test) {
+        case true => { @intro(held) @exact(And(eqRefl(true),held)) }
+        case false => { @intro(absurd) when (absurd) {} }
+    }
+}
+
+public theorem guardedFalse(test: Bool,P: Prop): guardedFact(test,False,P) -> And<test == false,P> by proof {
+    when (test) {
+        case true => { @intro(absurd) when (absurd) {} }
+        case false => { @intro(held) @exact(And(eqRefl(false),held)) }
+    }
+}
