@@ -24,6 +24,80 @@ import org.junit.jupiter.api.io.TempDir
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anExitPublishesTheActualPositionAfterChangingAReferenceOrItsStorageRecord() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Store.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            import lym.collections.array.*
+            public class Cell(var n: Nat)
+            public class Owner(var ref: Cell)
+            public fun replace(owner: Owner,x: Nat): Unit #nothrow #terminating
+                #ensures { owner.ref.n == x } {
+                val next = Cell(x)
+                owner.ref = next
+            }
+            public inductive class Storage<A: Type>(n: Size,data: MutableArray<A,n>)
+            public inductive class Image<A: Type>(n: Size,data: Array<A,n>)
+            public class Warehouse<A: Type>(var store: Storage<A>)
+            public fun install<A: Type>(owner: Warehouse<A>,next: Storage<A>): Unit #nothrow #terminating
+                #reads {} #modifies {owner.store}
+                #ensures { owner.store == next }
+                #ensures { Image<A>(owner.store.n,owner.store.data.snapshot()) == Image<A>(next.n,old(next.data.snapshot())) } {
+                owner.store = next
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"),
+            listOf("cells.replace", "cells.install")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Main.lym")
+        val source = """
+            package use
+            import cells.*
+            import lym.core.*
+            import lym.collections.array.*
+            public fun relay(owner: Owner,x: Nat): Nat #nothrow #terminating
+                #ensures { (owner.ref.n == result) ∧ (result == x) } {
+                replace(owner,x)
+                return owner.ref.n
+            }
+            public fun forward<A: Type>(owner: Warehouse<A>,next: Storage<A>): Unit #nothrow #terminating
+                #ensures { Image<A>(owner.store.n,owner.store.data.snapshot()) == Image<A>(next.n,old(next.data.snapshot())) } {
+                install<A>(owner,next)
+            }
+            public fun entry(): List<Nat> #nothrow {
+                val oldCell = Cell(4)
+                val p = Owner(oldCell)
+                val alias = p
+                val read = relay(p,7)
+                val a = makeMutableArray<Nat>(1,3)
+                val b = makeMutableArray<Nat>(2,8)
+                val w = Warehouse<Nat>(Storage<Nat>(1,a))
+                forward<Nat>(w,Storage<Nat>(2,b))
+                b.setIndexed(Index<2>(1,True.intro),9)
+                val current = w.store
+                val linked: Nat = if (sameRef(current.data,b)) 1 else 0
+                return [oldCell.n,read,alias.ref.n,a.getIndexed(Index<1>(0,True.intro)),current.n.toNat,linked,b.getIndexed(Index<2>(1,True.intro))]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            client.writeText(source.replace("replace(owner,x)", "val stale = owner.ref\n    replace(owner,x)")
+                .replace("return owner.ref.n", "return stale.n"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertTrue("heap" in failure.message.orEmpty(), failure.message)
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[4, 7, 7, 3, 2, 1, 9]", it.display()) }
+    }
+
     @Test fun projectedArraysRetainTheActualLengthAndIdentityAcrossLibraries() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("arrays").createDirectories().resolve("Box.lym")

@@ -145,7 +145,7 @@ internal fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
 /** Encodes installation inputs, including the untrusted proof terms to recheck. */
 internal object ModuleReplayCodec {
     const val maxBytes = 64 * 1024 * 1024
-    internal const val formatVersion = 65
+    internal const val formatVersion = 66
     private val terms = CoreTermCodec(CoreTermLimits(bytes = maxBytes))
 
     fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = terms::encode)
@@ -674,6 +674,7 @@ internal fun ReplayReader.interfaceAccess(): SirDeclaredAccess = declaredAccess(
 private enum class EffectPostTag { FIELD, VALUE, HEAP, RAISED }
 
 private const val resultHeapReceiver = -1
+private const val observedHeapReceiver = -2
 private enum class HeapProjectionTag { FIELD, INDEXED_CONTENTS }
 
 internal fun ReplayWriter.heapProjection(projection: SirHeapProjection) {
@@ -729,10 +730,12 @@ internal fun ReplayWriter.effectPost(post: SirEffectPost) {
                 writeByte(observation.phase.ordinal)
                 writeInt(when (val receiver = observation.receiver) {
                     is SirHeapReceiver.Parameter -> receiver.index
+                    is SirHeapReceiver.Observed -> observedHeapReceiver
                     SirHeapReceiver.Result -> resultHeapReceiver
                 })
-                val parameter = observation.receiver as? SirHeapReceiver.Parameter
-                if (parameter != null) values(parameter.projections, ::name)
+                val receiver = observation.receiver
+                if (receiver is SirHeapReceiver.Observed) writeInt(receiver.path.index)
+                if (receiver != SirHeapReceiver.Result) values(receiver.projections, ::name)
                 heapProjection(observation.projection)
             }
             term(post.proposition)
@@ -747,8 +750,12 @@ internal fun ReplayReader.effectPost(): SirEffectPost = when (val tag = readTag(
         val observations = values {
             val phase = readTag(SirHeapPhase.entries)
             val position = readInt()
-            format(position >= resultHeapReceiver, "invalid heap observation receiver")
-            val receiver = if (position == resultHeapReceiver) SirHeapReceiver.Result else SirHeapReceiver.Parameter(position, values(::name))
+            format(position >= observedHeapReceiver, "invalid heap observation receiver")
+            val receiver = when (position) {
+                resultHeapReceiver -> SirHeapReceiver.Result
+                observedHeapReceiver -> SirHeapReceiver.Observed(SirHeapReceiver.Parameter(index(), values(::name)))
+                else -> SirHeapReceiver.Parameter(position, values(::name))
+            }
             SirHeapObservation(phase, receiver, heapProjection())
         }
         SirHeapPost(observations, term(), if (tag == EffectPostTag.RAISED) SirPostExit.RAISED else SirPostExit.RETURNED)

@@ -2436,6 +2436,7 @@ internal class LogicTerms(
             val observed = observations.foldRightIndexed(LymTerm.App(LymTerm.Const(CallbackHeapContract.fact), condition) as LymTerm) {
                     index, item, tail ->
                 val receiver = when (val origin = item.receiver) {
+                    is SirHeapReceiver.Observed -> throw LogicDiagnostic(clause.span, "callback observations require direct receivers")
                     is SirHeapReceiver.Parameter -> exit.valueAt(origin.index)
                     SirHeapReceiver.Result -> bound(0)
                 }

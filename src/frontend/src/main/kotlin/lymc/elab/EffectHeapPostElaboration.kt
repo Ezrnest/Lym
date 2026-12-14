@@ -88,87 +88,102 @@ internal fun planDeclarationHeapObservations(
     pending: Set<LName> = emptySet(),
 ): PlannedDeclarationHeapObservations {
     if (expressions.isEmpty()) return PlannedDeclarationHeapObservations(source, source, emptyList())
-    val projected = mutableMapOf<SirHeapReceiver.Parameter, LymTerm>()
-    fun receiver(syntax: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String> = emptySet()): SirHeapReceiver? {
-        val entry = if (exitBinding != null && "old" !in shadowed) syntax.oldArgument(terms, scope) else null
-        val subject = entry ?: syntax
-        val member = subject.member()
-        if (member != null) {
-            if (declaration == null || exitBinding == null) return null
-            val parent = receiver(member.receiver, scope, shadowed) as? SirHeapReceiver.Parameter ?: return null
-            val value = projected[parent] ?: source.valueAt(parameters.first + parent.index)
-            val domain = kernel.whnf(source.context, kernel.infer(source.context, value))
-            val field = terms.observationProjection(domain, member) ?: return null
-            val path = SirHeapReceiver.Parameter(parent.index, parent.projections + field.field.projection)
-            projected.putIfAbsent(path, field.apply(value))
-            return path
-        }
-        val name = subject.name() ?: return null
-        if (name.resolution != null || name.value in shadowed) return null
-        val position = scope.local(name.value)?.let(scope::localPosition) ?: return null
-        return when {
-            position in parameters -> SirHeapReceiver.Parameter(position - parameters.first)
-            observeResult && position == exitBinding && entry == null -> SirHeapReceiver.Result
-            else -> null
-        }
-    }
-
-    fun reference(receiver: SirHeapReceiver, scope: LogicScope): LymTerm = when (receiver) {
-        is SirHeapReceiver.Parameter -> projected[receiver]?.weaken(scope.bindings.size - source.bindings.size)
-            ?: scope.valueAt(parameters.first + receiver.index)
-        SirHeapReceiver.Result -> scope.valueAt(checkNotNull(exitBinding))
-    }
-
-    fun receiverType(reference: LymTerm, scope: LogicScope): LymTerm =
-        kernel.whnf(scope.context, kernel.infer(scope.context, reference))
-
     val potentials = LinkedHashMap<Pair<SirHeapReceiver, String>, NominalFieldOperand>()
     val properties = LinkedHashMap<Pair<SirHeapReceiver, String>, NominalObservationOperand>()
     val inputs = LinkedHashMap<Pair<SirHeapReceiver, NominalFieldName>, LymTerm>()
     val arrays = LinkedHashMap<SirHeapReceiver, IndexedObjectOperand>()
-    // Reserve the telescope before elaborating the proposition, then retain only the observations it uses.
+    val slots = LinkedHashMap<SirHeapObservation, Int>()
+    var direct = source
+    fun base(receiver: SirHeapReceiver) = if (receiver is SirHeapReceiver.Observed) direct else source
+    fun receiverType(reference: LymTerm, scope: LogicScope): LymTerm =
+        kernel.whnf(scope.context, kernel.infer(scope.context, reference))
+
+    data class Subject(val key: SirHeapReceiver, val term: LymTerm)
+    fun receiver(
+        syntax: HeapObservationSyntax, scope: LogicScope, phase: SirHeapPhase, shadowed: Set<String> = emptySet(),
+    ): Subject? {
+        val entry = if (exitBinding != null && "old" !in shadowed) syntax.oldArgument(terms, scope) else null
+        val time = if (entry == null) phase else SirHeapPhase.ENTRY
+        val subject = entry ?: syntax
+        val member = subject.member()
+        if (member != null) {
+            if (declaration == null || exitBinding == null) return null
+            val (parent, value) = receiver(member.receiver, scope, time, shadowed) ?: return null
+            val field = terms.observationProjection(receiverType(value, scope), member)
+            if (field != null) {
+                val path = when (parent) {
+                    is SirHeapReceiver.Parameter -> parent
+                    is SirHeapReceiver.Observed -> parent.path
+                    SirHeapReceiver.Result -> return null
+                }
+                val next = SirHeapReceiver.Parameter(path.index, path.projections + field.field.projection)
+                return Subject(if (parent is SirHeapReceiver.Observed) SirHeapReceiver.Observed(next) else next, field.apply(value))
+            }
+            if (parent !is SirHeapReceiver.Parameter) return null
+            val key = parent to member.name
+            val identity = potentials[key]?.field ?: properties[key]?.let { property ->
+                property.inputs.singleOrNull()?.takeIf { it.getter == null && property.body == bound(0) }?.field
+            } ?: return null
+            val slot = slots[SirHeapObservation(time, parent, SirHeapProjection.Field(identity))] ?: return null
+            val path = SirHeapReceiver.Parameter(slot - source.bindings.size)
+            return Subject(SirHeapReceiver.Observed(path), scope.valueAt(slot))
+        }
+        val name = subject.name() ?: return null
+        if (name.resolution != null || name.value in shadowed) return null
+        val value = scope.local(name.value) ?: return null
+        val position = scope.localPosition(value) ?: return null
+        return when {
+            position in parameters -> Subject(SirHeapReceiver.Parameter(position - parameters.first), value)
+            observeResult && position == exitBinding && entry == null -> Subject(SirHeapReceiver.Result, value)
+            else -> null
+        }
+    }
+
+    // First bind observations on arguments. A selected object may then depend
+    // on one of those values, including the length of an array inside a record.
     fun collect(candidate: HeapObservationSyntax, shadowed: Set<String>) {
         val member = candidate.member()
         if (member != null) {
-            val receiver = receiver(member.receiver, source, shadowed) ?: return
+            val (receiver, reference) = receiver(member.receiver, direct, livePhase, shadowed) ?: return
             val key = receiver to member.name
             if (key !in potentials && key !in properties) {
-                val reference = reference(receiver, source)
-                val property = terms.nominalObservation(source.context, receiverType(reference, source), member.name)
+                val property = terms.nominalObservation(direct.context, receiverType(reference, direct), member.name)
                 if (property != null) {
                     properties[key] = property
                     for (input in property.inputs) if (input.getter == null) inputs[receiver to input.field] = input.type
-                } else checkedField(source, reference, member.name)?.let {
+                } else checkedField(direct, reference, member.name)?.let {
                     potentials[key] = it
                     inputs[receiver to it.field] = it.type
                 }
             }
         } else {
             val call = candidate.indexedHeapRead() ?: return
-            val receiver = receiver(call.member.receiver, source, shadowed) ?: return
+            val (receiver, reference) = receiver(call.member.receiver, direct, livePhase, shadowed) ?: return
             if (receiver !in arrays) {
-                val reference = reference(receiver, source)
-                indexedObject(source.context, receiverType(reference, source))?.let { arrays[receiver] = it }
+                indexedObject(direct.context, receiverType(reference, direct))?.let { arrays[receiver] = it }
             }
         }
     }
-    expressions.forEach { it.visitHeapObservationSyntax(visit = ::collect) }
-    val slots = LinkedHashMap<SirHeapObservation, Int>()
     val phases = if (exitBinding == null) listOf(livePhase) else SirHeapPhase.entries
-    fun observe(receiver: SirHeapReceiver, projection: SirHeapProjection, type: LymTerm, initial: LogicScope): LogicScope =
-        phases.filter { receiver != SirHeapReceiver.Result || it == SirHeapPhase.EXIT }.fold(initial) { scope, phase ->
+    var scope = source
+    fun observe(receiver: SirHeapReceiver, projection: SirHeapProjection, type: LymTerm) {
+        for (phase in phases) {
+            if (phase == SirHeapPhase.ENTRY && receiver !is SirHeapReceiver.Parameter) continue
             val observation = SirHeapObservation(phase, receiver, projection)
             if (slots.putIfAbsent(observation, scope.bindings.size) == null) {
-                scope.extend(null, type.weaken(scope.bindings.size - source.bindings.size), isGhost = true)
-            } else scope
+                scope = scope.extend(null, type.weaken(scope.bindings.size - base(receiver).bindings.size), isGhost = true)
+            }
         }
-
-    var scope = source
-    for ((key, type) in inputs) {
-        scope = observe(key.first, SirHeapProjection.Field(key.second), type, scope)
     }
-    for ((receiver, array) in arrays) {
-        scope = observe(receiver, SirHeapProjection.IndexedContents, array.arrayType, scope)
+    fun plan() {
+        expressions.forEach { it.visitHeapObservationSyntax(visit = ::collect) }
+        for ((key, type) in inputs) observe(key.first, SirHeapProjection.Field(key.second), type)
+        for ((receiver, array) in arrays) observe(receiver, SirHeapProjection.IndexedContents, array.arrayType)
+    }
+    plan()
+    if (declaration != null && exitBinding != null && inputs.isNotEmpty()) {
+        direct = scope
+        plan()
     }
     val observations = LogicalHeapObservationScope(livePhase) { ast, at, expected, phase ->
         fun value(receiver: SirHeapReceiver, projection: SirHeapProjection): LymTerm? =
@@ -182,15 +197,16 @@ internal fun planDeclarationHeapObservations(
             }
         }
         ast.member()?.let { member ->
-            return@LogicalHeapObservationScope receiver(member.receiver, at)?.let { receiver ->
-                properties[receiver to member.name]?.at(reference(receiver, at), at.bindings.size - source.bindings.size) {
+            return@LogicalHeapObservationScope receiver(member.receiver, at, phase)?.let { (receiver, reference) ->
+                properties[receiver to member.name]?.at(reference, at.bindings.size - base(receiver).bindings.size) {
                     value(receiver, SirHeapProjection.Field(it))
                 } ?: potentials[receiver to member.name]?.let { value(receiver, SirHeapProjection.Field(it.field)) }
             }
         }
         val call = ast.indexedHeapRead() ?: return@LogicalHeapObservationScope null
-        val receiver = receiver(call.member.receiver, at)?.takeIf { it in arrays } ?: return@LogicalHeapObservationScope null
-        val type = receiverType(reference(receiver, at), at)
+        val (receiver, reference) = receiver(call.member.receiver, at, phase)?.takeIf { it.key in arrays }
+            ?: return@LogicalHeapObservationScope null
+        val type = receiverType(reference, at)
         val self = declaredOperation?.takeIf { declaration == IndexedObjectOperand.preludeName.child(call.member.name) }
         val operation = self ?: terms.nominalEffectMember(call.member.name, call.member.span, type, at.context, pending)?.indexedOperation
         if (operation != call.operation) return@LogicalHeapObservationScope null
@@ -221,8 +237,19 @@ internal class PlannedDeclarationHeapObservations(
     }
 
     fun close(proposition: LymTerm): Closed {
-        val (kept, actual) = compactHeapObservations(sourceDepth, observations, listOf(proposition))
-        return Closed(kept, proposition.instantiateArguments(actual))
+        // An address is a dependency even if the value read through it has
+        // a constant type and the proposition never names that address.
+        val parents = observations.mapIndexedNotNull { index, item ->
+            val selected = item.receiver as? SirHeapReceiver.Observed ?: return@mapIndexedNotNull null
+            if (proposition.usesOuterBinder(observations.lastIndex - index)) bound(observations.lastIndex - selected.path.index) else null
+        }
+        val (kept, actual) = compactHeapObservations(sourceDepth, observations, parents + proposition)
+        val closed = kept.map { item ->
+            val path = (item.receiver as? SirHeapReceiver.Observed)?.path ?: return@map item
+            val index = kept.lastIndex - (actual[sourceDepth + path.index] as LymTerm.BVar).index
+            item.copy(receiver = SirHeapReceiver.Observed(SirHeapReceiver.Parameter(index, path.projections)))
+        }
+        return Closed(closed, proposition.instantiateArguments(actual))
     }
 
     /** Retain the logical values referenced by a checked premise or its signed runtime decision. */

@@ -45,6 +45,70 @@ import org.junit.jupiter.api.io.TempDir
 class EffectInterfaceReplayTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aSelectedPositionDependsOnTheActualFieldAtThatExit() {
+        val providerRoot = root.resolve("provider")
+        val source = """
+            package cells
+            import lym.core.*
+            public class Cell(var n: Nat)
+            public class Owner(var ref: Cell)
+            public fun replace(owner: Owner,x: Nat): Unit #nothrow #terminating
+                #ensures { owner.ref.n == x } {
+                val next = Cell(x)
+                owner.ref = next
+            }
+            public fun relay(owner: Owner,x: Nat): Nat #nothrow #terminating
+                #ensures { (owner.ref.n == result) ∧ (result == x) } {
+                replace(owner,x)
+                return owner.ref.n
+            }
+        """.trimIndent()
+        val provider = file("provider/cells/Change.lym", source)
+        val target = provider.functionNames()("cells.replace")
+        val archive = root.resolve("cells.snapshot")
+        val local = CompilationSession().use { session ->
+            val snapshot = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
+            for (bad in listOf(
+                source.replace("owner.ref = next", ""),
+                source.replace("Cell(x)", "Cell(0)"),
+                source.replace("owner.ref.n == x", "old(owner.ref).n == x"),
+            )) {
+                provider.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(provider), listOf(providerRoot)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+            LogicLibraryInput.localSnapshot(archive, snapshot)
+        }
+        Files.delete(provider)
+        val consumer = file("consumer/client/Main.lym", """
+            package client
+            import cells.*
+            public fun apply(b: Owner): Nat #nothrow #terminating
+                #ensures { (b.ref.n == result) ∧ (result == 9) } { return relay(b,9) }
+        """.trimIndent())
+        fun check(input: LogicLibraryInput) = CompilationSession(listOf(input)).use {
+            it.check(listOf(consumer), listOf(root.resolve("consumer")))
+        }
+        assertNotNull(check(local).effectExecutionEntry("client.apply"))
+        val original = PublishedLogicLibrary.read(local).contents
+        val module = original.modules.getValue("cells")
+        val changed = module.steps.map { step ->
+            val worker = step.candidate as? DeclarationCandidate.EffectProgram
+            if (worker?.sir?.name != target) step else {
+                val post = assertIs<SirHeapPost>(worker.postconditions.single())
+                val first = post.observations.first()
+                val second = post.observations.last()
+                assertEquals(SirHeapReceiver.Observed(SirHeapReceiver.Parameter(0)), second.receiver)
+                val cycle = second.copy(receiver = SirHeapReceiver.Observed(SirHeapReceiver.Parameter(1)))
+                step.copy(candidate = worker.copy(postconditions = listOf(post.copy(observations = listOf(first, cycle)))))
+            }
+        }
+        val bytes = LogicLibraryCodec.encode(original.copy(modules = mapOf("cells" to module.copy(steps = changed))))
+        val forged = Files.write(root.resolve("recursive.snapshot"), bytes)
+        val input = LogicLibraryInput.localSnapshot(forged, ArtifactIdentity.content(bytes).hex)
+        assertContains(assertFailsWith<LogicInputError> { check(input) }.message.orEmpty(), "earlier")
+    }
+
     @Test fun rechecksTheActualRecordPathInEveryHeapLaw() {
         val providerRoot = root.resolve("provider")
         val provider = file("provider/records/Write.lym", """

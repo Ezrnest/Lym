@@ -562,7 +562,27 @@ public fun write<A: Type>(b: Box<A>, i: Index<b.n>, value: A): Unit #nothrow #te
 }
 ```
 
-多层记录也可逐层选择。调用者用 `Box<A>(n,x,y)` 构造实参时，取得的是 `x` 的更新事实。交换两个引用后，除非另有证据证明它们相同，不能继续用这个后件断言 `x` 已更新。记录选择不经过逻辑字段或可变字段。 [独立客户与别名执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
+多层记录也可逐层选择。调用者用 `Box<A>(n,x,y)` 构造实参时，取得的是 `x` 的更新事实。交换两个引用后，除非另有证据证明它们相同，不能继续用这个后件断言 `x` 已更新。这些记录投影本身只取普通数据字段。 [独立客户与别名执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
+
+后件还可以先从形参读出一个可变字段，再从该值直接取得引用，或沿记录字段选择引用。例如，下面的调用把新对象的位置和字段值一起交给调用者。用旧引用替代这里的 `owner.ref` 将无法证明同一结论。
+
+```lym
+import lym.core.*
+public class Cell(var n: Nat)
+public class Owner(var ref: Cell)
+public fun replace(owner: Owner,x: Nat): Unit #nothrow #terminating
+    #ensures { owner.ref.n == x } {
+    val next = Cell(x)
+    owner.ref = next
+}
+public fun relay(owner: Owner,x: Nat): Nat #nothrow #terminating
+    #ensures { (owner.ref.n == result) ∧ (result == x) } {
+    replace(owner,x)
+    return owner.ref.n
+}
+```
+
+`owner.ref.n` 在出口选择对象并读取其字段。`old(owner.ref).n` 选择入口的对象，再在出口读它的字段。两者都需要证明所选对象在读取时有正确的分配位置。一个后件内的后续观察可以依赖前一次读到的值，包括按 `owner.store.n` 决定 `owner.store.data.snapshot()` 的长度。容量变化时可以把长度与快照装入同一个依赖记录再比较。 [跨库重放和伪造依赖反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt) · [更换存储并核对数组身份](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
 
 两个对象参数可以是别名。`#ensures { dst.target == old(src.source) }` 引用调用入口堆的源值。在先读源字段再写目标字段的程序中，检查器分别核对读的位置、实际回复和目标字段的类型。
 

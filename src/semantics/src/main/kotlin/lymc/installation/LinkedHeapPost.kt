@@ -150,8 +150,18 @@ internal fun reachedHeapPost(
     result: HeapPostResult?,
 ): ReachedHeapPostcondition {
     val readers = mutableMapOf<Pair<SirHeapReceiver.Parameter, SirHeapProjection>, HeapObservationReader>()
-    val observations = claim.observations.map { observation ->
+    val inputs = mutableMapOf<Int, LymTerm>()
+    val observations = claim.observations.mapIndexed { slot, observation ->
         when (val receiver = observation.receiver) {
+            is SirHeapReceiver.Observed -> {
+                val path = receiver.path
+                val domain = inputs[path.index] ?: throw CoreKernelException("heap selection needs its actual preceding observation")
+                val inner = scope.extend("observed", domain)
+                val selected = layouts.select(kernel, inner, path, bound(0))
+                val place = layouts.place(kernel, inner, rank, selected)
+                val reader = heapObservationReader(kernel, inner, world.weaken(1), rank, selected, place, observation.projection, layouts)
+                HeapPostObservation.Fixed(HeapObservationValue.Selected(path.index, domain, reader))
+            }
             is SirHeapReceiver.Parameter -> {
                 val at = objects[receiver]
                     ?: throw CoreKernelException("heap postcondition needs a witnessed allocation for its observation")
@@ -161,6 +171,7 @@ internal fun reachedHeapPost(
                     val selected = layouts.select(kernel, scope, receiver, actual)
                     heapObservationReader(kernel, scope, world, rank, selected, at.place, observation.projection, layouts)
                 }
+                inputs[slot] = reader.type
                 HeapPostObservation.Fixed(when (observation.phase) {
                     SirHeapPhase.ENTRY -> HeapObservationValue.Saved(reader.observe(rank, beforeHeap, at.position))
                     SirHeapPhase.EXIT -> HeapObservationValue.Reached(reader)

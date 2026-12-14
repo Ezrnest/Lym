@@ -2674,7 +2674,7 @@ class InstallationTransaction internal constructor(
             is SirHeapPost -> {
                 checkPublicReferences(name, claim.proposition, component = "contract")
                 for (observation in claim.observations) {
-                    for (member in (observation.receiver as? SirHeapReceiver.Parameter)?.projections.orEmpty()) {
+                    for (member in observation.receiver.projections) {
                         checkPublicReferences(name, LymTerm.Const(member), component = "contract")
                     }
                     val field = (observation.projection as? SirHeapProjection.Field)?.field ?: continue
@@ -3107,7 +3107,7 @@ class InstallationTransaction internal constructor(
         }
         val (declaredErrors, publicErrorBound) = checkedExceptionBound(sir.name, noThrow, sir.declaredExceptions)
         for (claim in postconditions.filterIsInstance<SirHeapPost>()) for (observation in claim.observations) {
-            (observation.receiver as? SirHeapReceiver.Parameter)?.projections?.forEach(::checkReference)
+            observation.receiver.projections.forEach(::checkReference)
         }
         if (postconditions.any { it is SirHeapPost && it.exit == SirPostExit.RAISED } &&
             (publicErrorBound == null || sir.coreErrorType != LymTerm.Const(publicErrorBound) || virtualMember != null)) {
@@ -4283,7 +4283,7 @@ class InstallationTransaction internal constructor(
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add, ::findRecordAccessor)
         val layouts = HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)
-        }, ::findIndexedObject, references::add, ::findRecordAccessor)
+        }, ::findIndexedObject, references::add, ::findRecordAccessor, admissions)
         val name = sir.name.child("\$heapPost\$$index")
         val goal = effectCompletionGoal(proofKernel, linkedWorkers, effectArgumentAccessor(references), supplied, admissions,
             recordCalledPost = heapPostReferenceRecorder(references),
@@ -4339,7 +4339,7 @@ class InstallationTransaction internal constructor(
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, observesHeap, references::add, ::findRecordAccessor)
         val layouts = if (observesHeap) HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)
-        }, ::findIndexedObject, references::add, ::findRecordAccessor) else null
+        }, ::findIndexedObject, references::add, ::findRecordAccessor, admissions) else null
         val name = sir.name.child(if (publishesTermination) "\$termination" else "\$heapProof")
         val hasHeapProof = body.proofPoints.hasHeapProof
         val saved = supplied?.termination

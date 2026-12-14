@@ -6,6 +6,7 @@ import lymc.core.CoreLevel
 import lymc.core.CoreOccurrenceSpecialization
 import lymc.core.CorePrelude
 import lymc.core.LName
+import lymc.core.LRecordClass
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.abstractOccurrences
@@ -41,6 +42,7 @@ import lymc.sir.SirHeapReceiver
 import lymc.sir.SirPostExit
 import lymc.sir.SirValuePost
 import lymc.sir.VirtualEffectCall
+import lymc.sir.nominalTypeHead
 
 private val semantics = LName("lym.program.semantics")
 private val codeSpec = LName("lym.program.computation.CodeSpec")
@@ -1926,14 +1928,15 @@ private class EffectCompletionProof(
             listOf(world, machine.errorType, link.table, before.value, completed.heap))
         val change = completed.projectionChange
         val projectionChanges = if (change == null) before.projectionChanges else before.projectionChanges + change
-        val readFact = completed.read?.let { read ->
+        val readEquality = completed.read?.let { read ->
             val known by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, before.facts, includeLocalProofs = true) }
             read.projection.afterWrites(kernel, scope, rank, heap, read.receiver, before.projectionChanges) {
                 known
-            }?.let { equality ->
-                val proposition = CorePrelude.eqType(equality.type, completed.reply, equality.value, rank.succ())
-                LymTerm.Let(proposition, equality.proof, bound(0))
             }
+        }
+        val readFact = readEquality?.let { equality ->
+            val proposition = CorePrelude.eqType(equality.type, completed.reply, equality.value, rank.succ())
+            LymTerm.Let(proposition, equality.proof, bound(0))
         }
         val atomic by lazy(LazyThreadSafetyMode.NONE) {
             applyConstant(entryHeapAtomicStep, levels, listOf(world, machine.errorType, step.reply,
@@ -1970,12 +1973,26 @@ private class EffectCompletionProof(
         val reached = before.copy(value = after, objects = completed.objects, projectionChanges = projectionChanges,
             reachedHeap = completed.heap, facts = if (readFact == null) before.facts else before.facts + readFact,
             reentry = nextMeasure, issuedCallbacks = issuedCallbacks)
-        val continuation = code.afterRequest(step, completed.reply)
         val directory = if (before.virtual.slots.isNotEmpty() && completed.heap != heap) {
             applyConstant(entryHeapKeepsDescriptions, levels, listOf(world, machine.errorType, step.reply, link.table,
                 step.operation, before.value, completed.reply, completed.heap, completed.evidence))
         } else null
-        val tail = proveAt(scope, machine, result, continuation, carryVirtualReceipts(machine, before, reached, directory), target)
+        val current = carryVirtualReceipts(machine, before, reached, directory)
+        fun resume(reply: LymTerm) = proveAt(scope, machine, result, code.afterRequest(step, reply), current, target)
+        // When the reply can select an address, rewrite the continuation,
+        // not just the final proposition. The concrete step still returns
+        // exactly the value read from the reached heap.
+        val selected = readEquality?.takeIf {
+            val type = kernel.whnf(scope, it.type)
+            admissions?.layoutOf(type) != null ||
+                nominalTypeHead(type)?.name?.let(kernel.environment::lookupInductive) is LRecordClass
+        }
+        val tail = if (selected == null) resume(completed.reply) else {
+            proveWithHeapObservations(rank, listOf(completed.reply), listOf(IndexedValue(0, selected)), { values ->
+                machine.map { it.weaken(1) }.apply(machine.runProof.proposition, listOf(result.weaken(1),
+                    LymTerm.App(step.next.weaken(1), values.single()), after.weaken(1), target.predicate.weaken(1)))
+            }) { values -> resume(values.single()) }
+        }
         return applyConstant(machine.runProof.rule(entryHeapRequestCompletion, entryHeapRequestExitPost), levels,
             listOf(world, machine.errorType, step.reply, result,
             link.table, step.operation, step.next, before.value, completed.reply, completed.heap, target.predicate,
@@ -3119,9 +3136,12 @@ private class EffectCompletionProof(
         val claims = observations.mapIndexed { index, receivers ->
             val places = receivers.map { receiver ->
                 when (receiver) {
+                    is SirHeapReceiver.Observed -> null
                     is SirHeapReceiver.Parameter -> observation.arguments[receiver]
+                        ?: reject("heap postcondition needs its actual observation receiver")
                     SirHeapReceiver.Result -> returned?.shape?.at(exit.value)
-                } ?: reject("heap postcondition needs its actual observation receiver")
+                        ?: reject("heap postcondition needs its actual result receiver")
+                }
             }
             if (index == observations.lastIndex && returned == null) return@mapIndexed Triple(places, remainder, remainingClaims)
             val (head, terms) = remainingClaims.constantApplication()
@@ -3133,15 +3153,34 @@ private class EffectCompletionProof(
             remainder = applyConstant(conjunction.child("right"), emptyList(), qualified)
             Triple(places, applyConstant(conjunction.child("left"), emptyList(), qualified), claim)
         }
-        fun resumeWithClaims(at: CoreContext, reached: CompletionState): LymTerm {
-            if (claims.isEmpty() && !observation.measuredReentry) return resume(at, reached)
+        fun resumeWithClaims(at: CoreContext, reached: CompletionState, index: Int = 0): LymTerm {
             val depth = at.size - scope.size
-            val reachedMachine = machine.map { it.weaken(depth) }
-            val facts = claims.map { (places, proof, claim) ->
-                openHeapObservations(at, reachedMachine, reached, places.map { it.map { term -> term.weaken(depth) } },
-                    proof.weaken(depth), claim.weaken(depth))
+            if (index == claims.size) {
+                val facts = if (claims.isEmpty() && !observation.measuredReentry) reached.facts else reached.facts + evidence.weaken(depth)
+                return resume(at, reached.copy(facts = facts))
             }
-            return resume(at, reached.copy(facts = reached.facts + evidence.weaken(depth) + facts))
+            val (places, proof, claim) = claims[index]
+            fun take(inner: CoreContext, current: CompletionState, slot: Int, fact: LymTerm, statement: LymTerm): LymTerm {
+                if (slot == places.size) {
+                    return resumeWithClaims(inner, current.copy(facts = current.facts + fact), index + 1)
+                }
+                val extra = inner.size - scope.size
+                val actual = machine.map { it.weaken(extra) }
+                val world = actual.parameters.first()
+                val rank = actual.levels.first()
+                val heap = heapAt(actual, current)
+                val binders = HeapObservationBinders.of(statement)
+                val place = places[slot]?.map { it.weaken(extra) }
+                if (place != null) {
+                    val known = knownPosition(inner, current, place) ?: reject("heap observation needs its actual current receiver")
+                    return take(inner, current, slot + 1, binders.open(world, rank, heap, known, fact), binders.at(known))
+                }
+                return binders.useSelected(inner, world, rank, heap, fact, goal.weaken(extra)) { entered, position, proofAt, claimAt ->
+                    val next = current.map { it.weaken(entered.size - inner.size) }
+                    take(entered, next.copy(objects = next.objects + position), slot + 1, proofAt, claimAt)
+                }
+            }
+            return take(at, reached, 0, proof.weaken(depth), claim.weaken(depth))
         }
         if (returned == null) return resumeWithClaims(scope, state)
         val place = returned.shape.at(exit.value)
