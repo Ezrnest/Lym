@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotEquals
+import lymc.artifact.ArtifactIdentity
 import lymc.elab.LogicDiagnostic
 import lymc.sir.SirEffectTerminator
 import lymc.sir.effectTerminators
@@ -17,6 +18,46 @@ import org.junit.jupiter.api.io.TempDir
 
 class GroupedApplicationTest {
     @TempDir lateinit var root: Path
+
+    @Test fun anEmptyFinalGroupDistinguishesFactoryCompletionFromDeclaredTermination() {
+        val source = root.resolve("groups").createDirectories().resolve("Delay.lym")
+        source.writeText("""
+            package groups
+            private fun delayed(n: Nat)(): Nat #nothrow = n
+            private fun verified(n: Nat)(): Nat #nothrow #terminating = n
+            public fun apply(n: Nat): Nat #nothrow = verified(delayed(n)())()
+        """.trimIndent())
+        val archive = root.resolve("delay.snapshot")
+        val input = CompilationSession().use { session ->
+            LogicLibraryInput.localSnapshot(archive, session.writeLocalBuildSnapshot(listOf(source), listOf(root), archive))
+        }
+        Files.delete(source)
+        CompilationSession(listOf(input)).use { session ->
+            val entry = assertNotNull(session.checkLibraryFor("groups.apply").effectExecutionEntry("groups.apply"))
+            val calls = effectTerminators(entry.sir.blocks).filterIsInstance<SirEffectTerminator.InvokeCallback>().toList()
+            assertEquals(listOf(0), calls.map { it.arguments.size })
+        }
+
+        // Both workers have one value parameter. Arity alone cannot detect a forged flag.
+        val contents = PublishedLogicLibrary.read(input).contents
+        val module = contents.modules.getValue("groups")
+        val pkg = module.packages.getValue("groups")
+        val file = pkg.files.single()
+        for (name in listOf("delayed", "verified")) {
+            val changed = file.copy(declarations = file.declarations.map { group -> group.map { symbol ->
+                if (symbol.sourceSpelling == name) symbol.copy(effectGroupWorker = !symbol.effectGroupWorker) else symbol
+            } })
+            val altered = module.copy(packages = mapOf("groups" to pkg.copy(files = listOf(changed))))
+            val bytes = LogicLibraryCodec.encode(contents.copy(modules = mapOf("groups" to altered)))
+            val wrong = Files.write(root.resolve("$name.snapshot"), bytes)
+            val rejected = assertFailsWith<LogicInputError> {
+                CompilationSession(listOf(LogicLibraryInput.localSnapshot(wrong, ArtifactIdentity.content(bytes).hex))).use {
+                    it.checkLibraryFor("groups.apply")
+                }
+            }
+            assertContains(rejected.message.orEmpty(), "differ from its checked effect signature")
+        }
+    }
 
     @Test fun eachApplicationProducesTheActualHandleForTheNextGroup() {
         val source = root.resolve("groups").createDirectories().resolve("Calls.lym")

@@ -827,6 +827,9 @@ class CheckedEffectExecutionEntry private constructor(
             val implementationTypes = buildSet {
                 addAll(program.sir.parameterTypes)
                 add(program.sir.returnType)
+                // The checked interface can expose a callable through a transparent
+                // result alias. Its private payload types still belong to this worker.
+                add(program.sourceInterface.returnType)
                 for (layout in reachedLayouts) {
                     addAll(layout.argumentTypes)
                     addAll(layout.fieldTypes)

@@ -112,6 +112,11 @@ internal fun DeclarationCandidate.Inductive.optionalNestedRecursorName(): LName?
 
 /** Use the installed authored binders to check the labels clients will use for named calls. */
 internal fun PublishedLogicModule.validateEffectParameterNames(module: CheckedModule) {
+    // A private factory can have a local completion proof for creating the next
+    // handle. Only a declared #terminating belongs to the final application.
+    val declaredTermination = steps.mapNotNullTo(hashSetOf()) { step ->
+        (step.candidate as? DeclarationCandidate.EffectProgram)?.takeIf { it.terminating }?.replayName
+    }
     for (file in files) for (declaration in file.declarations) for (symbol in declaration) {
         val signature = module.effectInterfaceOf(symbol.name) ?: module.localEffectDeclarationInterface(symbol.name)
         if (signature == null) {
@@ -119,7 +124,7 @@ internal fun PublishedLogicModule.validateEffectParameterNames(module: CheckedMo
             continue
         }
         val contracted = signature.arguments.requirements.isNotEmpty() || signature.postconditions.isNotEmpty() ||
-            signature.access != null || signature.terminating
+            signature.access != null || signature.terminating && (surface != null || symbol.name in declaredTermination)
         format(symbol.effectGroupWorker == (symbol.parameterGroupSizes.isNotEmpty() && contracted),
             "parameter groups of '${symbol.name}' differ from its checked effect signature")
         format(symbol.parameterNames == signature.parameterNames,
