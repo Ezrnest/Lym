@@ -462,6 +462,35 @@ internal class ReachedHeap(
     fun facts(readBack: List<LymTerm>): ExitObservationProofs = if (readBack.isEmpty()) atPositions
         else ExitObservationProofs(kernel, scope, inherited + readBack, includeLocalProofs = true)
 
+    /** A postcondition may itself introduce the evidence separating two
+     * receivers. Open those premises only inside the exit predicate, after
+     * locating each observation on the real heap. They cannot justify a
+     * call, a write permission, or even a different postcondition. */
+    fun underPremises(goal: LymTerm, reads: List<CompletedHeapRead>): LymTerm? {
+        val domains = mutableListOf<LymTerm>()
+        var context = scope
+        var body = goal
+        while (body is LymTerm.Pi && kernel.isProposition(context, body.domain)) {
+            domains.add(body.domain)
+            context = context.extend(body.nameHint, body.domain)
+            body = body.codomain
+        }
+        if (domains.isEmpty() || changes.isEmpty() || reads.isEmpty()) return null
+        fun lift(term: LymTerm) = term.weaken(domains.size)
+        val steps = changes.map { it.map(::lift) }
+        val premises = inherited.map(::lift) + domains.indices.map(::bound)
+        val facts by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, context, premises, includeLocalProofs = true) }
+        val observations = reads.flatMap { read ->
+            val known = read.projection.map(::lift).afterWrites(kernel, context, universe, lift(state),
+                read.receiver.map(::lift), steps) { facts } ?: return@flatMap emptyList()
+            listOfNotNull(known.proof, known.readBack)
+        }
+        if (observations.isEmpty()) return null
+        val proof = ExitObservationProofs(kernel, context, premises + observations, includeLocalProofs = true)
+            .findProof(body) ?: return null
+        return domains.asReversed().fold(proof) { rest, domain -> LymTerm.Lam(domain, rest) }
+    }
+
     fun inheritedProof(goal: LymTerm): LymTerm? = if (inherited.isEmpty()) null else packages.findProof(goal)
 }
 
@@ -537,9 +566,10 @@ internal class HeapStatePredicate(
             proveAtPositions(reached, goal)
         } catch (failure: CoreKernelException) {
             if (failure.missingDeclaration != null) throw failure
-            // A local proof can also refer to the unmodified exit image
-            // after a write. Only then try comparing whole existential packages.
-            if (selected && !returned) direct()?.let { return Proof(goal, it) }
+            // A local proof may refer to the unmodified exit image. An
+            // implication may also supply the missing separation facts.
+            // Try both before comparing whole existential packages.
+            if (!returned && (selected || proposition is LymTerm.Pi)) direct()?.let { return Proof(goal, it) }
             reached.inheritedProof(goal) ?: throw failure
         }
         return Proof(goal, evidence)
@@ -552,11 +582,15 @@ internal class HeapStatePredicate(
         val selectors = observations.filterIsInstance<HeapObservationValue.Selected>().map { it.source }.toSet()
         val updates = mutableListOf<IndexedValue<ObservedHeapEquality>>()
         val readBack = mutableListOf<LymTerm>()
+        val reads = mutableListOf<CompletedHeapRead>()
         fun open(claim: LymTerm, values: List<LymTerm>): LymTerm {
             val index = values.size
             val observation = observations.getOrNull(index)
             if (observation == null) {
                 val facts = heap.facts(readBack)
+                if (!rewrite && claim is LymTerm.Pi) {
+                    return facts.findProof(claim) ?: heap.underPremises(claim, reads) ?: facts.prove(claim)
+                }
                 val predicate = if (updates.isEmpty()) proposition else proposition.weaken(1, under = telescopeSize)
                 return proveWithHeapObservations(universe, inputs + values, updates, predicate::instantiateArguments) { actual ->
                     facts.prove(proposition.instantiateArguments(actual))
@@ -565,6 +599,7 @@ internal class HeapStatePredicate(
             if (observation is HeapObservationValue.Saved) return open(claim, values + observation.value)
             val reader = observation.readerAt(values, 0)
             val actual = heap.locate(reader.place)
+            if (!rewrite) reads.add(CompletedHeapRead(reader.root, actual))
             return HeapObservationBinders.of(claim).introduce(universe, actual) { tail ->
                 val update = if (rewrite) reader.afterWrites(heap.kernel, heap.scope, universe, heap.state, actual, heap.changes) {
                     heap.facts(emptyList())

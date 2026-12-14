@@ -312,6 +312,41 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun anExitPremiseCanSeparateWritesOnlyWithinItsOwnConclusion() {
+        val file = root.resolve("guarded").createDirectories().resolve("Set.lym")
+        val program = """
+            package guarded
+            import lym.core.*
+            public class Slot<A: Type>(var cell: A)
+            public fun set<A: Type>(x: Slot<A>, y: Slot<A>, z: Slot<A>, a: A, b: A, c: A): Unit
+                #terminating #nothrow #reads {} #modifies {x.cell,y.cell,z.cell}
+                #ensures { sameRef(y,x) == false -> sameRef(x,z) == false -> x.cell == a }
+                #ensures { sameRef(y,z) == false -> y.cell == b }
+                #ensures { z.cell == c } {
+                x.cell = a
+                y.cell = b
+                z.cell = c
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(program)
+            val set = session.check(listOf(file), listOf(root)).selectExport("guarded.set")
+            set.owner.replay(set.name)
+            assertEquals(emptySet(), set.owner.replayDependencies(set.name).axioms)
+            for (bad in listOf(
+                program.replace("sameRef(y,x) == false -> ", ""),
+                program.replace("sameRef(x,z) == false", "sameRef(x,z) == true"),
+                program.replace("sameRef(y,z) == false -> ", ""),
+                program.replace("y.cell = b", "y.cell = c"),
+                program.replace("z.cell == c", "x.cell == a"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+        }
+    }
+
     @Test fun anAllocationFrameNeedsTheActualReceiverApartEvenForAProjectedWrite() {
         val file = root.resolve("separate").createDirectories().resolve("Change.lym")
         val program = """

@@ -386,6 +386,8 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 闭包创建时分配的对象，在后续调用入口已存在，须由回调的范围覆盖。范围随回调类型传给别名和跨模块调用者。
 
+对连续的直接写入，也可以只在后件中给出分离条件。例如先执行 `x.cell = a`，再执行 `y.cell = b`，可证明 `#ensures { sameRef(x,y) == false -> x.cell == a }` 和 `#ensures { y.cell == b }`。第一条后件的前提只用于证明它自己的结论。它不给函数体增加写权限，也不能在其他后件中排除别名。若随后又写了 `z.cell`，第一条还需要排除 `x` 和 `z` 同址，或证明这次写仍满足结论。[连续写入、条件后件与独立重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
+
 调用方可以用回调的 `#modifies {}` 证明已有字段保持，连续调用时每一步都按各自的入口和实际句柄取证。只有正常后件时不需要假设回调终止。若回调可以更新参数 `x` 所在的整个对象，要证明另一对象 `c` 的字段保持，可以使用 `sameRef(c,x) == false` 的静态前提，或在排除同址的分支中调用。仅有不同变量名不够。把同一个对象传给回调，或只限制读取范围，原证明均不再成立。[两次调用、分离与证书重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt)
 
 虚方法可用 `this` 或形参命名对象。覆写的范围必须落在基方法承诺的范围内，形参可改名，位置须对应。槽调用在实参求值后按公开槽范围检查调用方的许可。 [虚方法和绑定](09-state-heap-snapshots.md#虚方法和绑定)
