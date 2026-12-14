@@ -3641,6 +3641,7 @@ class InstallationTransaction internal constructor(
             else -> Unit
         }
         if (group == null && exception != null && callees.values.none { it.errorBound != null } &&
+            postconditions.none { it is SirHeapPost && it.exit == SirPostExit.RAISED } &&
             terminators.none { it is SirEffectTerminator.Raise || it is SirEffectTerminator.Handling }) {
             throw CoreKernelException("program '${sir.name}' fixes an unused error carrier")
         }

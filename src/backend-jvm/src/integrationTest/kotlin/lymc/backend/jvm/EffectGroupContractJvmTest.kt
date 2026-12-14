@@ -17,6 +17,73 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aPublishedStateProtocolKeepsTheOriginalFailureAndBothWrites() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Counter.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+            public class Counter(var value: Nat)
+            public ghost fun sig(): Signature.{0} #transparent = Signature.{0}(Bool,{ _ -> Nat })
+            public ghost fun counted(issue: RuntimeException): StateContract<sig(),Nat,RuntimeException> #transparent =
+                StateContract<sig(),Nat,RuntimeException>(
+                    { _ -> True },
+                    { _,before,_,after -> after == Nat.Succ(before) },
+                    { stop,before,e,after -> if (stop) ((e == issue) ∧ (after == Nat.Succ(before))) else False })
+            public fun attempt(c: Counter, issue: RuntimeException, f: fun(stop: Bool): Nat #throws RuntimeException
+                #satisfies(counted(issue), state = c.value)
+            ): Pair<Nat,Bool> #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } {
+                var first: Nat = 0
+                return try {
+                    first = f(false);
+                    (f(true),false)
+                } catch { case caught: RuntimeException => (first,sameRef(caught,issue)) }
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"), listOf("cells.attempt"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        val source = """
+            package use
+            import cells.*
+            import lym.core.*
+            public fun entry(n: Nat): Pair<Pair<Nat,Bool>,Nat> #nothrow {
+                val count = Counter(10)
+                val alias = count
+                val issue = RuntimeException("stop")
+                val result = attempt(count, issue, { stop -> {
+                    count.value = Nat.Succ(count.value)
+                    if (stop) { throw issue }
+                    n
+                } })
+                return (result,alias.value)
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { session ->
+            client.writeText(source)
+            val module = session.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf(
+                source.replace("throw issue", "throw RuntimeException(\"stop\")"),
+                source.replace("if (stop)", "if (true)"),
+                source.replace("count.value = Nat.Succ(count.value)", ""),
+            )) {
+                client.writeText(bad)
+                val failure = assertFailsWith<IllegalArgumentException> { session.check(listOf(client), listOf(clientRoot)) }
+                assertContains(failure.message.orEmpty(), "could not establish #ensures")
+            }
+            module
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("((17, true), 12)", runtime.display(17)) }
+    }
+
     @Test fun directAndBoundCallsUseTheSameCompositeArgumentAcrossTheLibraryBoundary() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("worker").createDirectories().resolve("Pass.lym")

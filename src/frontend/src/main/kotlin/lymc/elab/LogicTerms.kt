@@ -270,6 +270,8 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
     preludeName("lym.program.semantics.contractArgument"),
+    preludeName("lym.program.semantics.stateEntry"), preludeName("lym.program.semantics.stateReturned"),
+    preludeName("lym.program.semantics.stateRaised"),
     preludeName("lym.program.semantics.contractEntry"), preludeName("lym.program.semantics.contractResult"),
     preludeName("lym.program.semantics.fragmentResult"), preludeName("lym.core.eqTrans"),
     LName("lym.logic.And"), LName("lym.logic.And.intro"), LName("lym.logic.And.left"), LName("lym.logic.And.right"),
@@ -1857,8 +1859,11 @@ internal class LogicTerms(
             if (proofName != null && scope.local(proofName) != null) {
                 throw LogicDiagnostic(clause.span, "precondition proof '$proofName' shadows a parameter")
             }
-            val premise = proposition(clause.expr, scope)
-            kernel.checkTerm(scope.context, premise, prop())
+            val authored = proposition(clause.expr, scope)
+            kernel.checkTerm(scope.context, authored, prop())
+            // The state protocol may capture a receiver or exception solely in its
+            // exit clauses. Keep such captures out of the callback argument packet.
+            val premise = if (clause.projectedEntry) kernel.whnf(scope.context, authored) else authored
             val runtime = failure?.let {
                 bindRuntimeRequirement(clause, scope, premise, firstValueParameter, observations, it, recordDecision)
             }
@@ -2516,6 +2521,7 @@ internal class LogicTerms(
         (HeapObservationSyntax.Expression(expression).oldArgument(this, scope, recordLookup) as? HeapObservationSyntax.Expression)?.source
 
     internal fun isImplicitOld(function: Expr.Name, scope: LogicScope, recordLookup: Boolean): Boolean {
+        if (function.value == "\$contractOld" && function.resolution == null) return true
         if (function.value != "old" || function.resolution != null || scope.local("old") != null ||
             scope.heapValue("old") != null || scope.heapFact("old") != null ||
             lexicalCandidates("old", function.span).isNotEmpty()) return false

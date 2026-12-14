@@ -172,9 +172,50 @@ public fun run(x: Nat): Nat #total #ensures { result == x } = twice(same,x)
 
 例如第三行可用 `{ a -> Tag<a.first> }` 作为结果族，用 `{ a,y -> y == a.second }` 约束结果。多参数从右向左组合，后面的类型可以依赖前面的参数。每个参数都要具名，不含隐式上下文参数和 `ghost` 参数。零参数和单个 `Unit` 参数可以使用同一个值关系，调用时仍须按原签名提供实参。
 
-片段名可以是导入别名或限定名。每组至多一份完整协议，不能再加前提。完整协议的静态条件可由上下文提供，也可以用 `using (proof)` 显式传证。分组调用保留先前已求值的实参与其证书，改变捕获的值需要重新证明。契约表达式只在逻辑中使用。涉及读写、异常或动态判定的整份协议暂不属于这一接口。
+片段名可以是导入别名或限定名。每组至多一份完整协议，不能再加前提。完整协议的静态条件可由上下文提供，也可以用 `using (proof)` 显式传证。分组调用保留先前已求值的实参与其证书，改变捕获的值需要重新证明。契约表达式只在逻辑中使用。需要关联调用前后状态或观察异常出口时，可用下节的状态契约。
 
 [泛型、协议冲突与部分应用](../../src/toolchain/src/test/kotlin/lymc/toolchain/CustomContractTest.kt) · [独立客户和擦除](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)
+
+### 有状态的自定义契约
+
+`#satisfies(C, state = v)` 把[状态契约](../../prelude/lym/program/semantics/StateContract.lymx)用于程序函数、方法或回调。举例说，`advance()` 要求计数器加一并返回新值，`tick` 的定义和 `Tick` 的签名可以使用同一份协议。
+
+```lym
+import lym.core.*
+import lym.program.computation.Signature
+import lym.program.semantics.*
+public class Counter(var value: Nat)
+public ghost fun tickSig(): Signature.{0} #transparent = Signature.{0}(Counter,{ _ -> Nat })
+public ghost fun advance(): StateContract<tickSig(),Nat,RuntimeException> #transparent =
+    StateContract<tickSig(),Nat,RuntimeException>(
+        { _ -> True },
+        { _,before,y,after -> (after == Nat.Succ(before)) ∧ (y == after) },
+        { _,_,_,_ -> False })
+public fun tick(c: Counter): Nat #nothrow #satisfies(advance(), state = c.value) {
+    c.value = Nat.Succ(c.value)
+    return c.value
+}
+public type Tick = fun(x: Counter): Nat #satisfies(advance(), state = x.value) #nothrow
+public fun twice(c: Counter, f: Tick): Nat #nothrow
+    #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } {
+    f(c)
+    return f(c)
+}
+public fun entry(): Nat #nothrow = twice(Counter(0),tick)
+```
+
+`StateContract<sig,St,E>` 的三个分量分别指定一项静态前提、正常关系和异常关系。参数组按照[值契约](#自定义值契约)的规则组成 `x`。每次调用都在入口选定 `C`，以 `C.accepts(x)` 为前提。若入口条件依赖当前字段，可把该字段作为构造契约的实参。出口使用入口选定的契约和同一个观察式 `v` 在两个时点的值。
+
+| 出口 | 需要证明的命题 |
+| --- | --- |
+| 返回 | `old(C).returned(x,old(v),result,v)` |
+| 抛出 | `old(C).raised(x,old(v),error,v)` |
+
+观察必须在入口与出口都有定义且同为 `St` 类型。异常关系接收公开异常的共同类型 `E`，其中包括默认的 `RuntimeException`。`#nothrow` 要求单独排除异常出口。协议不自动承诺终止或限制读写，可以另外声明并验证这些保证。每组只能有一份协议，不能追加前提。当前状态协议只提供静态入口，不能在协议中加入新的运行判定。
+
+[独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)把一个计数器和异常对象交给两次调用。第二次先更新计数器再抛出。客户核对了第一次的返回值、两个别名看到的最终计数和异常对象的身份。删去更新、在第一次调用时抛出，或改抛相同消息的新对象均无法通过。[方法、签名冲突和证明重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/CustomContractTest.kt)
+
+在程序逻辑中，`stateCallContract` 把协议选择、观察、请求限制和终止要求组成 `CallContract`。`stateCallPost` 在给定此句柄的 `FnSatisfies` 证据和本次实际完成的执行后，取得对应出口的关系。
 
 ### 全函数回调的静态前提与后件
 

@@ -624,7 +624,14 @@ class Parser private constructor(
                 }
             }
         }
-        if (protocol.complete) functionModifiers += FunModifier.TOTAL
+        if (protocol.total) functionModifiers += FunModifier.TOTAL
+        if (protocol.observesState && (totalSource || FunModifier.TOTAL in functionModifiers || FunModifier.GHOST in functionModifiers)) {
+            diagnostics.error("an observed state protocol needs a program declaration", contracts.last().span)
+        }
+        protocol.failure(noThrow)?.let { clause ->
+            if (!allowExceptionalEnsures) diagnostics.error("ensures throws is unavailable in this declaration", clause.span)
+            contracts += clause
+        }
         firstThrows?.let { clause ->
             if (totalSource) diagnostics.error("throws is unavailable in .lymx source", clause.span)
             else if (FunModifier.TOTAL in functionModifiers || FunModifier.GHOST in functionModifiers) {
@@ -2524,10 +2531,19 @@ class Parser private constructor(
     ): List<Contract> {
         val start = expectSymbol("#").span.start
         val complete = current().text == "satisfies"
+        var state: Expr? = null
         val value = if (complete) {
             advance()
             expectSymbol("(")
-            parseExpression().also { expectSymbol(")") }
+            val specification = parseExpression()
+            if (matchSymbol(",")) {
+                if (current().text != "state") diagnostics.error("expected 'state = observation' in #satisfies", current().span)
+                expectIdentifier("state")
+                expectSymbol("=")
+                state = parseExpression()
+            }
+            expectSymbol(")")
+            specification
         } else {
             val name = parseQualifiedName(stopAtUniverseArguments = true)
             var callee: Expr = Expr.Name(name, SourceSpan(start, previousOrCurrent().span.end))
@@ -2541,7 +2557,7 @@ class Parser private constructor(
         }
         val span = SourceSpan(start, previousOrCurrent().span.end)
         val proof = if (allowProof && matchKeyword("by")) parseProofBlock() else null
-        return protocol.instantiate(complete, parameters, value, span, proof, contractImports)
+        return protocol.instantiate(complete, parameters, value, state, span, proof, contractImports)
     }
 
     private fun parseQualifiedName(allowStar: Boolean = false, stopAtUniverseArguments: Boolean = false): String {
@@ -3130,7 +3146,15 @@ private class TypeParser(
                 }
             }
         }
-        if (protocol.complete) modifiers += FunModifier.TOTAL
+        if (protocol.total) modifiers += FunModifier.TOTAL
+        if (protocol.observesState && (!first.span.permitsLanguageExceptions || FunModifier.TOTAL in modifiers)) {
+            diagnostics.error("an observed state protocol needs a program callback", first.span)
+        }
+        protocol.failure(nothrow)?.let { clause ->
+            val additional = exceptional
+            exceptional = if (additional == null) clause else clause.copy(
+                expr = Expr.Binary(clause.expr, "∧", additional.expr, clause.span))
+        }
         if (nothrow || FunModifier.TOTAL in modifiers) {
             throwsSpan?.let { diagnostics.error("nothrow callable cannot declare throws", it) }
             exceptional?.let { diagnostics.error("nothrow callable cannot declare ensures throws", it.span) }

@@ -1,0 +1,60 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.program.computation.CodeSpec
+import lym.program.computation.Signature
+import lym.program.computation.Computation as Program
+import lym.program.identity.Fn
+
+universe h,k,w
+
+// The specification is selected once at entry. It can close over the entry
+// observation in its admission test. Both exits refer to that same selection.
+public inductive class StateContract<sig: Signature.{h},St: Type k,E: Type>(
+    accepts: sig.Arg -> Prop,
+    returned: (x: sig.Arg,St,sig.Ret(x),St) -> Prop,
+    raised: (sig.Arg,St,E,St) -> Prop): Type max(h + 1,k + 1)
+
+public ghost fun stateEntry<sig: Signature.{h},St: Type k,E: Type>(
+    c: StateContract<sig,St,E>,x: sig.Arg): Prop #transparent = c.accepts(x)
+
+public ghost fun stateReturned<sig: Signature.{h},St: Type k,E: Type>(
+    c: StateContract<sig,St,E>,x: sig.Arg,before: St,y: sig.Ret(x),after: St): Prop
+    #transparent = c.returned(x,before,y,after)
+
+public ghost fun stateRaised<sig: Signature.{h},St: Type k,E: Type>(
+    c: StateContract<sig,St,E>,x: sig.Arg,before: St,error: E,after: St): Prop
+    #transparent = c.raised(x,before,error,after)
+
+// Select the protocol in the entry state. The exit only supplies the
+// observed final value. It cannot change which protocol was promised.
+public ghost fun stateCallContract<S: Type,E: Type,St: Type w,sig: Signature.{h},V: Type k>(
+    select: (sig.Arg,St) -> StateContract<sig,V,E>,
+    observe: (sig.Arg,St) -> V,
+    allowed: (x: sig.Arg) -> St -> Cursor<S,E,St,sig.Ret(x)> -> Prop,
+    finish: sig.Arg -> St -> Prop):
+    CallContract<S,E,St,sig.Arg,sig.Ret> #transparent =
+    CallContract<S,E,St,sig.Arg,sig.Ret>(
+        { x,s -> stateEntry(select(x,s),x) },
+        allowed,
+        { x,s,out,t -> valueExit<E,sig.Ret(x)>(
+            { y -> stateReturned(select(x,s),x,observe(x,s),y,observe(x,t)) },
+            { e -> stateRaised(select(x,s),x,observe(x,s),e,observe(x,t)) },out) },
+        finish)
+
+public theorem stateCallPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,sig: Signature.{h},V: Type k,
+    f: Fn<S,sig.Arg,sig.Ret>,select: (sig.Arg,St) -> StateContract<sig,V,E>,
+    observe: (sig.Arg,St) -> V,
+    allowed: (x: sig.Arg) -> St -> Cursor<S,E,St,sig.Ret(x)> -> Prop,
+    finish: sig.Arg -> St -> Prop>(
+    checked: FnSatisfies<S,K,spec,E,St,m,sig.Arg,sig.Ret,f,
+        stateCallContract<S,E,St,sig,V>(select,observe,allowed,finish)>,
+    x: sig.Arg,s: St,admit: stateEntry(select(x,s),x),
+    actual: Completed<S,K,spec,E,St,m,sig.Ret(x),Program.invoke<S,E,sig.Arg,sig.Ret>(f,x),s>):
+    valueExit<E,sig.Ret(x)>(
+        { y -> stateReturned(select(x,s),x,observe(x,s),y,observe(x,actual.after)) },
+        { e -> stateRaised(select(x,s),x,observe(x,s),e,observe(x,actual.after)) },actual.outcome) by proof {
+    @exact(callPost<S,K,spec,E,St,m,sig.Arg,sig.Ret,f,
+        stateCallContract<S,E,St,sig,V>(select,observe,allowed,finish)>(checked,x,s,admit,actual))
+}

@@ -552,6 +552,8 @@ sealed interface Contract {
 data class Requires(
     override val expr: Expr, override val span: SourceSpan, val proofName: String? = null, val error: Expr? = null,
     val isStatic: Boolean = false,
+    /** Expose the projected admission separately from the other components of a protocol. */
+    val projectedEntry: Boolean = false,
 ) : Contract
 data class Ensures(override val expr: Expr, override val span: SourceSpan, val proof: ProofBlock? = null) : Contract
 data class ExceptionalEnsures(override val expr: Expr, override val span: SourceSpan, val proof: ProofBlock? = null) : Contract

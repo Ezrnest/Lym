@@ -13,6 +13,112 @@ import org.junit.jupiter.api.io.TempDir
 class CustomContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun stateProtocolsCheckTheOriginalSelectionEveryApplicationAndTheActualPayload() {
+        val file = root.resolve("step").createDirectories().resolve("Contracts.lym")
+        val source = """
+            package step
+            import lym.core.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+            public class Counter(var value: Nat)
+            public ghost fun tickSig(): Signature.{0} #transparent = Signature.{0}(Counter,{ _ -> Nat })
+            public ghost fun advance(): StateContract<tickSig(),Nat,RuntimeException> #transparent =
+                StateContract<tickSig(),Nat,RuntimeException>(
+                    { _ -> True },
+                    { _,before,y,after -> (after == Nat.Succ(before)) ∧ (y == after) },
+                    { _,_,_,_ -> False })
+            public fun tick(c: Counter): Nat #nothrow #satisfies(advance(), state = c.value) {
+                c.value = Nat.Succ(c.value)
+                return c.value
+            }
+            public type Tick = fun(x: Counter): Nat #satisfies(advance(), state = x.value) #nothrow
+            public fun twice(c: Counter, f: Tick): Nat #nothrow
+                #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } {
+                f(c)
+                return f(c)
+            }
+            public fun entry(): Nat #nothrow = twice(Counter(0),tick)
+            public ghost fun start(v: Nat): StateContract<tickSig(),Nat,RuntimeException> #transparent =
+                StateContract<tickSig(),Nat,RuntimeException>(
+                    { _ -> v == 0 },
+                    { _,_,_,after -> after == Nat.Succ(v) },
+                    { _,_,_,_ -> False })
+            public fun enter(c: Counter): Nat #satisfies(start(c.value), state = c.value) #nothrow {
+                c.value = Nat.Succ(c.value)
+                return c.value
+            }
+            public fun cold(c: Counter): Nat #nothrow #requires static { c.value == 0 } = enter(c)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val snapshot = root.resolve("step.snapshot")
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            Files.delete(file)
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use {
+                val checked = it.checkLibraryFor("step.entry").selectExport("step.entry")
+                assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            }
+            for (bad in listOf(
+                source.replace("return c.value", "return 0"),
+                source.replace("c.value = Nat.Succ(c.value)", "c.value = c.value"),
+                source.replace("    f(c)\n", ""),
+                source.replace("#requires static { c.value == 0 }", "#requires static { c.value == 1 }"),
+                source.replace("start(c.value)", "start(1)"),
+                source.replace("state = x.value", "state = true"),
+                source.replace("state = x.value", "state = result"),
+                source.replace("state = x.value", "status = x.value"),
+                source.replace("state = x.value)", "state = x.value) #requires static { True }"),
+                source.replace("advance(), state = c.value)", "advance(), state = c.value) #satisfies(advance(), state = c.value)"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
+    @Test fun methodsCheckBothStateRelationsEvenWhenOneExitIsUnreachable() {
+        val file = root.resolve("cells").createDirectories().resolve("Counter.lym")
+        val source = """
+            package cells
+            import lym.core.*
+            import lym.program.computation.Signature
+            import lym.program.semantics.*
+            public class Counter(var value: Nat) {
+                public fun keep(stop: Bool): Nat #throws RuntimeException #satisfies(counted(), state = this.value) {
+                    this.value = Nat.Succ(this.value)
+                    if (stop) { throw RuntimeException("failure") }
+                    return 0
+                }
+            }
+            public ghost fun sig(): Signature.{0} #transparent = Signature.{0}(Bool,{ _ -> Nat })
+            public ghost fun counted(): StateContract<sig(),Nat,RuntimeException> #transparent =
+                StateContract<sig(),Nat,RuntimeException>(
+                    { _ -> True },
+                    { _,before,_,after -> after == Nat.Succ(before) },
+                    { stop,before,e,after -> if (stop) (after == Nat.Succ(before)) else False })
+
+            public class Steady(var value: Nat) {
+                public fun always(stop: Bool): Nat #throws RuntimeException #satisfies(counted(), state = this.value) {
+                    this.value = Nat.Succ(this.value)
+                    return 0
+                }
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.check(listOf(file), listOf(root)).selectExport("cells.Counter.keep")
+            assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            for (bad in listOf(
+                source.replace("if (stop) (after == Nat.Succ(before)) else False", "False"),
+                source.replace("if (stop) { throw", "if (true) { throw"),
+                source.replace("state = this.value", "state = 0"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun aGroupRetainsItsIndicesIncludingAnEmptyOrDependentTail() {
         val file = root.resolve("groups").createDirectories().resolve("Contracts.lym")
         val source = """

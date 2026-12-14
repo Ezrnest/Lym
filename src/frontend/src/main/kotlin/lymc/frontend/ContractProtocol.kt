@@ -18,9 +18,14 @@ internal class ContractImports {
 /** The public protocol fixes the entry of one application. Keep projections as
  * ordinary typed calls, so each uses the original argument and return binder. */
 internal class ContractProtocol(private val diagnostics: DiagnosticBag) {
-    var complete = false
-        private set
+    private var complete = false
     private var hasRequirement = false
+    private var exceptional: ExceptionalEnsures? = null
+    val observesState: Boolean get() = exceptional != null
+    val total: Boolean get() = complete && !observesState
+
+    /** Delay this choice until the guarantees following #satisfies are also known. */
+    fun failure(noThrow: Boolean): ExceptionalEnsures? = if (noThrow) null else exceptional
 
     fun requirement(span: SourceSpan) {
         if (complete) diagnostics.error("cannot add a precondition to a complete contract", span)
@@ -28,7 +33,8 @@ internal class ContractProtocol(private val diagnostics: DiagnosticBag) {
     }
 
     fun instantiate(
-        protocol: Boolean, parameters: List<Param>, value: Expr, span: SourceSpan, proof: ProofBlock?, imports: ContractImports,
+        protocol: Boolean, parameters: List<Param>, value: Expr, state: Expr?, span: SourceSpan,
+        proof: ProofBlock?, imports: ContractImports,
     ): List<Contract> {
         if (protocol) {
             if (complete) diagnostics.error("only one #satisfies protocol is allowed per application", span)
@@ -36,7 +42,7 @@ internal class ContractProtocol(private val diagnostics: DiagnosticBag) {
             complete = true
         }
         if (parameters.any { it.isContext || it.isGhost || it.name == "_" }) {
-            diagnostics.error("a value contract requires named ordinary parameters in its application group", span)
+            diagnostics.error("a contract requires named ordinary parameters in its application group", span)
             return emptyList()
         }
         val input = parameters.map<Param, Expr> { Expr.Name(it.name, span) }.reduceRightOrNull { first, rest ->
@@ -44,6 +50,15 @@ internal class ContractProtocol(private val diagnostics: DiagnosticBag) {
         } ?: Expr.UnitLiteral(span)
         fun projection(name: String, vararg actuals: Expr): Expr =
             Expr.Call(imports.projection(name, span), listOf(value, *actuals), span)
+        if (state != null) {
+            check(protocol)
+            fun frozen(expr: Expr): Expr = Expr.Call(Expr.Name("\$contractOld", span), listOf(expr), span)
+            fun exit(name: String, payload: String): Expr = Expr.Call(imports.projection(name, span),
+                listOf(frozen(value), input, frozen(state), Expr.Name(payload, span), state), span)
+            exceptional = ExceptionalEnsures(exit("stateRaised", "error"), span)
+            return listOf(Requires(projection("stateEntry", input), span, isStatic = true, projectedEntry = true),
+                Ensures(exit("stateReturned", "result"), span, proof))
+        }
         val predicate = projection(if (protocol) "contractResult" else "fragmentResult", input, Expr.Name("result", span))
         val post = Ensures(predicate, span, proof)
         if (!protocol) return listOf(post)
