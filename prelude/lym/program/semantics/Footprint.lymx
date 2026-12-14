@@ -1,0 +1,103 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Or
+import lym.program.computation.PlaceAddress
+import lym.program.semantics.array.InsideFrozenSlots
+import lym.program.semantics.array.includeFrozenSlots
+
+// Exactly the predicates consumed by dataAccessAllowed. The world index
+// prevents a fact about a location in one world being used in another.
+public type Footprint(S: Type) = PlaceAddress<S> -> Prop
+
+public ghost fun emptyFootprint<S: Type>(): Footprint<S> #transparent =
+    { _: PlaceAddress<S> -> False }
+
+public ghost fun singlePlace<S: Type>(p: PlaceAddress<S>): Footprint<S> #transparent =
+    { q: PlaceAddress<S> -> q == p }
+
+public ghost fun footprintUnion<S: Type>(a: Footprint<S>,b: Footprint<S>): Footprint<S> #transparent =
+    { q: PlaceAddress<S> -> Or<a(q),b(q)> }
+
+public ghost fun footprintIntersection<S: Type>(a: Footprint<S>,b: Footprint<S>): Footprint<S> #transparent =
+    { q: PlaceAddress<S> -> And<a(q),b(q)> }
+
+public ghost fun footprintDifference<S: Type>(a: Footprint<S>,b: Footprint<S>): Footprint<S> #transparent =
+    { q: PlaceAddress<S> -> And<a(q),b(q) -> False> }
+
+public type Within(S: Type,a: Footprint<S>,b: Footprint<S>) =
+    (p: PlaceAddress<S>, a(p)) -> b(p)
+
+public type Disjoint(S: Type,a: Footprint<S>,b: Footprint<S>) =
+    (p: PlaceAddress<S>, a(p), b(p)) -> False
+
+public theorem withinTransitive<S: Type>(a: Footprint<S>,b: Footprint<S>,c: Footprint<S>,
+    ab: Within<S,a,b>,bc: Within<S,b,c>): Within<S,a,c> by proof {
+    @intro(p) @intro(h)
+    @exact(bc(p,ab(p,h)))
+}
+
+public theorem unionWithin<S: Type>(a: Footprint<S>,b: Footprint<S>,c: Footprint<S>,
+    ac: Within<S,a,c>,bc: Within<S,b,c>): Within<S,footprintUnion(a,b),c> by proof {
+    @intro(p) @intro(h)
+    when (h) {
+        case Or.inl(left) => @exact(ac(p,left))
+        case Or.inr(right) => @exact(bc(p,right))
+    }
+}
+
+public theorem withinIntersection<S: Type>(a: Footprint<S>,b: Footprint<S>,c: Footprint<S>,
+    ab: Within<S,a,b>,ac: Within<S,a,c>): Within<S,a,footprintIntersection(b,c)> by proof {
+    @intro(p) @intro(h)
+    @exact(And<b(p),c(p)>(ab(p,h),ac(p,h)))
+}
+
+public theorem disjointSymmetric<S: Type>(a: Footprint<S>,b: Footprint<S>,
+    apart: Disjoint<S,a,b>): Disjoint<S,b,a> by proof {
+    @intro(p) @intro(right) @intro(left)
+    @exact(apart(p,left,right))
+}
+
+public theorem disjointWithin<S: Type>(a: Footprint<S>,b: Footprint<S>,c: Footprint<S>,d: Footprint<S>,
+    apart: Disjoint<S,a,b>,ca: Within<S,c,a>,db: Within<S,d,b>): Disjoint<S,c,d> by proof {
+    @intro(p) @intro(left) @intro(right)
+    @exact(apart(p,ca(p,left),db(p,right)))
+}
+
+public theorem differenceDisjoint<S: Type>(a: Footprint<S>,b: Footprint<S>):
+    Disjoint<S,footprintDifference(a,b),b> by proof {
+    @intro(p) @intro(h) @intro(inside)
+    @exact(h.right(inside))
+}
+
+public theorem aliasesOverlap<S: Type>(a: Footprint<S>,b: Footprint<S>,p: PlaceAddress<S>,q: PlaceAddress<S>,
+    same: p == q): a(p) -> b(q) -> Disjoint<S,a,b> -> False by proof {
+    when (same) {
+        case Eq.refl(actual) => {
+            @intro(left) @intro(right) @intro(apart)
+            @exact(apart(actual,left,right))
+        }
+    }
+}
+
+public ghost fun receiverPlaces<S: Type>(id: Nat): Footprint<S> #transparent =
+    { p: PlaceAddress<S> -> InsideFrozenReceiver<S,id,p> }
+
+public ghost fun slotPlaces<S: Type>(array: PlaceAddress<S>,lo: Nat,hi: Nat): Footprint<S> #transparent =
+    { p: PlaceAddress<S> -> InsideFrozenSlots<S,array,lo,hi,p> }
+
+public theorem placeUnion<S: Type>(p: PlaceAddress<S>,rest: Footprint<S>,q: PlaceAddress<S>):
+    includeFrozenPlace(p,rest,q) == footprintUnion(singlePlace(p),rest)(q) by proof {
+    @exact(refl)
+}
+
+public theorem receiverUnion<S: Type>(id: Nat,rest: Footprint<S>,q: PlaceAddress<S>):
+    includeFrozenReceiver(id,rest,q) == footprintUnion(receiverPlaces<S>(id),rest)(q) by proof {
+    @exact(refl)
+}
+
+public theorem slotUnion<S: Type>(p: PlaceAddress<S>,lo: Nat,hi: Nat,rest: Footprint<S>,q: PlaceAddress<S>):
+    includeFrozenSlots(p,lo,hi,rest,q) == footprintUnion(slotPlaces(p,lo,hi),rest)(q) by proof {
+    @exact(refl)
+}

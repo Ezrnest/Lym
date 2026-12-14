@@ -349,6 +349,8 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 直接函数、普通实例方法、有状态虚方法和程序回调可分别用 `#reads` 和 `#modifies` 声明读写范围。两者各自独立，限制本次调用对入口时已有对象的可变字段访问。
 
+在逻辑层，[`Footprint<S>`](../../prelude/lym/program/semantics/Footprint.lymx) 是同一个世界 `S` 中的位置谓词 `PlaceAddress<S> -> Prop`。`singlePlace`、`receiverPlaces` 和 `slotPlaces` 分别选择单个位置、接收者和半开槽位区间。`footprintUnion`、`footprintIntersection`、`footprintDifference` 可组合范围，`Within`、`Disjoint` 表示包含和不相交。`placeUnion`、`receiverUnion`、`slotUnion` 证明向冻结范围加入这些位置等于取并。`aliasesOverlap` 证明两个范围各含一个地址且地址相等时，声称它们不相交会推出矛盾。集合本身不授予字段访问权限。
+
 | 范围写法 | 允许访问的位置 |
 | --- | --- |
 | 省略或写 `*` | 该项不受限 |

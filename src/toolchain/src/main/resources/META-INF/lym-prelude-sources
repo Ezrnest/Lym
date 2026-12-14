@@ -216,6 +216,7 @@ lym/program/semantics/ProjectionFrames.lymx
 lym/program/semantics/FreshFieldFrame.lymx
 lym/program/semantics/array/IndexedCopyFrames.lymx
 lym/program/semantics/array/FrozenSlots.lymx
+lym/program/semantics/Footprint.lymx
 lym/program/semantics/NativeFieldLayouts.lymx
 lym/program/semantics/NominalFieldReadBack.lymx
 lym/program/semantics/FieldUpdateObservation.lymx

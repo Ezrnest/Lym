@@ -31,6 +31,31 @@ import org.junit.jupiter.api.io.TempDir
 class EffectAccessTest {
     @TempDir lateinit var root: Path
 
+    @Test fun footprintLawsDistinguishAliasesFromRemovingTheOldSlot() {
+        val logic = """
+            package verify
+            import lym.core.*
+            import lym.program.computation.PlaceAddress
+            import lym.program.semantics.*
+
+            public theorem writesCannotIncludeOldSlot<S: Type>(a: Footprint<S>,p: PlaceAddress<S>):
+                Disjoint<S,footprintDifference(a,singlePlace(p)),singlePlace(p)> by proof {
+                @exact(differenceDisjoint(a,singlePlace(p)))
+            }
+
+            public theorem equalRefsCannotBeDisjoint<S: Type>(p: PlaceAddress<S>,q: PlaceAddress<S>,same: p == q):
+                Disjoint<S,singlePlace(p),singlePlace(q)> -> False by proof {
+                @exact(aliasesOverlap(singlePlace(p),singlePlace(q),p,q,same,eqRefl(p),eqRefl(q)))
+            }
+        """.trimIndent()
+        val path = file("client/verify/Places.lymx", logic)
+        fun check() = CompilationSession().use { it.check(listOf(path), listOf(root.resolve("client"))) }
+        val theorem = check().selectExport("verify.equalRefsCannotBeDisjoint")
+        assertTrue(theorem.owner.replayDependencies(theorem.name).axioms.isEmpty())
+        path.writeText(logic.replace("footprintDifference(a,singlePlace(p)),singlePlace", "a,singlePlace"))
+        assertContains(assertFailsWith<LogicDiagnostic> { check() }.message.orEmpty(), "type mismatch")
+    }
+
     @Test fun replaysDirectAndLinkedContractsAcrossPropositionArms() {
         // The helper keeps choose on the registered call path so the deployed callee certificates are observable.
         val source = file("provider/api/Decision.lym", """
