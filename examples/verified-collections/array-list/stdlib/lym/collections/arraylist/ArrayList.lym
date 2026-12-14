@@ -27,17 +27,45 @@ private fun checkWritable(busy: Bool): Unit #terminating #modifies {} {
     if (busy) { throw RuntimeException("cannot modify a list during traversal") }
 }
 
-private fun copyPrefix<A: Type,n: Size,m: Size>(input: MutableArray<Option<A>,n>,next: MutableArray<Option<A>,m>,count: Size): Unit
-    #terminating #reads {input} #modifies {next} {
+private fun copyPrefix<A: Type,n: Size,m: Size>(src: MutableArray<Option<A>,n>,dst: MutableArray<Option<A>,m>,count: Size): Unit
+    #nothrow #terminating
+    #requires static { apart: sameRef(src,dst) == false }
+    #requires static { fits: natLe(count.toNat,n.toNat) }
+    #requires static { holds: natLe(count.toNat,m.toNat) }
+    #reads {src} #modifies {dst}
+    #ensures { src.snapshot() == old(src.snapshot()) }
+    #ensures { Copied<Option<A>,n,m,old(src.snapshot()),old(dst.snapshot()),Nat.Zero,count.toNat,dst.snapshot()> } {
+    ghost val before = src.snapshot()
+    ghost val initial = dst.snapshot()
     var remaining: Nat = count.toNat
-    while (true) #decreases { remaining } {
+    check { Copied<Option<A>,n,m,before,initial,remaining,count.toNat,initial> } by proof {
+        @exact(Copied.empty<Option<A>,n,m,before,initial,count.toNat>)
+    }
+    while (true)
+        #invariant { Copied<Option<A>,n,m,before,initial,remaining,count.toNat,dst.snapshot()> }
+        #invariant { src.snapshot() == before }
+        #invariant { natLe(remaining,n.toNat) }
+        #invariant { natLe(remaining,m.toNat) }
+        #decreases { remaining } {
         ghost val prior = remaining
         when (remaining) {
             case Zero => { break }
             case Succ(previous) => {
-                val i = Size(previous)
-                lym.collections.array.set(next,i,lym.collections.array.get(input,i))
+                val inside = check { Lt<previous,n.toNat> } by proof { @assumption() }
+                val outside = check { Lt<previous,m.toNat> } by proof { @assumption() }
+                val i = Index<n>(Size(previous),inside)
+                val j = Index<m>(Size(previous),outside)
+                val v = src.getIndexed(i)
+                val saw = check { v == before.getIndexed(i) } by proof { @assumption() }
+                ghost val target = dst.snapshot()
+                val seen = check { Copied<Option<A>,n,m,before,initial,Nat.Succ(previous),count.toNat,target> } by proof { @assumption() }
+                dst.setIndexed(j,v)
+                check { Copied<Option<A>,n,m,before,initial,previous,count.toNat,target.updatedIndexed(j,v)> } by proof {
+                    @exact(Copied.prepend<Option<A>,n,m,before,initial,previous,count.toNat,target>(inside,outside,v,saw,seen))
+                }
                 remaining = previous
+                check { natLe(remaining,n.toNat) } by proof { @exact(natLeOfSucc(previous,n.toNat,inside)) }
+                check { natLe(remaining,m.toNat) } by proof { @exact(natLeOfSucc(previous,m.toNat,outside)) }
                 check { Lt<remaining,prior> } by proof { @exact(ltSucc(previous)) }
                 continue
             }
@@ -85,7 +113,19 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             @exact(keepsCapacity(oldStore.capacity,minimum))
         }
         val slots = makeMutableArray<Option<A>>(capacity,Option.none<A>)
-        copyPrefix(oldStore.slots,slots,this.count)
+        val count = this.count
+        if (sameRef(oldStore.slots,slots)) { throw RuntimeException("aliased backing") }
+        val apart = check { sameRef(oldStore.slots,slots) == false } by proof { @assumption() }
+        if (count <= oldStore.capacity) {
+            val fit = check { sizeLessEqual(count,oldStore.capacity) == true } by proof { @assumption() }
+            val fits = check { natLe(count.toNat,oldStore.capacity.toNat) } by proof {
+                @exact(natLeBoolTrue(count.toNat,oldStore.capacity.toNat,fit))
+            }
+            val holds = check { natLe(count.toNat,capacity.toNat) } by proof {
+                @exact(natLeTransitive(count.toNat,oldStore.capacity.toNat,capacity.toNat,fits,keepsCapacity(oldStore.capacity,minimum)))
+            }
+            copyPrefix(oldStore.slots,slots,count) using (apart = apart, fits = fits, holds = holds)
+        } else { throw RuntimeException("inconsistent capacity") }
         this.backing = Storage.store<A>(capacity,slots)
     }
 

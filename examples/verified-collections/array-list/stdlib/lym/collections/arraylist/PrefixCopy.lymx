@@ -1,0 +1,115 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+import lym.collections.array.*
+
+// [first,end) is the interval copied so far. The public behavior of a
+// completed copy does not depend on which direction an implementation uses.
+internal inductive class Copied<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>: Prop {
+    case empty<k: Nat>: Copied<A,n,m,xs,ys,k,k,ys>
+    case prepend<k: Nat,stop: Nat,prior: Array<A,m>>(inside: Lt<k,n.toNat>,outside: Lt<k,m.toNat>,x: A,
+        saw: x == xs.getIndexed(Index<n>(Size(k),inside)),
+        seen: Copied<A,n,m,xs,ys,Nat.Succ(k),stop,prior>):
+        Copied<A,n,m,xs,ys,k,stop,prior.updatedIndexed(Index<m>(Size(k),outside),x)>
+    case append<start: Nat,k: Nat,prior: Array<A,m>>(inside: Lt<k,n.toNat>,outside: Lt<k,m.toNat>,x: A,
+        saw: x == xs.getIndexed(Index<n>(Size(k),inside)),
+        seen: Copied<A,n,m,xs,ys,start,k,prior>):
+        Copied<A,n,m,xs,ys,start,Nat.Succ(k),prior.updatedIndexed(Index<m>(Size(k),outside),x)>
+}
+
+private theorem ordered<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>(
+    steps: Copied<A,n,m,xs,ys,first,end,out>): natLe(first,end) by proof {
+    @induct(steps) {
+        case Copied.empty(k) => { @exact(natLeReflexive(k)) }
+        case Copied.prepend(k,stop,prior,inside,outside,x,saw,seen) with ih => { @exact(natLeOfSucc(k,stop,ih)) }
+        case Copied.append(start,k,prior,inside,outside,x,saw,seen) with ih => { @exact(natLeStep(start,k,ih)) }
+    }
+}
+
+private theorem strictlyBefore(k: Nat,i: Nat,order: natLe(k,i),different: Not<k == i>): Lt<k,i> by proof {
+    @exact(natLeBeforeSuccessor(Nat.Succ(k),i,order,{ equal -> different(natSuccInjective(k,i,equal)) }))
+}
+
+internal type EqualAt<A: Type,n: Size,m: Size>(xs: Array<A,n>,out: Array<A,m>,i: Nat) =
+    (source: Lt<i,n.toNat>) -> (target: Lt<i,m.toNat>) ->
+    out.getIndexed(Index<m>(Size(i),target)) == xs.getIndexed(Index<n>(Size(i),source))
+
+private theorem updated<A: Type,n: Size,m: Size>(xs: Array<A,n>,prior: Array<A,m>,k: Nat,i: Nat,
+    inside: Lt<k,n.toNat>,outside: Lt<k,m.toNat>,x: A,saw: x == xs.getIndexed(Index<n>(Size(k),inside)),
+    kept: Not<k == i> -> EqualAt(xs,prior,i)):
+    EqualAt(xs,prior.updatedIndexed(Index<m>(Size(k),outside),x),i) by proof {
+    when (natDecidableEq(k,i)) {
+        case Decidable.isTrue(same) => {
+            @rewriteBack(same)
+            @intro(source) @intro(target)
+            @exact({
+                val j = Index<m>(Size(k),outside)
+                eqTrans(prior.updatedIndexed(j,x).getIndexed(j),x,
+                    xs.getIndexed(Index<n>(Size(k),inside)),getUpdatedSame(prior,j,x),saw)
+            })
+        }
+        case Decidable.isFalse(different) => {
+            @intro(source) @intro(target)
+            @exact({
+                val j = Index<m>(Size(k),outside)
+                val p = Index<m>(Size(i),target)
+                eqTrans(prior.updatedIndexed(j,x).getIndexed(p),prior.getIndexed(p),
+                    xs.getIndexed(Index<n>(Size(i),source)),getUpdatedOther(prior,j,p,x,different),
+                    kept(different)(source)(target))
+            })
+        }
+    }
+}
+
+internal theorem copiedSlot<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>(
+    steps: Copied<A,n,m,xs,ys,first,end,out>,i: Nat):
+    natLe(first,i) -> Lt<i,end> -> EqualAt(xs,out,i) by proof {
+    @induct(steps) {
+        case Copied.empty(k) => {
+            @intro(low) @intro(high)
+            @have(impossible, False) { @exact(natLeSuccIrreflexive(i,natLeTransitive(Nat.Succ(i),k,i,high,low))) }
+            when (impossible) {}
+        }
+        case Copied.prepend(k,stop,prior,inside,outside,x,saw,seen) with ih => {
+            @intro(low) @intro(high)
+            @exact(updated(xs,prior,k,i,inside,outside,x,saw,{ diff -> ih(strictlyBefore(k,i,low,diff))(high) }))
+        }
+        case Copied.append(start,k,prior,inside,outside,x,saw,seen) with ih => {
+            @intro(low) @intro(high)
+            @exact(updated(xs,prior,k,i,inside,outside,x,saw,
+                { diff -> ih(low)(strictlyBefore(i,k,high,{ same -> diff(eqSym(i,k,same)) })) }))
+        }
+    }
+}
+
+private theorem keepAfter<A: Type,m: Size>(prior: Array<A,m>,ys: Array<A,m>,j: Index<m>,x: A,i: Index<m>,
+    before: Lt<j.value.toNat,i.value.toNat>,same: prior.getIndexed(i) == ys.getIndexed(i)):
+    prior.updatedIndexed(j,x).getIndexed(i) == ys.getIndexed(i) by proof {
+    @have(different, Not<j.value.toNat == i.value.toNat>) {
+        @intro(eq)
+        @exact(natLeSuccIrreflexive(j.value.toNat,subst({ p: Nat -> Lt<j.value.toNat,p> },i.value.toNat,j.value.toNat,
+            eqSym(j.value.toNat,i.value.toNat,eq),before)))
+    }
+    @exact(eqTrans(prior.updatedIndexed(j,x).getIndexed(i),prior.getIndexed(i),ys.getIndexed(i),
+        getUpdatedOther(prior,j,i,x,different),same))
+}
+
+internal theorem untouchedTail<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>(
+    steps: Copied<A,n,m,xs,ys,first,end,out>,i: Index<m>):
+    natLe(end,i.value.toNat) -> out.getIndexed(i) == ys.getIndexed(i) by proof {
+    @induct(steps) {
+        case Copied.empty(k) => { @intro(after) @exact(refl) }
+        case Copied.prepend(k,stop,prior,inside,outside,x,saw,seen) with ih => {
+            @intro(after)
+            @exact(keepAfter(prior,ys,Index<m>(Size(k),outside),x,i,
+                natLeTransitive(Nat.Succ(k),stop,i.value.toNat,ordered(seen),after),ih(after)))
+        }
+        case Copied.append(start,k,prior,inside,outside,x,saw,seen) with ih => {
+            @intro(after)
+            @exact(keepAfter(prior,ys,Index<m>(Size(k),outside),x,i,after,ih(natLeOfSucc(k,i.value.toNat,after))))
+        }
+    }
+}

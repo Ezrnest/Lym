@@ -82,8 +82,13 @@ def check_costs(name, library, launcher, directory, environment):
 def alternative(name, body):
     # The source of a private implementation may change while the interface stays fixed.
     if name == "array-list":
-        original = "val i = Size(previous)"
-        revision = "val i = count - Size(remaining)"
+        # Keep the entire private contract too. Only change the loop and the
+        # proof of its contribution to the same interval on the actual heap.
+        start = body.index("    ghost val before = src.snapshot()", body.index("private fun copyPrefix"))
+        end = body.index("\n}\n", start)
+        original = body[start:end]
+        revision = (TESTS / name / "ForwardBody.txt").read_text(encoding="utf-8").rstrip()
+        body = body.replace("import lym.core.*", "import lym.core.*\nimport lym.math.nat.*")
     else:
         original = """        if (before(key,x.key)) { pos = x.left }
         else {
@@ -108,9 +113,16 @@ def reject_invalid_law(name, compiler, directory, environment):
     # The linear variant still meets the minimum capacity. The tree with
     # a missing black leaf is still ordered. Each must fail its stronger law.
     if name == "array-list":
-        file, old, new, matches = "Growth.lymx", "val doubled = capacity + capacity", "val doubled = capacity + 1", 2
+        reject_mutation(name, compiler, directory, environment, "Growth.lymx",
+                        "val doubled = capacity + capacity", "val doubled = capacity + 1", 2, "type mismatch")
+        reject_mutation(name, compiler, directory, environment, "ArrayList.lym",
+                        "dst.setIndexed(j,v)", "dst.setIndexed(j,Option.none<A>)", 1, "establish the heap invariant")
     else:
-        file, old, new, matches = "Shape.lymx", "2,recolored(3)),1,false> by proof", "2,single(3)),1,false> by proof", 1
+        reject_mutation(name, compiler, directory, environment, "Shape.lymx",
+                        "2,recolored(3)),1,false> by proof", "2,single(3)),1,false> by proof", 1, "type mismatch")
+
+
+def reject_mutation(name, compiler, directory, environment, file, old, new, matches, diagnostic):
     with tempfile.TemporaryDirectory(dir=directory) as work:
         publisher = Path(work)
         source = shutil.copytree(EXAMPLES / name, publisher / "source")
@@ -123,7 +135,7 @@ def reject_invalid_law(name, compiler, directory, environment):
         _, elapsed = run(compiler, [
             "publish-jvm", "--stdlib-source", str(source), "--interface", str(interface), "--jar", str(jar),
             *map(str, sources(source)),
-        ], publisher, isolated_home(environment, publisher / "state"), rejection=[file, "type mismatch"])
+        ], publisher, isolated_home(environment, publisher / "state"), rejection=[file, diagnostic])
         if interface.exists() or jar.exists():
             raise RuntimeError(f"invalid {file} left a public artifact")
         print(f"{name} rejected the altered law in {file} in {elapsed:.2f}s", flush=True)
