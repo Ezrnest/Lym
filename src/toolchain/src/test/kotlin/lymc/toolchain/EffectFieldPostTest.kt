@@ -28,6 +28,59 @@ import org.junit.jupiter.api.io.TempDir
 class EffectFieldPostTest {
     @TempDir lateinit var root: Path
 
+    @Test fun pureResultsRemainBoundToTheReadsAtTheirEvaluationPoint() {
+        val provider = file("source/next/Step.lymx", """
+            package next
+            import lym.core.*
+            import lym.math.nat.*
+
+            public fun inc(a: Nat): Nat #total
+                #ensures { result == Nat.Succ(a) } by proof { @exact(plusComm(a,1)) } = plus(a,1)
+        """.trimIndent())
+        val archive = root.resolve("step.lymlib")
+        val published = CompilationSession().use { session ->
+            LogicLibraryInput(archive, session.publish(listOf(provider), listOf(root.resolve("source")), archive))
+        }
+        Files.delete(provider)
+        val source = """
+            package customer
+            import lym.core.*
+            import next.inc
+
+            public class Count(var n: Nat)
+
+            public fun swap(c: Count,a: Nat): Nat #nothrow #terminating
+                #ensures { result == Nat.Succ(old(c.n)) }
+                #ensures { c.n == Nat.Succ(a) } {
+                val saved = inc(c.n)
+                c.n = inc(a)
+                return saved
+            }
+
+            public fun direct(c: Count): Nat #nothrow #terminating
+                #ensures { result == Nat.Succ(old(c.n)) } = inc(c.n)
+        """.trimIndent()
+        val path = file("client/customer/Use.lym", source)
+        CompilationSession(listOf(published)).use { session ->
+            fun checked() = session.check(listOf(path), listOf(root.resolve("client")))
+            val module = checked()
+            for (name in listOf("customer.swap", "customer.direct")) {
+                val entry = module.selectExport(name)
+                entry.owner.replay(entry.name)
+                assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            }
+            for (bad in listOf(
+                source.replaceFirst("old(c.n)", "c.n"),
+                source.replace("c.n = inc(a)", "c.n = inc(c.n)"),
+                source.replace("return saved", "return inc(c.n)"),
+            )) {
+                path.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { checked() }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+        }
+    }
+
     @Test fun anExitCanUseTheSamePremiseAtSeveralApplicationSteps() {
         val path = root.resolve("conditions").createDirectories().resolve("Nested.lym")
         val program = """

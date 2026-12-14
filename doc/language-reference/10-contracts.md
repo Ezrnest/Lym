@@ -538,6 +538,8 @@ fun keep(flag: Bool): Bool
 
 对已签发普通后置条件的纯调用，局部值绑定保留关于本次实际结果的证据。证明项 `f.ensures(args)` 使用同一公开签名和前提取得该次调用的后置条件。 [跨源码包的安全下标](../../examples/safe-indexing/lym.project)
 
+程序中调用有后件的全函数时，证明使用该次求值的实参。设 `inc(a)` 保证 `result == Nat.Succ(a)`。若先保存 `inc(c.n)`，再令 `c.n = inc(a)`，返回保存值时可证明 `result == Nat.Succ(old(c.n))` 和 `c.n == Nat.Succ(a)`。这两次调用分别依据读取时的值，第一次调用的后件不会随字段写入而改变。参见[跨库证明和反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectFieldPostTest.kt)。
+
 普通计算入口可以发布只依赖实参与返回值的后置条件。例如 `observe(f,n)` 先调用可能修改共享对象的 `f(n)`，随后返回 `n`。独立客户端可在自己的 `#ensures` 中使用该次返回的等式。
 
 入口定理接受这次调用的执行证明，其中包含实际入口、起始状态、返回值和退出状态。自动规则要求对外部请求的每个可能回复证明后续保证。依赖具体堆或递归工作体的性质还需要相应的机器证明。[普通回调与效果](../../tests/fixtures/program-contracts/models/valuepost/Entry.lym) · [入口后置条件](../../prelude/lym/program/semantics/EntryValuePost.lymx)

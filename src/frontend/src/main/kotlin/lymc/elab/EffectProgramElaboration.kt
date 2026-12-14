@@ -1558,6 +1558,16 @@ internal fun elaborateEffectBody(
                 }
                 else -> sourceOperand(input, span)
             }
+            // The theorem uses the actual evaluated operands, including
+            // any earlier field reads. It stays in that lexical context:
+            // a later store cannot change the inputs of this value call.
+            val post = value.postconditionProof
+            if (post != null && value.remainingPostGroups == 0) {
+                for (fact in kernel.typeQueries().resultFacts(scope, post)) scope = scope.withFact(fact)
+                if (authoredPosts.isNotEmpty()) {
+                    noteProofDirective(SirEffectProofDirective.StaticFact(kernel.infer(scope.context, post), post))
+                }
+            }
             includePayload(sort)
             val types = ambientArgs()
             val end = SirEffectTerminator.Evaluate(operand, result, SirNormalEdge(steps.size + 1))
