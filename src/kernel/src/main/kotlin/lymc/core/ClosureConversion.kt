@@ -18,12 +18,20 @@ internal class ClosureConversion(
         const val MEMO_SIZE = 128
     }
 
-    private class Environment(
+    private sealed interface Environment
+
+    /** All actuals are in the ambient scope, unlike a local let or beta binding. */
+    private class Actuals(private val arguments: List<LymTerm>, start: Int, private val end: Int) : Environment {
+        val size = end - start
+        operator fun get(index: Int): LymTerm? = if (index < size) arguments[end - 1 - index] else null
+    }
+
+    private class Binding(
         val parent: Environment?,
         val level: Int,
         val value: LymTerm? = null,
         val valueEnv: Environment? = null,
-    )
+    ) : Environment
 
     /** A captured operand and the remaining operands in call order. */
     private class Operand(val term: LymTerm, val env: Environment?, val next: Operand?) {
@@ -71,13 +79,10 @@ internal class ClosureConversion(
         left: LymTerm, right: LymTerm, arguments: List<LymTerm> = emptyList(), start: Int = 0, end: Int = 0,
     ): Boolean {
         remaining = limit
-        var env: Environment? = null
-        // Only the innermost actuals can be reached by the free indices of right.
-        val first = maxOf(start, end - 1 - right.maxLooseBVarIndex)
-        for (i in first until end) {
+        val env = if (start < end && right.maxLooseBVarIndex >= 0) {
             if (!step()) return false
-            env = Environment(env, level = 0, value = arguments[i])
-        }
+            Actuals(arguments, start, end)
+        } else null
         return try {
             compare(left, null, right, env, 0)
         } finally {
@@ -102,33 +107,43 @@ internal class ClosureConversion(
         while (step()) {
             when (term) {
                 is LymTerm.App -> {
-                    arguments = Operand(term.argument, scopeOf(term.argument, scope), arguments)
+                    val argument = term.argument
+                    val actual = if (scope is Actuals && argument is LymTerm.BVar) scope[argument.index] else null
+                    arguments = if (actual != null) Operand(actual, null, arguments)
+                    else Operand(argument, scopeOf(argument, scope), arguments)
                     term = term.function
                     scope = scopeOf(term, scope)
                 }
                 is LymTerm.Let -> {
-                    scope = Environment(scope, 0, term.value, scopeOf(term.value, scope))
+                    scope = Binding(scope, 0, term.value, scopeOf(term.value, scope))
                     term = term.body
                 }
                 is LymTerm.Lam -> {
                     val argument = arguments ?: return Head(term, scope, null)
-                    scope = Environment(scope, 0, argument.term, argument.env)
+                    scope = Binding(scope, 0, argument.term, argument.env)
                     arguments = argument.next
                     term = term.body
                 }
                 is LymTerm.BVar -> {
                     var env = scope
                     var index = term.index
-                    while (env != null && index > 0) {
+                    while (env is Binding && index > 0) {
                         if (!step()) return null
                         env = env.parent
                         index--
                     }
                     // Negative levels refer to the ambient context of this comparison.
-                    if (env == null) return Head(term, scope, arguments, -1 - index)
-                    val value = env.value ?: return Head(term, scope, arguments, env.level)
-                    term = value
-                    scope = env.valueEnv
+                    when (env) {
+                        null -> return Head(term, scope, arguments, -1 - index)
+                        is Actuals -> {
+                            term = env[index] ?: return Head(term, scope, arguments, -1 - (index - env.size))
+                            scope = null
+                        }
+                        is Binding -> {
+                            term = env.value ?: return Head(term, scope, arguments, env.level)
+                            scope = env.valueEnv
+                        }
+                    }
                 }
                 else -> return Head(term, scope, arguments)
             }
@@ -141,15 +156,20 @@ internal class ClosureConversion(
         if (depth >= 128 || !step()) return false
         if ((leftEnv === rightEnv || left.maxLooseBVarIndex < 0 && right.maxLooseBVarIndex < 0) &&
             left.sameStructure(right)) return true
-        val hash = (31 * System.identityHashCode(left) + System.identityHashCode(leftEnv)) * 31 +
-            37 * System.identityHashCode(right) + System.identityHashCode(rightEnv) + depth
-        val slot = hash and (MEMO_SIZE - 1)
-        if (completed?.get(slot)?.matches(left, leftEnv, right, rightEnv, depth) == true) return true
+        // The root cannot recur at the same depth.
+        val slot = if (depth == 0) 0 else {
+            val hash = (31 * System.identityHashCode(left) + System.identityHashCode(leftEnv)) * 31 +
+                37 * System.identityHashCode(right) + System.identityHashCode(rightEnv) + depth
+            val index = hash and (MEMO_SIZE - 1)
+            if (completed?.get(index)?.matches(left, leftEnv, right, rightEnv, depth) == true) return true
+            index
+        }
         var a = expose(left, leftEnv) ?: return false
         var b = expose(right, rightEnv) ?: return false
         while (step()) {
-            if (congruent(a, b, depth)) {
-                // The root is never revisited. An immediate match costs four steps
+            val commonConstant = sameConstant(a, b)
+            if (congruent(a, b, depth, commonConstant)) {
+                // An immediate match costs four steps
                 // (compare, two head inspections, congruence). Keep longer reductions.
                 if (depth == 0 || start - remaining <= 4) return true
                 val equations = completed ?: arrayOfNulls<Equation>(MEMO_SIZE).also { completed = it }
@@ -159,7 +179,7 @@ internal class ClosureConversion(
             // The common head can discard a differing argument. Typed conversion
             // can decide that after inspecting its domain. Expanding it independently
             // on both sides here would duplicate the same declaration body.
-            if (sameConstant(a, b)) return false
+            if (commonConstant) return false
             // Each reduction below is an ordinary delta or iota step. Try a
             // common head after one side moves so aliases do not force both bodies.
             val nextA = advance(a, depth)
@@ -183,13 +203,13 @@ internal class ClosureConversion(
         return x.name == y.name && left.arity == right.arity && equivalentLevels(x.levels, y.levels)
     }
 
-    private fun congruent(a: Head, b: Head, depth: Int): Boolean {
+    private fun congruent(a: Head, b: Head, depth: Int, commonConstant: Boolean): Boolean {
         if (a.arity != b.arity) return false
         val x = a.term
         val y = b.term
         val same = when {
             x is LymTerm.BVar -> y is LymTerm.BVar && a.variable == b.variable
-            x is LymTerm.Const -> sameConstant(a, b)
+            x is LymTerm.Const -> commonConstant
             x is LymTerm.Sort && y is LymTerm.Sort -> x.level.equivalentTo(y.level)
             x is LymTerm.Literal && y is LymTerm.Literal -> x.value == y.value
             x is LymTerm.Lam && y is LymTerm.Lam ->
@@ -223,8 +243,11 @@ internal class ClosureConversion(
         body: LymTerm, otherBody: LymTerm, depth: Int,
     ): Boolean {
         if (!compare(domain, scopeOf(domain, leftEnv), otherDomain, scopeOf(otherDomain, rightEnv), depth + 1)) return false
-        val first = Environment(leftEnv, depth)
-        val second = if (leftEnv === rightEnv) first else Environment(rightEnv, depth)
+        // A body using only the new binder is independent of every outer actual.
+        val leftParent = if (body.maxLooseBVarIndex > 0) leftEnv else null
+        val rightParent = if (otherBody.maxLooseBVarIndex > 0) rightEnv else null
+        val first = Binding(leftParent, depth)
+        val second = if (leftParent === rightParent) first else Binding(rightParent, depth)
         return compare(body, first, otherBody, second, depth + 1)
     }
 

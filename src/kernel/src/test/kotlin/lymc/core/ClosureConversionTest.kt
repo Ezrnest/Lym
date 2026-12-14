@@ -68,12 +68,28 @@ class ClosureConversionTest {
     }
 
     @Test
-    fun aTelescopeCapturesOnlyReachableArguments() {
+    fun aTelescopeIndexesItsActualsAndLeavesOlderVariablesOpen() {
         val actuals = List(100) { bound(it) }
         val conversion = ClosureConversion({ null }, { null }, { _, _ -> false }, 8, { error("unexpected projection") }) {}
         assertTrue(conversion.equal(bound(99), bound(0), actuals, 0, 100))
         assertFalse(conversion.equal(bound(98), bound(0), actuals, 0, 100))
+        assertTrue(conversion.equal(bound(1), bound(98), actuals, 0, 100))
+        assertTrue(conversion.equal(bound(0), bound(100), actuals, 0, 100))
+        assertFalse(conversion.equal(bound(1), bound(100), actuals, 0, 100))
         assertFalse(equal(LymTerm.Lam(domain, bound(0)), LymTerm.Lam(domain, LymTerm.Const(LName("value")))))
+    }
+
+    @Test
+    fun directActualsAndLocallyBoundBodiesKeepTheirSharing() {
+        val head = LymTerm.Const(LName("F"))
+        var shared: LymTerm = bound(0)
+        repeat(1000) { shared = head.app(shared) }
+        val conversion = ClosureConversion({ null }, { null }, { _, _ -> false }, 16, { error("unexpected projection") }) {}
+        assertTrue(conversion.equal(head.app(shared), head.app(bound(0)), listOf(shared), 0, 1))
+        assertFalse(conversion.equal(head.app(shared), head.app(bound(0)), listOf(head), 0, 1))
+        assertTrue(conversion.equal(LymTerm.Pi(domain, shared), LymTerm.Pi(bound(0), shared), listOf(domain), 0, 1))
+        // Index 1 under the Pi refers to distinct outer scopes on the two sides.
+        assertFalse(conversion.equal(LymTerm.Pi(domain, bound(1)), LymTerm.Pi(bound(0), bound(1)), listOf(domain), 0, 1))
     }
 
     @Test
