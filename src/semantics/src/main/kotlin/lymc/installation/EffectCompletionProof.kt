@@ -261,7 +261,7 @@ private inline fun <T> checkHeapClaim(owner: LName, index: Int, build: () -> T):
 }
 
 private data class CompletionObjectSignature(
-    val entries: Map<Int, CheckedNominalClass>, val result: CheckedNominalClass?, val openEntries: Map<Int, OpenCompletionReceiver>,
+    val entries: Map<SirHeapReceiver.Parameter, CheckedNominalClass>, val result: CheckedNominalClass?, val openEntries: Map<Int, OpenCompletionReceiver>,
 ) {
     val hasPositions get() = entries.isNotEmpty() || result != null || openEntries.isNotEmpty()
 }
@@ -273,7 +273,7 @@ private class CompletionCallPosts(
 
     fun predicateAt(
         kernel: LymKernel, scope: CoreContext, machine: CompletionMachine, beforeHeap: LymTerm, arguments: EffectCallPacketArguments,
-        objects: Map<Int, CompletionObject>, result: LymTerm, heapProjection: LName, outcomeCarrier: LymTerm?,
+        objects: Map<SirHeapReceiver.Parameter, CompletionObject>, result: LymTerm, heapProjection: LName, outcomeCarrier: LymTerm?,
         returned: CompletionDemand.ReturnedPosition?,
     ): LymTerm {
         val world = machine.parameters.first()
@@ -323,14 +323,16 @@ internal fun effectCompletionGoal(
     val body = linkedWorkers.body
     val sir = linkedWorkers.sir
     val rank = body.workUniverse
-    val ownObjects = CompletionObjectSignature(admissions.parameters(body.arguments), admissions.layoutOf(sir.returnType),
+    val inputs = admissions.parameters(body.arguments, heapPosts?.first.orEmpty().map { it.value })
+    val ownObjects = CompletionObjectSignature(inputs, admissions.layoutOf(sir.returnType),
         admissions.openParameters(body.arguments, access))
     val callObjects = buildMap {
         fun admit(target: LName, arguments: EffectArgumentTelescope, result: LymTerm, contract: CallableContract) {
             if (contract.hasRunLaw(runProof)) {
-                val observesResult = contract.postconditions.filterIsInstance<SirHeapPost>().any(SirHeapPost::observesResult)
+                val claims = contract.postconditions.filterIsInstance<SirHeapPost>()
+                val observesResult = claims.any(SirHeapPost::observesResult)
                 val resultLayout = if (contract.guarantees.terminating || observesResult) admissions.layoutOf(result) else null
-                val objects = CompletionObjectSignature(admissions.parameters(arguments), resultLayout,
+                val objects = CompletionObjectSignature(admissions.parameters(arguments, claims), resultLayout,
                     admissions.openParameters(arguments, contract.access))
                 if (objects.hasPositions) put(target, objects)
             }
@@ -684,7 +686,7 @@ private fun measuredWorkerCompletionGoal(
     val packet = telescope.pack(actualArguments, accessor)
     val selectedType = applyConstant(selectedWorkerFrom, levels, arguments + listOf(worker, link.base))
     val selected = initial.extend("selectedWorker", selectedType)
-    val objectInputs = RecursiveObjectInputs(ownObjects.entries.toSortedMap(), admissions, heapAccessors[liveHeapProjection])
+    val objectInputs = RecursiveObjectInputs(ownObjects.entries, admissions, heapAccessors[liveHeapProjection])
     val theoremLevels = listOf(rank, if (ownObjects.entries.isEmpty()) level(0) else rank.succ())
     val claims = heapPosts?.first.orEmpty()
     if (claims.isNotEmpty()) checkCompletionHeapClaims(kernel, sir, claims, checkNotNull(heapLayouts))
@@ -692,7 +694,7 @@ private fun measuredWorkerCompletionGoal(
 
     fun demandAt(
         scope: CoreContext, current: CompletionMachine, state: LymTerm, operands: EffectCallPacketArguments,
-        objects: Map<Int, CompletionObject>, result: LymTerm,
+        objects: Map<SirHeapReceiver.Parameter, CompletionObject>, result: LymTerm,
     ): CompletionDemand {
         val returned = ownObjects.result?.let { layout ->
             CompletionDemand.ReturnedPosition(admissions.shape(scope, rank, layout, result), heapAccessors.getValue(liveHeapProjection))
@@ -779,7 +781,7 @@ private fun measuredWorkerCompletionGoal(
 }
 
 private class RecursiveObjectInputs(
-    private val entries: Map<Int, CheckedNominalClass>, private val admissions: NominalCompletionAdmissions,
+    private val entries: Map<SirHeapReceiver.Parameter, CheckedNominalClass>, private val admissions: NominalCompletionAdmissions,
     private val heapProjection: LName?,
 ) {
     fun at(scope: CoreContext, machine: CompletionMachine, state: LymTerm, actuals: List<LymTerm>): RecursivePositionPacket {
@@ -794,11 +796,11 @@ private class RecursiveObjectInputs(
     }
 }
 
-private class RecursivePositionPacket(val places: Map<Int, CompletionObjectPlace>, val packet: EffectValuePacket) {
-    fun pack(objects: Map<Int, CompletionObject>, addedBinders: Int = 0): LymTerm =
+private class RecursivePositionPacket(val places: Map<SirHeapReceiver.Parameter, CompletionObjectPlace>, val packet: EffectValuePacket) {
+    fun pack(objects: Map<SirHeapReceiver.Parameter, CompletionObject>, addedBinders: Int = 0): LymTerm =
         packet.pack(places.keys.flatMap { key -> objects.getValue(key).let { listOf(it.position, it.declaration) } }, addedBinders)
 
-    fun unpack(value: LymTerm, accessor: (LName) -> LName, addedBinders: Int): Map<Int, CompletionObject> {
+    fun unpack(value: LymTerm, accessor: (LName) -> LName, addedBinders: Int): Map<SirHeapReceiver.Parameter, CompletionObject> {
         val values = packet.unpack(value, accessor, addedBinders)
         return places.entries.mapIndexed { index, (parameter, place) ->
             parameter to CompletionObject(place.map { it.weaken(addedBinders) }, values[2 * index], values[2 * index + 1])
@@ -931,8 +933,8 @@ private fun callbackHeapLaw(
         (it.receiver as? SirHeapReceiver.Parameter)?.index
     }
     receivers.addAll(paths.map { it.parameter })
-    val entries = receivers.associateWith { position ->
-        admissions.layoutOf(inputs[position]) ?: throw CoreKernelException("callback observation needs a known receiver layout")
+    val entries = receivers.associate { position ->
+        SirHeapReceiver.Parameter(position) to (admissions.layoutOf(inputs[position]) ?: throw CoreKernelException("callback observation needs a known receiver layout"))
     }
     val entered = callback.entered
     val reply = callback.reply
@@ -2458,14 +2460,14 @@ private class EffectCompletionProof(
 
     private fun callPositions(
         scope: CoreContext, machine: CompletionMachine, before: CompletionState, target: LName, arguments: List<LymTerm>,
-    ): Map<Int, CompletionObject> {
+    ): Map<SirHeapReceiver.Parameter, CompletionObject> {
         return callPositions(scope, machine, before, target.value, arguments, callObjects[target]?.entries.orEmpty())
     }
 
     private inline fun callPositions(
         scope: CoreContext, machine: CompletionMachine, before: CompletionState, target: String,
-        arguments: List<LymTerm>, positions: Map<Int, CheckedNominalClass>, unavailable: (String) -> Nothing = { reject(it) },
-    ): Map<Int, CompletionObject> {
+        arguments: List<LymTerm>, positions: Map<SirHeapReceiver.Parameter, CheckedNominalClass>, unavailable: (String) -> Nothing = { reject(it) },
+    ): Map<SirHeapReceiver.Parameter, CompletionObject> {
         if (positions.isEmpty()) return emptyMap()
         val places = checkNotNull(admissions).places(scope, machine.levels.first(), positions, arguments)
         return positions.keys.zip(places.map { required ->
@@ -2475,14 +2477,14 @@ private class EffectCompletionProof(
     }
 
     private fun callReadiness(
-        scope: CoreContext, machine: CompletionMachine, before: CompletionState, known: Map<Int, CompletionObject>,
+        scope: CoreContext, machine: CompletionMachine, before: CompletionState, known: Map<SirHeapReceiver.Parameter, CompletionObject>,
         post: CompletionCallPosts?, arguments: EffectCallPacketArguments? = null, values: List<LymTerm>? = null,
     ): List<LymTerm> = when {
         post != null -> {
             val packet = checkNotNull(arguments)
             val evidence = post.entry.evidence(kernel, scope, machine.parameters.first(), machine.levels.first(), heapAt(machine, before),
                 values ?: packet.values, packet.observations, known, before.projectionChanges, before.facts)
-            known.toSortedMap().values.flatMap { listOf(it.position, it.declaration) } + evidence
+            known.values.flatMap { listOf(it.position, it.declaration) } + evidence
         }
         known.isEmpty() -> emptyList()
         else -> listOf(allocationReadinessProof(machine.parameters.first(), machine.levels.first(),
@@ -2511,7 +2513,7 @@ private class EffectCompletionProof(
 
     private fun callObservation(
         scope: CoreContext, machine: CompletionMachine, target: LName, call: CheckedCallOperands,
-        completed: LymTerm, post: CompletionCallPosts?, known: Map<Int, CompletionObject>,
+        completed: LymTerm, post: CompletionCallPosts?, known: Map<SirHeapReceiver.Parameter, CompletionObject>,
     ): ObservedCallExit? {
         val returned = callObjects[target]?.result?.let { callResultPosition(scope, machine, it, call.normalType) }
         if (post == null) return returned?.let {
@@ -2522,7 +2524,7 @@ private class EffectCompletionProof(
 
     private fun observedExit(
         scope: CoreContext, machine: CompletionMachine, completed: LymTerm, post: CompletionCallPosts,
-        known: Map<Int, CompletionObject>, returned: CompletionDemand.ReturnedPosition?,
+        known: Map<SirHeapReceiver.Parameter, CompletionObject>, returned: CompletionDemand.ReturnedPosition?,
     ): ObservedCallExit {
         // Use the predicate specialized by the registered law at the actual operands.
         val (head, operands) = kernel.infer(scope, completed).constantApplication()
@@ -2827,9 +2829,10 @@ private class EffectCompletionProof(
         if (posts != null && observation != null) {
             for (input in posts.claims.flatMap { it.observations }.distinct()) {
                 if (input.phase != SirHeapPhase.EXIT || input.projection !is SirHeapProjection.Field) continue
-                val index = (input.receiver as? SirHeapReceiver.Parameter)?.index ?: continue
-                val place = observation.arguments[index] ?: continue
-                readers.add(heapObservationReader(kernel, scope, system, universe, arguments.values[index], place,
+                val parameter = input.receiver as? SirHeapReceiver.Parameter ?: continue
+                val place = observation.arguments[parameter] ?: continue
+                val selected = posts.layouts.select(kernel, scope, parameter, arguments.values[parameter.index])
+                readers.add(heapObservationReader(kernel, scope, system, universe, selected, place,
                     input.projection, posts.layouts))
             }
         }
@@ -2975,7 +2978,7 @@ private class EffectCompletionProof(
     private data class ObservedCallExit(
         val predicate: LymTerm, val observations: Map<SirPostExit, List<List<SirHeapReceiver>>>,
         val returned: CompletionDemand.ReturnedPosition?,
-        val arguments: Map<Int, CompletionObjectPlace> = emptyMap(),
+        val arguments: Map<SirHeapReceiver.Parameter, CompletionObjectPlace> = emptyMap(),
         val measuredReentry: Boolean = false,
         val factoryCompletion: ReturnedClosureCompletionAt? = null,
     ) {
@@ -3117,7 +3120,7 @@ private class EffectCompletionProof(
         val claims = observations.mapIndexed { index, receivers ->
             val places = receivers.map { receiver ->
                 when (receiver) {
-                    is SirHeapReceiver.Parameter -> observation.arguments[receiver.index]
+                    is SirHeapReceiver.Parameter -> observation.arguments[receiver]
                     SirHeapReceiver.Result -> returned?.shape?.at(exit.value)
                 } ?: reject("heap postcondition needs its actual observation receiver")
             }

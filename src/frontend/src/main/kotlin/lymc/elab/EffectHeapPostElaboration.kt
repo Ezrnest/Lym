@@ -88,9 +88,22 @@ internal fun planDeclarationHeapObservations(
     pending: Set<LName> = emptySet(),
 ): PlannedDeclarationHeapObservations {
     if (expressions.isEmpty()) return PlannedDeclarationHeapObservations(source, source, emptyList())
-    fun receiver(receiver: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String> = emptySet()): SirHeapReceiver? {
-        val entry = if (exitBinding != null && "old" !in shadowed) receiver.oldArgument(terms, scope) else null
-        val name = (entry ?: receiver).name() ?: return null
+    val projected = mutableMapOf<SirHeapReceiver.Parameter, LymTerm>()
+    fun receiver(syntax: HeapObservationSyntax, scope: LogicScope, shadowed: Set<String> = emptySet()): SirHeapReceiver? {
+        val entry = if (exitBinding != null && "old" !in shadowed) syntax.oldArgument(terms, scope) else null
+        val subject = entry ?: syntax
+        val member = subject.member()
+        if (member != null) {
+            if (declaration == null || exitBinding == null) return null
+            val parent = receiver(member.receiver, scope, shadowed) as? SirHeapReceiver.Parameter ?: return null
+            val value = projected[parent] ?: source.valueAt(parameters.first + parent.index)
+            val domain = kernel.whnf(source.context, kernel.infer(source.context, value))
+            val field = terms.observationProjection(domain, member) ?: return null
+            val path = SirHeapReceiver.Parameter(parent.index, parent.projections + field.field.projection)
+            projected.putIfAbsent(path, field.apply(value))
+            return path
+        }
+        val name = subject.name() ?: return null
         if (name.resolution != null || name.value in shadowed) return null
         val position = scope.local(name.value)?.let(scope::localPosition) ?: return null
         return when {
@@ -100,9 +113,10 @@ internal fun planDeclarationHeapObservations(
         }
     }
 
-    fun position(receiver: SirHeapReceiver): Int = when (receiver) {
-        is SirHeapReceiver.Parameter -> parameters.first + receiver.index
-        SirHeapReceiver.Result -> checkNotNull(exitBinding)
+    fun reference(receiver: SirHeapReceiver, scope: LogicScope): LymTerm = when (receiver) {
+        is SirHeapReceiver.Parameter -> projected[receiver]?.weaken(scope.bindings.size - source.bindings.size)
+            ?: scope.valueAt(parameters.first + receiver.index)
+        SirHeapReceiver.Result -> scope.valueAt(checkNotNull(exitBinding))
     }
 
     fun receiverType(reference: LymTerm, scope: LogicScope): LymTerm =
@@ -119,7 +133,7 @@ internal fun planDeclarationHeapObservations(
             val receiver = receiver(member.receiver, source, shadowed) ?: return
             val key = receiver to member.name
             if (key !in potentials && key !in properties) {
-                val reference = source.valueAt(position(receiver))
+                val reference = reference(receiver, source)
                 val property = terms.nominalObservation(source.context, receiverType(reference, source), member.name)
                 if (property != null) {
                     properties[key] = property
@@ -133,7 +147,7 @@ internal fun planDeclarationHeapObservations(
             val call = candidate.indexedHeapRead() ?: return
             val receiver = receiver(call.member.receiver, source, shadowed) ?: return
             if (receiver !in arrays) {
-                val reference = source.valueAt(position(receiver))
+                val reference = reference(receiver, source)
                 indexedObject(source.context, receiverType(reference, source))?.let { arrays[receiver] = it }
             }
         }
@@ -169,14 +183,14 @@ internal fun planDeclarationHeapObservations(
         }
         ast.member()?.let { member ->
             return@LogicalHeapObservationScope receiver(member.receiver, at)?.let { receiver ->
-                properties[receiver to member.name]?.at(at.valueAt(position(receiver)), at.bindings.size - source.bindings.size) {
+                properties[receiver to member.name]?.at(reference(receiver, at), at.bindings.size - source.bindings.size) {
                     value(receiver, SirHeapProjection.Field(it))
                 } ?: potentials[receiver to member.name]?.let { value(receiver, SirHeapProjection.Field(it.field)) }
             }
         }
         val call = ast.indexedHeapRead() ?: return@LogicalHeapObservationScope null
         val receiver = receiver(call.member.receiver, at)?.takeIf { it in arrays } ?: return@LogicalHeapObservationScope null
-        val type = receiverType(at.valueAt(position(receiver)), at)
+        val type = receiverType(reference(receiver, at), at)
         val self = declaredOperation?.takeIf { declaration == IndexedObjectOperand.preludeName.child(call.member.name) }
         val operation = self ?: terms.nominalEffectMember(call.member.name, call.member.span, type, at.context, pending)?.indexedOperation
         if (operation != call.operation) return@LogicalHeapObservationScope null

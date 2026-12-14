@@ -50,8 +50,8 @@ internal sealed interface HeapObservationSyntax {
         is Expression -> (source as? Expr.Field)?.let { Member(Expression(it.target), it.name, it.span) }
         is TypeArgument -> when (val type = source) {
             is TypeAst.Field -> Member(TypeArgument(type.target), type.name, type.span)
-            is TypeAst.Name -> if (type.parts.size != 2 || type.resolution != null) null else {
-                val receiver = TypeAst.Name(listOf(type.parts.first()), type.span)
+            is TypeAst.Name -> if (type.parts.size < 2 || type.resolution != null) null else {
+                val receiver = TypeAst.Name(type.parts.dropLast(1), type.span)
                 Member(TypeArgument(receiver), type.parts.last(), type.span)
             }
             else -> null

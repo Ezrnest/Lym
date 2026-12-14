@@ -1253,6 +1253,11 @@ internal class LogicTerms(
             onLookup(spelling, span, listOf(checkNotNull(head(it.accessor)).name))
         }
 
+    fun observationProjection(type: LymTerm, member: HeapObservationSyntax.Member): ResolvedProjection? =
+        findProjection(type, member.name, member.span)?.takeUnless { it.field.isGhost }?.also {
+            onLookup(member.name, member.span, listOf(it.field.projection))
+        }
+
     fun programRecordField(receiver: PureValue, receiverType: LymTerm, field: Expr.Field): PureValue? {
         val projection = findProjection(receiverType, field.name, field.span) ?: return null
         onLookup(field.name, field.span, listOf(projection.field.projection))

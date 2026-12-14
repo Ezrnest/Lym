@@ -145,7 +145,7 @@ internal fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
 /** Encodes installation inputs, including the untrusted proof terms to recheck. */
 internal object ModuleReplayCodec {
     const val maxBytes = 64 * 1024 * 1024
-    internal const val formatVersion = 63
+    internal const val formatVersion = 64
     private val terms = CoreTermCodec(CoreTermLimits(bytes = maxBytes))
 
     fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = terms::encode)
@@ -729,6 +729,8 @@ internal fun ReplayWriter.effectPost(post: SirEffectPost) {
                     is SirHeapReceiver.Parameter -> receiver.index
                     SirHeapReceiver.Result -> resultHeapReceiver
                 })
+                val parameter = observation.receiver as? SirHeapReceiver.Parameter
+                if (parameter != null) values(parameter.projections, ::name)
                 heapProjection(observation.projection)
             }
             term(post.proposition)
@@ -744,7 +746,7 @@ internal fun ReplayReader.effectPost(): SirEffectPost = when (val tag = readTag(
             val phase = readTag(SirHeapPhase.entries)
             val position = readInt()
             format(position >= resultHeapReceiver, "invalid heap observation receiver")
-            val receiver = if (position == resultHeapReceiver) SirHeapReceiver.Result else SirHeapReceiver.Parameter(position)
+            val receiver = if (position == resultHeapReceiver) SirHeapReceiver.Result else SirHeapReceiver.Parameter(position, values(::name))
             SirHeapObservation(phase, receiver, heapProjection())
         }
         SirHeapPost(observations, term(), if (tag == EffectPostTag.RAISED) SirPostExit.RAISED else SirPostExit.RETURNED)

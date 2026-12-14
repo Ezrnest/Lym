@@ -33,6 +33,7 @@ import lymc.sir.SirEffectTerminator
 import lymc.sir.SirFieldPost
 import lymc.sir.SirFieldPostKind
 import lymc.sir.SirHeapPost
+import lymc.sir.SirHeapReceiver
 import lymc.sir.SirPostExit
 import lymc.sir.SirValue
 import lymc.sir.SirValuePost
@@ -43,6 +44,58 @@ import org.junit.jupiter.api.io.TempDir
 
 class EffectInterfaceReplayTest {
     @TempDir lateinit var root: Path
+
+    @Test fun rechecksTheActualRecordPathInEveryHeapLaw() {
+        val providerRoot = root.resolve("provider")
+        val provider = file("provider/records/Write.lym", """
+            package records
+            import lym.core.*
+            public class Cell(var n: Nat)
+            public inductive class PairOf(left: Cell,right: Cell)
+            public fun set(box: PairOf,x: Nat): Unit #nothrow #terminating
+                #ensures { box.left.n == x } { box.left.n = x }
+            public fun again(box: PairOf,x: Nat): Unit #nothrow #terminating
+                #ensures { box.left.n == x } { set(box,x) }
+            public fun direct(c: Cell,d: Cell,x: Nat): Unit #nothrow #terminating
+                #ensures { c.n == x } { set(PairOf(c,d),x) }
+        """.trimIndent())
+        val target = provider.functionNames()("records.set")
+        val archive = root.resolve("records.snapshot")
+        val local = CompilationSession().use { session ->
+            LogicLibraryInput.localSnapshot(archive, session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive))
+        }
+        Files.delete(provider)
+        val consumer = file("consumer/client/Main.lym", """
+            package client
+            import records.*
+            public fun apply(b: PairOf): Unit #nothrow #terminating
+                #ensures { b.left.n == 9 } { again(b,9) }
+        """.trimIndent())
+        fun check(input: LogicLibraryInput) = CompilationSession(listOf(input)).use {
+            it.check(listOf(consumer), listOf(root.resolve("consumer")))
+        }
+        assertNotNull(check(local).effectExecutionEntry("client.apply"))
+        val original = PublishedLogicLibrary.read(local).contents
+        val module = original.modules.getValue("records")
+        for (replacement in listOf("records.PairOf.right", "records.PairOf.left.n", "records.Cell.n")) {
+            val changed = module.steps.map { step ->
+                val worker = step.candidate as? DeclarationCandidate.EffectProgram
+                if (worker?.sir?.name != target) step else {
+                    val forged = worker.postconditions.map { post ->
+                        if (post !is SirHeapPost) post else post.copy(observations = post.observations.map { observation ->
+                            assertEquals(SirHeapReceiver.Parameter(0, listOf(LName("records.PairOf.left"))), observation.receiver)
+                            observation.copy(receiver = SirHeapReceiver.Parameter(0, listOf(LName(replacement))))
+                        })
+                    }
+                    step.copy(candidate = worker.copy(postconditions = forged))
+                }
+            }
+            val bytes = LogicLibraryCodec.encode(original.copy(modules = mapOf("records" to module.copy(steps = changed))))
+            val corrupt = Files.write(root.resolve("forged.snapshot"), bytes)
+            val input = LogicLibraryInput.localSnapshot(corrupt, ArtifactIdentity.content(bytes).hex)
+            assertFailsWith<LogicInputError>(replacement) { check(input) }
+        }
+    }
 
     @Test fun replayKeepsTheActualUniversesOfCapturedCallbacks() {
         val source = file("providers/factories/Higher.lym", """

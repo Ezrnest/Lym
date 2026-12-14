@@ -18,6 +18,7 @@ import lymc.signature.preludeName
 import lymc.sir.IndexedBackingProjection
 import lymc.sir.IndexedObjectOperand
 import lymc.sir.NominalFieldOperand
+import lymc.sir.RecordFieldBinding
 import lymc.sir.SirHeapPhase
 import lymc.sir.SirHeapPost
 import lymc.sir.SirHeapProjection
@@ -59,7 +60,11 @@ internal class HeapObservationLayouts(
     private val resolveField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
     val indexed: (CoreContext, LymTerm) -> IndexedObjectOperand?,
     private val recordReference: ((LName) -> Unit)? = null,
+    private val recordAccessor: (LName) -> RecordFieldBinding? = { null },
 ) {
+    fun select(kernel: LymKernel, scope: CoreContext, parameter: SirHeapReceiver.Parameter, argument: LymTerm): LymTerm =
+        parameter.select(kernel, scope, argument) { name -> recordAccessor(name)?.also { recordReference?.invoke(it.accessor) } }
+
     fun field(scope: CoreContext, identity: NominalFieldName, receiver: LymTerm): NominalFieldOperand? =
         resolveField(scope, identity, receiver)?.also { field ->
             recordReference?.let { record ->
@@ -97,7 +102,10 @@ internal fun checkHeapPostcondition(
             }
         }
         val domain = domains.getOrPut(observation.receiver to observation.projection) {
-            val receiver = bound(index)
+            val receiver = when (val input = observation.receiver) {
+                is SirHeapReceiver.Parameter -> layouts.select(kernel, scope, input, bound(index))
+                SirHeapReceiver.Result -> bound(index)
+            }
             layouts.type(scope, observation.projection, kernel.infer(scope, receiver))
         }
         current = current.extend(null, domain.weaken(current.size - scope.size))

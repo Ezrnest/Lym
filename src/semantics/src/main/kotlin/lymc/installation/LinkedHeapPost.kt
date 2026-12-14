@@ -19,7 +19,7 @@ import lymc.sir.SirHeapReceiver
 import lymc.sir.SirPostExit
 
 internal data class HeapPostObjects(
-    val context: CoreContext, val objects: Map<Int, CompletionObject>, val facts: List<LymTerm> = emptyList(),
+    val context: CoreContext, val objects: Map<SirHeapReceiver.Parameter, CompletionObject>, val facts: List<LymTerm> = emptyList(),
 )
 
 /** Every proof about a worker's entry observations is conditional on the
@@ -35,11 +35,11 @@ internal class HeapEntryReads(private val paths: List<EffectEntryPath>, private 
 
     private fun reads(
         kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm,
-        values: List<LymTerm>, observations: List<LymTerm>, objects: Map<Int, CompletionObject>,
+        values: List<LymTerm>, observations: List<LymTerm>, objects: Map<SirHeapReceiver.Parameter, CompletionObject>,
     ): List<Read> {
         if (observations.size != paths.size) throw CoreKernelException("entry heap packet has the wrong number of observations")
         return paths.mapIndexed { index, path ->
-            val receiver = objects[path.parameter]
+            val receiver = objects[SirHeapReceiver.Parameter(path.parameter)]
                 ?: throw CoreKernelException("an entry observation needs the receiver's current heap position")
             val reader = heapObservationReader(kernel, scope, world, rank, values[path.parameter], receiver.place, path.projection, layouts)
             val actual = reader.observe(rank, heap, receiver.position)
@@ -49,7 +49,7 @@ internal class HeapEntryReads(private val paths: List<EffectEntryPath>, private 
 
     fun open(
         kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm,
-        arguments: EffectCallPacketArguments, places: Map<Int, CompletionObjectPlace>,
+        arguments: EffectCallPacketArguments, places: Map<SirHeapReceiver.Parameter, CompletionObjectPlace>,
     ): HeapPostObjects {
         val positioned = openHeapPostObjects(scope, world, rank, heap, places)
         if (paths.isEmpty()) return positioned
@@ -66,7 +66,7 @@ internal class HeapEntryReads(private val paths: List<EffectEntryPath>, private 
 
     fun evidence(
         kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm,
-        values: List<LymTerm>, observations: List<LymTerm>, objects: Map<Int, CompletionObject>,
+        values: List<LymTerm>, observations: List<LymTerm>, objects: Map<SirHeapReceiver.Parameter, CompletionObject>,
         changes: List<CompletedProjectionChange>, facts: List<LymTerm>,
     ): List<LymTerm> {
         val known by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, facts, includeLocalProofs = true) }
@@ -123,9 +123,9 @@ internal class ReachedHeapPostcondition(
 
 /** Use the authored value order for the position and description premises of a heap contract. */
 internal fun openHeapPostObjects(
-    scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm, places: Map<Int, CompletionObjectPlace>,
+    scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm, places: Map<SirHeapReceiver.Parameter, CompletionObjectPlace>,
 ): HeapPostObjects {
-    val ordered = places.entries.sortedBy { it.key }
+    val ordered = places.entries.toList()
     var context = scope
     for ((_, place) in ordered) {
         val extra = context.size - scope.size
@@ -146,19 +146,20 @@ internal fun openHeapPostObjects(
 /** Specialize an installed heap contract with the logical packet and the current object admissions. */
 internal fun reachedHeapPost(
     kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, beforeHeap: LymTerm,
-    arguments: EffectCallPacketArguments, objects: Map<Int, CompletionObject>, claim: SirHeapPost, layouts: HeapObservationLayouts,
+    arguments: EffectCallPacketArguments, objects: Map<SirHeapReceiver.Parameter, CompletionObject>, claim: SirHeapPost, layouts: HeapObservationLayouts,
     result: HeapPostResult?,
 ): ReachedHeapPostcondition {
-    val readers = mutableMapOf<Pair<Int, SirHeapProjection>, HeapObservationReader>()
+    val readers = mutableMapOf<Pair<SirHeapReceiver.Parameter, SirHeapProjection>, HeapObservationReader>()
     val observations = claim.observations.map { observation ->
         when (val receiver = observation.receiver) {
             is SirHeapReceiver.Parameter -> {
-                val at = objects[receiver.index]
+                val at = objects[receiver]
                     ?: throw CoreKernelException("heap postcondition needs a witnessed allocation for its observation")
-                val reader = readers.getOrPut(receiver.index to observation.projection) {
+                val reader = readers.getOrPut(receiver to observation.projection) {
                     val actual = arguments.values.getOrNull(receiver.index)
                         ?: throw CoreKernelException("heap postcondition has no actual argument for its observation")
-                    heapObservationReader(kernel, scope, world, rank, actual, at.place, observation.projection, layouts)
+                    val selected = layouts.select(kernel, scope, receiver, actual)
+                    heapObservationReader(kernel, scope, world, rank, selected, at.place, observation.projection, layouts)
                 }
                 HeapPostObservation.Fixed(when (observation.phase) {
                     SirHeapPhase.ENTRY -> HeapObservationValue.Saved(reader.observe(rank, beforeHeap, at.position))

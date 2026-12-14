@@ -24,6 +24,64 @@ import org.junit.jupiter.api.io.TempDir
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun projectedArraysRetainTheActualLengthAndIdentityAcrossLibraries() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("arrays").createDirectories().resolve("Box.lym")
+        provider.writeText("""
+            package arrays
+            import lym.core.*
+            import lym.collections.array.*
+            public inductive class Box<A: Type>(n: Size, xs: MutableArray<A,n>, ys: MutableArray<A,n>)
+            public inductive class Wrap<A: Type>(v: Box<A>)
+            public fun write<A: Type>(b: Box<A>, i: Index<b.n>, value: A): Unit #nothrow #terminating
+                #ensures { b.xs.snapshot() == old(b.xs.snapshot()).updatedIndexed(i,value) } {
+                b.xs.setIndexed(i,value)
+            }
+            public fun through<A: Type>(w: Wrap<A>, i: Index<w.v.n>, value: A): Unit #nothrow #terminating
+                #ensures { w.v.xs.snapshot() == old(w.v.xs.snapshot()).updatedIndexed(i,value) } {
+                write<A>(w.v,i,value)
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("arrays.jar"),
+            listOf("arrays.write", "arrays.through")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Main.lym")
+        val source = """
+            package use
+            import arrays.*
+            import lym.core.*
+            import lym.collections.array.*
+            public fun relay<A: Type>(n: Size,x: MutableArray<A,n>,y: MutableArray<A,n>,i: Index<n>,v: A): Unit
+                #nothrow #terminating #ensures { x.snapshot() == old(x.snapshot()).updatedIndexed(i,v) } {
+                through<A>(Wrap<A>(Box<A>(n,x,y)),i,v)
+            }
+            public fun entry(): List<Nat> #nothrow {
+                val a = makeMutableArray<Nat>(2,4)
+                val b = makeMutableArray<Nat>(2,9)
+                val i = Index<2>(1,True.intro)
+                val j = Index<2>(0,True.intro)
+                relay<Nat>(2,a,b,i,7)
+                val before = b.getIndexed(i)
+                relay<Nat>(2,b,b,j,8)
+                return [a.getIndexed(j),a.getIndexed(i),before,b.getIndexed(j)]
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            client.writeText(source.replace("Box<A>(n,x,y)", "Box<A>(n,y,x)"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertTrue("#ensures" in failure.message.orEmpty(), failure.message)
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[4, 7, 9, 8]", it.display()) }
+    }
+
     @Test fun theClientCanNameOnlyThePublishedStorageAndTheCallbackRespectsItsSlot() {
         val example = Path.of("../../examples/program-contracts/buffer")
         val providerRoot = root.resolve("provider")

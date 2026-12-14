@@ -52,6 +52,7 @@ import lymc.sir.NominalObservationInput
 import lymc.sir.NominalObservationOperand
 import lymc.sir.NominalStorage
 import lymc.sir.RuntimeDecisionProjection
+import lymc.sir.SirHeapReceiver
 import lymc.sir.preludeText
 import lymc.sir.purePostconditionOwner
 import lymc.signature.CallableSignature
@@ -1459,7 +1460,9 @@ class InstallationTransaction internal constructor(
                     throw CoreKernelException("public contract '$name' exposes private declaration '${field.owner}'")
                 }
                 findObservedField(context, field, type, checkVisibility = false)
-            }, ::findIndexedObject)
+            }, ::findIndexedObject, recordAccessor = { accessor ->
+                findRecordAccessor(accessor)?.takeIf { it.projection in publicNames || publicName(it.projection) }
+            })
             val source = CheckedEffectInterface.imported(signature, kernel, errorBound, observationLayouts)
             if (ReferencePublication.check(kernel, source.access, source.arguments, ::findNominalClass) != null && virtual != null) {
                 throw CoreKernelException("#noescape is unavailable on a virtual slot")
@@ -2661,6 +2664,9 @@ class InstallationTransaction internal constructor(
             is SirHeapPost -> {
                 checkPublicReferences(name, claim.proposition, component = "contract")
                 for (observation in claim.observations) {
+                    for (member in (observation.receiver as? SirHeapReceiver.Parameter)?.projections.orEmpty()) {
+                        checkPublicReferences(name, LymTerm.Const(member), component = "contract")
+                    }
                     val field = (observation.projection as? SirHeapProjection.Field)?.field ?: continue
                     if (!publicObservation(field)) fields.add(field)
                 }
@@ -3090,6 +3096,9 @@ class InstallationTransaction internal constructor(
             if (exported) checkPublicReferences(sir.name, type)
         }
         val (declaredErrors, publicErrorBound) = checkedExceptionBound(sir.name, noThrow, sir.declaredExceptions)
+        for (claim in postconditions.filterIsInstance<SirHeapPost>()) for (observation in claim.observations) {
+            (observation.receiver as? SirHeapReceiver.Parameter)?.projections?.forEach(::checkReference)
+        }
         if (postconditions.any { it is SirHeapPost && it.exit == SirPostExit.RAISED } &&
             (publicErrorBound == null || sir.coreErrorType != LymTerm.Const(publicErrorBound) || virtualMember != null)) {
             throw CoreKernelException("program '${sir.name}' needs a nonvirtual worker with the public exception carrier for #ensures throws")
@@ -4259,10 +4268,10 @@ class InstallationTransaction internal constructor(
         checkReferences(claim.proposition)
         val references = (compilerReferences + effectCompletionReferences + heapPostconditionReferences + effectExitReferences +
             completionFrameReferences).toMutableSet()
-        val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add)
+        val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add, ::findRecordAccessor)
         val layouts = HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)
-        }, ::findIndexedObject, references::add)
+        }, ::findIndexedObject, references::add, ::findRecordAccessor)
         val name = sir.name.child("\$heapPost\$$index")
         val goal = effectCompletionGoal(proofKernel, linkedWorkers, effectArgumentAccessor(references), supplied, admissions,
             recordCalledPost = heapPostReferenceRecorder(references),
@@ -4315,10 +4324,10 @@ class InstallationTransaction internal constructor(
         for (admission in calledVirtualAdmissions.distinctBy { it.call.slot }) {
             references.addAll(termDependencies(admission.call.arguments.argumentType(accessor), null))
         }
-        val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, observesHeap, references::add)
+        val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, observesHeap, references::add, ::findRecordAccessor)
         val layouts = if (observesHeap) HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)
-        }, ::findIndexedObject, references::add) else null
+        }, ::findIndexedObject, references::add, ::findRecordAccessor) else null
         val name = sir.name.child(if (publishesTermination) "\$termination" else "\$heapProof")
         val hasHeapProof = body.proofPoints.hasHeapProof
         val saved = supplied?.termination

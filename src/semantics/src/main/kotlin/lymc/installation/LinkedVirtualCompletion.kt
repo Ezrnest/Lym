@@ -9,6 +9,7 @@ import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.weaken
 import lymc.sir.EffectCore
+import lymc.sir.SirHeapReceiver
 import lymc.sir.VirtualEffectCall
 
 private val callable = LName("lym.program.semantics.callable")
@@ -32,7 +33,7 @@ internal class VirtualCompletionSpec private constructor(
     private val system: LymTerm, private val error: LymTerm, val argumentType: LymTerm, private val family: LymTerm,
     private val table: LymTerm, val ready: LymTerm, val post: LymTerm, val base: LymTerm,
     private val rank: CoreLevel, private val admissions: NominalCompletionAdmissions,
-    val entries: Map<Int, CheckedNominalClass>,
+    val entries: Map<SirHeapReceiver.Parameter, CheckedNominalClass>,
 ) {
     val arguments: List<LymTerm> = listOf(system, error, argumentType, family, table, ready, post, base)
     val key = CorePrelude.textLiteral(call.slot.value)

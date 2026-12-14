@@ -86,8 +86,14 @@ sealed interface SirHeapProjection {
 }
 
 sealed interface SirHeapReceiver {
-    data class Parameter(val index: Int) : SirHeapReceiver {
+    /** Immutable record projections select the reference, not its mutable contents.
+     * Each accessor is reconstructed at the actual dependent type of its prefix. */
+    class Parameter(val index: Int, projections: List<LName> = emptyList()) : SirHeapReceiver {
+        val projections: List<LName> = java.util.List.copyOf(projections)
         init { require(index >= 0) { "a heap observation needs an authored parameter" } }
+        override fun equals(other: Any?) = other is Parameter && index == other.index && projections == other.projections
+        override fun hashCode() = 31 * index + projections.hashCode()
+        override fun toString() = "Parameter(index=$index, projections=$projections)"
     }
 
     data object Result : SirHeapReceiver

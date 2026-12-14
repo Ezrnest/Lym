@@ -547,6 +547,21 @@ fun keep(flag: Bool): Bool
 
 普通直接调用完成后，调用方的堆后置条件可使用库方该次正常或异常退出的堆条款。有绑定本次执行的写范围证书时，调用方也可证明范围之外的字段保持。编译器按本次实参、入口堆、退出堆和结果载荷实例化证书，并核对条款使用的字段位置证据。即使缺少嵌套引用的入口位置证明，仍能单独使用无需该证明的写范围证书。例如从记录取出源数组，复制到刚分配的目标数组时，可由目标与原对象的分配证据证明原对象的字段保持。这一步只能在实际到达的出口使用，不能据此声称调用终止或取得要求额外前提的结果保证。库方修改所依赖的公开条款后，调用方重新检查这些义务。 [字段保持](08-effects-purity-termination.md#87-对象字段的读写范围)
 
+程序的堆后件可从形参沿不可变记录的数据字段取得引用。每一步都按实参重建投影，所以 `i` 的界和 `b.xs` 的长度来自同一份记录。下例的 `old` 保存入口数组内容，同一引用在出口的快照则反映实际写入。
+
+```lym
+import lym.core.*
+import lym.collections.array.*
+public inductive class Box<A: Type>(n: Size, xs: MutableArray<A,n>, ys: MutableArray<A,n>)
+public inductive class Wrap<A: Type>(v: Box<A>)
+public fun write<A: Type>(b: Box<A>, i: Index<b.n>, value: A): Unit #nothrow #terminating
+    #ensures { b.xs.snapshot() == old(b.xs.snapshot()).updatedIndexed(i,value) } {
+    b.xs.setIndexed(i,value)
+}
+```
+
+多层记录也可逐层选择。调用者用 `Box<A>(n,x,y)` 构造实参时，取得的是 `x` 的更新事实。交换两个引用后，除非另有证据证明它们相同，不能继续用这个后件断言 `x` 已更新。记录选择不经过逻辑字段或可变字段。 [独立客户与别名执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
+
 两个对象参数可以是别名。`#ensures { dst.target == old(src.source) }` 引用调用入口堆的源值。在先读源字段再写目标字段的程序中，检查器分别核对读的位置、实际回复和目标字段的类型。
 
 返回新对象时，后置条件可读取 `result` 的可变字段，包括继承的字段。检查器按实际分配位置、字段注册和退出堆核验所声明的值。例如工厂可用 `#ensures { Valid(result.count) }` 检查发布时的状态。独立调用方以本次实际返回的引用取得签发的字段事实。 [薄接口重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)

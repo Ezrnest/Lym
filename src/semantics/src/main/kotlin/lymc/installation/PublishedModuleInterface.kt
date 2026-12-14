@@ -17,6 +17,7 @@ import lymc.sir.RecordFieldBinding
 import lymc.sir.SirFieldPost
 import lymc.sir.SirHeapPost
 import lymc.sir.SirHeapProjection
+import lymc.sir.SirHeapReceiver
 import lymc.sir.SirValuePost
 import lymc.sir.nominalTypeHead
 import lymc.sir.preludeText
@@ -106,6 +107,7 @@ class ModuleInterfaceProjection internal constructor(
                 is SirHeapPost -> {
                     yieldAll(termDependencies(postcondition.proposition, null))
                     for (observation in postcondition.observations) {
+                        yieldAll((observation.receiver as? SirHeapReceiver.Parameter)?.projections.orEmpty())
                         (observation.projection as? SirHeapProjection.Field)?.let { yield(it.field.owner) }
                     }
                 }

@@ -1,6 +1,7 @@
 package lymc.installation
 
 import lymc.core.CoreContext
+import lymc.core.CoreKernelException
 import lymc.core.LName
 import lymc.core.LRecordClass
 import lymc.core.LymKernel
@@ -11,6 +12,7 @@ import lymc.core.instantiateArguments
 import lymc.core.isTypeBinding
 import lymc.sir.RecordFieldBinding
 import lymc.sir.RuntimeDecisionProjection
+import lymc.sir.SirHeapReceiver
 
 /** Reconstruct one ordinary projection from the actual receiver and the signed accessor. */
 internal fun LymKernel.runtimeDecisionProjection(
@@ -28,6 +30,16 @@ internal fun LymKernel.runtimeDecisionProjection(
     val type = infer(scope, term)
     if (isProposition(scope, type) || isTypeBinding(scope, type)) return null
     return RuntimeDecisionProjection(field, head.levels, parameters, term, type)
+}
+
+/** A heap law may follow only the registered, data-valued projections of a record.
+ * Replay reconstructs each dependent application from this operand, not an authored type. */
+internal fun SirHeapReceiver.Parameter.select(
+    kernel: LymKernel, scope: CoreContext, argument: LymTerm, accessor: (LName) -> RecordFieldBinding?,
+): LymTerm = projections.fold(argument) { receiver, projection ->
+    val name = RecordFieldBinding.accessorName(projection)
+    kernel.runtimeDecisionProjection(scope, name, receiver, accessor)?.takeIf { it.field.projection == projection }?.term
+        ?: throw CoreKernelException("invalid record projection '$projection' in heap observation")
 }
 
 /** Install checked recursor definitions for source field reads. */

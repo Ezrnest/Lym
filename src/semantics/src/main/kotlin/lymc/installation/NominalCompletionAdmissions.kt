@@ -6,9 +6,13 @@ import lymc.core.CoreLevel
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.termDependencies
 import lymc.sir.EffectArgumentTelescope
+import lymc.sir.RecordFieldBinding
 import lymc.sir.SirDeclaredAccess
+import lymc.sir.SirHeapPost
+import lymc.sir.SirHeapReceiver
 import lymc.sir.nominalTypeHead
 
 internal data class OpenCompletionReceiver(val layout: CheckedNominalClass, val fields: List<CheckedNominalField>)
@@ -19,11 +23,31 @@ internal class NominalCompletionAdmissions(
     private val findLayout: (LName) -> CheckedNominalClass?,
     private val trackFieldSeparation: Boolean,
     private val recordReference: (LName) -> Unit,
+    private val recordAccessor: (LName) -> RecordFieldBinding?,
 ) {
-    fun parameters(arguments: EffectArgumentTelescope): Map<Int, CheckedNominalClass> = buildMap {
+    private fun select(scope: CoreContext, path: SirHeapReceiver.Parameter, values: List<LymTerm>): LymTerm {
+        val root = values.getOrNull(path.index) ?: throw CoreKernelException("heap observation needs an actual receiver")
+        return path.select(kernel, scope, root) { name ->
+            recordAccessor(name)?.also { recordReference(it.accessor) }
+        }
+    }
+
+    fun parameters(
+        arguments: EffectArgumentTelescope, claims: List<SirHeapPost> = emptyList(),
+    ): Map<SirHeapReceiver.Parameter, CheckedNominalClass> = buildMap {
         for ((position, type) in arguments.parameterTypes.withIndex()) {
             val layout = layoutOf(type) ?: continue
-            put(position, layout)
+            put(SirHeapReceiver.Parameter(position), layout)
+        }
+        val paths = claims.flatMap { it.observations }.mapNotNull { it.receiver as? SirHeapReceiver.Parameter }
+            .filter { it.projections.isNotEmpty() }.distinct()
+        if (paths.isEmpty()) return@buildMap
+        val prefix = arguments.typeParameters.fold(CoreContext.empty) { scope, binder -> scope.extend(binder.nameHint, binder.type) }
+        val scope = arguments.parameterTypes.fold(prefix) { current, type -> current.extend(null, type) }
+        val values = arguments.parameterTypes.indices.reversed().map(::bound)
+        for (path in paths) {
+            val type = kernel.whnf(scope, kernel.infer(scope, select(scope, path, values)))
+            put(path, layoutOf(type) ?: throw CoreKernelException("record selection needs a checked reference layout"))
         }
     }
 
@@ -65,9 +89,9 @@ internal class NominalCompletionAdmissions(
     }
 
     fun places(
-        scope: CoreContext, rank: CoreLevel, parameters: Map<Int, CheckedNominalClass>, values: List<LymTerm>,
-    ): List<CompletionObjectPlace> = parameters.map { (position, layout) ->
-        val receiver = values[position]
+        scope: CoreContext, rank: CoreLevel, parameters: Map<SirHeapReceiver.Parameter, CheckedNominalClass>, values: List<LymTerm>,
+    ): List<CompletionObjectPlace> = parameters.map { (path, layout) ->
+        val receiver = select(scope, path, values)
         shape(scope, rank, layout, kernel.infer(scope, receiver)).at(receiver)
     }
 
