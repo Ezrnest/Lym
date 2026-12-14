@@ -164,7 +164,7 @@ theorem same<A: Type>(x: A): x == x by proof { @exact(refl) }
 
 ## 13.8 Context 参数与 Lexical Context
 
-`context` 允许调用者省略可由词法作用域唯一确定的参数。搜索不会遍历全局实例。
+`context` 允许调用者省略可由词法作用域唯一确定的参数。搜索不会遍历全局实例。[`lymc check --context-trace`](../implementation/project-cli.md#查看词法实例查找) 可显示每次查找经过的词法层、父路径与规则前提。
 
 ### 13.8.1 Context 参数
 

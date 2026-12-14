@@ -9,6 +9,7 @@ import lymc.elab.proof.RewriteRule
 import lymc.elab.proof.SelectedRuleGroup
 import lymc.elab.proof.SourceProofPlan
 import lymc.elab.proof.rewriteEqualityGoal
+import lymc.frontend.ContextTrace
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticLimits
@@ -322,6 +323,7 @@ internal class LogicTerms(
     private val virtualMembers: Set<LName>,
     tacticLimits: TacticLimits,
     onTactic: ((TacticTrace) -> Unit)? = null,
+    private val onContext: ((ContextTrace) -> Unit)? = null,
     private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
     private val ruleGroup: (LName) -> List<LName>? = { null },
     canUseEliminator: (LName) -> Boolean = { true },
@@ -978,7 +980,8 @@ internal class LogicTerms(
     private fun decisionType(proposition: LymTerm) = LymTerm.App(LymTerm.Const(decisionFamily), proposition)
 
     private fun lexicalDecision(expected: LymTerm, scope: LogicScope, span: SourceSpan): Int? =
-        when (val result = LexicalContextSearch(scope, kernel, span, grouping, { _, _ -> null }, false, emptyList()).resolve(expected)) {
+        when (val result = LexicalContextSearch(scope, kernel, span, grouping, { _, _ -> null }, false, emptyList(),
+            onContext = onContext, kind = "decision").resolve(expected)) {
             is LexicalContextResolution.Selected -> (result.evidence as ContextEvidence.Local).position
             is LexicalContextResolution.Ambiguous -> throw LogicDiagnostic(span,
                 "ambiguous lexical Decidable for proposition condition from ${result.names.joinToString()}")
@@ -987,7 +990,7 @@ internal class LogicTerms(
 
     fun contextLookup(span: SourceSpan, ghost: Boolean = false) = ContextLookup(kernel, dictionaryOutputs, span) { scope ->
         LexicalContextSearch(scope, kernel, span, grouping, { source, target -> nominalUpcast(scope.context, source, target) },
-            ghost, scope.instanceRules, dictionaryOutputs) { record ->
+            ghost, scope.instanceRules, dictionaryOutputs, onContext) { record ->
             val parents = record.projectionNames.mapNotNull { name ->
                 if (name !in visibleNames || sourceBindings[name]?.sourceShape != DeclarationShape.Parent) null
                 else checkedAccessor(name)?.takeUnless { it.isGhost }

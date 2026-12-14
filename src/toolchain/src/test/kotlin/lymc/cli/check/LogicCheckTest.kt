@@ -156,7 +156,104 @@ class LogicCheckTest {
         assertContains(failure, "\"result\":\"executionExhausted\"")
         assertContains(failure, "\"execution\":1,")
         assertContains(failure, "execution budget exhausted")
-        assertContains(run(0, "check", "--reads", "--tactic-trace", "--json", src), "\"dependencyReads\":")
+        val combined = run(0, "check", "--reads", "--tactic-trace", "--context-trace", "--json", src)
+        assertContains(combined, "\"dependencyReads\":")
+        assertContains(combined, "\"tacticTrace\":[{\"span\":")
+        assertContains(combined, "\"contextTrace\":[]")
+    }
+
+    private val contextApi = """
+        package trace
+        import lym.core.*
+        public interface Tag<A: Type> { context val key: Nat }
+        public interface Wrapper<A: Type>: Tag<A> {}
+        public interface Both<A: Type>: Tag<A> as direct, Wrapper<A> as deep {}
+        public interface Box<A: Type> { context val value: Tag<A> }
+        public fun wrap<A: Type>(context t: Tag<A>): Box<A> #transparent = Box.mk<A>(t)
+        public fun unwrap<A: Type>(context b: Box<A>): Tag<A> #transparent = b.value
+        public fun deeper<A: Type>(context t: Tag<List<A>>): Tag<A> = Tag.mk<A>(t.key)
+        public fun read(context t: Tag<Nat>): Nat #transparent = t.key
+    """.trimIndent()
+
+    @Test fun contextTraceCountsOnlyReachedSearchStepsAndKeepsMergedPaths() {
+        val src = source("trace/Trial.lymx", """
+            $contextApi
+            public fun exact(t: Tag<Nat>, b: Both<Nat>): Nat =
+                withContext(t, b, instance unwrap) { read() }
+            public fun merged(t: Tag<Nat>): Nat =
+                withContext(b = Both.mk<Nat>(t, Wrapper.mk<Nat>(t))) { read() }
+            public fun derived(b: Box<Nat>): Nat =
+                withContext(b, instance wrap, instance unwrap) { read() }
+            public fun explicit(t: Tag<Nat>): Nat = read(t)
+        """)
+        val plain = run(0, "check", "--json", src)
+        assertFalse("contextTrace" in plain)
+        val success = run(0, "check", "--json", "--context-trace", src)
+        assertFalse("tacticTrace" in success)
+        assertFalse("dependencyReads" in success)
+        assertEquals(4, success.split("\"kind\":\"argument\"").size - 1)
+        assertContains(success, "\"contextTrace\":[{\"span\":")
+        assertContains(success, "\"bindings\":2,\"parentEdges\":0,\"rules\":0,\"attempts\":0,\"candidates\":1")
+        assertContains(success, "\"result\":\"parent\",\"choices\":[\"b.direct = b.deep.parent\"]")
+        assertContains(success, "\"parentEdges\":3,\"rules\":0,\"attempts\":0,\"candidates\":2")
+        assertContains(success, "\"via\":[\"trace.unwrap\"],\"result\":\"exact\"")
+        assertContains(success, "\"via\":[],\"result\":\"instance\"")
+        assertContains(success, "\"rules\":2,\"attempts\":1,\"candidates\":1")
+        val text = run(0, "check", "--context-trace", src)
+        assertContains(text, "via trace.unwrap exact")
+        assertContains(text, "parentEdges=3 rules=0 attempts=0 candidates=2")
+        val both = run(0, "check", "--tactic-trace", "--context-trace", "--json", src)
+        assertContains(both, "\"tacticTrace\":[]")
+        assertEquals(success.substringAfter("\"contextTrace\":"), both.substringAfter("\"contextTrace\":"))
+        maintain(2, "check-session", "--context-trace", src)
+    }
+
+    @Test fun contextTraceShowsFailedPremisesAndIncompleteSearchesWithoutSelectingAnOuterValue() {
+        fun fail(parameters: String, entries: String): String {
+            val src = source("trace/Bad.lymx",
+                "$contextApi\npublic fun bad($parameters): Nat = withContext($entries) { read() }")
+            return run(1, "check", "--json", "--context-trace", src)
+        }
+        val missing = fail("", "instance unwrap")
+        assertContains(missing, "\"via\":[\"trace.unwrap\"],\"result\":\"missing\"")
+        assertContains(missing, "\"via\":[],\"result\":\"missing\"")
+        val ambiguous = fail("a: Tag<Nat>, b: Tag<Nat>", "left = a, right = b")
+        assertContains(ambiguous, "\"result\":\"ambiguous\",\"choices\":[\"left\",\"right\"]")
+        assertContains(ambiguous, "\"candidates\":2")
+        val cycle = fail("context fallback: Tag<Nat>", "instance wrap, instance unwrap")
+        assertContains(cycle, "\"via\":[\"trace.unwrap\",\"trace.wrap\"],\"result\":\"cycle\"")
+        assertContains(cycle, "\"via\":[],\"result\":\"cycle\"")
+        assertFalse("\"result\":\"exact\"" in cycle)
+        val depth = fail("", "instance deeper")
+        assertContains(depth, "instance search budget exhausted (depth 32)")
+        assertContains(depth, "\"via\":[],\"result\":\"exhausted\"")
+        assertFalse("\"result\":\"missing\"" in depth)
+    }
+
+    @Test fun contextTraceDoesNotRecountReusedOutputInferenceAndUsesTheCurrentProgramScope() {
+        val src = source("trace/Effect.lym", """
+            package trace
+            import lym.core.*
+            import lym.logic.*
+            public fun condition<A>(x: A, y: A, context choice: Decidable<x == y>): Bool #total =
+                if (Eq<A>(x, y)) true else false
+            public interface Reader<C: Type, out A: Type> { fun read(x: C): A }
+            public fun fetch<C: Type, A: Type>(x: C, context reader: Reader<C, A>): A #total = reader.read(x)
+            public fun fetchEffect<C: Type, A: Type>(x: C, context reader: Reader<C, A>): A #nothrow {
+                return reader.read(x)
+            }
+            public fun use(dict: Reader<Nat, Nat>, x: Nat): Nat #nothrow {
+                return withContext(local = dict) {
+                    val y = fetch(x)
+                    fetchEffect(y)
+                }
+            }
+        """)
+        val trace = run(0, "check", "--context-trace", "--json", src)
+        assertContains(trace, "\"kind\":\"decision\"")
+        assertContains(trace, "\"result\":\"exact\",\"choices\":[\"choice\"]")
+        assertContains(trace, "trace.Reader<lym.core.Nat, _>")
+        assertEquals(2, trace.split("\"choices\":[\"local\"]").size - 1)
     }
 
     @Test fun aSourceFreeProjectReportsThePublicTrustAndRejectsRetiredLibraryFormats() {

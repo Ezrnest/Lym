@@ -25,7 +25,7 @@ import lymc.toolchain.discoverProject
 import lymc.toolchain.measurePhase
 
 val logicUsage: String = """
-    lymc check [--work] [--reads] [--tactic-trace] [--json] [--cold] [--timings] [--project DIR | SOURCE...]
+    lymc check [--work] [--reads] [--tactic-trace] [--context-trace] [--json] [--cold] [--timings] [--project DIR | SOURCE...]
     lymc publish --output FILE [--cold] [--timings] [--project DIR | SOURCE...]
     lymc lookup NAME [--project DIR | SOURCE]
     lymc goal LINE COLUMN SOURCE [--project DIR]
@@ -63,6 +63,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     var reportWork = false
     var reportReads = false
     var reportTactics = false
+    var reportContexts = false
     var diagnosticObservations: LogicObservations? = null
     var reportDependencies = false
     var output: Path? = null
@@ -75,13 +76,10 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     var timings: CompilationTimings? = null
     var tacticLimits: TacticLimits? = null
     return logicDiagnostics(reject = { diagnostic, text ->
-        val reads = diagnosticObservations?.takeIf { reportReads }?.reads()
-        val tactics = diagnosticObservations?.tacticTrace
         if (json) {
-            out.println(renderCheckReport(diagnostic = diagnostic, dependencyReads = reads, tacticTrace = tactics))
+            out.println(renderCheckReport(diagnostic = diagnostic, observations = diagnosticObservations))
         } else {
-            reads?.forEach(out::println)
-            tactics?.forEach(out::printTacticTrace)
+            out.printObservations(diagnosticObservations)
             err.println(text)
         }
         1
@@ -114,6 +112,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 arg == "--work" && action == "check" -> reportWork = true
                 arg == "--reads" && action == "check" -> reportReads = true
                 arg == "--tactic-trace" && action == "check" -> reportTactics = true
+                arg == "--context-trace" && action == "check" -> reportContexts = true
                 arg == "--json" && action == "check" -> json = true
                 arg == "--cold" && (action == "check" || action == "publish") -> cold = true
                 arg == "--timings" && (action == "check" || action == "publish" || replay || export || sessionReport) ->
@@ -182,8 +181,9 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 files[0] = source
                 LogicObservations(source = source.toString(), line = line, column = column)
             }
-            reportReads || reportTactics -> LogicObservations(recordReads = reportReads, recordTactics = reportTactics)
-                .also { diagnosticObservations = it }
+            reportReads || reportTactics || reportContexts -> LogicObservations(
+                recordReads = reportReads, recordTactics = reportTactics, recordContexts = reportContexts,
+            ).also { diagnosticObservations = it }
             else -> null
         }
         val result = try {
@@ -213,10 +213,8 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             if (proofGoal && goal != null) { out.println(goal); return 0 }
             throw failure
         }
-        val reads = observations?.takeIf { reportReads }?.reads()
-        val tactics = observations?.tacticTrace
         if (json) {
-            out.println(renderCheckReport(result, includeWork = reportWork, dependencyReads = reads, tacticTrace = tactics))
+            out.println(renderCheckReport(result, includeWork = reportWork, observations = observations))
             return 0
         }
         if (proofGoal) {
@@ -232,8 +230,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 }
             }
             if (reportWork) out.printCheckWork(result)
-            reads?.forEach(out::println)
-            tactics?.forEach(out::printTacticTrace)
+            out.printObservations(observations)
         } else {
             val target = if (sourceLookup) checkNotNull(result.sourceLookup) else result.selectExport(symbol)
             val spelling = target.name.sourceDeclarationSpelling()

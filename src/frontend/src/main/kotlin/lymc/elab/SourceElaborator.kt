@@ -205,6 +205,7 @@ class SourceElaborator(
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val onTactic: ((TacticTrace) -> Unit)? = null,
     dictionaryOutputs: Map<LName, Set<Int>>? = null,
+    private val onContext: ((ContextTrace) -> Unit)? = null,
 ) {
     private val declarationSlots = program.declarations.zip(declarationSymbols).toMap()
     private val symbols = declarationSymbols.flatten()
@@ -401,6 +402,7 @@ class SourceElaborator(
             virtualMembers = virtualMembers, dictionaryOutputs = outputs,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,
+            onContext = observations.context,
         )
         fun <T> checkMember(declaration: FunDecl, check: () -> T): T = try {
             check()
@@ -410,7 +412,7 @@ class SourceElaborator(
 
         val members = declarations.map { declaration ->
             checkMember(declaration) {
-                val terms = newTerms(EffectBodyObservations(onLookup, onGoal, onTactic))
+                val terms = newTerms(EffectBodyObservations(onLookup, onGoal, onTactic, onContext))
                 val parameters = terms.bind(LogicScope(), declaration.typeParams, declaration.params)
                 prepareEffectSource(declaration, qualified(declaration), terms, parameters,
                     terms.typeTerm(declaration.returnType, parameters), kernel, exceptionClass, nominalField) { clause, prefix ->
@@ -433,6 +435,7 @@ class SourceElaborator(
         val lookup: (String, SourceSpan, List<LName>) -> Unit,
         val goal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
         val tactic: ((TacticTrace) -> Unit)?,
+        val context: ((ContextTrace) -> Unit)?,
     )
 
     private fun elaborateEffectBodies(
@@ -448,6 +451,7 @@ class SourceElaborator(
                 { spelling, span, options -> events += { onLookup(spelling, span, options) } },
                 onGoal?.let { observe -> { span, bindings, goal -> events += { observe(span, bindings, goal) } } },
                 onTactic?.let { observe -> { trace -> events += { observe(trace) } } },
+                onContext?.let { observe -> { trace -> events += { observe(trace) } } },
             ))
         }
         try {
@@ -507,7 +511,7 @@ class SourceElaborator(
         fun termElaborator(
             queries: CoreTypeQueries,
             provisional: Map<LName, LymTerm.Const> = emptyMap(),
-            observations: EffectBodyObservations = EffectBodyObservations(onLookup, onGoal, onTactic),
+            observations: EffectBodyObservations = EffectBodyObservations(onLookup, onGoal, onTactic, onContext),
         ) =
             LogicTerms(queries, program.universeParameters, lexicalNames, receiverNames, operators, accessible, generics,
                 primary, observations.lookup, observations.goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass,
@@ -518,7 +522,7 @@ class SourceElaborator(
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
                 virtualMembers = virtualMembers, dictionaryOutputs = outputs,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
-                onTactic = observations.tactic,
+                onTactic = observations.tactic, onContext = observations.context,
                 tacticImplementation = tacticImplementation, ruleGroup = ruleGroup, canUseEliminator = canUseEliminator)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()

@@ -2,17 +2,18 @@ package lymc.cli.check
 
 import java.io.PrintStream
 import java.nio.file.Path
+import lymc.frontend.ContextTrace
 import lymc.frontend.Diagnostic
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticTrace
 import lymc.toolchain.CheckedCompilation
+import lymc.toolchain.LogicObservations
 
 internal fun renderCheckReport(
     compilation: CheckedCompilation? = null,
     diagnostic: Diagnostic? = null,
     includeWork: Boolean = false,
-    dependencyReads: List<String>? = null,
-    tacticTrace: List<TacticTrace>? = null,
+    observations: LogicObservations? = null,
 ): String = jsonObject(
     "schemaVersion" to "2",
     "stage" to jsonString("check"),
@@ -54,10 +55,38 @@ internal fun renderCheckReport(
     }),
     "moduleChecks" to jsonArray(compilation?.let { moduleChecks(it, includeWork) }.orEmpty()),
     *listOfNotNull(
-        dependencyReads?.let { "dependencyReads" to jsonStrings(it) },
-        tacticTrace?.let { "tacticTrace" to jsonArray(it.map(::tacticJson)) },
+        observations?.dependencyReads?.let { "dependencyReads" to jsonStrings(it) },
+        observations?.tacticTrace?.let { "tacticTrace" to jsonArray(it.map(::tacticJson)) },
+        observations?.contextTrace?.let { "contextTrace" to jsonArray(it.map(::contextJson)) },
     ).toTypedArray(),
 )
+
+internal fun PrintStream.printObservations(observations: LogicObservations?) {
+    observations?.dependencyReads?.forEach(::println)
+    observations?.tacticTrace?.forEach(::printTacticTrace)
+    observations?.contextTrace?.forEach(::printContextTrace)
+}
+
+private fun contextJson(trace: ContextTrace) = jsonObject(
+    "span" to spanJson(trace.span), "kind" to jsonString(trace.kind), "target" to jsonString(trace.target),
+    "via" to jsonStrings(trace.via), "result" to jsonString(trace.result), "choices" to jsonStrings(trace.choices),
+    "scopes" to jsonArray(trace.scopes.map { visit ->
+        jsonObject(
+            "depth" to visit.depth.toString(), "bindings" to visit.bindings.toString(),
+            "parentEdges" to visit.parentEdges.toString(), "rules" to visit.rules.toString(),
+            "attempts" to visit.attempts.toString(), "candidates" to visit.candidates.toString(),
+        )
+    }),
+)
+
+private fun PrintStream.printContextTrace(trace: ContextTrace) {
+    val via = if (trace.via.isEmpty()) "" else trace.via.joinToString(" -> ", " via ")
+    println("${trace.span} context ${trace.kind} ${trace.target}$via ${trace.result} choices=${trace.choices}")
+    for (visit in trace.scopes) {
+        println("  depth=${visit.depth} bindings=${visit.bindings} parentEdges=${visit.parentEdges} " +
+            "rules=${visit.rules} attempts=${visit.attempts} candidates=${visit.candidates}")
+    }
+}
 
 private fun tacticJson(trace: TacticTrace) = jsonObject(
     "span" to spanJson(trace.span), "tactic" to jsonString(trace.tactic), "result" to jsonString(trace.result),
@@ -77,7 +106,7 @@ private fun tacticJson(trace: TacticTrace) = jsonObject(
     }),
 )
 
-internal fun PrintStream.printTacticTrace(trace: TacticTrace) {
+private fun PrintStream.printTacticTrace(trace: TacticTrace) {
     println("${trace.span} @${trace.tactic} ${trace.result} generation=${trace.generation} " +
         "output=${trace.output} execution=${trace.execution} peakSavedBranches=${trace.peakSavedBranches}")
     for (event in trace.events) {

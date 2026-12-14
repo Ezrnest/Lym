@@ -610,7 +610,7 @@ class CompilationSession internal constructor(
         val requiresSteps = publication?.requiresSteps == true
         val reuse = observations == null && !requiresSteps
         val artifacts = if (reuse) replayCache?.Request() else null
-        // Workspace goals and tactic traces need no observations inside the bundled Prelude.
+        // Workspace goals and execution traces need no observations inside the bundled Prelude.
         // Observations never publish a snapshot, even after successfully checking the goal.
         val sharedPrelude = when {
             prelude || preludeRoot != null -> null

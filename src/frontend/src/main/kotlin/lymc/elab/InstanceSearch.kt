@@ -13,6 +13,7 @@ import lymc.core.withoutInnerBinders
 import lymc.elab.LexicalContextResolution.Ambiguous
 import lymc.elab.LexicalContextResolution.Missing
 import lymc.elab.LexicalContextResolution.Selected
+import lymc.frontend.ContextTrace
 import lymc.frontend.SourceShape
 import lymc.frontend.SourceSpan
 import lymc.signature.CallPhase
@@ -21,7 +22,7 @@ import lymc.sir.NominalUpcast
 import lymc.sir.RecordFieldBinding
 
 /** An incomplete search cannot justify choosing a weaker overload or an outer binding. */
-internal class IncompleteInstanceSearch(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+internal class IncompleteInstanceSearch(span: SourceSpan, val outcome: String, message: String) : LogicDiagnostic(span, message)
 
 internal data class ScopedInstanceRule(val rule: InstanceRule, val depth: Int)
 
@@ -75,6 +76,8 @@ internal class LexicalContextSearch(
     private val grouping: FunctionGrouping, private val project: (LymTerm, LymTerm) -> NominalUpcast?,
     includeGhostValues: Boolean, rules: List<ScopedInstanceRule>,
     private val outputs: Map<LName, Set<Int>> = emptyMap(),
+    private val onContext: ((ContextTrace) -> Unit)? = null,
+    private val kind: String = "argument",
     private val parents: ((LRecordClass) -> List<RecordFieldBinding>)? = null,
 ) {
     private val bindings = scope.visibleContextBindings()
@@ -107,25 +110,54 @@ internal class LexicalContextSearch(
     }
 
     fun resolve(expected: ContextGoal): LexicalContextResolution {
-        if (builders.isEmpty()) return search(expected)
-        if (active.any { it.sameKey(kernel, scope.context, expected) }) fail("cycle", expected)
-        if (active.size >= MAX_DEPTH) fail("budget exhausted (depth $MAX_DEPTH)", expected)
+        val observe = onContext ?: return resolveGoal(expected, null)
+        val visits = mutableListOf<ContextTrace.Scope>()
+        var outcome = "failed"
+        var choices = emptyList<String>()
+        try {
+            val result = resolveGoal(expected, visits)
+            when (result) {
+                is Selected -> {
+                    outcome = result.evidence.match.name.lowercase()
+                    choices = listOf(result.name)
+                }
+                is Ambiguous -> {
+                    outcome = "ambiguous"
+                    choices = result.names
+                }
+                is Missing -> outcome = "missing"
+            }
+            return result
+        } catch (failure: IncompleteInstanceSearch) {
+            outcome = failure.outcome
+            throw failure
+        } finally {
+            observe(ContextTrace(span, kind, expected.describe(), path.toList(), outcome, choices, visits))
+        }
+    }
+
+    private fun resolveGoal(expected: ContextGoal, visits: MutableList<ContextTrace.Scope>?): LexicalContextResolution {
+        if (builders.isEmpty()) return search(expected, visits)
+        if (active.any { it.sameKey(kernel, scope.context, expected) }) fail(expected)
+        if (active.size >= MAX_DEPTH) fail(expected, "depth $MAX_DEPTH")
         active.add(expected)
         try {
-            return search(expected)
+            return search(expected, visits)
         } finally {
             active.removeLast()
         }
     }
 
-    private fun fail(reason: String, expected: ContextGoal, role: String? = null): Nothing {
+    private fun fail(expected: ContextGoal, limit: String? = null, role: String? = null): Nothing {
+        val outcome = if (limit == null) "cycle" else "exhausted"
+        val reason = if (limit == null) "cycle" else "budget exhausted ($limit)"
         val route = if (role == null) path else path + role
-        throw IncompleteInstanceSearch(span, "instance search $reason for ${expected.describe()}" +
+        throw IncompleteInstanceSearch(span, outcome, "instance search $reason for ${expected.describe()}" +
             if (route.isEmpty()) "" else " via ${route.joinToString(" -> ")}")
     }
 
     private fun spend(expected: ContextGoal, role: String? = null) {
-        if (--remaining < 0) fail("budget exhausted ($MAX_ATTEMPTS attempts)", expected, role)
+        if (--remaining < 0) fail(expected, "$MAX_ATTEMPTS attempts", role)
     }
 
     private fun record(head: LymTerm.Const): LRecordClass? =
@@ -134,25 +166,27 @@ internal class LexicalContextSearch(
     /** A role is a checked field of the actual value. Keep distinct paths even when they visit the
      * same record family. Only the resulting dictionary terms determine whether paths coincide. */
     private fun collectParents(
-        receiver: Selected, type: LymTerm, expected: ContextGoal, candidates: MutableList<Selected>, length: Int = 0,
+        receiver: Selected, type: LymTerm, expected: ContextGoal, candidates: MutableList<Selected>,
+        visit: ContextTrace.Scope?, length: Int = 0,
     ) {
         val (head, arguments) = familyApplication(type)
         val family = record(head ?: return) ?: return
         val fields = visibleParents.getOrPut(head.name) { checkNotNull(parents)(family) }
         for (binding in fields) {
             val name = "${receiver.name}.${binding.projection.value.substringAfterLast('.')}"
-            if (length >= MAX_DEPTH) fail("budget exhausted (parent depth $MAX_DEPTH)", expected, name)
+            if (length >= MAX_DEPTH) fail(expected, "parent depth $MAX_DEPTH", name)
             spend(expected, name)
+            visit?.let { it.parentEdges++ }
             val field = ResolvedProjection(binding, head.levels, arguments)
             val value = ContextEvidence.Projected(receiver.evidence, field)
             val selected = Selected(name, receiver.depth, value)
             val result = kernel.infer(scope.context, value.term)
             if (expected.matches(kernel, scope.context, result)) candidates.add(selected)
-            else collectParents(selected, kernel.whnf(scope.context, result), expected, candidates, length + 1)
+            else collectParents(selected, kernel.whnf(scope.context, result), expected, candidates, visit, length + 1)
         }
     }
 
-    private fun search(expected: ContextGoal): LexicalContextResolution {
+    private fun search(expected: ContextGoal, visits: MutableList<ContextTrace.Scope>?): LexicalContextResolution {
         var missing = Missing()
         val exactType = (expected as? ContextGoal.Exact)?.type
         val target by lazy(LazyThreadSafetyMode.NONE) { exactType?.let { kernel.whnf(scope.context, it) } }
@@ -163,7 +197,9 @@ internal class LexicalContextSearch(
             }
         }
         for (depth in depths) {
+            val visit = visits?.let { ContextTrace.Scope(depth).also(it::add) }
             val typed = bindings[depth].orEmpty().map { binding ->
+                visit?.let { it.bindings++ }
                 val slot = bound(scope.bindings.lastIndex - binding.position)
                 binding to kernel.infer(scope.context, slot)
             }
@@ -173,7 +209,7 @@ internal class LexicalContextSearch(
                 if (!expected.matches(kernel, scope.context, type)) null
                 else Selected(binding.name, depth, binding.local())
             }
-            choose(expected, exact)?.let { return it }
+            choose(expected, exact, visit)?.let { return it }
             val projected = mutableListOf<Selected>()
             for ((binding, type) in typed) {
                 if (exactType != null) project(type, exactType)?.let { view ->
@@ -182,16 +218,18 @@ internal class LexicalContextSearch(
                         kernel.whnf(scope.context, type), exactType, view.apply(local.term), local.shape))
                 }
                 if (parents != null && targetRecord != null) collectParents(Selected(binding.name, depth, binding.local()),
-                    kernel.whnf(scope.context, type), expected, projected)
+                    kernel.whnf(scope.context, type), expected, projected, visit)
             }
-            choose(expected, projected)?.let { return it }
+            choose(expected, projected, visit)?.let { return it }
 
             val rules = builders[depth] ?: continue
             val family = targetRecord ?: continue
             val applicable = mutableListOf<Selected>()
             for ((rule, _) in rules) {
+                visit?.let { it.rules++ }
                 if (rule.resultFamily.name != family.name) continue
                 spend(expected)
+                visit?.let { it.attempts++ }
                 val result = attempt(rule, expected, target, depth) ?: continue
                 when (result) {
                     is Selected -> applicable += result
@@ -199,13 +237,16 @@ internal class LexicalContextSearch(
                     is Missing -> if (missing.premise == null) missing = result
                 }
             }
-            choose(expected, applicable)?.let { return it }
+            choose(expected, applicable, visit)?.let { return it }
         }
         return missing
     }
 
-    private fun choose(expected: ContextGoal, candidates: List<Selected>): LexicalContextResolution? {
+    private fun choose(
+        expected: ContextGoal, candidates: List<Selected>, visit: ContextTrace.Scope?,
+    ): LexicalContextResolution? {
         if (candidates.isEmpty()) return null
+        visit?.candidates = candidates.size
         if (candidates.size == 1) return candidates.single()
         val type = when (expected) {
             is ContextGoal.Exact -> expected.type
@@ -215,7 +256,7 @@ internal class LexicalContextSearch(
                     val choices = candidates.zip(types).joinToString { (candidate, actual) ->
                         "${candidate.name}: ${actual.renderDiagnostic()}"
                     }
-                    throw IncompleteInstanceSearch(span,
+                    throw IncompleteInstanceSearch(span, "ambiguous",
                         "ambiguous lexical context for ${expected.describe()} from $choices")
                 }
                 types.first()
@@ -262,7 +303,7 @@ internal class LexicalContextSearch(
                         // A representative can stand in for an overload trial, but must never
                         // determine which dependent obligations are searched or skipped.
                         if (binder.codomain.usesOuterBinder(0)) {
-                            throw IncompleteInstanceSearch(span,
+                            throw IncompleteInstanceSearch(span, "ambiguous",
                                 "ambiguous lexical context for ${binder.domain.renderDiagnostic()} " +
                                 "from ${input.names.joinToString()} via ${path.joinToString(" -> ")}")
                         }
