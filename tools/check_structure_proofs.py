@@ -143,6 +143,37 @@ def context_case(checker, record, *, profile=False):
         audit.verify("completeEvidence", "client.inferredAddition")
 
 
+def unit_rules_case(checker, record, *, profile=False):
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+        laws = {"removeLeft": ["applied", "explicit", "underComposition", "searched"],
+                "removeRight": ["guarded", "simplified"], "changeLeft": ["changed"]}
+        with audit.issue() as issuer:
+            issuer.publish("search", FIXTURES / "heuristic", ["search/Select.lymx"], "search")
+            shutil.rmtree(issuer.directory / "provider")
+            inputs, pin = issuer.publish("category", STRUCTURES, ["category/Category.lymx", "category/Units.lymx"])
+            for law in laws:
+                issuer.export(f"category.{law}", inputs, pin)
+            shutil.rmtree(issuer.directory / "provider")
+            client = issuer.sources(STRUCTURES, "client", ["client/Units.lymx"], issuer.libraries)
+            check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
+                ("ambiguous", "@exact(removeLeft.{w, z}(C, x, y, f))", "@apply(removeLeft)", ["does not match"]),
+                ("incompatible", "2, 1", "1, 2", ["does not match"]),
+                ("ambiguousGuard", "w + 1, w + 1 + 1", "w, imax(w + 1, w)", ["no matching rule"]),
+                ("wrongDirection", "h: f == g", "h: g == f", ["no candidate closed"]),
+            ])
+            for names in laws.values():
+                for name in names:
+                    issuer.export(f"client.{name}", client)
+        for rule, names in laws.items():
+            law = f"category.{rule}"
+            audit.verify(f"{rule}Only", f"client.{names[0]}", pending={law: pin})
+            for name in names:
+                audit.verify(name, f"client.{name}", [law], verified=[law])
+        audit.reject("unrelated", "client.changed", ["category.changeLeft", "category.removeLeft"],
+                     "unrelated proof for 'category.removeLeft'")
+
+
 def category_case(checker, record, *, profile=False):
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
         audit = ProofAudit(checker, record, Path(temporary), profile=profile)

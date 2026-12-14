@@ -64,6 +64,47 @@ internal class RuleQueryTest : ReplayCacheFixture() {
         assertContains(failure.message.orEmpty(), "generation budget exhausted")
     }
 
+    @Test fun ruleOccurrencesConstrainUniversesThroughTheCategoryAndItsMorphisms() {
+        fun resource(path: String) = source(path, checkNotNull(javaClass.getResource("/$path")).readText())
+        val search = publish("search/Select.lymx")
+        val files = listOf(resource("category/Category.lymx"), resource("category/Units.lymx"))
+        val archive = root.resolve("category.lymlib")
+        val category = CompilationSession().use { it.publishInterface(files, roots, archive, "category") }
+        files.forEach(Files::delete)
+        val client = resource("client/Units.lymx")
+        val source = client.readText()
+        CompilationSession(listOf(search, LogicLibraryInput(archive, category.sha256))).use { session ->
+            fun check(text: String): CheckedCompilation {
+                client.writeText(text)
+                return session.check(listOf(client), roots)
+            }
+            val checked = check(source)
+            fun uses(law: String, vararg names: String) {
+                for (name in names) {
+                    val target = LName("client.$name")
+                    val replay = checked.selectExport(target.value).owner.replayDependencies(target)
+                    assertEquals(setOf(LName("category.$law")), replay.opaqueTheorems, name)
+                    assertEquals(emptySet(), replay.axioms)
+                }
+            }
+            uses("removeLeft", "applied", "explicit", "underComposition", "searched")
+            uses("removeRight", "guarded", "simplified")
+            uses("changeLeft", "changed")
+            fun reject(original: String, replacement: String, reason: String) {
+                val changed = source.replaceFirst(original, replacement)
+                val failure = assertFailsWith<LogicDiagnostic> { check(changed) }
+                assertContains(failure.message.orEmpty(), reason)
+            }
+            reject("@exact(removeLeft.{w, z}(C, x, y, f))", "@apply(removeLeft)", "does not match")
+            reject("2, 1", "1, 2", "does not match")
+            reject("2, 1", "2, 2", "does not match")
+            reject("w + 1, w + 1 + 1", "w, imax(w + 1, w)", "no matching rule")
+            reject("w + 1, w + 1 + 1", "0, 0", "no matching rule")
+            reject("h: f == g", "h: g == f", "no candidate closed")
+            check(source)
+        }
+    }
+
     @Test fun observationsRepeatTheSearchWithoutBorrowingAClosedProofOrPublishingTheTrial() {
         val inputs = listOf(publish("search/Select.lymx"), publish("one/Choose.lymx"), publish("zero/Choose.lymx"))
         val client = copy("client/Select.lymx")

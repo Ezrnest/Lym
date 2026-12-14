@@ -177,16 +177,6 @@ internal class TelescopeInference(
     fun matchLevel(
         pattern: CoreLevel, actual: CoreLevel, head: LName? = null, source: Int = arguments.size, component: Int = 0,
     ): Boolean {
-        // A rigid family or an invariant sort gives an equality, never a pairing
-        // of max operands. A definition (including a projection) may discard its
-        // levels. Let the caller try unfolding it instead of guessing from its shape.
-        // Proof occurrence matching without an environment remains structural.
-        if (environment != null && (pattern is CoreLevel.Max || pattern is CoreLevel.IMax)) {
-            if (head != null && environment.lookupInductive(head) == null) {
-                return knownLevel(pattern)?.equivalentTo(actual) == true
-            }
-            return constrain(pattern, LevelRelation.EQUAL, actual, head, source, component)
-        }
         return when (pattern) {
             is CoreLevel.Param -> {
                 if (pattern.id !in universeParameters) return pattern.equivalentTo(actual)
@@ -199,14 +189,14 @@ internal class TelescopeInference(
             }
             is CoreLevel.Succ -> actual.normalize().exactPredecessor()?.let { matchLevel(pattern.level, it, head, source, component) }
                 ?: pattern.equivalentTo(actual)
-            is CoreLevel.Max -> if (actual is CoreLevel.Max) {
-                val left = matchLevel(pattern.left, actual.left)
-                matchLevel(pattern.right, actual.right) && left
-            } else pattern.equivalentTo(actual)
-            is CoreLevel.IMax -> if (actual is CoreLevel.IMax) {
-                val left = matchLevel(pattern.left, actual.left)
-                matchLevel(pattern.right, actual.right) && left
-            } else pattern.equivalentTo(actual)
+            is CoreLevel.Max, is CoreLevel.IMax -> {
+                // In ordinary calls a projection or definition can discard its levels.
+                // A proof occurrence requires the same declaration instance as written,
+                // then retries after unfolding. Neither mode pairs operands by position.
+                if (environment != null && head != null && environment.lookupInductive(head) == null) {
+                    knownLevel(pattern)?.equivalentTo(actual) == true
+                } else constrain(pattern, LevelRelation.EQUAL, actual, head, source, component)
+            }
             is CoreLevel.Fixed -> pattern.equivalentTo(actual)
         }
     }

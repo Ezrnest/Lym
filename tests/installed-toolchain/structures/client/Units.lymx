@@ -1,0 +1,44 @@
+package client
+
+import category.*
+import lym.core.*
+import search.useOnly
+
+universe w, z
+
+public theorem applied(C: Category.{2, 1}, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    C.compose(x, y, y, C.id(y), f) == f by proof {
+    @apply(removeLeft)
+}
+
+public theorem underComposition(C: Category.{max(w + 1, z), w}, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    C.compose(x, y, y, C.id(y), C.compose(x, y, y, C.id(y), f)) == f by proof {
+    @rewrite(removeLeft)
+    @apply(removeLeft)
+}
+
+public theorem guarded(C: Category.{w + 1, w + 1 + 1}, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    C.compose(x, x, y, f, C.id(x)) == f by proof {
+    @useOnly(units)
+}
+
+public theorem changed(C: Category.{w + 1, w}, x: C.obj, y: C.obj, f: C.hom(x, y), g: C.hom(x, y), h: f == g):
+    C.compose(x, y, y, C.id(y), f) == g by proof {
+    @useOnly(units)
+}
+
+public theorem explicit(C: Category.{max(w, z), w}, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    C.compose(x, y, y, C.id(y), f) == f by proof {
+    @exact(removeLeft.{w, z}(C, x, y, f))
+}
+
+public theorem searched(C: Category.{imax(w + 1, w), w}, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    C.compose(x, y, y, C.id(y), f) == f by proof {
+    @solve(units)
+}
+
+public theorem simplified(C: Category.{w + 1, w + 1 + 1}, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    C.compose(x, x, y, C.compose(x, x, y, f, C.id(x)), C.id(x)) == f by proof {
+    @simpOnly(removeRight)
+    @exact(refl)
+}

@@ -167,7 +167,14 @@ class TelescopeInferenceTest {
         assertTrue(invariant.levels.isEmpty())
         val occurrence = TelescopeInference(0, listOf(0, 1))
         assertTrue(occurrence.matchLevel(pattern, actual, projection))
+        assertTrue(occurrence.matchLevel(u, w))
+        assertEquals(mapOf(0 to w), occurrence.levels)
+        assertTrue(occurrence.matchLevel(v, w.succ()))
         assertEquals(mapOf(0 to w, 1 to w.succ()), occurrence.levels)
+        val forced = TelescopeInference(0, listOf(0, 1))
+        assertTrue(forced.matchLevel(pattern, w.succ().succ(), projection))
+        assertTrue(forced.matchLevel(u, w.succ()))
+        assertEquals(w.succ().succ(), forced.levels[1])
     }
 
     @Test fun imaxRejectsIncompatibleConditionalUpperAndLowerBoundsInEitherOrder() {

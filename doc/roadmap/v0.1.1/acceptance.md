@@ -207,6 +207,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 四份证明各自只需补入 `binary.swap`。移走源码、完整库和缓存后，用 6,033 字节的提供方附件逐份补证，均无未核验依赖、无公理。例如 `client.joined` 为 11,022 字节，加入附件后独立核验用时 2.12 秒。与条件简化项目共同运行 `--profile --jobs 2` 时，整个客户文件的首次检查、会话内复查和新进程恢复分别为 1,194、2 和 1,119 毫秒，重新细化的声明数依次为 4、0 和 0。
 
+### 规则应用与层级
+
+`--case unitRules` 独立发布[按组选择规则的策略](../../../tests/installed-toolchain/heuristic/search/Select.lymx)和[范畴单位律](../../../tests/installed-toolchain/structures/category/Units.lymx)。[七条客户定理](../../../tests/installed-toolchain/structures/client/Units.lymx)分别使用直接应用、显式实例、在复合内部重写、搜索、按组预览、重复化简和带前提的规则。层级不兼容、最大值仍有多解、条件为零时可能有多解，以及给出反向前提均被拒绝。
+
+和 `polynomial`、`heuristic` 一同运行，`--jobs 3` 下共 20 份附件，整组用时 46.63 秒。单位律项目占十份。移走源码、完整库和缓存后，每条客户定理只需所选的那一条单位律。例如 `client.changed` 为 43,193 字节，补入 35,080 字节的 `category.changeLeft` 后用时 1.87 秒，无公理或待补依赖。再附上同组的 `category.removeLeft` 会被判为无关。与 `schedule`、`retry` 合跑 `--profile --jobs 3` 时，客户文件首次检查、会话内复查和新进程恢复分别为 1,442、3 和 1,372 毫秒，客户声明定型次数分别为 7、0 和 0。
+
 ### 规则组的安装版记录
 
 加入显式组后重新运行 [Fold 验收](../../../tools/check_installed_toolchain.py)，移走提供方源码后的客户检查用时 1.09 秒，重放 `customer.groupedAppend` 用时 1.74 秒。用 `@solve()` 去掉显式选择后，检查器在原调用行报告没有可用证据。八个反例全部按预期拒绝。

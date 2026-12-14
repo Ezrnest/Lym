@@ -11,6 +11,7 @@ import lymc.core.LymTerm
 import lymc.core.PROP_SORT_LEVEL
 import lymc.core.abstractOccurrences
 import lymc.core.bound
+import lymc.core.equivalentTo
 import lymc.core.instantiateArguments
 import lymc.core.termDependencies
 import lymc.core.weaken
@@ -115,6 +116,9 @@ internal fun rewriteEqualityGoal(
     return check(unreduced, to)
 }
 
+private fun LymTerm.Const.sameInstance(other: LymTerm.Const): Boolean =
+    name == other.name && levels.size == other.levels.size && levels.indices.all { levels[it].equivalentTo(other.levels[it]) }
+
 /** Use conversion to find the endpoint without normalizing unrelated parts of the motive. */
 private fun exposeOccurrences(
     queries: CoreTypeQueries,
@@ -136,7 +140,7 @@ private fun exposeOccurrences(
     val instantiated = instantiateCaseMotive(goal)
     if (instantiated !== goal) expose(instantiated)?.let { return it }
     val (candidateHead, candidateArguments) = familyApplication(goal)
-    if (candidateHead == head && candidateArguments.size == arity) {
+    if (candidateHead != null && candidateArguments.size == arity && candidateHead.sameInstance(head)) {
         val matches = try {
             queries.isDefEq(context, queries.infer(context, localEndpoint), goal, localEndpoint)
         } catch (_: CoreKernelException) {

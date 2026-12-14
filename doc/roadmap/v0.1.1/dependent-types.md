@@ -34,6 +34,8 @@
 
 [范畴客户](../../../tests/installed-toolchain/structures/client/FunctorCategory.lymx)用不公开计算方程的 `guardedTarget` 核对显式与推断实参。令 `t = imax(w + 1,w)`，`imax(w,?v) = t` 唯一确定 `?v = t`。反过来 `imax(?v,w) = t` 既能取 `?v = t` 又能取 `?v = w + 1`。结果中的投影或可展开别名不能再按操作数的位置猜出后一个实例。[回调凭据](../../../prelude/lym/program/semantics/callable/ScopedClosure.lymx)中仅凭 `max(h,u)` 和 `u` 也不能还原 `h`，两个凭据定义的调用均显式传入 `.{h,u}`。
 
+[单位律规则](../../../tests/installed-toolchain/structures/category/Units.lymx)把同样的约束放到证明中。`removeLeft` 的范畴要求 `max(u,v)` 和 `u`，`removeRight` 要求 `u` 和 `imax(v,u)`。[客户](../../../tests/installed-toolchain/structures/client/Units.lymx)从复合态射中推断这个范畴和端点。规则匹配在当前写法上约束所选的声明实例，展开后可另试。`max(w, max(w + 1, z))` 与 `max(w + 1, z)` 等价，可以在复合内部重写。`imax(v, w) = imax(w + 1, w)` 仍不足以选定 `v`。另见[规则应用与层级](acceptance.md#规则应用与层级)。
+
 **后继层级。** 对 `?v + 1 = max(1, u + 1)`，[前端回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)从实际层级取得候选前驱 `u`，再核对加一后在所有赋值下都与原式相等。同一核对用于归纳族匹配、上下界传播和实参的最小层级推断。`max(1, u)` 虽然恒正，却不能直接取 `u` 为前驱。
 
 [推断回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)覆盖不同约束之间的传播及候选失败后的回滚。[源码回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)核对较宽的预期结果不会覆盖刚性族实例。遇到缺失层级时，[调用推断](../../../src/frontend/src/main/kotlin/lymc/elab/TelescopeInference.kt)可列出主约束和至多三条相关条件。实参按声明槽位编号，预期结果另列。普通调用附参数名和位置，[效果调用](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)核对调换具名实参后的槽位。试探失败后同步撤销候选绑定的来源。仍待处理需要联合多个未定条件的层级约束。无法确定实参时要求显式层级。内核始终接收完整层级实参。

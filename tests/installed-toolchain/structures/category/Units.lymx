@@ -1,0 +1,23 @@
+package category
+
+import lym.core.*
+
+universe u, v
+
+public theorem removeLeft(C: Category.{max(u, v), u}, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    C.compose(x, y, y, C.id(y), f) == f by proof {
+    @exact(C.leftId(x, y, f))
+}
+
+public theorem removeRight(C: Category.{u, imax(v, u)}, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    C.compose(x, x, y, f, C.id(x)) == f by proof {
+    @exact(C.rightId(x, y, f))
+}
+
+public theorem changeLeft(C: Category.{max(u, v), u}, x: C.obj, y: C.obj,
+    f: C.hom(x, y), g: C.hom(x, y), h: f == g):
+    C.compose(x, y, y, C.id(y), f) == g by proof {
+    @exact(eqTrans(C.compose(x, y, y, C.id(y), f), f, g, C.leftId(x, y, f), h))
+}
+
+public rulegroup units { removeLeft, removeRight, changeLeft }

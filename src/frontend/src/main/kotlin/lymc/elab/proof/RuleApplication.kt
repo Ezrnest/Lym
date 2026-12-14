@@ -17,6 +17,7 @@ import lymc.core.instantiateLevels
 import lymc.core.normalize
 import lymc.core.outerBinders
 import lymc.core.weaken
+import lymc.elab.LevelRelation
 import lymc.elab.TelescopeInference
 import lymc.elab.specializeTelescope
 
@@ -358,8 +359,11 @@ internal class RuleApplicationMatcher(
             val known = inference.arguments[index] ?: continue
             val actual = queries.infer(context, known)
             val expected = parameters[index].type
-            inference.match(expected, actual, index)
-            inference.match(expected, queries.whnf(context, actual), index)
+            if (!inference.match(expected, actual, index, sort = LevelRelation.AT_LEAST)) {
+                val reduced = queries.whnf(context, actual)
+                if (reduced != actual) inference.match(expected, reduced, index, sort = LevelRelation.AT_LEAST)
+            }
         }
+        inference.inferArgumentSorts()
     }
 }
