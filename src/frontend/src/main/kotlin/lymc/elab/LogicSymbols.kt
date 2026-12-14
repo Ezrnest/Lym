@@ -11,6 +11,7 @@ import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
 import lymc.frontend.ordinaryCallableSpelling
 import lymc.frontend.sourceCallableSignature
+import lymc.frontend.sourceFileName
 import lymc.sir.NominalMemberKind
 
 /** A lexically resolved name whose declaration has not yet been checked in this package transaction. */
@@ -128,11 +129,18 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
 }
 
 /** Source spellings are independent of file-private kernel identities. */
-fun logicDeclarationName(packageName: String?, sourcePath: String?, spelling: String, visibility: Visibility): LName {
+fun logicDeclarationName(
+    packageName: String?, sourcePath: String?, spelling: String, visibility: Visibility, fileOrdinal: Int = 0,
+): LName {
     val owner = buildList {
         packageName?.let(::add)
         if (visibility == Visibility.PRIVATE) {
-            add("\$private" + HexFormat.of().formatHex(requireNotNull(sourcePath).toByteArray(Charsets.UTF_8)))
+            val file = requireNotNull(sourcePath).sourceFileName()
+            // The NUL separators cannot occur in a source path. Keep the
+            // original package-relative names for single-root packages.
+            val slot = if (fileOrdinal == 0) file else "\u0000$fileOrdinal\u0000$file"
+            val path = if (packageName.isNullOrEmpty()) slot else packageName.replace('.', '/') + "/" + slot
+            add("\$private" + HexFormat.of().formatHex(path.toByteArray(Charsets.UTF_8)))
         }
         add(spelling)
     }
@@ -175,7 +183,7 @@ fun logicSymbolsByDeclaration(
                         val signature = sourceCallableSignature(root.typeParams, root.params,
                             owner = program.packageName, references = scope.references(program))
                         logicDeclarationName(program.packageName, program.sourcePath,
-                            "${root.extensionMemberName}\$overload$signature", root.visibility)
+                            "${root.extensionMemberName}\$overload$signature", root.visibility, scope.fileOrdinal(program))
                     }
                     root.name != symbol.spelling -> symbol.name
                     else -> null
@@ -238,7 +246,7 @@ private fun logicSymbols(
     if (visibility == Visibility.PRIVATE && program.sourcePath == null) {
         throw LogicDiagnostic(decl.span, "private declaration requires a source file identity")
     }
-    val name = logicDeclarationName(program.packageName, program.sourcePath, spelling, visibility)
+    val name = logicDeclarationName(program.packageName, program.sourcePath, spelling, visibility, scope.fileOrdinal(program))
     return buildList {
         val implicits = when (decl) {
             is ProofDecl -> decl.typeParams.size

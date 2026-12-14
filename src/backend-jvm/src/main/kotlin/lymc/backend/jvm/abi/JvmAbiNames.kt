@@ -19,8 +19,8 @@ private fun identifierPart(source: String): String = buildString {
     }
 }
 
-/** File-private names include the original location in their checked identity. Retain the filename
- * for disambiguation, without exposing absolute paths in JVM identifiers. */
+/** Use the private declaration's file stem (including its duplicate ordinal, if any).
+ * The package is already represented by the surrounding JVM namespace. */
 internal fun jvmClassName(qualifiedName: String): String {
     val parts = qualifiedName.split('.')
     val owner = parts.dropLast(1)

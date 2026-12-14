@@ -61,6 +61,59 @@ import org.junit.jupiter.api.io.TempDir
 class ThinLibraryInterfaceTest {
     @TempDir lateinit var root: Path
 
+    @Test fun publishingAnOpaqueRepresentationDoesNotDependOnTheBuildDirectory() {
+        fun publish(dir: String, kind: String): ByteArray {
+            val provider = root.resolve(dir)
+            val source = provider.resolve("boxes").createDirectories().resolve("Box.lym")
+            source.writeText("""
+                package boxes
+                import lym.core.*
+                private class Cell<A: Type>(var item: A, val tag: $kind)
+                public inductive class Box<A: Type>: Type {
+                    private case pack(cell: Cell<A>): Box<A>
+                }
+            """.trimIndent())
+            val archive = provider.resolve("interface.lymlib")
+            CompilationSession().use { it.publishInterface(listOf(source), listOf(provider), archive) }
+            return Files.readAllBytes(archive)
+        }
+
+        val original = publish("original", "Nat")
+        assertContentEquals(original, publish("elsewhere/release", "Nat"))
+        assertFalse(original.contentEquals(publish("different", "Bool")))
+    }
+
+    @Test fun privateSymbolsOfTwoRootsWithTheSameFilenameRemainDistinctAfterSnapshotReplay() {
+        val roots = listOf("first", "second").map { root.resolve(it) }
+        val providers = roots.mapIndexed { i, dir ->
+            dir.resolve("cells").createDirectories().resolve("Cell.lymx").also { source ->
+                source.writeText("""
+                    package cells
+                    private fun hidden(): Nat #transparent = $i
+                    public fun read$i(): Nat #transparent = hidden()
+                """.trimIndent())
+            }
+        }
+        val archive = root.resolve("cells.snapshot")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(providers, roots, archive) }
+        providers.forEach { Files.delete(it) }
+        val clientRoot = root.resolve("consumer")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lymx")
+        val source = """
+            package use
+            import cells.*
+            public theorem first(): read0() == 0 by proof { @exact(refl) }
+            public theorem second(): read1() == 1 by proof { @exact(refl) }
+        """.trimIndent()
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(archive, digest))).use { compiler ->
+            client.writeText(source)
+            val claim = compiler.check(listOf(client), listOf(clientRoot)).selectExport("use.second")
+            claim.owner.replay(claim.name)
+            client.writeText(source.replace("read1() == 1", "read0() == 1"))
+            assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+        }
+    }
+
     @Test fun publishedCurriedFunctionsKeepDistinctParameterGroupsAcrossAnAlias() {
         val provider = root.resolve("api/Choose.lymx")
         provider.parent.createDirectories()

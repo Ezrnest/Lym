@@ -9,6 +9,7 @@ import lymc.elab.ReceiverMember
 import lymc.elab.ReceiverMemberKind
 import lymc.elab.logicDeclarationName
 import lymc.frontend.ast.Visibility
+import lymc.frontend.privateFileOrdinals
 import lymc.installation.CheckedModule
 import lymc.sir.NominalMemberKind
 
@@ -32,6 +33,11 @@ internal fun PublishedLogicModule.validateInterfaceSymbols() {
 internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScopes>, externalExports: Set<LName>) {
     val files = files
     val ownerByFile = packages.values.flatMap { pkg -> pkg.files.map { pkg.name } }
+    val ordinals = packages.values.flatMap { pkg ->
+        val origins = pkg.files.map { it.origin }
+        val slots = privateFileOrdinals(origins)
+        origins.map(slots::getValue)
+    }
     val visibleImports = scopes.values.flatMapTo(externalExports.toMutableSet()) { it.publicNames }
     for (pkg in packages.values) {
         format(pkg.files.isNotEmpty(), "missing file scopes in '${pkg.name}'")
@@ -53,7 +59,7 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
         val candidate = step.candidate
         val declaration = slot.first()
         val origin = checkNotNull(file).origin
-        val expected = logicDeclarationName(ownerByFile[step.file], origin, declaration.spelling, declaration.visibility)
+        val expected = logicDeclarationName(ownerByFile[step.file], origin, declaration.spelling, declaration.visibility, ordinals[step.file])
         format(
             candidate.replayName == expected && declaration.name == expected &&
                 candidate.exported == (declaration.visibility == Visibility.PUBLIC) &&
@@ -73,7 +79,7 @@ internal fun PublishedLogicModule.validateScope(scopes: Map<String, PackageScope
         }
         for (part in partitions) {
             val owner = part.first()
-            val ownerName = logicDeclarationName(ownerByFile[step.file], origin, owner.spelling, owner.visibility)
+            val ownerName = logicDeclarationName(ownerByFile[step.file], origin, owner.spelling, owner.visibility, ordinals[step.file])
             format(owner.name == ownerName && validDeclarationSpelling(owner.spelling),
                 "inconsistent declaration identity of '$ownerName'")
             for (symbol in part.drop(1)) {
