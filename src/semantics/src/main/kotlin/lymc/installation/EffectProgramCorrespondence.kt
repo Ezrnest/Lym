@@ -18,6 +18,7 @@ import lymc.core.abstractOccurrences
 import lymc.core.equivalentTo
 import lymc.core.firstUniverseParameterOutside
 import lymc.core.instantiateArguments
+import lymc.core.instantiateArgumentsUnder
 import lymc.core.isTypeBinding
 import lymc.core.leq
 import lymc.core.level
@@ -141,11 +142,11 @@ internal class CheckedPartialLoopWorker(
     val signature: SirPartialLoopSignature, private val carriedTypes: List<LymTerm>,
     private val specification: SirLoopRefinement?, private val accessor: (LName) -> LName,
     val universe: CoreLevel, val universeParameters: List<Int>,
-    private val errorCarrier: LymTerm?,
+    private val errorCarrier: LymTerm?, private val typeSlots: List<Int>,
 ) {
     val slot: Int get() = prefix.size
-    fun operands(system: LymTerm, error: LymTerm): EffectPartialLoopOperands =
-        signature.operands(carriedTypes, specification, accessor, listOf(system, error))
+    fun operands(at: (Int) -> LymTerm): EffectPartialLoopOperands =
+        signature.operands(carriedTypes, specification, accessor, listOf(at(0), errorCarrier ?: at(1)) + typeSlots.map(at))
 
     fun unpackState(captures: List<LymTerm>, packet: LymTerm, operands: EffectPartialLoopOperands): List<LymTerm> {
         val refinement = operands.stateRefinement(captures)
@@ -160,13 +161,12 @@ internal class CheckedPartialLoopWorker(
     }
 
     fun step(prefix: List<LymTerm>, accessor: (LName) -> LName): LymTerm {
-        val operands = signature.operands(carriedTypes, specification, accessor, listOf(prefix.first(), errorCarrier ?: prefix[1]))
+        val operands = operands(prefix::get)
         return LymTerm.Lam(operands.argumentType, applyConstant(name, universeParameters.map { CoreLevel.Param(it) },
             prefix.map { it.weaken(1) } + unpackArguments(bound(0), operands.weaken(1))))
     }
 
-    fun again(system: LymTerm, error: LymTerm): LymTerm {
-        val operands = operands(system, error)
+    fun again(operands: EffectPartialLoopOperands): LymTerm {
         val packed = operands.weaken(1)
         val state = packed.stateType(packed.captures(bound(0)))
         return LymTerm.Lam(operands.argumentType, LymTerm.Lam(state, packed.weaken(1).repack(bound(1), bound(0))))
@@ -812,10 +812,12 @@ internal fun checkEffectProgramCorrespondence(
             return scope
         }
         if (loopSignature.captureTypes.withIndex().any { (index, domain) ->
-                domain.maxLooseBVarIndex >= index + EffectCore.ambientBinders }) {
+                domain.maxLooseBVarIndex >= index + EffectCore.ambientBinders + typeSlots.size }) {
             reject("partial loop capture uses a binder outside its ambient and fixed arguments")
         }
-        val ambient = staticTypes(prefix.size)
+        fun atPrefix(slot: Int) = bound(prefix.size - 1 - slot)
+        val parameters = typeSlots.map(::atPrefix)
+        val ambient = staticTypes(prefix.size) + parameters
         val captureScope = checkCaptures(loopSignature.captureDomains(ambient), prefix)
         val captures = loopSignature.captures.map {
             (it as? SirValue.Local)?.index ?: reject("partial loop capture needs an actual local slot")
@@ -837,13 +839,25 @@ internal fun checkEffectProgramCorrespondence(
         val carried = loop.carriedTypes.indices.map { slot ->
             val type = nextDomain().withoutInnerBinders(slot)
                 ?: reject("partial loop state cannot depend on a preceding carried value")
-            if (type.maxLooseBVarIndex >= captures.size || type.maxUniverseParameterId >= 0 ||
+            if (type.maxLooseBVarIndex >= captureScope.size || type.maxUniverseParameterId >= 0 ||
                 !isDataType(captureScope, type, level(0))) reject("partial loop state needs a data type on its fixed captures")
-            type
+            // Reconstruct the template in the original type telescope. The
+            // worker prefix also contains registrations, which are not indices.
+            if (type.maxLooseBVarIndex < captures.size) type else {
+                val projected = List(prefix.size) { position ->
+                    val index = typeSlots.indexOf(position)
+                    if (index >= 0) bound(typeSlots.lastIndex - index) else {
+                        if (type.usesOuterBinder(captureScope.size - 1 - position))
+                            reject("partial loop state refers to a hidden registration")
+                        unit
+                    }
+                }
+                type.instantiateArgumentsUnder(projected, captures.size)
+            }
         }
         val worker = CheckedPartialLoopWorker(control.ordinal, name, prefix, loopSignature, carried,
-            control.refinement, argumentAccessor, workUniverse, sir.universeParameters, coreCarrier)
-        val operands = worker.operands(ambient[0], ambient[1])
+            control.refinement, argumentAccessor, workUniverse, sir.universeParameters, coreCarrier, typeSlots)
+        val operands = worker.operands(::atPrefix)
         val captureValues = captures.indices.reversed().map(::bound)
         val frozenValues = mutableListOf<LymTerm>()
         for (capture in frozen) {
@@ -851,22 +865,22 @@ internal fun checkEffectProgramCorrespondence(
             kernel.checkTerm(captureScope, value, capture.type.instantiateArguments(frozenValues))
             frozenValues.add(value)
         }
-        operands.stateRefinement(captureValues)?.let {
+        operands.stateRefinement(captureValues, captures.size)?.let {
             kernel.checkTerm(captureScope, it.predicate, LymTerm.Pi(it.data, prop()))
         }
-        val exitTemplate = loopSignature.actionType
-        if (exitTemplate.maxLooseBVarIndex >= captures.size ||
+        val exitTemplate = loopSignature.actionType.instantiateArgumentsUnder(parameters, captures.size)
+        if (loopSignature.actionType.maxLooseBVarIndex >= captures.size + typeSlots.size ||
             !isPayloadType(captureScope, exitTemplate)) reject("partial loop result does not fit the computation universe")
         val dataScope = operands.stateDomains.fold(captureScope) { scope, type -> scope.extend(null, type) }
         val fixed = captureValues.map { it.weaken(carried.size) }
-        val refinement = operands.stateRefinement(fixed)
+        val refinement = operands.stateRefinement(fixed, captures.size + carried.size)
         val iterationScope = if (refinement == null) dataScope else {
             nextDomain()
-            val dataPacket = EffectCallOperands.pack(operands.carriedAt(fixed), carried.indices.reversed().map(::bound))
+            val dataPacket = EffectCallOperands.pack(operands.carriedAt(fixed, captures.size + carried.size), carried.indices.reversed().map(::bound))
             dataScope.extend(null, refinement.goal(dataPacket))
         }
         val localDepth = iterationScope.size - captureScope.size
-        val state = operands.stateType(captureValues.map { it.weaken(localDepth) })
+        val state = operands.stateType(captureValues.map { it.weaken(localDepth) }, captures.size + localDepth)
         val action = EffectRegionResult(state, exitTemplate.weaken(localDepth), workUniverse = workUniverse).type
         val signature = apply(coreHead(EffectCore.computation), staticTypes(iterationScope.size) + action)
         var type = signature
@@ -1886,7 +1900,7 @@ internal fun checkEffectProgramCorrespondence(
                     if (control is SirLoopControl.Partial) {
                         val auxiliary = partialLoops[control.ordinal]
                         val worker = auxiliary.worker
-                        val format = worker.operands(system(scopeSize), error(scopeSize))
+                        val format = worker.operands { position -> bound(scopeSize - 1 - position) }
                         val invoke = operands(first, coreHead(EffectCore.invoke), 6)
                         if (invoke.take(5) != staticTypes(scopeSize) + listOf(format.argumentType, format.resultFamily,
                                 bound(scopeSize - 1 - worker.slot))) {

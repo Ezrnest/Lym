@@ -10,7 +10,6 @@ import lymc.installation.PureRuntimeFunction
 import lymc.installation.RuntimeCall
 import lymc.installation.RuntimeCallable
 import lymc.installation.RuntimeCallTarget
-import lymc.installation.RuntimeDataType
 import lymc.installation.RuntimeNominalClassTemplate
 import lymc.installation.RuntimeNominalType
 import lymc.installation.RuntimeValueType
@@ -1067,8 +1066,8 @@ class CheckedEffectMir private constructor(
                         val carried = end.carriedTypes.indices.map { slot ->
                             val nominal = source.localStateNominalTypeOf(end, slot)
                             if (nominal == null) {
-                                MirEffectType.Data((source.runtimeLocalStateTypeOf(end, slot) as? RuntimeDataType).toEffectData()
-                                    ?: reject("unsupported loop state type at slot ${slot + 1}"))
+                                resultOf(source.runtimeLocalStateTypeOf(end, slot))?.effectOperandType()
+                                    ?: reject("unsupported loop state type at slot ${slot + 1}")
                             } else {
                                 verifyLayout(nominal)
                                 MirEffectType.Nominal(nominal.mirIdentity())

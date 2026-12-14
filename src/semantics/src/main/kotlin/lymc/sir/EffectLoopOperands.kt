@@ -5,6 +5,7 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.instantiateArgumentsUnder
 import lymc.core.level
 import lymc.core.succ
 import lymc.core.weaken
@@ -102,7 +103,7 @@ fun SirLoopRefinement.lexicalState(
 /** An outlined worker takes fixed captures and state indexed by those captures. */
 class EffectPartialLoopOperands internal constructor(
     private val signature: SirPartialLoopSignature,
-    /** Templates under the fixed captures alone, never under earlier state fields. */
+    /** Templates under source parameters and fixed captures, never under earlier state fields. */
     private val carried: List<LymTerm>,
     private val refinement: SirLoopRefinement?,
     private val accessor: (LName) -> LName,
@@ -114,10 +115,13 @@ class EffectPartialLoopOperands internal constructor(
         signature.captures.indexOf(frozen.local).also { require(it >= 0) }
     }
     private val indexed = carried.any { it.maxLooseBVarIndex >= 0 }
-    val stateDomains: List<LymTerm> get() = carried.mapIndexed { slot, type -> type.weaken(slot) }
+    private val parameters = ambient.drop(EffectCore.ambientBinders)
+    val stateDomains: List<LymTerm> get() = carried.mapIndexed { slot, type ->
+        type.instantiateArgumentsUnder(parameters, signature.captures.size).weaken(slot)
+    }
     val argumentLayout = EffectLoopArguments(listOf(captureLayout.type,
         stateType(if (indexed || frozenIndices.isNotEmpty()) captureLayout.unpack(bound(0), accessor, addedBinders = 1)
-            else emptyList())), scopeSize)
+            else emptyList(), addedBinders = 1)), scopeSize)
     val argumentType: LymTerm get() = argumentLayout.type
     val resultFamily = LymTerm.Lam(argumentType, resultAt(bound(0), addedBinders = 1))
 
@@ -127,14 +131,17 @@ class EffectPartialLoopOperands internal constructor(
     fun weaken(count: Int): EffectPartialLoopOperands = if (count == 0 || scopeSize == 0) this else
         inAmbient(ambient.map { it.weaken(count) })
 
-    fun carriedAt(captures: List<LymTerm>): List<LymTerm> =
-        if (!indexed) carried else carried.map { it.instantiateArguments(captures) }
+    private fun inputs(captures: List<LymTerm>, addedBinders: Int): List<LymTerm> =
+        if (parameters.isEmpty()) captures else parameters.map { it.weaken(addedBinders) } + captures
 
-    fun stateRefinement(captures: List<LymTerm>): EffectValueRefinement? =
-        refinement?.lexicalState(carriedAt(captures), frozenIndices.map(captures::get), accessor)
+    fun carriedAt(captures: List<LymTerm>, addedBinders: Int = 0): List<LymTerm> =
+        if (!indexed) carried else carried.map { it.instantiateArguments(inputs(captures, addedBinders)) }
 
-    fun stateType(captures: List<LymTerm>): LymTerm =
-        stateRefinement(captures)?.type ?: EffectCallOperands.argumentType(carriedAt(captures))
+    fun stateRefinement(captures: List<LymTerm>, addedBinders: Int = 0): EffectValueRefinement? =
+        refinement?.lexicalState(carriedAt(captures, addedBinders), frozenIndices.map(captures::get), accessor)
+
+    fun stateType(captures: List<LymTerm>, addedBinders: Int = 0): LymTerm =
+        stateRefinement(captures, addedBinders)?.type ?: EffectCallOperands.argumentType(carriedAt(captures, addedBinders))
 
     fun pack(captures: List<LymTerm>, state: LymTerm): LymTerm =
         argumentLayout.pack(listOf(captureLayout.pack(captures), state))
@@ -152,5 +159,5 @@ class EffectPartialLoopOperands internal constructor(
 
     fun resultAt(packed: LymTerm, addedBinders: Int = 0): LymTerm =
         if (signature.actionType.maxLooseBVarIndex < 0) signature.actionType
-        else signature.actionType.instantiateArguments(captures(packed, addedBinders))
+        else signature.actionType.instantiateArguments(inputs(captures(packed, addedBinders), addedBinders))
 }

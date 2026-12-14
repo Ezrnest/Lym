@@ -1033,6 +1033,7 @@ internal fun elaborateEffectBody(
     val typePrefixDepth = ambient.bindings.size + typeCount
     val sourceTypeSlots = ambient.bindings.size until typePrefixDepth
     fun callerTypesAt(scope: LogicScope): List<LymTerm> = sourceTypeSlots.map(scope::valueAt)
+    fun loopAmbient(scope: LogicScope) = ambientArgs(scope) + callerTypesAt(scope)
     fun bindTypeParameters(base: LogicScope): LogicScope =
         telescope.typeParameters.foldIndexed(base) { index, scope, binding ->
             scope.extend(binding.nameHint, binding.type, isGhost = true, parameterGroups = sourceParameters.groupedParameters[index])
@@ -4329,9 +4330,10 @@ internal fun elaborateEffectBody(
             reject: ((String) -> Nothing)? = null,
         ): List<SirLoopCapture>? {
             val retainAmbient = target == CaptureScope.WORKER
-            val ambientSlots = if (retainAmbient) (0 until EffectCore.ambientBinders).toList() else emptyList()
-            val captures = read.toMutableSet()
-            for (slot in scope.bindings.lastIndex downTo EffectCore.ambientBinders) {
+            val first = if (retainAmbient) typePrefixDepth else EffectCore.ambientBinders
+            val ambientSlots = if (retainAmbient) (0 until first).toList() else emptyList()
+            val captures = read.filterTo(mutableSetOf()) { it >= first }
+            for (slot in scope.bindings.lastIndex downTo first) {
                 if (slot !in captures) continue
                 val type = scope.bindings[slot].type
                 val reads = if (type.maxLooseBVarIndex < 0) emptyList() else
@@ -4339,10 +4341,10 @@ internal fun elaborateEffectBody(
                 if (type.maxLooseBVarIndex >= slot || !retainAmbient && reads.any { it < EffectCore.ambientBinders }) {
                     return reject?.invoke("this loop capture type needs a local outside its argument scope")
                 }
-                captures.addAll(reads.filter { it >= EffectCore.ambientBinders })
+                captures.addAll(reads.filter { it >= first })
             }
             val ordered = captures.sorted()
-            var captureScope = if (retainAmbient) ambient.context else CoreContext.empty
+            var captureScope = if (retainAmbient) typePrefix.context else CoreContext.empty
             return ordered.mapIndexed { position, slot ->
                 val type = scope.bindings[slot].type
                 val domain = if (type.maxLooseBVarIndex < 0) type else {
@@ -4393,7 +4395,7 @@ internal fun elaborateEffectBody(
                     val domain = scope.bindings[position].type.weaken(scope.bindings.size - position)
                     kernel.whnf(scope.context, kernel.infer(scope.context, domain)) != prop()
                 }
-                if (checkedCaptures(scope, read) == null) return
+                if (checkedCaptures(scope, read, CaptureScope.WORKER) == null) return
                 // A loop packet contains the actual slot. Keep its equality to the initializer
                 // so entry proofs can be transported without replacing a runtime operand.
                 if (observe && dataUniverse(evaluation.result.weaken(1), scope.context) == 0) observeEvaluation(local)
@@ -4533,18 +4535,23 @@ internal fun elaborateEffectBody(
                     val captureBinders = captures.mapIndexed { index, capture ->
                         capture.local.index to bound(captures.lastIndex - index)
                     }.toMap()
-                    val fixed = List(depth) { captureBinders[it] ?: unitValue }
+                    // A worker is already abstracted over the caller's type parameters.
+                    // Keep them in that prefix, outside the per-iteration data packet.
+                    val fixed = List(depth) { slot ->
+                        if (slot in sourceTypeSlots) bound(captures.size + typePrefixDepth - 1 - slot)
+                        else captureBinders[slot] ?: unitValue
+                    }
                     val actionTemplate = actionType.instantiateArguments(fixed)
                     val stateTemplates = types.map { it.instantiateArguments(fixed) }
-                    val captureScope = captures.fold(ambient.context) { current, capture -> current.extend(null, capture.type) }
-                    if (actionTemplate.maxLooseBVarIndex >= captures.size ||
+                    val captureScope = captures.fold(typePrefix.context) { current, capture -> current.extend(null, capture.type) }
+                    if (actionTemplate.maxLooseBVarIndex >= captures.size + typeCount ||
                         !payloadSort(actionTemplate, captureScope, iterationBody.span).leq(encodingUniverse.succ())) {
                         throw LogicDiagnostic(iterationBody.span, "outlined loop result does not fit the computation universe")
                     }
                     val signature = SirPartialLoopSignature(captures.map(SirLoopCapture::local),
                         captures.map(SirLoopCapture::type), actionTemplate)
                     PartialLoopCore(workerIteration, flow, signature,
-                        signature.operands(stateTemplates, refinement, ::accessor, ambientArgs(entryScope)))
+                        signature.operands(stateTemplates, refinement, ::accessor, loopAmbient(entryScope)))
                 }
                 bodyEmission = bodyEmission.copy(loops = bodyEmission.loops.add(encoded), slots = bodyEmission.slots + 1)
                 emit = {
@@ -5084,7 +5091,7 @@ internal fun elaborateEffectBody(
                             kernel.whnf(before.context, type) is LymTerm.Sort) {
                             throw LogicDiagnostic(statement.span, "a mutable local needs a data type indexed by fixed values")
                         }
-                        loopCaptures(before, dependencies, statement.span)
+                        loopCaptures(before, dependencies, statement.span, CaptureScope.WORKER)
                     }
                     kernel.checkTerm(scope.context, initializer.term, type.weaken(added))
                     val variable = MutableLocal(statement.name, type, writeScope, depth = depth)
@@ -5530,7 +5537,7 @@ internal fun elaborateEffectBody(
             check(control.ordinal == loopScopes.size)
             val encoded = bodyEmission.loops[control.ordinal]
             linkedSlots[encoded.slot] = workerAmbient.bindings.size
-            val operands = encoded.core.operands.inAmbient(ambientArgs(workerAmbient))
+            val operands = encoded.core.operands.inAmbient(loopAmbient(workerAmbient))
             loopScopes += workerAmbient to operands
             workerAmbient = workerAmbient.extend(null,
                 EffectCore.functionHandle(ambientArgs(workerAmbient)[0], operands.resultFamily, encodingUniverse))
@@ -5564,13 +5571,14 @@ internal fun elaborateEffectBody(
             val (core, _, signature) = encoded.core
             val (base, layout) = loopScopes[control.ordinal]
             val stateDomains = layout.stateDomains
-            val argumentTypes = signature.captureDomains(ambientArgs(base)) + stateDomains
+            val argumentTypes = signature.captureDomains(loopAmbient(base)) + stateDomains
             val dataScope = argumentTypes.fold(base) { scope, type -> scope.extend(null, type) }
             val fixed = signature.captures.indices.map { index -> bound(argumentTypes.lastIndex - index) }
-            val state = layout.weaken(argumentTypes.size).stateRefinement(fixed)
+            val inScope = layout.weaken(argumentTypes.size)
+            val state = inScope.stateRefinement(fixed)
             val args = stateDomains.indices.reversed().map(::bound)
             val loopScope = if (state == null) dataScope else
-                dataScope.extend(null, state.goal(EffectCallOperands.pack(layout.carriedAt(fixed), args)), isGhost = true)
+                dataScope.extend(null, state.goal(EffectCallOperands.pack(inScope.carriedAt(fixed), args)), isGhost = true)
             val ghost = loopScope.bindings.size - dataScope.bindings.size
             val captures = signature.captures.mapIndexed { index, value ->
                 (value as SirValue.Local).index to bound(argumentTypes.lastIndex - index + ghost)

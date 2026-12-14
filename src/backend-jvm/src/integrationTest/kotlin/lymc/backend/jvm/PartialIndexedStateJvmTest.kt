@@ -21,6 +21,36 @@ import org.junit.jupiter.api.io.TempDir
 class PartialIndexedStateJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aGenericAccumulatorCarriesOnlyValuesBetweenIterations() {
+        val source = root.resolve("acc").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package acc
+            import lym.core.*
+
+            public fun iterate<A: Type>(initial: A, f: A -> A, count: Size): A #nothrow {
+                var value: A = initial
+                var i: Size = 0
+                while (i < count) {
+                    value = f(value)
+                    i = i + 1
+                }
+                return value
+            }
+            public fun entry(n: Nat): Pair<Nat,Bool> #nothrow =
+                (iterate<Nat>(n,{ x -> Nat.Succ(x) },3),iterate<Bool>(false,{ b -> !b },0))
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("acc.entry"))
+        val mir = lowerEffectToMir(entry)
+        val checked = CheckedEffectMir.verifyErasure(entry, mir)
+        val worker = mir.functions.single { f -> f.blocks.any { it.terminator is MirEffectTerminator.Loop } }
+        val loop = worker.blocks.map { it.terminator }.filterIsInstance<MirEffectTerminator.Loop>().single()
+        assertEquals(2, worker.blocks.single { it.id == loop.enter.target }.parameters.size)
+        val jar = root.resolve("acc.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(10, false)", runtime.display(7)) }
+    }
+
     @Test fun anOutlinedLoopKeepsDistinctIndicesWithTheSameErasedLayout() {
         val source = root.resolve("indexed").createDirectories().resolve("Entry.lym")
         source.writeText("""

@@ -84,7 +84,7 @@ internal fun groupNormalExitGoals(
         val error = sir.coreErrorType ?: initial.at(1)
         val capabilities = calls.peers.map { name ->
             val loop = loopNames[name]
-            val family = loop?.operands(system, error)?.resultFamily ?: workers.getValue(name).let { peer ->
+            val family = loop?.operands(initial::at)?.resultFamily ?: workers.getValue(name).let { peer ->
                 peer.arguments.resultFamily(peer.returnType, accessor)
             }
             val local = loop?.slot ?: body.recursiveSlots.getValue(name)
@@ -116,7 +116,7 @@ internal fun groupNormalExitGoals(
             val loop = loops[ordinal]
             if (loop.name in this) continue
             val prefix = loop.prefix
-            val operands = loop.operands(prefix.at(0), sir.coreErrorType ?: prefix.at(1))
+            val operands = loop.operands(prefix::at)
             val handleType = EffectCore.functionHandle(prefix.at(0), operands.resultFamily)
             val self = prefix.extend("self", handleType)
             val selfOperands = operands.weaken(1)
@@ -124,7 +124,7 @@ internal fun groupNormalExitGoals(
             val step = loop.step(List(loop.slot, self::at), accessor)
             val system = self.at(0)
             val error = sir.coreErrorType ?: self.at(1)
-            val runner = loop.registeredBody(system, error, bound(0), step, loop.again(system, error), selfOperands)
+            val runner = loop.registeredBody(system, error, bound(0), step, loop.again(selfOperands), selfOperands)
             val required = normalExitRequirements(regions.getValue(loop.ordinal), body, groupWorker = true,
                 hasRegisteredBackEdge = true, inheritedRoute = route, namedCallbackParameters = namedCallbackParameters)
             val packed = bound(0)

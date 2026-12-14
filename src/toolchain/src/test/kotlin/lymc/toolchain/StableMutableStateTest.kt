@@ -21,6 +21,43 @@ import org.junit.jupiter.api.io.TempDir
 class StableMutableStateTest {
     @TempDir lateinit var root: Path
 
+    @Test fun fixedGenericParametersStayOutsideAnOutlinedLoopsDataPacket() {
+        val file = root.resolve("carried").createDirectories().resolve("Repeat.lym")
+        val source = """
+            package carried
+            import lym.core.*
+
+            public fun repeat<A: Type,B: Type>(initial: A, replacement: A, ignored: B, count: Size): A #nothrow {
+                var value: A = initial
+                var i: Size = 0
+                while (i < count) {
+                    value = replacement
+                    i = i + 1
+                }
+                return value
+            }
+            public fun run(n: Nat): Nat #nothrow = repeat<Nat,Bool>(0,n,false,3)
+        """.trimIndent()
+        file.writeText(source)
+        val snapshot = root.resolve("repeat.lymlib")
+        val name = file.functionName("carried.repeat")
+        val digest = CompilationSession().use { compiler ->
+            val saved = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            file.writeText(source.replace("value = replacement", "value = ignored"))
+            assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            saved
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            val checked = compiler.checkLibraryFor("carried.run")
+            val entry = assertNotNull(checked.effectExecutionEntry("carried.run"))
+            val worker = assertNotNull(entry.calleeOf(name))
+            val signature = worker.sir.partialLoopSignatures.values.single()
+            assertTrue(signature.captureTypes.none { it is lymc.core.LymTerm.Sort })
+            assertTrue(signature.captures.isNotEmpty())
+        }
+    }
+
     @Test fun anIndexedLocalKeepsItsOriginalFamilyThroughAJoinAndMeasuredBackEdge() {
         val file = root.resolve("stable").createDirectories().resolve("State.lym")
         val source = """

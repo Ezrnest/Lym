@@ -382,12 +382,13 @@ data class SirLoopRefinement(val proposition: LymTerm, val initial: SirValue.Pro
 /** The fixed lexical inputs and result template of the outlined iteration worker. */
 class SirPartialLoopSignature(captures: List<SirValue>, captureTypes: List<LymTerm>, val actionType: LymTerm) {
     val captures: List<SirValue> = java.util.List.copyOf(captures)
-    /** Each capture domain sees the ambient system and error types, then its preceding captured slots. */
+    /** Each capture domain sees the ambient system, error and source parameters,
+     * then the preceding captures. The action sees just source parameters and captures. */
     val captureTypes: List<LymTerm> = java.util.List.copyOf(captureTypes)
 
     fun captureDomains(ambient: List<LymTerm>): List<LymTerm> = captureTypes.mapIndexed { index, domain ->
         if (domain.maxLooseBVarIndex < index) domain else {
-            require(ambient.size == EffectCore.ambientBinders)
+            require(ambient.size >= EffectCore.ambientBinders)
             domain.instantiateArgumentsUnder(ambient, index)
         }
     }

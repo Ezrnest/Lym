@@ -479,8 +479,9 @@ internal class LinkedWorkerCalls private constructor(
                 val worker = body.partialLoops[ordinal].first
                 val world = system(scope)
                 val failure = error(scope)
+                val operands = worker.operands(scope::termAt)
                 val loop = LinkedRecursiveLoop(worker, world, failure, scope.termAt(tableSlot),
-                    scope.termAt(worker.slot), worker.step(List(worker.slot, scope::termAt), accessor), worker.again(world, failure))
+                    scope.termAt(worker.slot), worker.step(List(worker.slot, scope::termAt), accessor), worker.again(operands), operands)
                 val premise = RecursiveLoopPremise(scope.size, loop)
                 scope = scope.extend("loopSelection", loop.selection(scope.termAt(baseSlot)))
                 premise
@@ -524,9 +525,9 @@ private class RecursiveLoopPremise(val slot: Int, val loop: LinkedRecursiveLoop)
 internal class LinkedRecursiveLoop(
     val worker: CheckedPartialLoopWorker,
     val system: LymTerm, val error: LymTerm, val table: LymTerm, val handle: LymTerm, val step: LymTerm, val again: LymTerm,
+    private val operands: EffectPartialLoopOperands,
 ) {
     private val rank = listOf(worker.universe)
-    private val operands = worker.operands(system, error)
     private val selectedWorker by lazy(LazyThreadSafetyMode.NONE) { worker.registeredBody(system, error, handle, step, again, operands) }
 
     fun selection(base: LymTerm): LymTerm =
@@ -556,7 +557,7 @@ internal class LinkedRecursiveLoop(
     }
 
     fun weaken(count: Int): LinkedRecursiveLoop = LinkedRecursiveLoop(worker, system.weaken(count), error.weaken(count),
-        table.weaken(count), handle.weaken(count), step.weaken(count), again.weaken(count))
+        table.weaken(count), handle.weaken(count), step.weaken(count), again.weaken(count), operands.weaken(count))
 }
 
 internal data class LinkedLoopRounds(
@@ -571,7 +572,7 @@ private fun CheckedPartialLoopWorker.invokeRegistered(
 
 internal fun CheckedPartialLoopWorker.registeredBody(
     system: LymTerm, error: LymTerm, handle: LymTerm, step: LymTerm, again: LymTerm,
-    operands: EffectPartialLoopOperands = this.operands(system, error),
+    operands: EffectPartialLoopOperands,
 ): LymTerm.Lam {
     val world = system.weaken(1)
     val failure = error.weaken(1)

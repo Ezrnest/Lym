@@ -52,6 +52,8 @@ public fun replace(first: Nat, second: Nat): Nat #nothrow {
 
 `while` 无论是否声明 `#decreases`，都在循环入口、各条回边和退出边使用同一个外部索引。例如 `RunningSum<map>` 每轮可以更换累计结果和证明，所有轮次都使用入口给定的 `map`。下降量用于证明终止，省略它不会放宽类型检查。 [循环契约](10-contracts.md#105-循环) · [累计记录的定义](../../tests/fixtures/program-contracts/surface/SumMappedLaws.lym)
 
+未声明下降量的循环也可以携带泛型值。例如 `iterate<A: Type>(initial: A, f: A -> A, count: Size)` 可令 `var value: A = initial`，每轮执行 `value = f(value)`。外层给定的类型 `A` 在各轮固定。它参与检查，运行时只需传递当前值和计数。若另有无关的类型参数 `B`，就不能把 `B` 的值赋给 `value`。[赋值反例与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/StableMutableStateTest.kt) · [JVM 运行与回边检查](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/PartialIndexedStateJvmTest.kt)
+
 ## 对象字段与引用
 
 普通类在主构造器的参数表中声明堆字段。`x: T` 是不保存为字段的构造参数，`val x: T` 声明稳定字段，`var x: T` 声明可变字段。类体只声明具体成员方法。构造实参从左到右各求值一次。一次成功构造产生一个新对象。构造失败时，在失败前已发生的实参求值效果仍可观察。

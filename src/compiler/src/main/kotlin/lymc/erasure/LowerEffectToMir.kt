@@ -9,7 +9,6 @@ import lymc.installation.RuntimeCall
 import lymc.installation.RuntimeCallable
 import lymc.installation.RuntimeCallTarget
 import lymc.installation.PureRuntimeFunction
-import lymc.installation.RuntimeDataType
 import lymc.installation.RuntimeNominalArgumentStorage
 import lymc.installation.RuntimeNominalClassTemplate
 import lymc.installation.RuntimeNominalType
@@ -760,8 +759,8 @@ private fun lowerEffectFunction(
                 val carried = end.carriedTypes.indices.map { slot ->
                     val nominal = source.localStateNominalTypeOf(end, slot)
                     if (nominal != null) MirEffectType.Nominal(layout(nominal).nominal)
-                    else MirEffectType.Data((source.runtimeLocalStateTypeOf(end, slot) as? RuntimeDataType).toEffectData()
-                        ?: reject("unsupported loop state type at slot ${slot + 1}"))
+                    else resultOf(source.runtimeLocalStateTypeOf(end, slot))?.effectOperandType()
+                        ?: reject("unsupported loop state type at slot ${slot + 1}")
                 }
                 val header = join(carried)
                 val after = join(carried)

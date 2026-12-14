@@ -584,7 +584,7 @@ internal class EffectDispatchImage(
             program.sir.name to RecursiveSignature(program.sir.arguments.resultFamily(program.sir.returnType, ::accessor))
         }
         val iterations = programs.flatMap { it.partialLoops }.associate { loop ->
-            loop.name to loop.operands(system, error)
+            loop.name to loop.operands(ambient::get)
         }
         val signatures = named + iterations.mapValues { (_, operands) -> RecursiveSignature(operands.resultFamily) }
         val adapters = programs.flatMap { it.calls.callbackAdapters.values }
@@ -631,7 +631,7 @@ internal class EffectDispatchImage(
                 val operands = iterations.getValue(loop.name)
                 val loopSignature = signatures.getValue(loop.name)
                 val adapter = LymTerm.Lam(environment,
-                    loop.registeredBody(system, error, self, loop.step(loopPrefix, ::accessor), loop.again(system, error), operands))
+                    loop.registeredBody(system, error, self, loop.step(loopPrefix, ::accessor), loop.again(operands), operands))
                 val loopMember = linking("RecursiveMember.intro", system, error, environment, preludeText(loop.name.value),
                     loopSignature.argument, loopSignature.family, adapter)
                 val loopCode = linking("memberCode", system, error, environment, loopMember)
