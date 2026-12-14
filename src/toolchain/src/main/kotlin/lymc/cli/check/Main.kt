@@ -25,7 +25,7 @@ import lymc.toolchain.discoverProject
 import lymc.toolchain.measurePhase
 
 val logicUsage: String = """
-    lymc check [--work] [--reads] [--json] [--cold] [--timings] [--project DIR | SOURCE...]
+    lymc check [--work] [--reads] [--tactic-trace] [--json] [--cold] [--timings] [--project DIR | SOURCE...]
     lymc publish --output FILE [--cold] [--timings] [--project DIR | SOURCE...]
     lymc lookup NAME [--project DIR | SOURCE]
     lymc goal LINE COLUMN SOURCE [--project DIR]
@@ -60,7 +60,8 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     val libraries = mutableListOf<LogicLibraryInput>()
     var reportWork = false
     var reportReads = false
-    var readObservations: LogicObservations? = null
+    var reportTactics = false
+    var diagnosticObservations: LogicObservations? = null
     var reportDependencies = false
     var output: Path? = null
     var expectedPublication: String? = null
@@ -71,11 +72,13 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     var timings: CompilationTimings? = null
     var tacticLimits: TacticLimits? = null
     return logicDiagnostics(reject = { diagnostic, text ->
-        val reads = readObservations?.reads()
+        val reads = diagnosticObservations?.takeIf { reportReads }?.reads()
+        val tactics = diagnosticObservations?.tacticTrace
         if (json) {
-            out.println(renderCheckReport(diagnostic = diagnostic, dependencyReads = reads))
+            out.println(renderCheckReport(diagnostic = diagnostic, dependencyReads = reads, tacticTrace = tactics))
         } else {
             reads?.forEach(out::println)
+            tactics?.forEach(out::printTacticTrace)
             err.println(text)
         }
         1
@@ -106,6 +109,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 }
                 arg == "--work" && action == "check" -> reportWork = true
                 arg == "--reads" && action == "check" -> reportReads = true
+                arg == "--tactic-trace" && action == "check" -> reportTactics = true
                 arg == "--json" && action == "check" -> json = true
                 arg == "--cold" && (action == "check" || action == "publish") -> cold = true
                 arg == "--timings" && (action == "check" || action == "publish" || replay || exportProof) -> timings = CompilationTimings(err)
@@ -171,7 +175,8 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 files[0] = source
                 LogicObservations(source = source.toString(), line = line, column = column)
             }
-            reportReads -> LogicObservations(recordReads = true).also { readObservations = it }
+            reportReads || reportTactics -> LogicObservations(recordReads = reportReads, recordTactics = reportTactics)
+                .also { diagnosticObservations = it }
             else -> null
         }
         val result = try {
@@ -193,9 +198,10 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             if (proofGoal && goal != null) { out.println(goal); return 0 }
             throw failure
         }
-        val reads = readObservations?.reads()
+        val reads = observations?.takeIf { reportReads }?.reads()
+        val tactics = observations?.tacticTrace
         if (json) {
-            out.println(renderCheckReport(result, includeWork = reportWork, dependencyReads = reads))
+            out.println(renderCheckReport(result, includeWork = reportWork, dependencyReads = reads, tacticTrace = tactics))
             return 0
         }
         if (proofGoal) {
@@ -212,6 +218,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             }
             if (reportWork) out.printCheckWork(result)
             reads?.forEach(out::println)
+            tactics?.forEach(out::printTacticTrace)
         } else {
             val target = if (sourceLookup) checkNotNull(result.sourceLookup) else result.selectExport(symbol)
             val spelling = target.name.sourceDeclarationSpelling()

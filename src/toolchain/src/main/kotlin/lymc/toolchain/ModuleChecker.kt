@@ -806,6 +806,7 @@ internal class ModuleChecker(
                     observations?.lookup(spelling, span, options)
                 },
                 onGoal = observations?.takeIf { it.observesGoals }?.let { it::goal },
+                onTactic = if (bundled) null else observations?.onTactic,
                 bundledPrelude = bundled, packageNames = plan.scopes.getValue(program.packageName.orEmpty()).shared,
                 pendingEffectTargets = pendingEffects,
                 declarationSymbols = plan.declarationSymbols.getValue(program),

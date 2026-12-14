@@ -567,12 +567,12 @@ class CompilationSession internal constructor(
         val privateArchive = publication?.publicOnly == false
         val reuse = observations == null && !privateArchive
         val artifacts = if (reuse) replayCache?.Request() else null
-        // A goal in a workspace file cannot observe the bundled Prelude. A read trace can.
+        // Workspace goals and tactic traces need no observations inside the bundled Prelude.
         // Observations never publish a snapshot, even after successfully checking the goal.
         val sharedPrelude = when {
             prelude || preludeRoot != null -> null
             observations == null -> sharedSourcePrelude
-            observations.workspaceGoalOnly -> checkedSourcePrelude
+            observations.acceptsCheckedPrelude -> checkedSourcePrelude
             else -> null
         }
         try {
@@ -610,8 +610,7 @@ class CompilationSession internal constructor(
                     }
                 }
                 val bootstrapOrigin = when {
-                    // A workspace goal observes only the selected source, even with local caching disabled.
-                    observations?.workspaceGoalOnly == true -> PreludeOrigin.PUBLICATION
+                    observations?.acceptsCheckedPrelude == true -> PreludeOrigin.PUBLICATION
                     bundledPrelude == null || observations != null -> null
                     prelude || privateArchive -> PreludeOrigin.SOURCE
                     else -> bundledPrelude

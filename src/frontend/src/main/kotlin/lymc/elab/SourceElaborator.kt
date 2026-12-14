@@ -203,6 +203,7 @@ class SourceElaborator(
     private val pendingEffectTargets: Set<LName> = emptySet(),
     declarationSymbols: List<List<LogicSymbol>> = logicSymbolsByDeclaration(listOf(program)).getValue(program),
     private val tacticLimits: TacticLimits = TacticLimits(),
+    private val onTactic: ((TacticTrace) -> Unit)? = null,
 ) {
     private val declarationSlots = program.declarations.zip(declarationSymbols).toMap()
     private val symbols = declarationSymbols.flatten()
@@ -391,7 +392,7 @@ class SourceElaborator(
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
             virtualMembers = virtualMembers,
             exceptionClass = exceptionClass,
-            exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
+            exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,
         )
         fun <T> checkMember(declaration: FunDecl, check: () -> T): T = try {
             check()
@@ -401,7 +402,7 @@ class SourceElaborator(
 
         val members = declarations.map { declaration ->
             checkMember(declaration) {
-                val terms = newTerms(EffectBodyObservations(onLookup, onGoal))
+                val terms = newTerms(EffectBodyObservations(onLookup, onGoal, onTactic))
                 val parameters = terms.bind(LogicScope(), declaration.typeParams, declaration.params)
                 prepareEffectSource(declaration, qualified(declaration), terms, parameters,
                     terms.typeTerm(declaration.returnType, parameters), kernel, exceptionClass, nominalField) { clause, prefix ->
@@ -423,6 +424,7 @@ class SourceElaborator(
     private class EffectBodyObservations(
         val lookup: (String, SourceSpan, List<LName>) -> Unit,
         val goal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
+        val tactic: ((TacticTrace) -> Unit)?,
     )
 
     private fun elaborateEffectBodies(
@@ -437,6 +439,7 @@ class SourceElaborator(
             return elaborate(members[index], carrier, EffectBodyObservations(
                 { spelling, span, options -> events += { onLookup(spelling, span, options) } },
                 onGoal?.let { observe -> { span, bindings, goal -> events += { observe(span, bindings, goal) } } },
+                onTactic?.let { observe -> { trace -> events += { observe(trace) } } },
             ))
         }
         try {
@@ -496,17 +499,18 @@ class SourceElaborator(
         fun termElaborator(
             queries: CoreTypeQueries,
             provisional: Map<LName, LymTerm.Const> = emptyMap(),
-            lookup: (String, SourceSpan, List<LName>) -> Unit = onLookup,
-            goal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)? = onGoal,
+            observations: EffectBodyObservations = EffectBodyObservations(onLookup, onGoal, onTactic),
         ) =
             LogicTerms(queries, program.universeParameters, lexicalNames, receiverNames, operators, accessible, generics,
-                primary, lookup, goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass, defaultDecisions, provisional,
+                primary, observations.lookup, observations.goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass,
+                defaultDecisions, provisional,
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
                 virtualMembers = virtualMembers,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
+                onTactic = observations.tactic,
                 tacticImplementation = tacticImplementation, ruleGroup = ruleGroup, canUseEliminator = canUseEliminator)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
@@ -796,12 +800,12 @@ class SourceElaborator(
                             mapOf(workerName to prepared.signature)
                         } else emptyMap()
                         return elaborateEffectBodies(listOf(prepared)) { member, carrier, observations ->
-                            val bodyTerms = termElaborator(kernel.typeQueries(), lookup = observations.lookup, goal = observations.goal)
+                            val bodyTerms = termElaborator(kernel.typeQueries(), observations = observations)
                             elaborateEffectBody(member, bodyTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
                                 pendingEffectTargets, effectCall, nominalConstructorCall, peers, carrier, indexedObject, indexedOperation,
                                 literalTerms = if (nominalWorker == null) {
-                                    { termElaborator(kernel.typeQueries(), lookup = observations.lookup, goal = observations.goal) }
+                                    { termElaborator(kernel.typeQueries(), observations = observations) }
                                 } else null)
                         }.single()
                     }

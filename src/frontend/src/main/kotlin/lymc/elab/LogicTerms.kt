@@ -7,10 +7,12 @@ import lymc.elab.proof.Equality
 import lymc.elab.proof.RewriteDirection
 import lymc.elab.proof.RewriteRule
 import lymc.elab.proof.SourceProofPlan
+import lymc.elab.proof.SelectedRuleGroup
 import lymc.elab.proof.rewriteEqualityGoal
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticLimits
+import lymc.frontend.TacticTrace
 import lymc.frontend.defaultLogicConnectiveSpellings
 import lymc.frontend.ast.*
 import lymc.frontend.permitsLanguageExceptions
@@ -318,6 +320,7 @@ internal class LogicTerms(
     private val sourceBindings: Map<LName, LogicNameBinding>,
     private val virtualMembers: Set<LName>,
     tacticLimits: TacticLimits,
+    onTactic: ((TacticTrace) -> Unit)? = null,
     private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
     private val ruleGroup: (LName) -> List<LName>? = { null },
     canUseEliminator: (LName) -> Boolean = { true },
@@ -515,7 +518,7 @@ internal class LogicTerms(
             typeTerm(ast, scope)
         }
     private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, ::namedRuleGroup, visibleNames, onGoal,
-        ::proofAlternative, ::sourceTacticPlan, tacticLimits) { type, field, span ->
+        ::proofAlternative, ::sourceTacticPlan, tacticLimits, onTactic) { type, field, span ->
             val projection = findProjection(type, field, span)
             onLookup(field, span, listOfNotNull(projection?.field?.projection))
             projection
@@ -636,7 +639,7 @@ internal class LogicTerms(
         }
         var callScope = scope
         val references = linkedMapOf<Int, LymTerm>()
-        val groups = linkedMapOf<Int, List<LName>>()
+        val groups = linkedMapOf<Int, SelectedRuleGroup>()
         val deferred = body?.let { evaluator.defer() }
         val written = call.args.iterator()
         val arguments = parameterSlots.map { slot ->
@@ -653,11 +656,11 @@ internal class LogicTerms(
                     references[identity] = expr(argument, scope)
                     Expr.Name(slotName, argument.span)
                 } else {
-                    val members = namedRuleGroup(argument, scope) ?: return@map argument
+                    val group = namedRuleGroup(argument, scope) ?: return@map argument
                     val (identity, handle) = evaluator.allocateGroup()
                     val slotName = "\$proofGroup$identity"
                     callScope = callScope.withAlias(slotName, handle)
-                    groups[identity] = members
+                    groups[identity] = group
                     Expr.Name(slotName, argument.span)
                 }
             }
@@ -697,13 +700,13 @@ internal class LogicTerms(
         }
     }
 
-    private fun namedRuleGroup(argument: Expr, scope: LogicScope): List<LName>? {
+    private fun namedRuleGroup(argument: Expr, scope: LogicScope): SelectedRuleGroup? {
         val spelling = logicName(argument) ?: return null
         if (scope.local(spelling.substringBefore('.')) != null) return null
         val target = lexicalCandidates(spelling, argument.span).singleOrNull()?.name ?: return null
         val members = ruleGroup(target) ?: return null
         onLookup(spelling, argument.span, listOf(target))
-        return members
+        return SelectedRuleGroup(target, members)
     }
 
     private fun rewriteRule(argument: Expr, scope: LogicScope): RewriteRule {

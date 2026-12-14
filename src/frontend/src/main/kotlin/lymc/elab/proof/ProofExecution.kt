@@ -236,6 +236,7 @@ private fun <S> replaceAt(
 internal class ProofWorkBudget(private val limit: Int, private val phase: String, private val parent: ProofWorkBudget? = null) {
     private var remaining = limit
     private var locallyExhausted = false
+    val used: Int get() = limit - remaining
     val exhausted: Boolean get() = locallyExhausted || parent?.exhausted == true
 
     fun child(limit: Int): ProofWorkBudget = ProofWorkBudget(limit, phase, this)
@@ -244,7 +245,7 @@ internal class ProofWorkBudget(private val limit: Int, private val phase: String
         val owner = limitReached(work)
         if (owner != null) {
             owner.locallyExhausted = true
-            throw CoreKernelException("${owner.phase} budget exhausted (limit ${owner.limit}, used ${owner.limit - owner.remaining})")
+            throw CoreKernelException("${owner.phase} budget exhausted (limit ${owner.limit}, used ${owner.used})")
         }
         debit(work)
     }
@@ -262,6 +263,7 @@ internal class ProofExecution private constructor(private val budget: ProofWorkB
     constructor(limit: Int = 16_384) : this(ProofWorkBudget(limit, "proof execution"))
 
     val exhausted: Boolean get() = budget.exhausted
+    val used: Int get() = budget.used
 
     fun withLimit(limit: Int): ProofExecution = ProofExecution(budget.child(limit))
 

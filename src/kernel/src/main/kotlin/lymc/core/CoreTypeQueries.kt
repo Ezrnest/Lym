@@ -62,6 +62,7 @@ class CoreNormalizationBudget internal constructor(
     private val steps = CoreTransformBudget(maxSteps)
     private var running = false
     val exhausted: Boolean get() = steps.exhausted
+    val remainingSteps: Int get() = steps.remaining
 
     fun child(maxTransformNodes: Int, maxSteps: Int): CoreNormalizationBudget =
         CoreNormalizationBudget(kernel, maxTransformNodes, maxSteps, this)

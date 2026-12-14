@@ -64,9 +64,16 @@ lymc app --project . --jar app.jar
 
 ```sh
 lymc check --project . --tactic-budget 32000,4096,8000
+lymc check --project . --tactic-trace --json
 ```
 
 源码检查、源码查询、编译和发布共用同一选项。源码的整模块恢复和定理组复用都按实际策略额度区分。随附 Prelude 及工具链的可选逻辑包沿用自身的默认检查额度。已签发接口按原有规则导入，链接使用已编译工件。 [语言预算规则](../language-reference/11-proof-language.md#预算和诊断)
+
+### 查看策略执行记录
+
+`check --tactic-trace` 重新检查输入源码，输出每次外层源码策略调用的位置、结果和实际扣除的生成、输出、执行额度。这个请求不复用或写入客户的检查结果，可复用随附 Prelude。加 `--json` 后记录在 `tacticTrace` 数组中。检查失败时仍能看到失败前发生的尝试。未指定该选项时不生成此字段。
+
+单次调用的 `events` 按执行顺序记录动作和当时的目标。目标文字有长度限制。嵌套计划沿用外层调用的记录。对 `matchRules`，`groups` 按请求顺序列出规则组及其所有成员，`rules` 列出匹配后留下的定理。对 `apply`，`rules` 标出尝试的证据。回退保留被放弃的尝试及其开销。单条动作记录不能证明该证据被最终采用，实际依赖须查看[证明复核](../../tools/README.md#维护入口)。
 
 ## 查询当前位置的证明目标
 

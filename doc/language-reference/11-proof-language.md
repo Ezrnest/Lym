@@ -331,7 +331,7 @@ theorem closeIntroduced(flag: Bool): (given: flag == true) -> flag == true by pr
 
 ### 预算和诊断
 
-每次外层源码策略调用使用三项额度，嵌套调用、子计划和尾随证明块共享这些额度。可用 [`--tactic-budget`](../implementation/project-cli.md#策略检查预算) 调整。
+每次外层源码策略调用使用三项额度，嵌套调用、子计划和尾随证明块共享这些额度。可用 [`--tactic-budget`](../implementation/project-cli.md#策略检查预算) 调整。[`check --tactic-trace`](../implementation/project-cli.md#查看策略执行记录) 显示规则查询、动作尝试、回退和实际消耗。
 
 | 阶段 | 默认上限 | 计量内容 |
 | --- | ---: | --- |

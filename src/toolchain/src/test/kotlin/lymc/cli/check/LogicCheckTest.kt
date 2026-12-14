@@ -112,6 +112,27 @@ class LogicCheckTest {
         assertContains(run(2, "check", "--tactic-budget", "65536,4096,0", src), "three positive integers")
     }
 
+    @Test fun tacticTraceIsOptInAndIncludesTheLastAttemptOnFailure() {
+        val src = source("Trace.lymx", """
+            import lym.core.*
+            import lym.proof.plan.*
+            @tactic public fun close(): ProofPlan = ProofPlan.sequence([ProofAction.refl])
+            public theorem planned(flag: Bool): flag == flag by proof { @close() }
+        """)
+        assertFalse("tacticTrace" in run(0, "check", "--json", src))
+        val success = run(0, "check", "--json", "--tactic-trace", src)
+        assertContains(success, "\"tacticTrace\":[{\"span\":")
+        assertContains(success, "\"tactic\":\"close\",\"result\":\"closed\"")
+        assertContains(success, "\"operation\":\"refl\"")
+        assertFalse("dependencyReads" in success)
+        assertContains(run(0, "check", "--tactic-trace", src), "@close closed generation=")
+        val failure = run(1, "check", "--json", "--tactic-trace", "--tactic-budget", "65536,4096,1", src)
+        assertContains(failure, "\"result\":\"executionExhausted\"")
+        assertContains(failure, "\"execution\":1,")
+        assertContains(failure, "execution budget exhausted")
+        assertContains(run(0, "check", "--reads", "--tactic-trace", "--json", src), "\"dependencyReads\":")
+    }
+
     @Test fun aSourceFreeProjectReportsThePublicTrustAndRejectsRetiredLibraryFormats() {
         source("provider/lym.project", "source src")
         val providerRoot = root.resolve("provider/src")

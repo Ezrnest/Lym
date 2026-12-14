@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Lock
 
 from check_installed_toolchain import maintenance_tool, receipt, run
+from check_heuristic_search import check_search
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -28,7 +29,7 @@ def isolated_environment(directory):
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
-               provider_control=None, theorem_axiom="", variants=(), independent=()):
+               provider_control=None, theorem_axiom="", variants=(), independent=(), inspect_client=None):
     maintenance = maintenance_tool(checker)
     elapsed = {}
     files = {}
@@ -97,6 +98,8 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             shutil.rmtree(issuer / "provider")
             inputs = ["--source-root", str(issuer / "client"), *libraries,
                       copy(client_root, "client", client)]
+            if inspect_client:
+                inspect_client(checker, inputs, issuer, environment, record)
             customer = export(target, inputs)
             customers = [(stage, name, export(name, inputs)) for stage, name in variants]
             computations = [(stage, name, export(name, inputs)) for stage, name in controls]
@@ -175,7 +178,7 @@ def main():
                         "customer/TreeProofs.lymx", "trees.mapSize", "customer.preservedSize", check_mismatch=True),
             pool.submit(check_case, checker, reporter("heuristic"), "one", ["one/Choose.lymx"],
                         "client/Select.lymx", "one.atOne", "client.reconsider",
-                        provider_root=HEURISTIC, client_root=HEURISTIC,
+                        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_search,
                         independent=(("search", "search/Select.lymx"), ("zero", "zero/Choose.lymx"))),
             pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",
                         ["fixture/quotient/Multiset.lymx"], "fixture/quotient/client/Swap.lymx",

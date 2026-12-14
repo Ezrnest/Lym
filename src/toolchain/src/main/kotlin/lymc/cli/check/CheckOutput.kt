@@ -4,6 +4,7 @@ import java.io.PrintStream
 import java.nio.file.Path
 import lymc.frontend.Diagnostic
 import lymc.frontend.SourceSpan
+import lymc.frontend.TacticTrace
 import lymc.toolchain.CheckedCompilation
 
 internal fun renderCheckReport(
@@ -11,6 +12,7 @@ internal fun renderCheckReport(
     diagnostic: Diagnostic? = null,
     includeWork: Boolean = false,
     dependencyReads: List<String>? = null,
+    tacticTrace: List<TacticTrace>? = null,
 ): String = jsonObject(
     "schemaVersion" to "2",
     "stage" to jsonString("check"),
@@ -51,8 +53,39 @@ internal fun renderCheckReport(
             "interfaceSha256" to jsonString(publication.interfaceSha256))
     }),
     "moduleChecks" to jsonArray(compilation?.let { moduleChecks(it, includeWork) }.orEmpty()),
-    *listOfNotNull(dependencyReads?.let { "dependencyReads" to jsonStrings(it) }).toTypedArray(),
+    *listOfNotNull(
+        dependencyReads?.let { "dependencyReads" to jsonStrings(it) },
+        tacticTrace?.let { "tacticTrace" to jsonArray(it.map(::tacticJson)) },
+    ).toTypedArray(),
 )
+
+private fun tacticJson(trace: TacticTrace) = jsonObject(
+    "span" to spanJson(trace.span), "tactic" to jsonString(trace.tactic), "result" to jsonString(trace.result),
+    "generation" to trace.generation.toString(), "output" to trace.output.toString(), "execution" to trace.execution.toString(),
+    "events" to jsonArray(trace.events.map { event ->
+        jsonObject(
+            "operation" to jsonString(event.operation), "target" to jsonString(event.target),
+            "position" to event.position.toString(), "goalCount" to event.goalCount.toString(),
+            "branch" to (event.branch?.let(::jsonString) ?: "null"),
+            "groups" to jsonArray(event.groups.map { group ->
+                jsonObject("name" to jsonString(group.name), "members" to jsonStrings(group.members))
+            }),
+            "rules" to jsonStrings(event.rules),
+        )
+    }),
+)
+
+internal fun PrintStream.printTacticTrace(trace: TacticTrace) {
+    println("${trace.span} @${trace.tactic} ${trace.result} generation=${trace.generation} " +
+        "output=${trace.output} execution=${trace.execution}")
+    for (event in trace.events) {
+        val groups = event.groups.joinToString(" ") { "${it.name}=${it.members}" }
+        val branch = event.branch?.let { " in $it" }.orEmpty()
+        val rules = if (event.rules.isEmpty() && event.operation != "matchRules") "" else " rules=${event.rules}"
+        println("  ${event.operation}${if (groups.isEmpty()) "" else " $groups"}$rules " +
+            "goal ${event.position}/${event.goalCount}$branch ${event.target}")
+    }
+}
 
 fun renderJvmPublication(
     interfaceOutput: Path, interfaceDigest: String, publication: String, output: Path, digest: String, trustedAxioms: List<String>,

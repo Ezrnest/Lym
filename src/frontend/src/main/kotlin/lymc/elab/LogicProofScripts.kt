@@ -31,6 +31,7 @@ import lymc.elab.proof.RuleApplication
 import lymc.elab.proof.RuleApplicationMatcher
 import lymc.elab.proof.RuleSearch
 import lymc.elab.proof.RuleSearchFailure
+import lymc.elab.proof.SelectedRuleGroup
 import lymc.elab.proof.SimplificationFailure
 import lymc.elab.proof.SourcePlan
 import lymc.elab.proof.SourcePlanAction
@@ -41,6 +42,7 @@ import lymc.elab.proof.SourceRuleEvidence
 import lymc.elab.proof.SourceStepInput
 import lymc.elab.proof.SourceTacticStep
 import lymc.elab.proof.SourceTypePattern
+import lymc.elab.proof.TacticRecording
 import lymc.elab.proof.checkedLogicalHelper
 import lymc.elab.proof.rewriteByRule
 import lymc.elab.proof.simplifyByRules
@@ -48,6 +50,7 @@ import lymc.elab.proof.theoremRule
 import lymc.elab.proof.withRuleNormalizationBudget
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticLimits
+import lymc.frontend.TacticTrace
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.ProofBlock
 import lymc.frontend.ast.ProofStmt
@@ -56,7 +59,7 @@ import lymc.frontend.ast.proofArgumentPattern
 
 internal data class SourceTacticCall(
     val plan: SourcePlan, val references: Map<Int, LymTerm>, val deferred: Int?, val implementation: CheckedCoreImplementation?,
-    val groups: Map<Int, List<LName>>,
+    val groups: Map<Int, SelectedRuleGroup>,
 )
 
 private typealias TacticReference = (Int, CoreContext) -> LymTerm?
@@ -67,12 +70,13 @@ internal class LogicProofScripts(
     private val elimination: LogicElimination,
     private val term: (Expr, LogicScope, LymTerm?) -> LymTerm,
     private val rule: (Expr, LogicScope) -> RewriteRule,
-    private val ruleGroup: (Expr, LogicScope) -> List<LName>?,
+    private val ruleGroup: (Expr, LogicScope) -> SelectedRuleGroup?,
     private val visibleNames: Set<LName>,
     private val observeGoal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
     private val tryAlternative: (() -> ProofProgress<LogicScope>?) -> ProofProgress<LogicScope>?,
     private val sourceTactic: (ProofStmt.Action, LogicScope, SourceProofPlan) -> SourceTacticCall,
     private val tacticLimits: TacticLimits,
+    private val onTactic: ((TacticTrace) -> Unit)?,
     private val recordField: (LymTerm, String, SourceSpan) -> ResolvedProjection?,
 ) {
     fun prove(script: ProofBlock, initialScope: LogicScope, goal: LymTerm): LymTerm =
@@ -241,7 +245,7 @@ internal class LogicProofScripts(
                 "solve" -> {
                     val rules = action.args.flatMap { argument ->
                         val group = ruleGroup(argument, scope)
-                        if (group == null) listOf(rule(argument, scope)) else groupRules(group, execution)
+                        if (group == null) listOf(rule(argument, scope)) else groupRules(group.members, execution)
                     }
                     solve(state, rules, execution, action.span)
                 }
@@ -364,8 +368,10 @@ internal class LogicProofScripts(
         action: ProofStmt.Action, start: ProofProgress.Open<LogicScope>, execution: ProofExecution, activeEvaluator: SourceProofPlan?,
         depth: Int,
     ): ProofProgress<LogicScope> {
-        val evaluator = activeEvaluator ?: SourceProofPlan(queries, tacticLimits, start.diagnosticFocus())
+        val evaluator = activeEvaluator ?: SourceProofPlan(queries, tacticLimits, start.diagnosticFocus(),
+            onTactic?.let { TacticRecording(visibleNames) })
         val tacticExecution = if (activeEvaluator == null) ProofExecution(tacticLimits.execution) else execution
+        var result = "failed"
         fun report(error: RuntimeException): Nothing {
             if (activeEvaluator == null && (tacticExecution.exhausted || evaluator.exhaustion != null)) {
                 val focus = evaluator.focus
@@ -380,17 +386,36 @@ internal class LogicProofScripts(
             val tactic = sourceTactic(action, start.scope, evaluator)
             val deferred = tactic.deferred?.let { DeferredProof(it, checkNotNull(action.body), start.scope) }
             val run = TacticRun(evaluator, tacticExecution, action.span, deferred, tactic.implementation, tactic.groups)
-            return executeSourcePlan(start, tactic.plan, run, depth) { index, context ->
+            val reached = executeSourcePlan(start, tactic.plan, run, depth) { index, context ->
                 if (context.extends(start.goal.context)) {
                     tactic.references[index]?.weaken(context.size - start.goal.context.size)
                 } else null
             }
+            result = when {
+                reached is ProofProgress.Closed -> "closed"
+                reached === start -> "unchanged"
+                else -> "open"
+            }
+            return reached
         } catch (error: CoreKernelException) {
-            error.missingDeclaration?.let { throw LogicPendingDeclaration(it, action.span) }
+            error.missingDeclaration?.let {
+                result = "pending"
+                throw LogicPendingDeclaration(it, action.span)
+            }
             report(error)
         } catch (error: LogicDiagnostic) {
-            if (error is LogicPendingDeclaration) throw error
+            if (error is LogicPendingDeclaration) {
+                result = "pending"
+                throw error
+            }
             report(error)
+        } finally {
+            if (activeEvaluator == null && onTactic != null) {
+                val outcome = evaluator.exhaustion?.constructor ?: if (tacticExecution.exhausted)
+                    SourcePlanResult.EXECUTION_EXHAUSTED.constructor else result
+                onTactic(TacticTrace(action.span, action.name, outcome, evaluator.generationUsed, evaluator.outputUsed,
+                    tacticExecution.used, checkNotNull(evaluator.trace).events.toList()))
+            }
         }
     }
 
@@ -408,9 +433,9 @@ internal class LogicProofScripts(
 
     private data class TacticRun(
         val evaluator: SourceProofPlan, val execution: ProofExecution, val span: SourceSpan, val deferred: DeferredProof?,
-        val implementation: CheckedCoreImplementation?, val groups: Map<Int, List<LName>>,
+        val implementation: CheckedCoreImplementation?, val groups: Map<Int, SelectedRuleGroup>,
     ) {
-        fun group(index: Int): List<LName> = groups[index]
+        fun group(index: Int): SelectedRuleGroup = groups[index]
             ?: throw InvalidTacticReference(span, "rule group is outside its tactic invocation")
 
         fun <T> withBudget(limits: TacticLimits, execute: (TacticRun) -> T): T = evaluator.withBudget(limits) {
@@ -567,7 +592,12 @@ internal class LogicProofScripts(
                     projection.matches(found)
                 }, matchRules = { selected ->
                     val matcher = RuleApplicationMatcher(queries, enteredAt, ::charge)
-                    projection.ruleMatches(matcher.matchRules(selected.map(run::group), target))
+                    val groups = selected.map(run::group)
+                    val matches = matcher.matchRules(groups.map { it.members }, target)
+                    run.evaluator.trace?.record(run.evaluator.focus, "matchRules", groups, matches.map {
+                        groups[it.groupPosition - 1].members[it.memberPosition - 1].value
+                    })
+                    projection.ruleMatches(matches)
                 }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm)
             }
             when (step) {
@@ -614,12 +644,16 @@ internal class LogicProofScripts(
 
     private fun matchApplication(
         matcher: RuleApplicationMatcher, target: LymTerm, action: SourcePlanAction.Apply, evidence: (Int) -> LymTerm,
+        execution: SourceProofPlan? = null,
     ): RuleApplication? {
         val arguments = action.arguments.map(evidence)
-        return when (val source = action.rule) {
-            is SourceRuleEvidence.Reference -> matcher.match(evidence(source.reference), target, arguments)
-            is SourceRuleEvidence.Term -> matcher.match(source.evidence, target, arguments, source.proposition)
+        val source = action.rule
+        val rule = when (source) {
+            is SourceRuleEvidence.Reference -> evidence(source.reference)
+            is SourceRuleEvidence.Term -> source.evidence
         }
+        execution?.trace?.record(execution.focus, "apply", rules = listOf((rule as? LymTerm.Const)?.name?.value ?: rule.renderDiagnostic()))
+        return matcher.match(rule, target, arguments, (source as? SourceRuleEvidence.Term)?.proposition)
     }
 
     private fun groupRules(members: List<LName>, execution: ProofExecution): List<RewriteRule> =
@@ -656,6 +690,19 @@ internal class LogicProofScripts(
             val selected = evidence(index)
             return RewriteRule(queries.infer(context, selected), emptyList()) { selected }
         }
+        evaluator.trace?.let { trace ->
+            when (action) {
+                SourcePlanAction.Introduce -> trace.record(evaluator.focus, "intro")
+                SourcePlanAction.Assumption -> trace.record(evaluator.focus, "assumption")
+                SourcePlanAction.Reflexivity -> trace.record(evaluator.focus, "refl")
+                is SourcePlanAction.Exact -> trace.record(evaluator.focus, "exact")
+                is SourcePlanAction.Rewrite -> trace.record(evaluator.focus, "rewrite")
+                is SourcePlanAction.Solve -> trace.record(evaluator.focus, "solve", listOf(run.group(action.group)))
+                is SourcePlanAction.Simplify -> trace.record(evaluator.focus, "simp")
+                is SourcePlanAction.Eliminate -> trace.record(evaluator.focus, if (action.induction) "induct" else "cases")
+                else -> Unit // Apply needs the resolved rule. Combinators record their leaf actions.
+            }
+        }
         return when (action) {
             SourcePlanAction.Introduce -> {
                 val binder = queries.whnf(context, target) as? LymTerm.Pi
@@ -672,10 +719,10 @@ internal class LogicProofScripts(
                 checkTacticEvidence(open, execution, applied)
             }
             is SourcePlanAction.Apply -> applyRule(open, execution, span) { matcher ->
-                matchApplication(matcher, target, action, ::evidence)
+                matchApplication(matcher, target, action, ::evidence, evaluator)
             }
             is SourcePlanAction.Rewrite -> rewrite(open, checkedRule(action.reference), action.direction, execution, span)
-            is SourcePlanAction.Solve -> solve(open, groupRules(run.group(action.group), execution), execution, span)
+            is SourcePlanAction.Solve -> solve(open, groupRules(run.group(action.group).members, execution), execution, span)
             is SourcePlanAction.Simplify -> {
                 if (action.references.isEmpty()) checkTacticEvidence(open, execution, reflexiveGoal(open.scope, target, span))
                 else simplify(open, action.references.map(::checkedRule), execution) { span }
@@ -688,7 +735,7 @@ internal class LogicProofScripts(
                 }
             }
             is SourcePlanAction.Sequence -> executePlanSequence(open, action.actions, run, reference)
-            is SourcePlanAction.First -> firstProgress(action.alternatives, open, execution, span, { span }) { steps ->
+            is SourcePlanAction.First -> firstProgress(action.alternatives, open, execution, span, { span }, evaluator) { steps ->
                 executePlanSequence(open, steps, run, reference)
             }
             is SourcePlanAction.OnGoal -> onGoal(open, goalAt(open, action.position, span), execution, span) { selected ->
@@ -698,7 +745,7 @@ internal class LogicProofScripts(
                 executePlanSequence(selected, action.actions, run, reference) as? ProofProgress.Closed
                     ?: throw LogicDiagnostic(span, "source tactic plan did not close the goal")
             }
-            is SourcePlanAction.Repeat -> repeatOnGoal(open, action.count, execution, span) { selected ->
+            is SourcePlanAction.Repeat -> repeatOnGoal(open, action.count, execution, span, evaluator) { selected ->
                 executePlanSequence(selected, action.actions, run, reference)
             }
         }
@@ -776,11 +823,13 @@ internal class LogicProofScripts(
             if (error is InvalidTacticReference && continuation !is SourcePlanContinuation.Branch) throw error
             if (error is InvocationExhausted) throw error
             if (error is LogicPendingDeclaration || execution.exhausted || evaluator?.exhaustion != null) throw error
+            evaluator?.trace?.record(evaluator.focus, (error as? ChildBudgetExhausted)?.result?.constructor ?: "rollback")
             rejected(error)
             null
         } catch (error: CoreKernelException) {
             if (execution.exhausted || evaluator?.exhaustion != null) throw error
             error.missingDeclaration?.let { throw LogicPendingDeclaration(it, span) }
+            evaluator?.trace?.record(evaluator.focus, "rollback")
             rejected(LogicDiagnostic(span, error.message ?: "proof candidate did not check"))
             null
         }

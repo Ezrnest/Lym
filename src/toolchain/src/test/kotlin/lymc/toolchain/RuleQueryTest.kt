@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.frontend.TacticLimits
@@ -60,6 +61,60 @@ internal class RuleQueryTest : ReplayCacheFixture() {
             CompilationSession(TacticLimits(generation = 20), inputs).use { it.check(listOf(client), roots) }
         }
         assertContains(failure.message.orEmpty(), "generation budget exhausted")
+    }
+
+    @Test fun observationsRepeatTheSearchWithoutBorrowingAClosedProofOrPublishingTheTrial() {
+        val inputs = listOf(publish("search/Select.lymx"), publish("one/Choose.lymx"), publish("zero/Choose.lymx"))
+        val client = copy("client/Select.lymx")
+        val files = listOf(client)
+        CompilationSession(inputs).use { session ->
+            session.check(files, roots)
+            fun traces() = LogicObservations(recordTactics = true).let { observations ->
+                session.inspect(files, roots, observations)
+                checkNotNull(observations.tacticTrace)
+            }
+            val log = traces()
+            assertEquals(5, log.size)
+            assertEquals(log, traces())
+            assertTrue(log.all { it.generation > 0 && it.output > 0 && it.execution > 0 && it.result == "closed" })
+            assertEquals(listOf("zero.initial"), log[0].events.first().groups.map { it.name })
+            assertEquals(listOf("zero.atZero"), log[0].events.first().rules)
+            assertEquals(listOf("zero.atZero", "one.atOne"), log[1].events.first().rules)
+            assertEquals(listOf("one.atOne", "zero.atZero"), log[2].events.first().rules)
+            assertEquals(listOf("zero.reflexive"), log[4].events.first().rules)
+            val retry = log[3].events
+            assertEquals(listOf("zero.reflexive", "zero.atZero"), retry.first().groups.first().members)
+            assertEquals(listOf("matchRules", "apply", "assumption", "rollback", "apply", "assumption"),
+                retry.map { it.operation })
+            assertEquals(listOf("zero.atZero", "one.atOne"), retry.filter { it.operation == "apply" }.flatMap { it.rules })
+            assertEquals(retry[2].target, retry[3].target)
+            assertEquals(retry[1].target, retry[4].target)
+            assertTrue(retry[2].target != retry[5].target)
+            assertTrue(log[3].execution > log[1].execution)
+            val original = client.readText()
+            client.writeText(original.replaceFirst("p: P(0), ", ""))
+            val failed = LogicObservations(recordTactics = true)
+            assertFailsWith<LogicDiagnostic> { session.inspect(files, roots, failed) }
+            assertEquals("failed", failed.tacticTrace!!.single().result)
+            client.writeText(original)
+            assertEquals(log, traces())
+
+            val charged = TacticLimits(log.maxOf { it.generation }, log.maxOf { it.output }, log.maxOf { it.execution })
+            CompilationSession(charged, inputs).use { it.check(files, roots) }
+            fun underBudget(limits: TacticLimits, label: String) {
+                val observation = LogicObservations(recordTactics = true)
+                CompilationSession(limits, inputs).use { limited ->
+                    val failure = assertFailsWith<LogicDiagnostic> { limited.check(files, roots) }
+                    val traced = assertFailsWith<LogicDiagnostic> { limited.inspect(files, roots, observation) }
+                    assertEquals(failure.span, traced.span)
+                    assertEquals(failure.message, traced.message)
+                }
+                assertEquals(label, observation.tacticTrace!!.last().result)
+            }
+            underBudget(charged.copy(generation = charged.generation - 1), "generationExhausted")
+            underBudget(charged.copy(output = charged.output - 1), "outputExhausted")
+            underBudget(charged.copy(execution = charged.execution - 1), "executionExhausted")
+        }
     }
 
     @Test fun dependencyEdgesDescribeMissingSlotsAndAnExplicitArgumentRenumbersThem() {

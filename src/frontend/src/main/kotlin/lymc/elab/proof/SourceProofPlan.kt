@@ -12,7 +12,9 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.level
 import lymc.core.payloadWords
+import lymc.core.renderDiagnostic
 import lymc.frontend.TacticLimits
+import lymc.frontend.TacticTrace
 import lymc.signature.proofPlanName
 import lymc.signature.proofReferenceName
 import java.math.BigInteger
@@ -108,8 +110,26 @@ internal sealed interface SourceTacticStep {
     data class Fail(val message: String) : SourceTacticStep
 }
 
+internal class SelectedRuleGroup(val name: LName, val members: List<LName>)
+
+/** Snapshot only printable data. A failed trial must not keep its proof state alive. */
+internal class TacticRecording(private val visibleNames: Set<LName>) {
+    val events = mutableListOf<TacticTrace.Event>()
+
+    fun record(
+        focus: SourceProofPlan.Focus, operation: String, groups: List<SelectedRuleGroup> = emptyList(),
+        rules: List<String> = emptyList(),
+    ) {
+        events += TacticTrace.Event(operation, focus.target.renderDiagnostic(), focus.position, focus.count,
+            focus.branch?.takeIf { it in visibleNames }?.value,
+            groups.map { TacticTrace.Group(it.name.value, it.members.map(LName::value)) }, rules)
+    }
+}
+
 /** A source tactic computes ordinary Prelude data. Only the supported actions enter proof execution. */
-internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: TacticLimits, var focus: Focus) {
+internal class SourceProofPlan(
+    private val queries: CoreTypeQueries, limits: TacticLimits, var focus: Focus, val trace: TacticRecording? = null,
+) {
     private class Quota(
         val generation: CoreNormalizationBudget, val generationLimit: Int, val output: ProofWorkBudget, val parent: Quota? = null,
     ) {
@@ -122,6 +142,8 @@ internal class SourceProofPlan(private val queries: CoreTypeQueries, limits: Tac
 
     private var active = Quota(queries.normalizationBudget(limits.generation, limits.generation), limits.generation,
         ProofWorkBudget(limits.output, "source tactic output"))
+    val generationUsed: Int get() = active.generationLimit - active.generation.remainingSteps
+    val outputUsed: Int get() = active.output.used
     private var evaluation = queries
     // Alternatives and nested tactics share these counters, including after a rollback.
     var nextReference = 0

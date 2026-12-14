@@ -244,7 +244,7 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 **已有顺序搜索与独立复核记录。** [甲组](../../../tests/installed-toolchain/heuristic/zero/Choose.lymx)、[乙组](../../../tests/installed-toolchain/heuristic/one/Choose.lymx)和[搜索策略](../../../tests/installed-toolchain/heuristic/search/Select.lymx)分别发布，发布策略无需访问任一规则包。对 [客户](../../../tests/installed-toolchain/heuristic/client/Select.lymx) 的存在目标，两个见证均可用时先选第一组。只有 `P(1)` 时，尝试甲组失败后回退，选择乙组。只传入甲组则失败。[跨库测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleQueryTest.kt)对照证书实际依赖，还核对了改变启用顺序及不匹配的高层级目标。
 
-[安装版审计](../../../tools/check_proof_audit.py)的 `--jobs 3` 模式在四个项目中导出十二份附件，单次整组墙钟 20.87 秒。清除签发环境后，11,911 字节的 `client.reconsider` 附件只列 `one.atOne` 一条未复核定理，用时 2.12 秒。补入 4,791 字节的匹配证明后两条定理均通过 `--complete`，用时 1.99 秒。两次的不透明定义及各项公理清单均为空。此处验证按顺序尝试和失败回退，尚未验证依据评分切换并恢复未完成分支。
+[安装版审计](../../../tools/check_proof_audit.py)的 `--jobs 3` 模式在四个项目中导出十二份附件，单次整组墙钟 22.99 秒。[策略记录](../../implementation/project-cli.md#查看策略执行记录)在两个独立进程中逐项相同，用时 1.51 和 1.35 秒。两份证据齐备的 `tied` 选甲，生成、输出、执行消耗依次为 815、302、33。`reconsider` 选甲后在 `P(0)` 回退，改选乙得到 `P(1)`，三项消耗依次为 869、311、61。清除签发环境后，11,911 字节的 `client.reconsider` 附件只列 `one.atOne` 一条未复核定理，用时 2.31 秒。补入 4,791 字节的匹配证明后两条定理均通过 `--complete`，用时 2.20 秒。两次的不透明定义及各项公理清单均为空。此处验证按顺序尝试和失败回退，尚未验证依据评分切换并恢复未完成分支。
 
 **完整验收要求**
 
