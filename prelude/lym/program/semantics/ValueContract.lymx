@@ -21,6 +21,16 @@ public inductive class ValueContract<sig: Signature.{h}>(
 public ghost fun bothResults<sig: Signature.{h}>(left: ResultClause<sig>,right: ResultClause<sig>):
     ResultClause<sig> #transparent = { x,y -> And<left(x,y),right(x,y)> }
 
+// Admission observes only the input group, so the same test can guard
+// functions with different result families and either kind of exit.
+public inductive class EntryFragment<A: Type h>(accepts: A -> Prop): Type (h + 1)
+
+public ghost fun onEntry<A: Type h>(accepts: A -> Prop): EntryFragment<A>
+    #transparent = EntryFragment<A>(accepts)
+
+public ghost fun fragmentEntry<A: Type h>(c: EntryFragment<A>,x: A): Prop
+    #transparent = c.accepts(x)
+
 // A closed total protocol always has one static admission test and one
 // result relation. A fragment contributes a relation without changing entry.
 public type Contract(sig: Signature.{h}) = ValueContract<sig>
