@@ -1,0 +1,145 @@
+package finite
+
+import fixture.quotient.*
+import lym.core.*
+import lym.logic.*
+
+universe u
+
+// A witness under Exists can be used to prove an equality, but cannot be returned as data.
+private ghost fun atHead<A: Type u>(a: A, s: Multiset<A>): Prop #transparent =
+    Exists<List<A>, { ys: List<A> -> s == prepend(a, ofList(ys)) }>
+
+private theorem moveToFront<A: Type u>(a: A, xs: List<A>): inList(a, xs) -> atHead(a, ofList(xs)) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(impossible) when (impossible) {} }
+        case List.cons(b, tail) with ih => {
+            @intro(found)
+            when (found) {
+                case Or.inl(same) => {
+                    @rewrite(same)
+                    @exact(Exists(tail, eqRefl(prepend(b, ofList(tail)))))
+                }
+                case Or.inr(later) => {
+                    @destruct(ih(later), Exists(rest, moved))
+                    @have(first, ofList(List.cons<A>(b, tail)) == prepend(b, prepend(a, ofList(rest)))) {
+                        @exact(congrArg({ s: Multiset<A> -> prepend(b, s) }, ofList(tail), prepend(a, ofList(rest)), moved))
+                    }
+                    @rewrite(first)
+                    @exact(Exists(List.cons<A>(b, rest), swapAdjacent(b, a, rest)))
+                }
+            }
+        }
+    }
+}
+
+private theorem splitMember<A: Type u>(a: A, s: Multiset<A>): member(a, s) -> atHead(a, s) by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { t: Multiset<A> -> member(a, t) -> atHead(a, t) },
+        { xs: List<A> -> moveToFront(a, xs) }, s))
+}
+
+private ghost fun sameMembers<A: Type u>(s: Multiset<A>, t: Multiset<A>): Prop #transparent =
+    (x: A) -> Iff<member(x, s), member(x, t)>
+
+private theorem cancelOne<A: Type u>(a: A, x: A, s: Multiset<A>, t: Multiset<A>,
+    fresh: Not<member(a, s)>, send: member(x, prepend(a, s)) -> member(x, prepend(a, t))):
+    member(x, s) -> member(x, t) by proof {
+    @intro(later)
+    @have(onLeft, member(x, prepend(a, s))) {
+        @rewrite(memberPrepend(x, a, s))
+        @exact(Or.inr<x == a, member(x, s)>(later))
+    }
+    @have(onRight, Or<x == a, member(x, t)>) {
+        @rewriteBack(memberPrepend(x, a, t))
+        @exact(send(onLeft))
+    }
+    when (onRight) {
+        case Or.inl(same) => {
+            @have(again, member(a, s)) { @rewriteBack(same) @exact(later) }
+            @exact(falseElimProp(member(x, t), fresh(again)))
+        }
+        case Or.inr(found) => @exact(found)
+    }
+}
+
+private theorem cancelHead<A: Type u>(a: A, s: Multiset<A>, t: Multiset<A>,
+    freshS: Not<member(a, s)>, freshT: Not<member(a, t)>, same: sameMembers(prepend(a, s), prepend(a, t))):
+    sameMembers(s, t) by proof {
+    @intro(x)
+    @destruct(same(x), And(forward, backward))
+    @exact(And(cancelOne(a, x, s, t, freshS, forward), cancelOne(a, x, t, s, freshT, backward)))
+}
+
+private theorem emptyList<A: Type u>(xs: List<A>):
+    sameMembers(ofList(List.nil<A>), ofList(xs)) -> ofList(List.nil<A>) == ofList(xs) by proof {
+    when (xs) {
+        case List.nil => { @intro(same) @exact(refl) }
+        case List.cons(a, tail) => {
+            @intro(same)
+            @destruct(same(a), And(forward, backward))
+            @have(impossible, False) { @exact(backward(Or.inl<a == a, inList(a, tail)>(eqRefl(a)))) }
+            when (impossible) {}
+        }
+    }
+}
+
+private theorem emptyOfNoMembers<A: Type u>(s: Multiset<A>):
+    sameMembers(ofList(List.nil<A>), s) -> ofList(List.nil<A>) == s by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { t: Multiset<A> -> sameMembers(ofList(List.nil<A>), t) -> ofList(List.nil<A>) == t },
+        { xs: List<A> -> emptyList(xs) }, s))
+}
+
+private theorem representativeExt<A: Type u>(xs: List<A>):
+    nodup(ofList(xs)) -> (t: Multiset<A>) -> nodup(t) -> sameMembers(ofList(xs), t) -> ofList(xs) == t by proof {
+    @induct(xs) {
+        case List.nil => {
+            @intro(unique) @intro(t) @intro(other)
+            @exact(emptyOfNoMembers(t))
+        }
+        case List.cons(a, tail) with ih => {
+            @intro(And(fresh, unique)) @intro(t) @intro(other) @intro(same)
+            @have(found, member(a, t)) {
+                @destruct(same(a), And(forward, backward))
+                @exact(forward(Or.inl<a == a, inList(a, tail)>(eqRefl(a))))
+            }
+            @destruct(splitMember(a, t, found), Exists(rest, moved))
+            @have(onRight, nodup(prepend(a, ofList(rest)))) { @rewriteBack(moved) @exact(other) }
+            @destruct(onRight, And(freshRight, uniqueRight))
+            @have(aligned, sameMembers(prepend(a, ofList(tail)), prepend(a, ofList(rest)))) {
+                @rewriteBack(moved)
+                @exact(same)
+            }
+            @have(equal, ofList(tail) == ofList(rest)) {
+                @exact(ih(unique, ofList(rest), uniqueRight,
+                    cancelHead(a, ofList(tail), ofList(rest), fresh, freshRight, aligned)))
+            }
+            @rewrite(moved)
+            @exact(congrArg({ s: Multiset<A> -> prepend(a, s) }, ofList(tail), ofList(rest), equal))
+        }
+    }
+}
+
+private theorem uniqueExt<A: Type u>(s: Multiset<A>):
+    nodup(s) -> (t: Multiset<A>) -> nodup(t) -> sameMembers(s, t) -> s == t by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { p: Multiset<A> -> nodup(p) -> (t: Multiset<A>) -> nodup(t) -> sameMembers(p, t) -> p == t },
+        { xs: List<A> -> representativeExt(xs) }, s))
+}
+
+private theorem packEqual<A: Type u>(s: Multiset<A>, t: Multiset<A>, same: s == t, hs: nodup(s), ht: nodup(t)):
+    Subtype<Multiset<A>, nodup.{u}<A>>(s, hs) == Subtype<Multiset<A>, nodup.{u}<A>>(t, ht) by proof {
+    when (same) { case Eq.refl(at) => { @intro(hs) @intro(ht) @exact(refl) } }
+}
+
+// No element comparison or choice of representatives occurs in the statement or proof.
+public theorem finsetExt<A: Type u>(s: Finset<A>, t: Finset<A>):
+    ((x: A) -> Iff<contains(x, s), contains(x, t)>) -> s == t by proof {
+    when (s) { case Subtype(xs, hx) => {
+        when (t) { case Subtype(ys, hy) => {
+            @intro(same)
+            @exact(packEqual(xs, ys, uniqueExt(xs, hx, ys, hy, same), hx, hy))
+        } }
+    } }
+}

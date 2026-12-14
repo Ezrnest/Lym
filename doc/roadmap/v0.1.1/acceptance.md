@@ -264,7 +264,9 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [有限集的定义](../../../tests/installed-toolchain/finite/finite/Predicates.lymx)使用 `Subtype<Multiset<A>, nodup.{u}<A>>`。对一次交换按成员来源分情况，再对交换前缀归纳。相容性证明用显式导入的 `propExt` 把逻辑等价转为提升到 `Prop` 所需的相等。[客户](../../../tests/installed-toolchain/finite/client/Representatives.lymx)用 `refl` 检查成员、无重复性和基数的代表元方程，另用两条相容性定理检查前缀下的交换。代表元计算仍需提供方先证明提升合法。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FiniteSetInterfaceTest.kt)分别删除两层提供方源码，拒绝依赖顺序的取首函数、匹配商值、越过导入调用 `quotSound`、省略或伪造无重复证明，以及将任一侧拼接相容性换为只证明原列表等于自身的证据。
 
-以多重集及其无重复证明定义有限集。客户在抽象元素类型上证明成员外延性，即若对每个 `x` 有 `x ∈ s ↔ x ∈ t`，则 `s = t`。给出可执行的元素相等判定后，插入须保持无重复并满足 `x ∈ insert(a,s) ↔ x = a ∨ x ∈ s`。用不同顺序的代表元分别插入新元素和已有元素，验证成员一致、新元素使基数增加一、重复插入保持原基数。归档实际执行结果和对应定理，不能只比较代表列表的顺序。缺少无重复证明的构造应失败。仅有经典选择时，可在逻辑中使用其结论，运行通用插入算法须有实际判定。 [mathlib 的有限集](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Data/Finset/Defs.html)
+[外延性证明](../../../tests/installed-toolchain/finite/finite/Extensionality.lymx)从左边的代表列表取出表头。利用成员逐点等价，在右边以存在量词给出同一元素移到表头的排列。用两侧的无重复性排除尾部成员落在对方表头的情形，再对尾列表归纳。存在证据始终在命题内消去。[客户](../../../tests/installed-toolchain/finite/client/Extensionality.lymx)对任意 `A : Type u` 从两个方向的包含证明得到集合相等，实例化到类型的有限集，并证明两个相异元素构成的集合与次序无关。无需相等判定或经典选择。只给同一个方向两遍，或用同一端的成员关系代替另一端，均被拒绝。
+
+给出可执行的元素相等判定后，插入须保持无重复并满足 `x ∈ insert(a,s) ↔ x = a ∨ x ∈ s`。用不同顺序的代表元分别插入新元素和已有元素，验证成员一致、新元素使基数增加一、重复插入保持原基数。归档实际执行结果和对应定理，不能只比较代表列表的顺序。缺少无重复证明的构造应失败。仅有经典选择时，可在逻辑中使用其结论，运行通用插入算法须有实际判定。 [mathlib 的有限集](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Data/Finset/Defs.html)
 
 ### 范畴、函子与自然变换
 

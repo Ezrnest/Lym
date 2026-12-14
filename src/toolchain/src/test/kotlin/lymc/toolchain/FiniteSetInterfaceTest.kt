@@ -31,7 +31,7 @@ internal class FiniteSetInterfaceTest : ReplayCacheFixture() {
 
     private fun libraries(): List<LogicLibraryInput> {
         val base = base()
-        val files = listOf("Predicates").map { file ->
+        val files = listOf("Predicates", "Extensionality").map { file ->
             source("finite/$file.lymx", finite.resolve("finite/$file.lymx").readText())
         }
         return listOf(base, publish("finite", files, listOf(base)))
@@ -88,6 +88,36 @@ internal class FiniteSetInterfaceTest : ReplayCacheFixture() {
             file.writeText(original)
             check().selectExport("client.sizeOfList")
         }
+    }
+
+    @Test fun extensionalityRequiresBothDirectionsButNoEqualityDecision() {
+        val inputs = libraries()
+        val original = finite.resolve("client/Extensionality.lymx").readText()
+        val file = source("client/Extensionality.lymx", original)
+        val laws = setOf("distinctStable", "inListStable", "finsetExt").mapTo(linkedSetOf()) { LName("finite.$it") }
+        fun check(text: String): CheckedCompilation {
+            file.writeText(text)
+            return clientSession(inputs).use { it.check(listOf(file), roots) }
+        }
+        val checked = check(original)
+        for (name in listOf("equalByMembers", "setsOfTypes", "pairUnordered")) {
+            val item = checked.selectExport("client.$name")
+            val evidence = item.owner.replayDependencies(item.name)
+            // Source replay includes the axioms reported by the opaque provider signatures.
+            assertEquals(setOf(LName("lym.logic.extensionality.propExt"), LName("lym.quotient.quotSound")), evidence.axioms)
+            assertEquals(laws, evidence.opaqueTheorems)
+        }
+        assertContains(check(original).restoredModules, "client")
+        for ((from, to) in listOf(
+            "toLeft(x, h)" to "toRight(x, h)",
+            "contains(T, t)" to "contains(T, s)",
+            "uniquePair(a, b, different)" to "uniquePair(a, a, different)",
+        )) {
+            assertContains(original, from)
+            val failure = assertFailsWith<LogicDiagnostic> { check(original.replace(from, to)) }
+            assertContains(failure.message.orEmpty(), "type mismatch")
+        }
+        check(original).selectExport("client.pairUnordered")
     }
 
     @Test fun binaryLiftRequiresCompatibilityInBothArguments() {
