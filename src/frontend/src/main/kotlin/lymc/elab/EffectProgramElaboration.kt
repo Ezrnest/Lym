@@ -3271,7 +3271,7 @@ internal fun elaborateEffectBody(
                 }
             }
             val needsEvidence = target.noThrow && (target.arguments.requirements.isNotEmpty() ||
-                view.requirements.isNotEmpty() || EffectCallbackType.hasPosts(view.errorType))
+                view.requirements.isNotEmpty() || EffectCallbackType.hasContract(view.errorType))
             if (groups != null || target.nominalOwner == null && (outcome != null || needsEvidence)) {
                 return bindLiteral(callbackForwarder(reference, view.parameterTypes.size), expected, binding)
             }
@@ -3378,7 +3378,9 @@ internal fun elaborateEffectBody(
             val outcome = CallbackOutcome.forBound(shape.errorType)
             val protected = outcome?.protect(expression.body) { childTerms.callbackExceptionType(it, expression.span) }
             val body = protected?.expression ?: expression.body
-            val function = FunDecl(worker.value, emptySet(), declaration.typeParams, captureParameters + expression.params,
+            val bounds = shape.bounds
+            val modifiers = if (bounds?.terminating == true) setOf(FunModifier.TERMINATING) else emptySet()
+            val function = FunDecl(worker.value, modifiers, declaration.typeParams, captureParameters + expression.params,
                 TypeAst.Hole(expression.span), emptyList(), body, expression.span, Visibility.PRIVATE, noThrow = true)
             // These parameters and the dependent reply came from the already elaborated outer telescope.
             val lifted = prepareEffectSource(function, worker, childTerms, parameters, result, kernel, exceptionClass, nominalField,
@@ -3395,8 +3397,9 @@ internal fun elaborateEffectBody(
                 throw LogicDiagnostic(expression.span, "effect literal needs a checked nonthrowing worker even under a wider exception bound")
             }
             val definition = region.close(null)
+            val prefix = captures.indices.reversed().map(::bound)
             val candidate = EffectLiteralWorkerCandidate(definition.sir, definition.definition, definition.loopWorkers,
-                shape.contractPosts(captures.indices.reversed().map(::bound)))
+                shape.contractPosts(prefix), bounds?.access(prefix), bounds?.terminating == true)
             val signature = candidate.callSignature(accessor(EffectCore.publishedCode.child("owner")))
                 .instantiate(callerTypesAt(typePrefix), candidate.sir.universeParameters.map(::universeParam))
             val callback = RegisteredEffectCallback.resolve(signature, kernel.typeQueries(), typePrefix.context, captures.size)

@@ -19,6 +19,80 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun accessAndTerminationAreCheckedAgainstTheLiftedWorker() {
+        val file = root.resolve("bounds").createDirectories().resolve("Library.lym")
+        val source = """
+            package bounds
+            public class Cell(var value: Nat, var other: Nat)
+            public type Edit = fun(c: Cell): Nat #nothrow #terminating #reads {c.value} #modifies {c.value}
+            public type Read = fun(c: Cell): Nat #nothrow #reads {c.value} #modifies {}
+            public fun run(c: Cell, op: Edit): Nat #nothrow = op(c)
+            public fun tick(c: Cell): Nat #nothrow #terminating #reads {c.value} #modifies {c.value} {
+                c.value = 2
+                return c.value
+            }
+            public fun localOnly(c: Cell): Nat #nothrow #reads {c.value} #modifies {c.value} {
+                c.value = 2
+                return c.value
+            }
+            public fun apply(c: Cell, d: Cell): Nat #nothrow {
+                val cb: fun(): Nat #nothrow #terminating #reads {c.value} #modifies {c.value}
+                    #ensures { result == c.value } = { -> { c.value = 1; c.value } }
+                val a = cb()
+                val b = run(c, tick)
+                return run(c, { x -> { x.value = b; x.value } })
+            }
+            public type NoWrite = fun(x: Cell): Nat #nothrow #modifies {}
+            public fun weaken(r: Read): NoWrite #nothrow = r
+        """.trimIndent()
+        val archive = root.resolve("bounds.snapshot")
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val snapshot = session.writeLocalBuildSnapshot(listOf(file), listOf(root), archive)
+            val archiveInput = LogicLibraryInput.localSnapshot(archive, snapshot)
+            val program = PublishedLogicLibrary.read(archiveInput).contents.modules.getValue("bounds").steps
+                .map { it.candidate }.filterIsInstance<DeclarationCandidate.EffectProgram>()
+                .single { it.sir.name.value.startsWith("bounds.apply") }
+            assertEquals(listOf(true, true, true), program.literalWorkers.map { it.terminating })
+            val header = root.resolve("bounds.lymi")
+            val published = session.publishInterface(listOf(file), listOf(root), header)
+            Files.delete(file)
+            CompilationSession(listOf(archiveInput)).use {
+                val checked = it.checkLibraryFor("bounds.apply").selectExport("bounds.apply")
+                assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+            }
+            CompilationSession(listOf(LogicLibraryInput(header, published.sha256))).use {
+                val entry = root.resolve("consumer").createDirectories().resolve("Call.lym")
+                val call = """
+                    package consumer
+                    import bounds.*
+                    public fun use(c: Cell): Nat #nothrow = run(c, tick)
+                """.trimIndent()
+                entry.writeText(call)
+                it.check(listOf(entry), listOf(root)).selectExport("consumer.use")
+                for (ref in listOf("localOnly", "{ k -> localOnly(k) }")) {
+                    entry.writeText(call.replace("tick", ref))
+                    val failure = assertFailsWith<LogicDiagnostic>(ref) { it.check(listOf(entry), listOf(root)) }
+                    assertContains(failure.message.orEmpty(), "#terminating")
+                }
+            }
+            // The local leaf has a checked equation. It can supply a completion proof here.
+            file.writeText(source.replace("run(c, tick)", "run(c, localOnly)"))
+            session.check(listOf(file), listOf(root)).selectExport("bounds.apply")
+            for (bad in listOf(
+                source.replace("c.value = 1", "d.value = 1"),
+                source.replace("x.value = b", "x.other = b"),
+                source.replace("x.value = b", "x.value = x.other"),
+                source.replace("x.value = b", "while (true) { x.value = b }"),
+                source.replace("weaken(r: Read)", "weaken(r: Edit)"),
+                source.replace("NoWrite = fun(x: Cell): Nat #nothrow", "NoWrite = fun(x: Cell): Nat #nothrow #terminating"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun savedHandlesAndForwardedCallsUseThePublishedPredicate() {
         val file = root.resolve("steps").createDirectories().resolve("Library.lym")
         file.writeText("""
@@ -57,10 +131,16 @@ class EffectCallbackContractTest {
     }
 
     @Test fun droppingBothTheWorkerClauseAndItsProofCannotForgeAHandle() {
+        checkStrippedWorker("#ensures { result == x }", "#ensures")
+        checkStrippedWorker("#reads {} #modifies {}", "#reads")
+        checkStrippedWorker("#terminating", "#terminating")
+    }
+
+    private fun checkStrippedWorker(clause: String, missing: String) {
         val file = root.resolve("binding").createDirectories().resolve("Maker.lym")
         file.writeText("""
             package binding
-            public type Keep = fun(x: Nat): Nat #nothrow #ensures { result == x }
+            public type Keep = fun(x: Nat): Nat #nothrow $clause
             public fun make(): Keep #nothrow = { x -> x }
         """.trimIndent())
         val name = file.functionNames()("binding.make")
@@ -82,20 +162,19 @@ class EffectCallbackContractTest {
             val program = step.candidate as DeclarationCandidate.EffectProgram
             val proofs = assertNotNull(step.effectProofs)
             val actual = program.literalWorkers.single()
-            assertEquals(1, actual.postconditions.size)
             val stripped = EffectLiteralWorkerCandidate(actual.sir, actual.definition, actual.loopWorkers)
             val proof = proofs.literalWorkers.single()
             step.copy(candidate = program.copy(literalWorkers = listOf(stripped)),
                 effectProofs = EffectProofs(proofs.normalExits, proofs.dataAccess, proofs.postconditions, proofs.purity,
                     proofs.publicObservation, proofs.termination, proofs.completionPoints,
-                    listOf(EffectProofs(proof.normalExits, proof.dataAccess, emptyList()))))
+                    listOf(EffectProofs(proof.normalExits, null, emptyList()))))
         }
         val bytes = LogicLibraryCodec.encode(contents.copy(modules = mapOf("binding" to module.copy(steps = changed))))
         val forged = Files.write(root.resolve("missing.snapshot"), bytes)
         val failure = assertFailsWith<LogicInputError> {
             check(LogicLibraryInput.localSnapshot(forged, ArtifactIdentity.content(bytes).hex))
         }
-        assertContains(failure.message.orEmpty(), "lacks the requested #ensures")
+        assertContains(failure.message.orEmpty(), "lacks the requested $missing")
     }
 
     @Test fun aWeakerViewCanForgetButCannotInventAResultLaw() {

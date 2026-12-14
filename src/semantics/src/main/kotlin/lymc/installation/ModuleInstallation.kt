@@ -2865,8 +2865,8 @@ class InstallationTransaction internal constructor(
                 signature.arguments.requirements.any { it.runtime != null } || proof?.literalWorkers.orEmpty().isNotEmpty()) {
                 throw CoreKernelException("program '${owner.name}' changes its checked private literal worker '$name'")
             }
-            installEffectProgram(signature, worker.definition, exported = false, noThrow = true, access = null,
-                postconditions = worker.postconditions, supplied = proof, loopWorkers = worker.loopWorkers)
+            installEffectProgram(signature, worker.definition, exported = false, noThrow = true, access = worker.access,
+                postconditions = worker.postconditions, supplied = proof, loopWorkers = worker.loopWorkers, terminating = worker.terminating)
         }
     }
 

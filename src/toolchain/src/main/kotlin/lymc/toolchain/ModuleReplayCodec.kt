@@ -235,7 +235,8 @@ internal object ModuleReplayCodec {
 private fun ReplayWriter.effectProofs(proofs: EffectProofs, candidate: DeclarationCandidate.EffectProgram) {
     effectWorkerProofs(proofs, candidate.sir.pure, candidate.terminating)
     require(proofs.literalWorkers.size == candidate.literalWorkers.size) { "wrong literal worker proof count" }
-    values(proofs.literalWorkers) { effectWorkerProofs(it, pure = false, terminating = false) }
+    var index = 0
+    values(proofs.literalWorkers) { effectWorkerProofs(it, pure = false, terminating = candidate.literalWorkers[index++].terminating) }
 }
 
 private fun ReplayWriter.effectWorkerProofs(proofs: EffectProofs, pure: Boolean, terminating: Boolean) {
@@ -266,7 +267,11 @@ private fun ReplayWriter.effectWorkerProofs(proofs: EffectProofs, pure: Boolean,
 
 private fun ReplayReader.effectProofs(candidate: DeclarationCandidate.EffectProgram): EffectProofs {
     val proof = effectWorkerProofs(candidate.sir.pure, candidate.terminating)
-    val literals = values { effectWorkerProofs(pure = false, terminating = false) }
+    var index = 0
+    val literals = values {
+        val worker = candidate.literalWorkers.getOrNull(index++) ?: throw IOException("wrong literal worker proof count")
+        effectWorkerProofs(pure = false, terminating = worker.terminating)
+    }
     format(literals.size == candidate.literalWorkers.size, "wrong literal worker proof count")
     return if (literals.isEmpty()) proof else EffectProofs(proof.normalExits, proof.dataAccess, proof.postconditions,
         proof.purity, proof.publicObservation, proof.termination, proof.completionPoints, literals)
@@ -294,13 +299,14 @@ private enum class CandidateTag {
     INDEXED_EFFECT_ACCESS, RANGED_EFFECT_ACCESS,
     PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
     TERMINATING_EFFECT_PROGRAM, QUOTIENT, PROGRAM_VALUE, NOMINAL_REFERENCE_PROTOCOL,
-    MUTUAL_INDUCTIVES, CONTRACTED_LITERALS,
+    MUTUAL_INDUCTIVES, CONTRACTED_LITERALS, BOUNDED_LITERALS,
 }
 
 private val effectBodyTags = setOf(CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS,
     CandidateTag.RANGED_EFFECT_ACCESS)
 private val effectWorkerTags = effectBodyTags + setOf(CandidateTag.PURE_EFFECT_PROGRAM, CandidateTag.PARTIAL_LOOP_EFFECT_PROGRAM)
-private val effectCandidateTags = effectWorkerTags + CandidateTag.TERMINATING_EFFECT_PROGRAM + CandidateTag.CONTRACTED_LITERALS
+private val effectProgramTags = effectWorkerTags + CandidateTag.TERMINATING_EFFECT_PROGRAM
+private val effectCandidateTags = effectProgramTags + setOf(CandidateTag.CONTRACTED_LITERALS, CandidateTag.BOUNDED_LITERALS)
 
 private fun ReplayWriter.nominalRecipe(recipe: NominalClassRecipe) {
     values(recipe.universeParameters, ::writeInt)
@@ -407,8 +413,10 @@ private fun ReplayWriter.effectCandidate(value: DeclarationCandidate.EffectProgr
         paths.any { it.selector != null } -> CandidateTag.INDEXED_EFFECT_ACCESS
         else -> CandidateTag.EFFECT_PROGRAM
     }
-    val contracts = value.literalWorkers.any { it.postconditions.isNotEmpty() }
-    if (contracts) writeByte(CandidateTag.CONTRACTED_LITERALS.ordinal)
+    val bounded = value.literalWorkers.any { it.access != null || it.terminating }
+    val contracts = bounded || value.literalWorkers.any { it.postconditions.isNotEmpty() }
+    if (bounded) writeByte(CandidateTag.BOUNDED_LITERALS.ordinal)
+    else if (contracts) writeByte(CandidateTag.CONTRACTED_LITERALS.ordinal)
     if (value.terminating) writeByte(CandidateTag.TERMINATING_EFFECT_PROGRAM.ordinal)
     if (value.loopWorkers.isNotEmpty()) writeByte(CandidateTag.PARTIAL_LOOP_EFFECT_PROGRAM.ordinal)
     if (value.sir.pure) writeByte(CandidateTag.PURE_EFFECT_PROGRAM.ordinal)
@@ -429,6 +437,10 @@ private fun ReplayWriter.effectCandidate(value: DeclarationCandidate.EffectProgr
         optional(worker.sir.errorType, ::term)
         sirEffectFunction(worker.sir)
         if (contracts) values(worker.postconditions, ::effectPost)
+        if (bounded) {
+            optional(worker.access) { interfaceAccess(it) }
+            writeBoolean(worker.terminating)
+        }
         values(worker.loopWorkers) { local ->
             writeInt(local.ordinal)
             term(local.iteration)
@@ -491,7 +503,7 @@ private fun ReplayReader.candidate(proofs: ((LName) -> LymTerm?)?): DeclarationC
         }
         CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS, CandidateTag.RANGED_EFFECT_ACCESS,
         CandidateTag.PURE_EFFECT_PROGRAM, CandidateTag.PARTIAL_LOOP_EFFECT_PROGRAM,
-        CandidateTag.TERMINATING_EFFECT_PROGRAM, CandidateTag.CONTRACTED_LITERALS ->
+        CandidateTag.TERMINATING_EFFECT_PROGRAM, CandidateTag.CONTRACTED_LITERALS, CandidateTag.BOUNDED_LITERALS ->
             effectCandidate(exported, tag)
         CandidateTag.PROGRAM -> programCandidate(exported, proofs)
         CandidateTag.PROGRAM_VALUE -> programCandidate(exported, proofs, isValue = true)
@@ -512,9 +524,10 @@ private fun ReplayReader.programCandidate(
 )
 
 private fun ReplayReader.effectCandidate(exported: Boolean, encoding: CandidateTag): DeclarationCandidate.EffectProgram {
-    val contracts = encoding == CandidateTag.CONTRACTED_LITERALS
+    val bounded = encoding == CandidateTag.BOUNDED_LITERALS
+    val contracts = bounded || encoding == CandidateTag.CONTRACTED_LITERALS
     val outer = if (contracts) readTag(CandidateTag.entries).also {
-        format(it in effectCandidateTags && it != encoding, "expected effect program with contracted literals")
+        format(it in effectProgramTags, "expected effect program with contracted literals")
     } else encoding
     val terminating = outer == CandidateTag.TERMINATING_EFFECT_PROGRAM
     val workerEncoding = if (terminating) readTag(CandidateTag.entries).also {
@@ -543,10 +556,13 @@ private fun ReplayReader.effectCandidate(exported: Boolean, encoding: CandidateT
         val definition = declaration()
         val worker = sirEffectFunction(optional(::term), null, pure = false)
         val posts = if (contracts) values(::effectPost) else emptyList()
+        val bounds = if (bounded) optional { interfaceAccess() } else null
+        val total = bounded && flag()
         val loops = values { PartialLoopWorkerCandidate(index(), term()) }
-        EffectLiteralWorkerCandidate(worker, definition, loops, posts)
+        EffectLiteralWorkerCandidate(worker, definition, loops, posts, bounds, total)
     }
-    format(!contracts || literals.any { it.postconditions.isNotEmpty() }, "missing literal postconditions")
+    if (bounded) format(literals.any { it.access != null || it.terminating }, "missing literal bounds")
+    else format(!contracts || literals.any { it.postconditions.isNotEmpty() }, "missing literal postconditions")
     return DeclarationCandidate.EffectProgram(sir, definition, exported, noThrow = noThrow,
         access = access, postconditions = postconditions, loopWorkers = loopWorkers, terminating = terminating,
         literalWorkers = literals)

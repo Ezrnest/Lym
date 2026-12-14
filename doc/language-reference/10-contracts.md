@@ -264,6 +264,23 @@ public fun retry(c: Count, issue: RuntimeException, f: fun(stop: Bool): Nat #thr
 
 签名允许多种异常时，`error` 按共同异常上界使用。运行时保留实际异常对象。这里验证的是调用方就地处理异常的情形，未处理异常的传播还须符合所在程序的出口证明要求。 [错用异常和漏写反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立客户核对异常身份](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
+### 程序回调的读写和终止保证
+
+```lym
+public class Cell(var value: Nat, var other: Nat)
+public type Edit = fun(c: Cell): Nat #nothrow #terminating
+    #reads {c.value} #modifies {c.value}
+public fun run(c: Cell, op: Edit): Nat #nothrow = op(c)
+public fun use(c: Cell): Nat #nothrow =
+    run(c, { x -> { x.value = 2; x.value } })
+```
+
+`Edit` 允许修改实参的 `value`，访问 `other` 会被拒绝。读写范围可分别指定，也可引用外部已绑定的接收者。省略一项或用通配符表示对这一项没有限制，`#modifies {}` 禁止写入入口已有位置。允许丢弃保证。把可写回调转为只读回调、把未承诺终止的回调值转为必终止回调，都需要额外依据。
+
+检查器对实际绑定的程序建立访问与终止证据。可在本地展开的简单函数体能直接参与证明。只有公开接口时，调用外部程序须使用已发布的保证。重放还会把被捕获的对象和实参与实际程序逐一核对，单独删去私有工作体的保证和证明不能保留原回调签名。[绑定、独立客户和重放反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt)
+
+当前已核验绑定时的对象与字段路径。回调类型中的索引区间和外层程序依靠回调签名建立自身的访问或终止保证仍待接通。
+
 ### 部分应用作为程序回调
 
 当带契约的分组程序函数已经接收了前几组实参，可以用程序回调类型标注局部 `val`，也可以把部分应用传给接受回调的函数，或从函数返回。检查器按目标回调类型核验所有后续调用。创建回调时保留已求值的实参，调用时不会重算它们。

@@ -27,6 +27,7 @@ import lymc.signature.ScopedCallRequirement
 import lymc.signature.preludeName
 import lymc.signature.proofPlanName
 import lymc.sir.EffectCallSignature
+import lymc.sir.CallbackBounds
 import lymc.sir.CallbackHeapContract
 import lymc.sir.EffectCallbackType
 import lymc.sir.SirHeapPhase
@@ -261,6 +262,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
+    CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.member,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
     preludeName("lym.program.semantics.contractEntry"), preludeName("lym.program.semantics.contractResult"),
     preludeName("lym.program.semantics.fragmentResult"), preludeName("lym.core.eqTrans"),
@@ -2276,10 +2278,9 @@ internal class LogicTerms(
     }
 
     private fun effectCallableType(ast: TypeAst.Callable, scope: LogicScope): LymTerm {
-        if (ast.modifiers.isNotEmpty() ||
-            ast.reads != null || ast.modifies != null ||
+        if (ast.modifiers.any { it != FunModifier.TERMINATING } ||
             ast.noEscape.isNotEmpty() || ast.params.any { it.isGhost || it.isContext }) {
-            throw LogicDiagnostic(ast.span, "this effect callable type needs ordinary data parameters and no additional guarantees")
+            throw LogicDiagnostic(ast.span, "this effect callable type needs ordinary data parameters and supported guarantees")
         }
         if (kernel.environment.lookupInductive(closureHandle) == null) {
             throw LogicPendingDeclaration(closureHandle, ast.span)
@@ -2356,7 +2357,36 @@ internal class LogicTerms(
             }
             CallbackHeapContract.withPost(rest, packetScope.pi(observed, scope.bindings.size))
         }
-        return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, contract, requirements) {
+        val terminating = FunModifier.TERMINATING in ast.modifiers
+        val index = if (!ast.hasAccessBound && !terminating) contract else {
+            fun location(place: Expr, write: Boolean, tail: LymTerm): LymTerm {
+                val keyword = if (write) "#modifies" else "#reads"
+                val segments = ArrayDeque<Expr.Field>()
+                var root = place
+                while (root is Expr.Field) {
+                    segments.addFirst(root)
+                    root = root.target
+                }
+                val receiver = (root as? Expr.Name)?.let { authored.local(it.value) }
+                    ?: throw LogicDiagnostic(place.span, "$keyword needs a captured receiver or a callback argument")
+                val domain = kernel.infer(authored.context, receiver)
+                var type = domain
+                val fields = segments.map { segment ->
+                    val member = resolveNominalField(authored.context, kernel.whnf(authored.context, type), segment.name, nominalField)
+                        ?: throw LogicDiagnostic(segment.span, "no checked mutable field '${segment.name}' for $keyword")
+                    type = member.type
+                    member.field
+                }
+                return CallbackBounds.place(rank(authored.context, domain, place.span), domain, receiver, write, fields, tail)
+            }
+            val writes = ast.modifies?.places.orEmpty().foldRight(CallbackBounds.end as LymTerm) { place, tail ->
+                location(place, true, tail)
+            }
+            val places = ast.reads?.places.orEmpty().foldRight(writes) { place, tail -> location(place, false, tail) }
+            val bounds = CallbackBounds.encode(ast.reads?.places != null, ast.modifies?.places != null, terminating, places)
+            CallbackBounds.withBounds(contract, authored.pi(bounds, scope.bindings.size))
+        }
+        return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, index, requirements) {
             effectArgumentAccessor(it, ast.span)
         }
     }

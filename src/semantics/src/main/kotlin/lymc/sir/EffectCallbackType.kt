@@ -35,12 +35,19 @@ object EffectCallbackType {
 
     private fun LymTerm.stateClause(): Boolean = callbackApplication(CallbackHeapContract.state, 2) != null
 
+    private fun LymTerm.boundsLayer(): List<LymTerm>? =
+        callbackApplication(CallbackBounds.family, 2)?.takeIf { it.first.isEmpty() }?.second
+
+    private fun LymTerm.withoutBounds(): LymTerm = boundsLayer()?.first() ?: this
+
     fun exceptionBound(index: LymTerm): LymTerm {
-        var current = index
+        var current = index.withoutBounds()
         while (true) current = current.contractLayer()?.first() ?: return current
     }
 
-    fun hasPosts(index: LymTerm): Boolean = index.contractLayer() != null
+    fun hasPosts(index: LymTerm): Boolean = index.withoutBounds().contractLayer() != null
+
+    fun hasContract(index: LymTerm): Boolean = index.contractLayer() != null || index.boundsLayer() != null
 
     val packet = LName("lym.core.Sigma")
     internal val publicError = LymTerm.Const(CorePrelude.NOTHING)
@@ -279,9 +286,11 @@ object EffectCallbackType {
         private val dataResult: LymTerm?,
     ) {
         val hasSupportedBound: Boolean get() = supportsBound(errorType)
+        val bounds: CallbackBounds? get() = errorType.boundsLayer()?.let { CallbackBounds.decode(it[1], parameterTypes) }
+
         /** Open each proposition over the same telescope as this packet and the actual reply. */
         private fun clauses(): List<Pair<Boolean, LymTerm>> = buildList {
-            var current = errorType
+            var current = errorType.withoutBounds()
             while (true) {
                 val (rest, clause) = current.contractLayer() ?: break
                 var goal = clause
@@ -376,7 +385,8 @@ object EffectCallbackType {
             val packed = actual.pack(fields)
             val result = target.resultAt(bound(0))
             if (!types.isTypeDefEq(local, actual.resultAt(packed), result)) return null
-            if (target.observesHeap && !types.isTypeDefEq(scope, source.errorType, errorType)) return null
+            if (bounds?.admits(source.bounds) == false) return null
+            if (target.observesHeap && !types.isTypeDefEq(scope, source.errorType.withoutBounds(), errorType.withoutBounds())) return null
             if (hasPosts(target.errorType)) {
                 // Relate predicates after reordering the evidence, including dependencies on
                 // preceding proofs. A view can forget clauses, but cannot create new ones.

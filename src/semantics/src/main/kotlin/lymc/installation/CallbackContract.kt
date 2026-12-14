@@ -10,6 +10,7 @@ import lymc.core.weaken
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCallSignature
 import lymc.sir.EffectCallbackType
+import lymc.sir.SirAccessPath
 import lymc.sir.SirHeapPost
 import lymc.sir.SirValuePost
 
@@ -19,6 +20,21 @@ internal fun checkCallbackContract(
     kernel: LymKernel, scope: CoreContext, view: EffectCallbackType.Shape, worker: EffectCallSignature,
     instance: EffectCallInstance, added: Int, captures: List<LymTerm>,
 ) {
+    view.bounds?.let { bounds ->
+        if (bounds.terminating && worker.contract?.guarantees?.terminating != true) {
+            throw CoreKernelException("callback binding of '${worker.name}' lacks the requested #terminating guarantee")
+        }
+        val requested = bounds.access(captures)
+        val actual = worker.contract?.access
+        fun checkRange(keyword: String, allowed: List<SirAccessPath>?, effects: List<SirAccessPath>?) {
+            if (allowed != null && (effects == null || !allowed.containsAll(effects))) {
+                throw CoreKernelException("callback binding of '${worker.name}' lacks the requested #$keyword for the actual capture")
+            }
+        }
+        checkRange("reads", requested?.reads, actual?.reads)
+        checkRange("modifies", requested?.modifies, actual?.modifies)
+    }
+    if (!EffectCallbackType.hasPosts(view.errorType)) return
     val levels = worker.universeParameters.zip(instance.universeArguments).toMap()
     val fixed = instance.typeArguments.map { it.weaken(added) } + captures
     val n = view.parameterTypes.size + view.requirements.size + 1

@@ -36,6 +36,13 @@ public inductive class CallbackState<E: Type, P: Prop>: Type {}
 public inductive class CallbackField<R: Type u, receiver: R, owner: String, key: String, entry: Bool, rest: Prop>: Prop {}
 public inductive class CallbackFact<P: Prop>: Prop {}
 
+// An absent bound and an empty footprint have different meanings. Each
+// location is rooted at a checked value in the callback's entry telescope.
+public inductive class CallbackBounds<E: Type, P: Prop>: Type {}
+public inductive class CallbackScope<reads: Bool, writes: Bool, terminating: Bool, locations: Prop>: Prop {}
+public inductive class CallbackLocation<R: Type u, receiver: R, write: Bool, path: Prop, rest: Prop>: Prop {}
+public inductive class CallbackMember<owner: String, key: String, rest: Prop>: Prop {}
+
 // Inspect exactly the same reply as the runtime continuation. No handler is
 // run by the predicate and no evidence is asserted about the other exit.
 public ghost fun callbackResultPost<A: Type u,E: Type>(outcome: Result<A,E>,

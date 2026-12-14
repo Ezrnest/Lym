@@ -2859,7 +2859,7 @@ internal fun checkEffectProgramCorrespondence(
                     val view = EffectCallbackType.shape(candidate[2])?.takeIf { it.hasSupportedBound }
                         ?: reject("callback binding needs a supported public exception bound")
                     val boundType = view.errorType
-                    if (EffectCallbackType.hasPosts(boundType)) {
+                    if (EffectCallbackType.hasContract(boundType)) {
                         checkCallbackContract(kernel, scope, view, callees.getValue(end.target), end.instance,
                             scopeSize - typeScope, captures)
                     }

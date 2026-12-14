@@ -10,6 +10,7 @@ class EffectLiteralWorkerCandidate(
     val sir: SirEffectFunction, val definition: UncheckedDeclaration,
     loopWorkers: List<PartialLoopWorkerCandidate> = emptyList(),
     postconditions: List<SirEffectPost> = emptyList(),
+    val access: SirDeclaredAccess? = null, val terminating: Boolean = false,
 ) {
     val postconditions: List<SirEffectPost> = java.util.List.copyOf(postconditions)
     val loopWorkers: List<PartialLoopWorkerCandidate> = java.util.List.copyOf(loopWorkers)
