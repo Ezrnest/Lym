@@ -37,6 +37,14 @@ class EffectValueRefinement(
 
     companion object {
         val family = LName("lym.core.Subtype")
+        fun read(type: LymTerm): EffectValueRefinement? {
+            val applied = type as? LymTerm.App ?: return null
+            val domain = applied.function as? LymTerm.App ?: return null
+            val head = domain.function as? LymTerm.Const ?: return null
+            if (head.name != family || head.levels.size != 1) return null
+            return EffectValueRefinement(domain.argument, applied.argument, head.levels.single())
+        }
+
         val intro = LymTerm.Const(family.child("intro"), listOf(level(1)))
         internal fun resultSort(dataSort: CoreLevel): CoreLevel = level(1).max(dataSort)
     }

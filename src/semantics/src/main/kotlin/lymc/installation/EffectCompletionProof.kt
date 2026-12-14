@@ -1571,9 +1571,7 @@ private class EffectCompletionProof(
         // Static checks and heap assertions can justify the same exit. Retain the checked
         // proposition, including its indices, even if the proof infers a convertible type.
         val checked = code.staticFacts()
-        val known = if (checked.isEmpty()) before else before.copy(facts = before.facts + checked.map {
-            LymTerm.Let(it.proposition, it.proof, bound(0))
-        })
+        val known = if (checked.isEmpty()) before else before.copy(facts = before.facts + checked.map { it.ascribed() })
         val reached = if (directives.isEmpty()) known else followProofDirectives(scope, machine, known, directives)
         return proveStep(scope, machine, result, code, reached, target, saveAtEntry)
     }

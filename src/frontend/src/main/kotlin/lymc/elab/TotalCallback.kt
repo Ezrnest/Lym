@@ -62,11 +62,8 @@ internal fun SourceShape.TotalContract.refinement(
 internal fun checkedResultRefinement(
     kernel: CoreTypeQueries, scope: LogicScope, type: LymTerm, span: SourceSpan,
 ): EffectValueRefinement {
-    val (head, args) = familyApplication(kernel.whnf(scope.context, type))
-    if (head?.name != EffectValueRefinement.family || head.levels.size != 1 || args.size != 2) {
-        throw LogicDiagnostic(span, "a total callback postcondition needs evidence for the selected function")
-    }
-    return EffectValueRefinement(args[0], args[1], head.levels.single())
+    return EffectValueRefinement.read(kernel.whnf(scope.context, type))
+        ?: throw LogicDiagnostic(span, "a total callback postcondition needs evidence for the selected function")
 }
 
 internal fun LogicTerms.certifyTotalCallback(

@@ -69,6 +69,7 @@ internal object LibraryInterfaceCodec {
                     optional(method.predecessor, ::name)
                 }
                 writeBoolean(contract.guarantees.terminating)
+                writeBoolean(contract.guarantees.certifiedResult)
                 values(effect.universeParameters, ::writeInt)
                 values(contract.exceptions, ::name)
                 values(contract.entryObservations) { observation -> entryPath(observation.parameter, observation.projection) }
@@ -190,7 +191,7 @@ internal object LibraryInterfaceCodec {
                 val axioms = values(::name).toSet()
                 val contextParameters = values(::index)
                 val virtualMethod = optional { PublishedVirtualMethod(readTag(NominalMemberKind.entries), name(), optional(::name)) }
-                val guarantees = CallableGuarantees(pure, noThrow, terminating = flag())
+                val guarantees = CallableGuarantees(pure, noThrow, terminating = flag(), certifiedResult = flag())
                 val universes = values(::index)
                 val exceptions = values(::name)
                 val entryObservations = values(::entryPath)

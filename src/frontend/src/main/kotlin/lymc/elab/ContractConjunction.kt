@@ -3,6 +3,9 @@ package lymc.elab
 import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.weaken
+import lymc.core.withoutInnerBinders
+import lymc.sir.EffectValueRefinement
 
 /** A list of conditions has one proof at the interface. Introduce and open it
  * in declaration order, sharing the same representation with loop invariants. */
@@ -52,4 +55,13 @@ internal fun CoreTypeQueries.resultFacts(scope: LogicScope, proof: LymTerm): Lis
         }
         collect(type, proof)
     }
+}
+
+/** The reply family can depend on the values of the request, never on a hidden
+ * premise or a mutable observation. The proof is stored in the erased field. */
+internal fun stableReply(result: LymTerm, premises: Int, claims: List<LymTerm>): EffectValueRefinement? {
+    if (claims.isEmpty() || premises == 0) return null
+    val predicate = LymTerm.Lam(result.weaken(premises), ContractConjunction(claims).type)
+        .withoutInnerBinders(premises) ?: return null
+    return EffectValueRefinement(result, predicate)
 }

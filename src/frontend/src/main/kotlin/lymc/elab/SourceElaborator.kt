@@ -381,7 +381,7 @@ class SourceElaborator(
             }
         }
 
-        fun newTerms(observations: EffectBodyObservations): LogicTerms = LogicTerms(
+        fun newTerms(observations: EffectBodyPass): LogicTerms = LogicTerms(
             kernel.typeQueries(), program.universeParameters, lexicalNames, receiverNames, operators, accessible, generics, primary,
             observations.lookup, observations.goal,
             checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass, defaultDecisions,
@@ -404,7 +404,7 @@ class SourceElaborator(
 
         val members = declarations.map { declaration ->
             checkMember(declaration) {
-                val terms = newTerms(EffectBodyObservations(onLookup, onGoal))
+                val terms = newTerms(EffectBodyPass(onLookup, onGoal, tryCertifiedResult = false))
                 val parameters = terms.bind(LogicScope(), declaration.typeParams, declaration.params)
                 prepareEffectSource(declaration, qualified(declaration), terms, parameters,
                     terms.typeTerm(declaration.returnType, parameters), kernel, exceptionClass, nominalField) { clause, prefix ->
@@ -423,24 +423,32 @@ class SourceElaborator(
         }
     }
 
-    private class EffectBodyObservations(
+    private class EffectBodyPass(
         val lookup: (String, SourceSpan, List<LName>) -> Unit,
         val goal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
+        val tryCertifiedResult: Boolean,
     )
 
     private fun elaborateEffectBodies(
         members: List<PreparedEffectSource>,
-        elaborate: (PreparedEffectSource, LymTerm.Const?, EffectBodyObservations) -> ElaboratedEffectBody,
+        elaborate: (PreparedEffectSource, LymTerm.Const?, EffectBodyPass) -> ElaboratedEffectBody,
     ): List<DeclarationCandidate.EffectProgram> {
         var knownCarrier: LymTerm.Const? = null
         val eventsByMember = List(members.size) { mutableListOf<() -> Unit>() }
-        fun plan(index: Int, carrier: LymTerm.Const?): ElaboratedEffectBody {
+        fun plan(index: Int, carrier: LymTerm.Const?, certify: Boolean = true): ElaboratedEffectBody {
             val events = eventsByMember[index]
             events.clear()
-            return elaborate(members[index], carrier, EffectBodyObservations(
+            val observations = EffectBodyPass(
                 { spelling, span, options -> events += { onLookup(spelling, span, options) } },
                 onGoal?.let { observe -> { span, bindings, goal -> events += { observe(span, bindings, goal) } } },
-            ))
+                certify,
+            )
+            return try {
+                elaborate(members[index], carrier, observations)
+            } catch (deferred: NeedsExitProof) {
+                if (!certify) throw deferred
+                plan(index, carrier, certify = false)
+            }
         }
         try {
             val bodies = members.indices.map { index ->
@@ -804,7 +812,9 @@ class SourceElaborator(
                                 pendingEffectTargets, effectCall, nominalConstructorCall, peers, carrier, indexedObject, indexedOperation,
                                 literalTerms = if (nominalWorker == null) {
                                     { termElaborator(kernel.typeQueries(), lookup = observations.lookup, goal = observations.goal) }
-                                } else null)
+                                } else null,
+                                tryCertifiedResult = observations.tryCertifiedResult && workerName == qualified(declaration) &&
+                                    workerName !in virtualMembers)
                         }.single()
                     }
                     val definesType = declaration.isTotal && kernel.whnf(parameters.context, returnType) is LymTerm.Sort

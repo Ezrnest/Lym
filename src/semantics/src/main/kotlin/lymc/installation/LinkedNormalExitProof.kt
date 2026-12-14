@@ -703,6 +703,17 @@ internal class NormalExitProof(
         registry: LinkedProofRegistry? = null, observation: ExitObservation? = null, facts: List<LymTerm> = emptyList(),
         acceptBindReply: LymTerm? = null,
     ): LymTerm {
+        // Facts belong to the incoming program point, including a bind whose
+        // first computation is another invocation. Keep them under its reply.
+        val checked = if (observation == null) emptyList() else code.staticFacts()
+        val known = if (checked.isEmpty()) facts else facts + checked.map { it.ascribed() }
+        return proveAt(scope, system, error, result, code, registry, observation, known, acceptBindReply)
+    }
+
+    private fun proveAt(
+        scope: CoreContext, system: LymTerm, error: LymTerm, result: LymTerm, code: EffectProofCode,
+        registry: LinkedProofRegistry?, observation: ExitObservation?, facts: List<LymTerm>, acceptBindReply: LymTerm?,
+    ): LymTerm {
         val computation = code.computation
         val linkedParameters = registry?.let { listOf(it.tableAt(scope), it.baseAt(scope)) }.orEmpty()
         val linked = listOf(system, error, result) + linkedParameters
@@ -842,10 +853,8 @@ internal class NormalExitProof(
                 observation.ok, observation.failed, LymTerm.Lam(result, witness), LymTerm.Lam(error, witness)))
         }
         if (step is EffectProofStep.Exit && observed != null) {
-            val assertions = if (step.raised) emptyList() else code.staticFacts()
-            val atExit = if (assertions.isEmpty()) facts else facts + assertions.map { it.proof }
             val fact = solveExitObservation(kernel, scope,
-                LymTerm.App(observed, observedExit(error, result, step.raised, step.value, universe)), atExit)
+                LymTerm.App(observed, observedExit(error, result, step.raised, step.value, universe)), facts)
             val arguments = parameters + listOf(step.value, observed, fact)
             return if (step.raised) applyRule(workerConditionRaiseWith, linkedConditionRaiseWith, arguments)
                 else applyRule(workerConditionDoneWith, linkedConditionDoneWith, arguments)
@@ -1009,7 +1018,7 @@ internal class NormalExitProof(
             val returned = step.returned ?: prefix.checkedReturnValue()
             if (returned != null) {
                 val proved = if (observed == null) emptyList() else prefix.staticFacts()
-                val reached = if (proved.isEmpty()) facts else facts + proved.map { it.proof }
+                val reached = if (proved.isEmpty()) facts else facts + proved.map { it.ascribed() }
                 val tail = prove(scope, system, error, result, code.resume(next, returned), registry, observation, reached)
                 val arguments = parameters + listOf(reply, returned, next)
                 if (observed != null || policy != null) return applyRule(workerConditionDoneBindWith, linkedConditionDoneBindWith,

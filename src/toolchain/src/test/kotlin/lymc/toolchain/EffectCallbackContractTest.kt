@@ -41,6 +41,11 @@ class EffectCallbackContractTest {
             private fun advance(n: Nat): Nat #total #requires static { Lt<0,n> }
                 #ensures { Lt<0,result> } by proof { @exact(True.intro) } = Nat.Succ(n)
             public fun direct(): Nat #nothrow = twice(advance, 1)
+            public fun step(x: Nat): Nat #nothrow #requires static { Lt<0,x> }
+                #ensures { Lt<0,result> } = Nat.Succ(x)
+            public fun named(): Nat #nothrow = twice(step, 1)
+            public fun chain(x: Nat): Nat #nothrow #requires static { Lt<0,x> }
+                #ensures { Lt<0,result> } = step(step(x))
             public type Action = fun(x: Nat): Nat #nothrow #requires static { start: Lt<0,x> }
             public fun forget(f: Positive): Action #nothrow = f
         """.trimIndent()
@@ -60,6 +65,9 @@ class EffectCallbackContractTest {
                 source.replace("f(y)", "f(0)"),
                 source.replace("forget(f: Positive): Action", "forget(f: Action): Positive"),
                 source.replace("Nat.Succ(n)", "0"),
+                source.replace("Nat.Succ(x)", "0"),
+                source.replace("step(x: Nat): Nat #nothrow #requires static { Lt<0,x>", "step(x: Nat): Nat #nothrow #requires static { Lt<10,x>"),
+                source.replace("Lt<0,result> } = Nat.Succ(x)", "result == result } = Nat.Succ(x)"),
                 source.replaceFirst("Lt<0,result>", "Lt<0,x>"),
                 source.replaceFirst("Lt<0,x>", "Lt<10,x>"),
             )) {

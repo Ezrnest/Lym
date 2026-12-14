@@ -2420,10 +2420,9 @@ internal class LogicTerms(
         // Carry stable claims in the ordinary return type. A heap observation
         // stays in the exit law and never becomes timeless packet evidence.
         val stable = observationsByClause.filterNot { it.first }.map { it.second }
-        val carried = if (ast.noThrow && requirements.isNotEmpty() && resultRank == level(0) && stable.isNotEmpty() &&
+        val carried = if (ast.noThrow && resultRank == level(0) &&
             observationsByClause.none { (heap, clause) -> heap && clause.usesOuterBinder(0) }) {
-            val predicate = LymTerm.Lam(returned, ContractConjunction(stable).type).withoutInnerBinders(requirements.size)
-            predicate?.let { EffectValueRefinement(result, it, resultRank.succ()) }
+            stableReply(result, requirements.size, stable)
         } else null
         val packetScope = entry.scope.extend("result", (carried?.type ?: reply).weaken(requirements.size))
         val posts = observationsByClause.foldRight(bound) { (heap, condition), rest ->

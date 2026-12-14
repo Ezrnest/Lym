@@ -1,6 +1,7 @@
 package lymc.installation
 
 import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.weaken
 import lymc.sir.SirHeapAssertionProof
@@ -61,6 +62,8 @@ internal data class CheckedProofHeapPredicate(val inputs: List<CheckedProofHeapI
 }
 
 internal data class CheckedEffectStaticFact(val proposition: LymTerm, val proof: LymTerm) {
+    fun ascribed(): LymTerm = LymTerm.Let(proposition, proof, bound(0))
+
     fun map(transform: (LymTerm) -> LymTerm): CheckedEffectStaticFact =
         CheckedEffectStaticFact(transform(proposition), transform(proof))
 }

@@ -15,6 +15,7 @@ import lymc.core.LymTerm
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.signature.ParameterField
+import lymc.sir.EffectValueRefinement
 import lymc.sir.SirDeclaredAccess
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.CallableContract
@@ -54,7 +55,7 @@ class CheckedEffectInterface private constructor(
                         exceptions: List<LName>, errorBound: LName?) : this(
         authored, sir.returnType,
         CallableContract.effect(authoredEffectType(sir, worker, authored), authored.callSignature,
-            CallableGuarantees(sir.pure, noThrow, terminating), access, postconditions.map { post ->
+            CallableGuarantees(sir.pure, noThrow, terminating, sir.certifiedResult), access, postconditions.map { post ->
                 if (post is SirValuePost) SirValuePost(post.proposition.weaken(sir.virtualEntryRequirements.size, under = 1)) else post
             }, exceptions, entryObservations = authored.entryObservations.map { EffectEntryPath(it.parameter, it.projection) }),
         sir.universeParameters, errorBound, kernel,
@@ -66,6 +67,13 @@ class CheckedEffectInterface private constructor(
         val normalized = kernel.whnf(values, result)
         if (nominalTypeHead(normalized)?.name == EffectCallbackType.handle) normalized else result
     }
+    init {
+        if (contract.guarantees.certifiedResult &&
+            (!contract.guarantees.noThrow || EffectValueRefinement.read(returnType) == null)) {
+            throw CoreKernelException("a certified normal result requires a nonthrowing worker returning the refined value")
+        }
+    }
+
     val type get() = contract.type
     val pure get() = contract.guarantees.pure
     val noThrow get() = contract.guarantees.noThrow

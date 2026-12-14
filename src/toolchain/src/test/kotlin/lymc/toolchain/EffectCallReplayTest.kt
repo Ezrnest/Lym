@@ -239,11 +239,12 @@ class EffectCallReplayTest {
             val contents = PublishedLogicLibrary.read(original).contents
             val module = contents.modules.getValue("guards")
 
-            fun replayAltered(name: LName, file: String, alter: (List<SirEffectBlock>) -> List<SirEffectBlock>): LogicInputError {
+            fun replayAltered(name: LName, file: String, forceCertificate: Boolean = false,
+                              alter: (List<SirEffectBlock>) -> List<SirEffectBlock>): LogicInputError {
                 val step = module.steps.single { it.candidate.replayName == name }
                 val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
                 val sir = candidate.sir
-                val changed = sir.replacingBlocks(alter(sir.blocks))
+                val changed = sir.replacingBlocks(alter(sir.blocks), forceCertificate || sir.certifiedResult)
                 val altered = module.copy(steps = module.steps.map {
                     if (it === step) it.copy(candidate = candidate.copy(sir = changed)) else it
                 })
@@ -257,6 +258,8 @@ class EffectCallReplayTest {
             val bindingName = declared("guards.bind")
             assertNotNull(installed.effectProgramOf(direct))
             assertNotNull(installed.effectProgramOf(bindingName))
+            val falseReceipt = replayAltered(direct, "unearned-return.lymlib", forceCertificate = true) { it }
+            assertContains(falseReceipt.message.orEmpty(), "a certified normal result requires")
             val wrongType = replayAltered(direct, "wrong-classifier.lymlib") { blocks ->
                 blocks.map { block ->
                     val call = block.end as? SirEffectTerminator.Invoke ?: return@map block
@@ -1027,10 +1030,13 @@ class EffectCallReplayTest {
     private fun check(client: Path, input: LogicLibraryInput): CheckedCompilation =
         CompilationSession(listOf(input)).use { it.check(listOf(client), listOf(root.resolve("consumer"))) }
 
-    private fun SirEffectFunction.replacingBlocks(blocks: List<SirEffectBlock>): SirEffectFunction =
+    private fun SirEffectFunction.replacingBlocks(
+        blocks: List<SirEffectBlock>, certify: Boolean = certifiedResult,
+    ): SirEffectFunction =
         SirEffectFunction(name, parameterTypes, returnType, blocks, errorType, arguments.requirements, pure, coreErrorType,
             partialLoopSignatures, arguments.callSignature.contextParameters, arguments.typeParameters, universeParameters,
-            arguments.parameterSorts, measure, declaredExceptions, arguments.entryObservations, staticCalls)
+            arguments.parameterSorts, measure, declaredExceptions, arguments.entryObservations, staticCalls,
+            virtualEntryRequirements, certify)
 
     private fun provider(name: String, written: String) = source("producer/$name/Measure.lym", """
         package $name

@@ -256,6 +256,7 @@ internal fun ReplayWriter.sirEffectFunction(function: SirEffectFunction) {
     }
     values(function.parameterTypes, ::term)
     term(function.returnType)
+    writeBoolean(function.certifiedResult)
     values(function.arguments.requirements) { effectRequirement ->
         requirement(effectRequirement.callRequirement)
         term(effectRequirement.proposition)
@@ -678,6 +679,7 @@ internal fun ReplayReader.sirEffectFunction(carrier: LymTerm?, coreCarrier: LymT
     val typeParameters = values { CoreBinding(readString(), term()) }
     val parameters = values(::term)
     val result = term()
+    val certifiedResult = flag()
     val requirements = values { EffectRequirement(requirement(), term()) }
     val contextParameters = values(::index)
     val universeParameters = values(::index)
@@ -694,7 +696,7 @@ internal fun ReplayReader.sirEffectFunction(carrier: LymTerm?, coreCarrier: LymT
         partialLoopSignatures = partialLoopSignatures, contextParameters = contextParameters, typeParameters = typeParameters,
         universeParameters = universeParameters, parameterSorts = parameterSorts, measure = measure,
         declaredExceptions = declaredExceptions, entryObservations = entryObservations, staticCalls = staticCalls,
-        virtualEntryRequirements = virtualEntryRequirements)
+        virtualEntryRequirements = virtualEntryRequirements, certifiedResult = certifiedResult)
 }
 
 private fun ReplayReader.effectBlocks(

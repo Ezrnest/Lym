@@ -966,6 +966,7 @@ class SirEffectFunction(
     staticCalls: Set<LName> = emptySet(),
     /** Signed premises checked at virtual entries whose worker independently checks without those premises. */
     virtualEntryRequirements: List<EffectRequirement> = emptyList(),
+    val certifiedResult: Boolean = false,
 ) {
     /** Local leaves invoked through their checked worker without a registered capability. */
     val staticCalls: Set<LName> = java.util.Set.copyOf(staticCalls)

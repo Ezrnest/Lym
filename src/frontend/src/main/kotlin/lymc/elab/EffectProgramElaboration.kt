@@ -430,7 +430,22 @@ private sealed interface CallCandidate {
 
 private data class OrdinaryCall(override val name: LName, val receiver: Expr?) : CallCandidate
 
+private val EffectCallSignature.sourceResult: LymTerm
+    get() = if (contract?.guarantees?.certifiedResult == true) checkNotNull(EffectValueRefinement.read(returnType)).data
+        else returnType
+
 private sealed interface EffectInvocation : CallCandidate {
+    val certifiedResult: Boolean get() = when (this) {
+        is Named -> target.contract?.guarantees?.certifiedResult == true
+        is Bound -> registered?.signature?.contract?.guarantees?.certifiedResult == true
+        is Callback -> shape.certifiedResult
+        is Peer, is Virtual -> false
+    }
+    val sourceResult: LymTerm get() = when (this) {
+        is Named -> target.sourceResult
+        is Bound -> registered?.signature?.sourceResult ?: returnType
+        else -> returnType
+    }
     val returnType: LymTerm
     val arguments: List<Expr>
     val telescope: EffectArgumentTelescope
@@ -733,6 +748,10 @@ internal fun prepareEffectSource(
         (inheritedUniverses + terms.usedUniverses()).distinct().sorted(), declaredExceptions, requirements.takeIf { checkAtEntry }.orEmpty())
 }
 
+/** A statement may need the general exit proof (for instance after a loop).
+ * In that case retain the original value result and check every clause there. */
+internal class NeedsExitProof : RuntimeException(null, null, false, false)
+
 internal fun elaborateEffectBody(
     prepared: PreparedEffectSource,
     terms: LogicTerms,
@@ -756,6 +775,7 @@ internal fun elaborateEffectBody(
     bindGroup: ((LogicScope, Int) -> LogicScope)? = null,
     callbackBody: CallbackOutcome.ProtectedBody? = null,
     certifiedCallbackReturn: Boolean = false,
+    tryCertifiedResult: Boolean = false,
 ): ElaboratedEffectBody {
     val declaration = prepared.declaration
     terms.grouping.definition(declaration)
@@ -779,7 +799,7 @@ internal fun elaborateEffectBody(
     val ambient = LogicScope().extend(null, dataSort).extend(null, dataSort)
     val sourceParameters = prepared.parameters
     val name = prepared.signature.name
-    val authoredResult = prepared.signature.returnType
+    val sourceResult = prepared.signature.returnType
     val body = declaration.body ?: run {
         checkNotNull(indexedOperation)
         Expr.UnitLiteral(declaration.span)
@@ -787,7 +807,7 @@ internal fun elaborateEffectBody(
     val telescope = prepared.signature.arguments
     val parameterTypes = telescope.parameterTypes
     val requirements = telescope.requirements
-    val workerResult = telescope.resultInWorkerScope(authoredResult)
+    val contractResult = telescope.resultInWorkerScope(sourceResult)
     val typeCount = telescope.typeParameters.size
     val authoredTypeScope = telescope.typeParameters.fold(LogicScope()) { scope, binder ->
         if (!kernel.isEffectCallableStaticDomain(scope.context, binder.type)) {
@@ -835,7 +855,7 @@ internal fun elaborateEffectBody(
         }
         valuePrefix = valuePrefix.extend(null, type)
     }
-    val functionResultSort = payloadSort(authoredResult, sourceParameters.context, declaration.span)
+    val functionResultSort = payloadSort(sourceResult, sourceParameters.context, declaration.span)
     val declaredUniverse = effectPayloadUniverse(telescope.argumentSort.max(functionResultSort))
     fun checkedField(scope: LogicScope, receiver: LymTerm, member: String): NominalFieldOperand? =
         resolveNominalField(kernel, scope, receiver, member, nominalField)
@@ -871,13 +891,13 @@ internal fun elaborateEffectBody(
             }
         }
     }
-    val normalScope = prepared.contractParameters.extend("result", workerResult)
-    val authoredClauses = declaration.contracts.filterNot { it is Requires }
+    val normalScope = prepared.contractParameters.extend("result", contractResult)
+    val clauses = declaration.contracts.filterNot { it is Requires }
     fun heapPost(expression: Expr, postScope: LogicScope, exit: SirPostExit): SirHeapPost =
         elaborateHeapPost(expression, postScope, typeCount until typeCount + parameterTypes.size,
             terms, kernel, ::checkedField, indexedObject, { context, type -> nominalArraySlot(context, null, type) },
             prepared.signature.name, indexedOperation, pendingCalls, exit)
-    val authoredPosts = authoredClauses.map { clause ->
+    val posts = clauses.map { clause ->
         val exit = when (clause) {
             is Ensures -> SirPostExit.RETURNED
             is ExceptionalEnsures -> SirPostExit.RAISED
@@ -901,7 +921,7 @@ internal fun elaborateEffectBody(
                 val (place, fieldType) = field
                 val peer = if (left != null) equality.right else equality.left
                 if (peer is Expr.Name && peer.value == "result" && peer.resolution == null) {
-                    if (!kernel.isTypeDefEq(postScope.context, fieldType, workerResult.weaken(1))) {
+                    if (!kernel.isTypeDefEq(postScope.context, fieldType, contractResult.weaken(1))) {
                         throw LogicDiagnostic(clause.span, "#ensures result type differs from the checked field type")
                     }
                     return@map SirFieldPost(place, SirFieldPostKind.RESULT)
@@ -912,6 +932,26 @@ internal fun elaborateEffectBody(
         }
         heapPost(clause.expr, postScope, exit)
     }
+    val stable = posts.indices.filter { index ->
+        val post = posts[index]
+        post is SirHeapPost && post.observations.isEmpty() && post.exit == SirPostExit.RETURNED
+    }
+    val carried = if (tryCertifiedResult && declaration.noThrow && functionResultSort == level(1) &&
+        requirements.isNotEmpty() && requirements.none { it.runtime != null } && telescope.entryObservations.isEmpty() &&
+        clauses.none { it is Ensures && it.proof != null } && posts.indices.none { index ->
+            when (val post = posts[index]) {
+                is SirFieldPost -> post.kind == SirFieldPostKind.RESULT
+                is SirHeapPost -> post.observesResult || index !in stable && post.proposition.usesOuterBinder(post.observations.size)
+                else -> false
+            }
+        }) {
+        stableReply(sourceResult, requirements.size, stable.map { (posts[it] as SirHeapPost).proposition })
+    } else null
+    val authoredResult = carried?.type ?: sourceResult
+    val workerResult = telescope.resultInWorkerScope(authoredResult)
+    val certifyReturn = certifiedCallbackReturn || carried != null
+    val authoredClauses = if (carried == null) clauses else clauses.filterIndexed { index, _ -> index !in stable }
+    val authoredPosts = if (carried == null) posts else posts.filterIndexed { index, _ -> index !in stable }
     val explicitValuePosts = authoredClauses.zip(authoredPosts).mapNotNull { (clause, post) ->
         val script = when (clause) {
             is Ensures -> clause.proof
@@ -1305,7 +1345,7 @@ internal fun elaborateEffectBody(
                                 else CallbackOutcome.forBound(shape.errorType)?.valueType(reply, expression.span) ?: reply
                             }
                         }
-                        else -> it.returnType.takeIf { result -> result.maxLooseBVarIndex < 0 }
+                        else -> it.sourceResult.takeIf { result -> result.maxLooseBVarIndex < 0 }
                     }
                 }.distinct().singleOrNull()
             }
@@ -2610,6 +2650,7 @@ internal fun elaborateEffectBody(
                         call.receiverType) to { call.invoke(types[0], types[1], receiver.term, pack(), ::accessor) }
                 }
                 is EffectInvocation.Peer -> {
+                    if (carried != null) throw NeedsExitProof()
                     val decrease = invocation.target.measure?.let { measure ->
                         val callerMeasure = checkNotNull(prepared.signature.measure)
                         val callerArguments = callerTypesAt(scope) +
@@ -2767,7 +2808,7 @@ internal fun elaborateEffectBody(
                 else -> ordinaryDomain(slot) { null }
             }
             if (expected != null) inference?.at(scope)?.constrainEffectType(
-                invocation.returnType, expected, signature.explicitParameterCount, sort = LevelRelation.AT_MOST)
+                invocation.sourceResult, expected, signature.explicitParameterCount, sort = LevelRelation.AT_MOST)
             val virtualReceiver = (invocation as? EffectInvocation.Virtual)?.let {
                 val receiver = valueOperand(it.receiver, it.call.receiverType)
                 receiver to scope.bindings.size
@@ -2889,7 +2930,8 @@ internal fun elaborateEffectBody(
                 }
                 val result = when (invocation) {
                     is EffectInvocation.Named -> invocation.signatureAt(scope).let { signature ->
-                        if (signature.returnType.maxLooseBVarIndex >= 0) signature.resultFor(actuals()) else signature.returnType
+                        val source = signature.sourceResult
+                        if (source.maxLooseBVarIndex >= 0) source.instantiateArguments(actuals()) else source
                     }
                     is EffectInvocation.Callback -> invocation.shapeAt(scope).let { shape ->
                         val reply = shape.resultFor(actuals())
@@ -2897,7 +2939,7 @@ internal fun elaborateEffectBody(
                         else CallbackOutcome.forBound(shape.errorType)?.valueType(reply, span) ?: reply
                     }
                     is EffectInvocation.Peer -> invocation.target.resultFor(actuals())
-                    else -> invocation.returnType.instantiateArguments(actuals())
+                    else -> invocation.sourceResult.instantiateArguments(actuals())
                 }
                 if (!kernel.isTypeDefEq(scope.context, result, expected) &&
                     terms.contextProjection(scope.context, result, expected) == null) {
@@ -3032,7 +3074,7 @@ internal fun elaborateEffectBody(
             }
             val reply = CheckedLocal(value.sir as SirValue.Local, value.term)
             val outcome = (invocation as? EffectInvocation.Callback)?.let { CallbackOutcome.forBound(it.shape.errorType) }
-            val result = if (invocation is EffectInvocation.Callback && invocation.shape.certifiedResult) {
+            val result = if (invocation.certifiedResult) {
                 val packet = checkedResultRefinement(kernel.typeQueries(), scope, kernel.infer(scope.context, reply.term), call.span)
                 val valueProjection = terms.callbackResultProjection(packet, call.span).programValue(reply.value())
                 val evidence = packet.property(reply.term, ::accessor)
@@ -3118,9 +3160,20 @@ internal fun elaborateEffectBody(
         fun invoke(call: Expr.Call, candidates: List<CallCandidate>, expected: LymTerm?, binding: String?): CheckedLocal =
             terms.withinCall { selectInvocation(call, candidates, expected, binding) }()
 
+        fun methodPrefix(target: EffectCallSignature, receiver: PureValue, span: SourceSpan): EffectGroupPrefix {
+            if (target.arguments.callSignature.contextParameters.isNotEmpty()) {
+                throw LogicDiagnostic(span, "a method callback needs explicit ordinary parameters")
+            }
+            // Only the evaluated receiver is captured. Preconditions and
+            // dependent result evidence belong to the subsequent application.
+            val groups = ApplicationGroups(listOf(1, target.parameterTypes.size - 1))
+            return EffectGroupPrefix(target, target, emptyList(), listOf(receiver),
+                groups, 1, scope.bindings.size, span)
+        }
+
         fun selectMember(
             selection: Expr.Field, expected: LymTerm?, binding: String?,
-            bindReceiver: (LocalBoundEffectMethod.Registered, LymTerm, String?, SourceSpan) -> CheckedLocal,
+            bindReceiver: (EffectGroupPrefix, LymTerm, String?, SourceSpan) -> CheckedLocal,
         ): CheckedLocal {
             val depth = scope.bindings.size
             val receiver = evaluateOperand(selection.target, null)
@@ -3164,18 +3217,21 @@ internal fun elaborateEffectBody(
             val target = terms.nominalEffectMember(selection, receiverType, scope.context, pendingCalls)
                 ?: throw LogicDiagnostic(selection.span, "no checked nominal field '${selection.name}' on the receiver type")
             val method = EffectBoundMethod.resolve(target)
-                ?: throw LogicDiagnostic(selection.span, "effect method '${selection.name}' cannot be bound as a local value")
-            val owner = checkedView(receiver, method.receiverType, selection.target.span)
-            val captured = LocalBoundEffectMethod.Registered(method, owner.operand)
+            if (method == null && (target.arguments.typeParameters.isNotEmpty() || target.parameterTypes.isEmpty())) {
+                throw LogicDiagnostic(selection.span, "effect method '${selection.name}' cannot be bound as a local value")
+            }
+            val owner = checkedView(receiver, target.parameterTypes.first(), selection.target.span)
             if (expected != null && literalTerms != null) {
                 val type = expected.weaken(scope.bindings.size - depth)
                 val view = EffectCallbackType.shape(kernel.whnf(scope.context, type))
                 // A plain local can keep its direct method handle until it actually escapes.
-                if (view != null && (binding == null || !target.noThrow || target.arguments.requirements.isNotEmpty() ||
+                if (view != null && (binding == null || method == null || !target.noThrow || target.arguments.requirements.isNotEmpty() ||
                         view.requirements.isNotEmpty() || view.errorType != LymTerm.Const(CorePrelude.NOTHING))) {
-                    return bindReceiver(captured, type, binding, selection.span)
+                    return bindReceiver(methodPrefix(target, owner.value(), selection.span), type, binding, selection.span)
                 }
             }
+            if (method == null) throw LogicDiagnostic(selection.span, "effect method '${selection.name}' cannot be bound as a local value")
+            val captured = LocalBoundEffectMethod.Registered(method, owner.operand)
             val receiverTerm = captured.receiverValue(scope).term
             val factory = boundFactory(method)
             val types = ambientArgs()
@@ -3455,16 +3511,45 @@ internal fun elaborateEffectBody(
                 written.operands.map(::checkNotNull), plan.groups, plan.start + plan.calls.size, depth, span)
         }
 
+        fun dependentMethod(selection: Expr.Field): EffectGroupPrefix? {
+            if (terms.isQualifiedValue(selection, scope)) return null
+            fun target(type: LymTerm): EffectCallSignature? {
+                if (terms.virtualEffectMember(selection, type, scope.context) != null) return null
+                val signature = terms.nominalEffectMember(selection, type, scope.context, pendingCalls) ?: return null
+                return signature.takeIf { it.returnType.maxLooseBVarIndex >= 0 && it.arguments.typeParameters.isEmpty() }
+            }
+            val known = declaredResult(selection.target, ::callCandidates)
+            val selected = if (known == null) null else target(known) ?: return null
+            val staged = try {
+                callTrials.stage {
+                    terms.stageEffectCall {
+                        val receiver = evaluateOperand(selection.target, null)
+                        val signature = selected ?: target(kernel.infer(scope.context, receiver.term)) ?: return@stageEffectCall null
+                        val owner = checkedView(receiver, signature.parameterTypes.first(), selection.target.span)
+                        methodPrefix(signature, owner.value(), selection.span)
+                    }
+                }
+            } catch (_: LogicUnsolved) {
+                return null
+            }
+            val prefix = staged.value.value ?: return null
+            staged.commit()
+            staged.value.commitUsage()
+            return prefix
+        }
+
         fun bindEffectGroup(statement: ValStmt): Boolean {
             // An annotated val requests a real handle. Keep an inferred prefix available for
             // direct calls, including ones that supply evidence only at the last application.
             if (statement.type != null) return false
             val source = statement.value
-            val prefix = (source as? Expr.Name)?.let { scope.effectGroup(it.value) } ?: run {
-                val plan = (source as? Expr.Call)?.let { terms.effectGroupPlan(it, scope, peers.keys, lookupCall) }
-                if (plan == null || plan.complete) return false
-                evaluatePrefix(plan, source.span)
-            }
+            val prefix = when (source) {
+                is Expr.Name -> scope.effectGroup(source.value)
+                is Expr.Field -> dependentMethod(source)
+                is Expr.Call -> terms.effectGroupPlan(source, scope, peers.keys, lookupCall)
+                    ?.takeUnless { it.complete }?.let { evaluatePrefix(it, source.span) }
+                else -> null
+            } ?: return false
             scope = scope.withEffectGroup(statement.name, prefix)
             return true
         }
@@ -3510,21 +3595,6 @@ internal fun elaborateEffectBody(
             return bindResolvedCallback(callback, binding, errorType, captures)
         }
 
-        fun bindReceiver(
-            captured: LocalBoundEffectMethod.Registered, expected: LymTerm, binding: String?, span: SourceSpan,
-        ): CheckedLocal {
-            val target = captured.method.signature
-            if (target.arguments.callSignature.contextParameters.isNotEmpty()) {
-                throw LogicDiagnostic(span, "a method callback needs explicit ordinary parameters")
-            }
-            // The receiver was evaluated and checked at selection. Its heap observations
-            // belong to the subsequent invocation, just as for a grouped prefix.
-            val groups = ApplicationGroups(listOf(1, target.parameterTypes.size - 1))
-            val prefix = EffectGroupPrefix(target, target, emptyList(), listOf(captured.receiverValue(scope)),
-                groups, 1, scope.bindings.size, span)
-            return bindGroupCallback(prefix, expected, binding, span)
-        }
-
         fun atom(expression: Expr, expected: LymTerm? = null, binding: String? = null): CheckedLocal {
             if (expression is Expr.Index) return atom(expression.getCall(), expected, binding)
             if (expression is Expr.Name) scope.effectGroup(expression.value)?.let {
@@ -3538,7 +3608,10 @@ internal fun elaborateEffectBody(
                 if (expression is Expr.Name && literalTerms != null) {
                     val method = scope.runtimeLocal(expression.value, expression.span)
                         ?.let(scope::localPosition)?.let(scope::boundMethodAt)
-                    if (method is LocalBoundEffectMethod.Registered) return bindReceiver(method, expected, binding, expression.span)
+                    if (method is LocalBoundEffectMethod.Registered) {
+                        val prefix = methodPrefix(method.method.signature, method.receiverValue(scope), expression.span)
+                        return bindGroupCallback(prefix, expected, binding, expression.span)
+                    }
                 }
                 bindCallback(expression, expected, binding) { literal, type, slot -> bindLiteral(literal, type, slot) }
                     ?.let { return it }
@@ -3560,7 +3633,7 @@ internal fun elaborateEffectBody(
                 }
             }
             if (expression is Expr.Field && !terms.isQualifiedValue(expression, scope)) {
-                return selectMember(expression, expected, binding, ::bindReceiver)
+                return selectMember(expression, expected, binding, ::bindGroupCallback)
             }
             if (expression is Expr.Call) {
                 arraySlotRequest(expression, binding = binding)?.let { return it }
@@ -5000,12 +5073,13 @@ internal fun elaborateEffectBody(
         fun functionReturnValue(expression: Expr): PureValue {
             val depth = scope.bindings.size
             val result = resultAt(depth)
-            if (!certifiedCallbackReturn) return returnedValue(expression, result)
+            if (!certifyReturn) return returnedValue(expression, result)
             val packet = checkedResultRefinement(kernel.typeQueries(), scope, result, expression.span)
             val value = returnedValue(expression, packet.data, inFunctionFlow = true, retain = CheckedLocal::pureArgument)
             val actual = packet.weaken(scope.bindings.size - depth)
             val proof = terms.returnEvidence(scope, value, actual.goal(value.term))
-                ?: throw LogicDiagnostic(expression.span, "cannot establish the callback #ensures for the returned value")
+                ?: if (carried != null) throw NeedsExitProof()
+                else throw LogicDiagnostic(expression.span, "cannot establish the callback #ensures for the returned value")
             return actual.certified(value, proof)
         }
 
@@ -5402,7 +5476,7 @@ internal fun elaborateEffectBody(
         val tailScope = scope.bindings.size
         val tailType = expected?.weaken(tailScope - incoming.bindings.size)
         if (tail == null) reachedExit?.let { return finishExit(it) }
-        if (functionBody && certifiedCallbackReturn && tail !is Expr.Throw) {
+        if (functionBody && certifyReturn && tail !is Expr.Throw) {
             val value = functionReturnValue(tail ?: Expr.UnitLiteral(block.span))
             return finishTailValue(value, tailType, tailScope, tail?.span ?: block.span)
         }
@@ -5599,7 +5673,7 @@ internal fun elaborateEffectBody(
             contextParameters = telescope.callSignature.contextParameters, typeParameters = telescope.typeParameters,
             parameterSorts = telescope.parameterSorts, universeParameters = universeParameters, measure = prepared.signature.measure,
             declaredExceptions = prepared.declaredExceptions, entryObservations = telescope.entryObservations, staticCalls = staticCalls,
-            virtualEntryRequirements = prepared.virtualEntryRequirements)
+            virtualEntryRequirements = prepared.virtualEntryRequirements, certifiedResult = carried != null)
         DeclarationCandidate.EffectProgram(sir, definition, declaration.visibility == Visibility.PUBLIC, noThrow = declaration.noThrow,
             access = access, postconditions = postconditions, loopWorkers = loopWorkers,
             terminating = declaration.requiresTermination, literalWorkers = bodyEmission.literalWorkers)

@@ -15,7 +15,11 @@ internal fun LName.purePostconditionOwner(): LName? = value.removeSuffix(".$pure
 
 val defaultExceptionClass = LName("lym.core.RuntimeException")
 
-data class CallableGuarantees(val pure: Boolean, val noThrow: Boolean, val terminating: Boolean)
+data class CallableGuarantees(
+    val pure: Boolean, val noThrow: Boolean, val terminating: Boolean,
+    /** Only the signed convention authorizes projecting the worker reply as a value and its evidence. */
+    val certifiedResult: Boolean = false,
+)
 
 /** A public observation selects a checked projection of an authored value argument. */
 data class EffectEntryPath(val parameter: Int, val projection: SirHeapProjection)

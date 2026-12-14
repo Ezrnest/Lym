@@ -142,7 +142,15 @@ class EffectGroupContractJvmTest {
                 #requires static { valid: Lt<0,x> } #ensures { Lt<0,result> }
             public fun twice(f: Positive, x: Nat): Nat #nothrow
                 #requires static { start: Lt<0,x> } #ensures { Lt<0,result> } = f(f(x) using (valid = start))
-            public class Counter(var calls: Nat)
+            public class Counter(var calls: Nat) {
+                public fun step(n: Nat): Nat #nothrow #requires static { Lt<0,n> }
+                    #ensures { Lt<0,result> } #ensures { this.calls == Nat.Succ(old(this.calls)) } {
+                    this.calls = Nat.Succ(this.calls)
+                    return Nat.Succ(n)
+                }
+            }
+            public fun walk(c: Counter)(x: Nat): Nat #nothrow #requires static { Lt<0,x> }
+                #ensures { Lt<0,result> } #ensures { c.calls == Nat.Succ(old(c.calls)) } = c.step(x)
             public fun counted(c: Counter, f: fun(x: Nat): Nat #nothrow
                 #requires static { valid: Lt<0,x> }
                 #ensures { Lt<0,result> } #ensures { c.calls == Nat.Succ(old(c.calls)) }, x: Nat): Nat #nothrow
@@ -155,7 +163,7 @@ class EffectGroupContractJvmTest {
             }
         """.trimIndent())
         val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("positive.jar"),
-            listOf("positive.twice", "positive.saved", "positive.counted"))
+            listOf("positive.twice", "positive.saved", "positive.counted", "positive.walk", "positive.Counter.step"))
         Files.delete(provider)
         val clientRoot = root.resolve("client")
         val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
@@ -166,10 +174,16 @@ class EffectGroupContractJvmTest {
             import positive.*
             private fun apply(c: Counter): Nat #nothrow #ensures { c.calls == Nat.Succ(Nat.Succ(old(c.calls))) } =
                 counted(c, { x -> { c.calls = Nat.Succ(c.calls); Nat.Succ(x) } }, 1)
+            private fun paired(c: Counter): Nat #nothrow #ensures { c.calls == Nat.Succ(Nat.Succ(old(c.calls))) } =
+                counted(c,c.step,2)
+            private fun grouped(c: Counter): Nat #nothrow #ensures { c.calls == Nat.Succ(Nat.Succ(old(c.calls))) } =
+                counted(c,walk(c),3)
             public fun entry(): List<Nat> #nothrow {
                 val count = Counter(0)
                 val f: Positive = { x -> { count.calls = Nat.Succ(count.calls); Nat.Succ(x) } }
-                return [twice(f,1), count.calls, saved(f,4), count.calls, apply(count), count.calls]
+                val invoke = count.step
+                return [twice(f,1), count.calls, saved(f,4), count.calls, apply(count), count.calls,
+                    paired(count), count.calls, grouped(count), count.calls, invoke(invoke(4)), count.calls]
             }
         """.trimIndent())
         val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
@@ -177,7 +191,59 @@ class EffectGroupContractJvmTest {
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val jar = root.resolve("client.jar")
         generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
-        withJvmFixture(jar) { runtime -> assertEquals("[3, 2, 6, 4, 3, 6]", runtime.display()) }
+        withJvmFixture(jar) { runtime -> assertEquals("[3, 2, 6, 4, 3, 6, 4, 8, 5, 10, 6, 12]", runtime.display()) }
+    }
+
+    @Test fun aDependentMethodRetainsItsEvaluatedReceiverAndTheFactsOfBothInvocations() {
+        val file = root.resolve("bound").createDirectories().resolve("Proof.lym")
+        val source = """
+            package bound
+            import lym.core.*
+            public type Keep = fun(x: Nat): Nat #nothrow #requires static { x == x } #ensures { result == x }
+            public class Count(var calls: Nat) {
+                public fun touch(n: Nat): Nat #nothrow #requires static { n == n }
+                    #ensures { result == n } {
+                    this.calls = Nat.Succ(this.calls)
+                    return n
+                }
+            }
+            public fun fixed(c: Count,x: Nat): Nat #nothrow #ensures { result == x } {
+                val step = c.touch
+                return step(step(x))
+            }
+            public fun hand(c: Count,x: Nat): Nat #nothrow #ensures { result == x } {
+                val step: Keep = c.touch
+                return step(step(x))
+            }
+            public fun generic<A: Type>(a: A): A #nothrow #requires static { a == a } #ensures { result == a } = a
+            public fun forward<A: Type>(a: A): A #nothrow #ensures {result == a} = generic(generic(a))
+            private fun select(c: Count): Count #nothrow {
+                c.calls = Nat.Succ(c.calls)
+                return c
+            }
+            public fun entry(): List<Nat> #nothrow {
+                val first = Count(0)
+                val second = Count(0)
+                var receiver = first
+                val selected = select(receiver).touch
+                receiver = second
+                return [selected(selected(41)), first.calls, receiver.calls, fixed(first, 9), first.calls, hand(second, 7), receiver.calls, forward(6)]
+            }
+        """.trimIndent()
+        file.writeText(source)
+        val compilation = CompilationSession().use { session ->
+            val compiled = session.check(listOf(file), listOf(root))
+            file.writeText(source.replace("forward<A: Type>(a: A)", "forward<A: Type>(a: A, b: A)")
+                .replace("generic(generic(a))", "generic(generic(b))").replace("forward(6)", "forward(6,7)"))
+            val failure = assertFailsWith<IllegalArgumentException> { session.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "could not establish #ensures")
+            compiled
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("bound.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("bound.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("[41, 3, 0, 9, 5, 7, 2, 6]", it.display()) }
     }
 
     @Test fun publishedCallbackGuardsRunInOrderBeforeBodyEntry() {
