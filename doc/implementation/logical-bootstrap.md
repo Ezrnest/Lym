@@ -719,7 +719,9 @@ Prelude 引导资源包含 `RecursiveGroup`。一次原子请求登记两个异�
 
 条件分支的 MIR 显式记录守卫、两条入口边和会合块。分支路径通过跳转传递实际退出值，`Unit` 会合不携带运行值。结构核验按路径检查值的定义范围，转换核验进一步核对实际守卫、两臂和进入会合块的参数。生成的 Kotlin 用普通 `if` 表达式承接有值会合，用 `if` 语句承接 `Unit` 会合，后续代码在会合后继续执行。 [MIR 控制流](../../src/compiler/src/main/kotlin/lymc/mir/MirEffectProgram.kt) · [目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt)
 
-效果 `when` 在判别值求值完成后按受检构造器选择分支。当前支持无索引的主体，包括 `Nat` 和 `List` 这类直接自递归的类型，以及互归纳组中的成员。构造器的普通数据字段按声明顺序进入分支和证明。对于递归字段，Core 消去器附带的递归结果由对应核验确认未被分支引用。参考执行沿用 Core 的弱头归约，一次匹配只观察一层。各分支沿用同一套结果、局部状态和清理规则。MIR 和 JVM 分别核对判别值、构造器与分支的对应及其入口参数。 [Core 对应](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt) · [目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt)
+效果 `when` 在判别值求值完成后按受检构造器选择分支。主体可为 `Nat` 和 `List` 这类直接自递归的类型、互归纳组中的成员或带索引的数据。构造器的普通数据字段按声明顺序进入分支和证明。对于递归字段，Core 消去器附带的递归结果由对应核验确认未被分支引用。参考执行沿用 Core 的弱头归约，一次匹配只观察一层。各分支沿用同一套结果、局部状态和清理规则。MIR 和 JVM 分别核对判别值、构造器与分支的对应及其入口参数。 [Core 对应](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt) · [目标核验](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/validation/CheckedJvmEffect.kt)
+
+主体带索引时，消去动机依次绑定索引和主体，各分支返回类型固定。对应检查核对主体的全部实际索引、每个字段和动机。证明层在目标中找出整次选择，成组抽象其末尾的索引和主体，保留其余计算对原值的引用。这样，同一个 `n` 可作为消息的槽号，也可独立用于另一次写入。投影出公开计算时，投影前后的选择一起变化。此路径要求完整分支，不能假设索引不同的原主体和构造器有同型等式。[消息接收](../roadmap/v0.1.1/acceptance.md#带索引消息的有状态匹配)
 
 [构造分支](../../src/semantics/src/main/kotlin/lymc/sir/FieldMatch.kt)按整组消去器的签名插入伴随动机和未使用的递归结果。工作体和[效果证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectConditionProof.kt)各自在原构造器字段的作用域生成分支，再按各自动机补齐核心绑定器。公开计算和它的对应证明可复用同一次分支分析。独立检查时读取原消去器应用，按声明位置核对伴随动机、恒等证明及主体的计算动机。只给实际选中的族建立效果分支，检查所有隐式递归结果均未被引用。[对应检查回归](../../src/semantics/src/test/kotlin/lymc/installation/EffectBranchCorrespondenceTest.kt)
 

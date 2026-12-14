@@ -3703,7 +3703,8 @@ internal fun elaborateEffectBody(
             val (subject, subjectType, before) = checked
             val depth = scope.bindings.size
             val hint = expected?.weaken(depth - before)
-            val dependent = if (terminal && !loopTail && enterCase == null) {
+            val telescope = plan.telescope
+            val dependent = if (terminal && !loopTail && enterCase == null && telescope.indexCount == 0) {
                 hint?.abstractOccurrences(subject.term)
             } else null
             fun resultFor(case: EffectMatchCase): LymTerm? {
@@ -3745,14 +3746,14 @@ internal fun elaborateEffectBody(
                     dependentResult = dependent != null)
                 return CheckedSelectionBody(end) { resultType, cleanupGuard ->
                     val computation = coreCall(EffectCore.computation, ambientTypes + resultType.type)
-                    val atSubject = if (dependent == null) computation.weaken(1) else
+                    val atSubject = if (dependent == null) computation.weaken(telescope.indexCount + 1) else
                         computation.abstractOccurrences(subject.term)
                             ?: throw LogicDiagnostic(span, "dependent match needs the selected result at its terminal exit")
                     val result = if (plan.observesSubject) {
-                        val equality = CorePrelude.eqType(plan.domain.weaken(1), subject.term.weaken(1), bound(0), subjectSort)
+                        val equality = CorePrelude.eqType(telescope.domain.weaken(1), subject.term.weaken(1), bound(0), subjectSort)
                         LymTerm.Pi(equality, atSubject.weaken(1))
                     } else atSubject
-                    val motive = LymTerm.Lam(plan.domain, result)
+                    val motive = telescope.motive(result)
                     val proofs = plan.cases.zip(arms).map { (case, region) ->
                         val added = case.scope.bindings.size - depth
                         val output = if (dependent == null) resultType.weaken(added) else {
@@ -3764,7 +3765,7 @@ internal fun elaborateEffectBody(
                         case.scope.lambda(region.core(output, cleanupGuard?.weaken(added)), depth)
                     }
                     val selected = plan.emit(motive, proofs, encodingUniverse.succ().succ())
-                    if (plan.observesSubject) LymTerm.App(selected, CorePrelude.eqRefl(plan.domain, subject.term, subjectSort)) else selected
+                    if (plan.observesSubject) LymTerm.App(selected, CorePrelude.eqRefl(telescope.domain, subject.term, subjectSort)) else selected
                 }
             }
             val selected = selection(regions.map { it.withState(state, replyType = reply) }, next)

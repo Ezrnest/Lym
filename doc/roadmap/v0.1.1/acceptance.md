@@ -963,3 +963,13 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 - 对每组用例记录输入规模、候选数、有效展开和恢复时的重复步骤、三项策略额度、证书字节数、峰值内存及阶段耗时。分别列出冷查、热查、独立进程恢复、生成和复核，附失败诊断与缺失证据。 [性能与资源验收](../../implementation/performance-validation.md)
 - 按现行预算运行相关定向回归、完整 Prelude 和受影响的 LymStdlib 源码检查、安装版入口及发布回归。归档工具链版本、用例入口、实际接口和证书摘要、阶段耗时及退出状态。 [工程验证预算](../../../AGENTS.md#验证与完成标准) · [发行验证工具](../../../tools/README.md)
 - 三组数学项目和用户自定义启发式求解器均须取得正反例、安装版调用、独立证明复核及资源验证的证据，才能按本路线图验收 v0.1.1。候选设计、仅能在内部 API 调用的实现和未执行的用例按各自状态记录。
+
+## 带索引消息的有状态匹配
+
+[接收器](../../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym)检查 `Message<Nat, true, Label.at(n)>`，后一索引的类型随前一个布尔值变化。判别式调用 `inspect`，递增计数器并返回消息。普通回复写入消息的值，重试写入槽号的后继。两支都证明 `m.last == result`。调用者再次匹配已存的消息，取另一个字段，并在合并后读取计数器和写回结果。各支使用外层相同的结果类型。
+
+[执行回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmMutualMatchTest.kt)删除源码，核对 MIR 并运行 JVM。三组槽号和值分别取 `(0, 17)`、`(3, 0)` 和 `(29, 41)`。最后一组的普通回复返回 `((1, 29), (41, 41))`，重试返回 `((1, 41), (30, 30))`。同一组里的两个 `Nat` 字段需要各取各的值。
+
+`--case indexedMatch` 的[独立客户](../../../tests/installed-toolchain/worker-evidence/indexed-match/used/Receive.lymx)引用公开计算入口。与 `mutualMatch`、`families` 并行核验时，客户定理 `used.receipt` 占 13,224 字节，实现附件占 69,268 字节。仅交客户证书不能完成复核，两者一起核验耗时 1.93 秒，峰值约 460 MiB，无剩余前提或额外公理。交换客户实参、用另一个值作为槽号、改写字段或删除 `Message.empty` 分支均被拒绝。这条路径没有用索引等式消去分支。
+
+[互归纳回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)还从已发布的 `Step<1>` 进入另一族并核对证明字段。原主体与所选构造器的类型可能不同，需要同型等式的整体别名在此拒绝。[对应回归](../../../src/semantics/src/test/kotlin/lymc/installation/EffectBranchCorrespondenceTest.kt)检查计算投影的证明，并分别换掉选择的索引项和计算动机。两种变体都可按原类型检查，仍不符合所提交的程序。

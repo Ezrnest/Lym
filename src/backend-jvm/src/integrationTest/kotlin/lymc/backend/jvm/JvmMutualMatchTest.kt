@@ -41,6 +41,23 @@ class JvmMutualMatchTest {
         }
     }
 
+    @Test fun indexedEffectArmsKeepTheTwoFieldsDistinctAndEvaluateTheReceiverOnce() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym")
+        val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        Files.delete(source)
+        val entry = assertNotNull(checked.effectExecutionEntry("nested.caller"))
+        val verified = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("receive.jar")
+        generateJvmFixture(verified).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            for ((n, v) in listOf(0 to 17, 3 to 0, 29 to 41)) {
+                assertEquals("((1, $n), ($v, $v))", runtime.display(n, v, false))
+                assertEquals("((1, $v), (${n + 1}, ${n + 1}))", runtime.display(n, v, true))
+            }
+        }
+    }
+
     @Test fun anIndexedMatchInspectsTheOtherFamilyAndDisplaysBothRecursiveDirections() {
         val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .map { it.resolve("tests/installed-toolchain/formalization") }.first { Files.isDirectory(it) }

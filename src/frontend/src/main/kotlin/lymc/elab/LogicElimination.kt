@@ -36,6 +36,7 @@ import lymc.frontend.ast.WhenMotive
 import lymc.sir.MatchCompanion
 import lymc.sir.SirCase
 import lymc.sir.SirValue
+import lymc.sir.FieldMatchTelescope
 import lymc.sir.applyFieldMatch
 import lymc.sir.matchCases
 
@@ -102,7 +103,7 @@ internal data class EffectMatchCase(
 )
 
 internal data class EffectMatchPlan(
-    val domain: LymTerm,
+    val telescope: FieldMatchTelescope,
     val cases: List<EffectMatchCase>,
     val observesSubject: Boolean,
     val emit: (motive: LymTerm, arms: List<LymTerm>, resultLevel: CoreLevel) -> LymTerm,
@@ -804,9 +805,12 @@ internal class LogicElimination(
         val (head, family, parameters, indices) = target
         val recursor = family.recursor
         val layouts = recursor.matchCases
-        if (subjectSort.normalize() == level(0) || indices.isNotEmpty() || recursor.motiveLevelParameter == null ||
+        if (subjectSort.normalize() == level(0) || recursor.motiveLevelParameter == null ||
             layouts.isEmpty() || layouts.any { case -> case.recursiveFields.any { it.higherOrderBinders.isNotEmpty() } }) {
             unsupportedEffectMatch(span)
+        }
+        if (indices.isNotEmpty() && observesSubject) {
+            throw LogicDiagnostic(span, "an indexed effectful when cannot bind an equality with the original subject")
         }
         val cases = layouts.map { constructor ->
             val arm = describe(constructor)
@@ -844,14 +848,13 @@ internal class LogicElimination(
             EffectMatchCase(constructor.constructorName, count, scope, arm.body(scope), shadowed,
                 instance.weaken(if (observesSubject) 1 else 0))
         }
-        val domain = parameters.fold(head as LymTerm, LymTerm::App)
-        return EffectMatchPlan(domain, cases, observesSubject, emit = { motive, arms, resultLevel ->
-            recursor.applyFieldMatch(recursorHead(target, resultLevel).levels, parameters, motive, arms, subject)
+        return EffectMatchPlan(FieldMatchTelescope(family, head, parameters), cases, observesSubject, emit = { motive, arms, resultLevel ->
+            recursor.applyFieldMatch(recursorHead(target, resultLevel).levels, parameters, motive, arms, indices, subject)
         })
     }
 
     private fun unsupportedEffectMatch(span: SourceSpan): Nothing =
-        throw LogicDiagnostic(span, "an effectful when needs an unindexed data type with direct recursive fields and no explicit motive")
+        throw LogicDiagnostic(span, "an effectful when needs a data type with direct recursive fields and no explicit motive")
 
     private fun effectPatternRows(
         rows: List<PatternRow<Expr>>, depth: Int, span: SourceSpan,

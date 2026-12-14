@@ -689,6 +689,13 @@ CASES = {
         ("missingWrite", "#modifies { m.calls, m.last }", "#modifies { m.calls }", ["#reads/#modifies"]),
         ("missingStop", "case Route.stop(value)", "case Route.via(_, _, value)", ["missing constructor case"]),
     ]),
+    "indexedMatch": implementation_case("indexed-match", "nested/Receive.lym", "used/Receive.lymx", "used.receipt", [
+        ("wrongPreparation", "entry(n, v, again)", "entry(v, n, again)", ["type mismatch"]),
+    ], provider_rejections=[
+        ("wrongLabel", "receive(meter, n, message)", "receive(meter, v, message)", ["type mismatch"]),
+        ("wrongField", "m.last = Nat.Succ(slot)", "m.last = Nat.Succ(value)", ["#ensures"]),
+        ("missingCase", "case Message.empty => 0", "", ["missing constructor case"]),
+    ]),
     "relations": implementation_case("relations", "nested/Route.lym", "used/Prepared.lymx", "used.prepared", [
         ("wrongPreparation", "prepare)(alternate)", "prepare)(Nat.Succ(alternate))", ["type mismatch"]),
     ], provider_rejections=[

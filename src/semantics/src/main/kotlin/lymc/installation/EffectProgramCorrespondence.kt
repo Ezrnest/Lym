@@ -66,6 +66,7 @@ import lymc.sir.PartialLoopWorkerCandidate
 import lymc.sir.ProgramLocalDefinition
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.IndexedObjectOperand
+import lymc.sir.FieldMatchTelescope
 import lymc.sir.matchCases
 import lymc.sir.RecordFieldBinding
 import lymc.sir.EffectArgumentTelescope
@@ -2377,16 +2378,21 @@ internal fun checkEffectProgramCorrespondence(
                         reject("match needs a scoped data subject")
                     }
                     val subjectSort = checkNotNull(sortOf(scope, subjectType)).normalize()
-                    val (head, parameters) = kernel.whnf(scope, subjectType).constantApplication()
+                    val (head, arguments) = kernel.whnf(scope, subjectType).constantApplication()
                         ?: reject("match needs a checked inductive subject")
                     val family = kernel.environment.lookupInductive(head.name) ?: reject("missing checked '${head.name}' elimination")
                     val recursor = family.recursor
                     val layouts = recursor.matchCases
-                    if (recursor.indexCount != 0 || recursor.motiveLevelParameter == null ||
-                        recursor.parameterCount != parameters.size || layouts.isEmpty() ||
+                    if (recursor.motiveLevelParameter == null ||
+                        family.familyArity != arguments.size || layouts.isEmpty() ||
                         layouts.any { case -> case.recursiveFields.any { it.higherOrderBinders.isNotEmpty() } } ||
                         end.cases.map { it.constructor } != layouts.map { it.constructorName }) {
-                        reject("match must follow the checked unindexed constructor cases")
+                        reject("match must follow the checked constructor cases")
+                    }
+                    val parameters = arguments.take(recursor.parameterCount)
+                    val indices = arguments.drop(recursor.parameterCount)
+                    if (indices.isNotEmpty() && (end.observesSubject || end.dependentResult)) {
+                        reject("indexed match needs an independent computation result without a subject observation")
                     }
                     val levels = family.universeParameters.zip(head.levels).toMap()
                     val elimination = LymTerm.Const(recursor.recursorName, recursor.universeParameters.map {
@@ -2400,7 +2406,8 @@ internal fun checkEffectProgramCorrespondence(
                     checkLocal(end.subject, subject)
                     matches.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, subjectType))
                     val target = apply(coreHead(EffectCore.computation), staticTypes(scopeSize) + armResult.type)
-                    val domain = apply(head, parameters)
+                    val telescope = FieldMatchTelescope(family, head, parameters)
+                    val domain = telescope.domain
                     val dependent = if (!end.dependentResult) null else {
                         if (joined != null || armCompletion !is RegionCompletion.Ordinary ||
                             armResult !is EffectRegionResult || armResult.type != armResult.normal || armCompletion.carried.isNotEmpty()) {
@@ -2408,7 +2415,7 @@ internal fun checkEffectProgramCorrespondence(
                         }
                         armResult.type.abstractOccurrences(subject) ?: reject("match result does not depend on its actual subject")
                     }
-                    val atSubject = if (dependent == null) target.weaken(1) else
+                    val atSubject = if (dependent == null) target.weaken(recursor.indexCount + 1) else
                         apply(coreHead(EffectCore.computation), staticTypes(scopeSize).map { it.weaken(1) } + dependent)
                     val result = if (observation != null) {
                         if (observation.argument != CorePrelude.eqRefl(domain, subject, subjectSort)) {
@@ -2417,8 +2424,11 @@ internal fun checkEffectProgramCorrespondence(
                         val equality = CorePrelude.eqType(domain.weaken(1), subject.weaken(1), bound(0), subjectSort)
                         LymTerm.Pi(equality, atSubject.weaken(1))
                     } else atSubject
-                    val motive = LymTerm.Lam(domain, result)
+                    val motive = telescope.motive(result)
                     if (selection.take(parameters.size) != parameters) reject("match changes constructor parameters")
+                    if (selection.subList(recursor.indexArgumentOffset, recursor.targetArgumentOffset) != indices) {
+                        reject("match changes the indices of its evaluated subject")
+                    }
                     val selected = recursor.checkedMatchArguments(selection.subList(parameters.size, selection.size), motive, kernel, ::reject)
                     val arms = linkedMapOf<LName, EffectProofArm>()
                     for ((caseIndex, case) in end.cases.withIndex()) {

@@ -102,7 +102,9 @@ inductive class Vec<A: Type, n: Nat>: Type {
 
 在互归纳组中，`when` 只覆盖当前族。匹配前须能使用该族的消去器。匹配跨族字段时，再根据字段所属的族检查内层分支。[路径示例](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)中，`Right.back(k, Left.zero())` 先选择右族的构造器，再检查左族字段。证明 `Left<0>` 的对象等于 `Left.zero` 只需这一支，`Right<false>` 可以空匹配。
 
-效果分支可匹配无索引且允许大消去的数据族，包括带直接自递归和跨族字段的类型。[有状态路径](../../tests/installed-toolchain/worker-evidence/mutual-match/nested/Follow.lym)先求值一次 `inspect(m, r)`，再依次按 `Route`、`Link` 和内层 `Route` 选择分支。字段中的另一族可以带索引。效果匹配当前不能直接拆解带索引的主体、带高阶递归字段的构造器，也不接收显式 `motive`。纯值与证明的索引匹配见[返回族](07-expressions-statements.md#74-when-表达式)。
+效果分支可匹配允许大消去的数据族，包括带直接自递归和跨族字段的类型。[有状态路径](../../tests/installed-toolchain/worker-evidence/mutual-match/nested/Follow.lym)先求值一次 `inspect(m, r)`，再依次按 `Route`、`Link` 和内层 `Route` 选择分支。字段中的另一族可以带索引。效果匹配当前不接收带高阶递归字段的构造器或显式 `motive`。
+
+[带索引的消息](../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym)用 `Message<Nat, true, Label.at(n)>` 作为效果匹配的主体。此时各分支共用同一个外层返回类型，要覆盖该族的全部构造器。即使 `empty` 的索引为 `false`，也须保留这支或使用覆盖它的默认分支。字段按构造器自己的类型进入分支，外层 `n` 保持原值。此处不能用整体别名取得原主体与所选构造器的等式。纯值与证明的索引匹配见[返回族](07-expressions-statements.md#74-when-表达式)。
 
 生成的核心项仍调用整组消去器。其他族采用常值命题 `(P: Prop) -> P -> P` 和它的恒等证明，相应的递归结果不进入用户分支。整组的消去层级限制仍然有效。需要跨族归纳假设时使用 [`@induct`](11-proof-language.md#归纳分支的视图)。
 

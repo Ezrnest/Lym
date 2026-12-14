@@ -249,11 +249,37 @@ class MutualInductiveTest {
                     number
                 }
             }
+            public fun fromStep(x: Step<1>, c: Cell): Nat #terminating #nothrow
+                #modifies { c.value } #ensures { c.value == result }
+            = when (x) {
+                case Step.go(Branch.end()) => {
+                    c.value = 1
+                    1
+                }
+                case Step.go(Branch.back(_, n, h)) => {
+                    check { n == n } by proof { @exact(h) }
+                    c.value = n
+                    n
+                }
+            }
         """.trimIndent())
         CompilationSession(listOf(LogicLibraryInput(archive, digest))).use { session ->
-            val selected = session.check(listOf(client), listOf(clientRoot)).selectExport("use.pick")
-            selected.owner.replay(selected.name)
-            assertEquals(emptySet(), selected.owner.axiomsOf(selected.name))
+            val checked = session.check(listOf(client), listOf(clientRoot))
+            for (method in listOf("pick", "fromStep")) {
+                val selected = checked.selectExport("use.$method")
+                selected.owner.replay(selected.name)
+                assertEquals(emptySet(), selected.owner.axiomsOf(selected.name))
+            }
+            client.writeText(header + "\n" + """
+                public fun original(x: Step<1>, c: Cell): Nat #nothrow = when (x) {
+                    case whole: Step.go(_) => {
+                        c.value = 1
+                        1
+                    }
+                }
+            """.trimIndent())
+            val observation = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
+            assertContains(observation.message.orEmpty(), "equality with the original subject")
             client.writeText(header + "\n" + """
                 public fun pick(x: Plain, c: Cell): Nat #nothrow = when (x) {
                     case Plain.visible => {

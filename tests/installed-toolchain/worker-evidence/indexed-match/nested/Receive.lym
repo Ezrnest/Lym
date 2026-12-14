@@ -1,0 +1,59 @@
+package nested
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+universe u
+
+public inductive class Label<ready: Bool>: Type {
+    case absent: Label<false>
+    case at(slot: Nat): Label<true>
+}
+
+public inductive class Message<A: Type u, ready: Bool, label: Label<ready>>: Type u {
+    case empty: Message<A, false, Label.absent>
+    case reply(slot: Nat, value: A): Message<A, true, Label.at(slot)>
+    case retry(slot: Nat, value: A): Message<A, true, Label.at(slot)>
+}
+
+public class Meter(var calls: Nat, var last: Nat)
+
+private fun inspect(m: Meter, n: Nat, x: Message<Nat, true, Label.at(n)>):
+    Message<Nat, true, Label.at(n)> #terminating #nothrow
+    #reads { m.calls } #modifies { m.calls } {
+    m.calls = Nat.Succ(m.calls)
+    return x
+}
+
+public fun receive(m: Meter, n: Nat, x: Message<Nat, true, Label.at(n)>): Nat #terminating #nothrow
+    #reads { m.calls } #modifies { m.calls, m.last }
+    #ensures { m.last == result }
+= when (inspect(m, n, x)) {
+    case Message.empty => {
+        m.last = n
+        n
+    }
+    case Message.reply(slot, value) => {
+        m.last = value
+        value
+    }
+    case Message.retry(slot, value) => {
+        m.last = Nat.Succ(slot)
+        Nat.Succ(slot)
+    }
+}
+
+public fun caller(n: Nat, v: Nat, again: Bool): Pair<Pair<Nat, Nat>, Pair<Nat, Nat>> #terminating #nothrow {
+    val meter = Meter(0, 0)
+    val message = if (again) Message.retry<Nat>(n, v) else Message.reply<Nat>(n, v)
+    val answer = receive(meter, n, message)
+    val other: Nat = when (message) {
+        case Message.empty => 0
+        case Message.reply(slot, value) => slot
+        case Message.retry(slot, value) => value
+    }
+    return ((meter.calls, other), (answer, meter.last))
+}
+
+public ghost fun entry(n: Nat, v: Nat, again: Bool):
+    LinkedComputation<Unit, Nothing, Pair<Pair<Nat, Nat>, Pair<Nat, Nat>>> #transparent = caller(n, v, again)

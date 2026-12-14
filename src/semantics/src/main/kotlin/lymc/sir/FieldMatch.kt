@@ -1,27 +1,55 @@
 package lymc.sir
 
+import lymc.core.CoreBinding
 import lymc.core.CoreLevel
 import lymc.core.CoreRecursor
 import lymc.core.CoreRecursorCase
+import lymc.core.LInductiveClass
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.instantiateArgumentsUnder
 import lymc.core.instantiateLevels
+import lymc.core.weaken
+
+/** The selected motive binds the entire index telescope, then its inhabitant. */
+class FieldMatchTelescope(family: LInductiveClass, head: LymTerm.Const, parameters: List<LymTerm>) {
+    init {
+        require(family.name == head.name && family.universeParameters.size == head.levels.size)
+        require(family.parameterCount == parameters.size)
+    }
+
+    val indexCount = family.indexCount
+    private val indices = if (indexCount == 0) emptyList() else {
+        val levels = family.universeParameters.zip(head.levels).toMap()
+        family.familyTelescope.parameters.drop(parameters.size).mapIndexed { offset, binder ->
+            CoreBinding(binder.nameHint, binder.type.instantiateLevels(levels).instantiateArgumentsUnder(parameters, offset))
+        }
+    }
+    val domain = (indexCount - 1 downTo 0).fold(parameters.fold(head as LymTerm, LymTerm::App).weaken(indexCount)) {
+        value, index -> LymTerm.App(value, bound(index))
+    }
+
+    fun motive(body: LymTerm): LymTerm = indices.foldRight(LymTerm.Lam(domain, body) as LymTerm) { index, term ->
+        LymTerm.Lam(index.nameHint, index.type, term)
+    }
+}
 
 /**
- * Apply an ordinary unindexed match whose arms bind exactly the constructor
+ * Apply an ordinary match whose arms bind exactly the constructor
  * fields. A computation and the proof about it can each use a different motive.
  * In both cases the implicit recursive results exist only in the Core encoding.
  */
 fun CoreRecursor.applyFieldMatch(
-    levels: List<CoreLevel>, parameters: List<LymTerm>, motive: LymTerm, arms: List<LymTerm>, subject: LymTerm,
+    levels: List<CoreLevel>, parameters: List<LymTerm>, motive: LymTerm, arms: List<LymTerm>,
+    indices: List<LymTerm>, subject: LymTerm,
 ): LymTerm {
-    require(indexCount == 0 && caseArgumentOffset == parameterCount + blockInductiveNames.size)
+    require(indices.size == indexCount && caseArgumentOffset == parameterCount + blockInductiveNames.size)
     require(parameters.size == parameterCount && levels.size == universeParameters.size)
     val head: LymTerm = LymTerm.Const(recursorName, levels)
     if (blockInductiveNames.size == 1 && constructorCases.none { it.recursiveFields.isNotEmpty() }) {
         require(arms.size == constructorCases.size)
-        return (parameters + motive + arms + subject).fold(head, LymTerm::App)
+        return (parameters + motive + arms + indices + subject).fold(head, LymTerm::App)
     }
     // Read each domain from the generated signature at the actual parameters
     // and motives. In particular a peer's recursive binder need not have the
@@ -46,6 +74,7 @@ fun CoreRecursor.applyFieldMatch(
             else MatchCompanion.branch(domain)
     }
     require(!selected.hasNext())
+    actuals.addAll(indices)
     actuals += subject
     return actuals.fold(head, LymTerm::App)
 }
