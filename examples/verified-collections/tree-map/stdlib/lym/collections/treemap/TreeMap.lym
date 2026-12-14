@@ -1,6 +1,7 @@
 package lym.collections.treemap
 
 import lym.core.*
+import lym.logic.And
 
 public inductive class Entry<K: Type,V: Type>(key: K, value: V): Type
 
@@ -62,25 +63,76 @@ private fun isLeft<K: Type,V: Type>(p: Node<K,V>, x: Node<K,V>): Bool #nothrow =
 private fun child<K: Type,V: Type>(p: Node<K,V>, left: Bool): Link<K,V> #nothrow =
     if (left) p.left else p.right
 
-private fun attach<K: Type,V: Type>(p: Node<K,V>, left: Bool, link: Link<K,V>): Unit #nothrow {
+// Changing one child edge does not give permission to edit its endpoint.
+private fun redirect<K: Type,V: Type>(p: Node<K,V>, left: Bool, link: Link<K,V>): Unit
+    #nothrow #terminating #reads {} #modifies {p.left,p.right}
+    #ensures { p.left == (if (left) link else old(p.left)) }
+    #ensures { p.right == (if (left) old(p.right) else link) } {
     if (left) { p.left = link } else { p.right = link }
-    when (link) {
-        case Option.some(n) => { n.parent = Option.some<Node<K,V>>(p) }
-        case Option.none => {}
+}
+
+private fun reparent<K: Type,V: Type>(n: Node<K,V>, up: Link<K,V>): Unit
+    #nothrow #terminating #reads {} #modifies {n.parent}
+    #ensures { n.parent == up } {
+    n.parent = up
+}
+
+private fun setRoot<K: Type,V: Type>(tree: Tree<K,V>, link: Link<K,V>): Unit
+    #nothrow #terminating #reads {} #modifies {tree.root}
+    #ensures { tree.root == link } {
+    tree.root = link
+}
+
+private fun reconnect<K: Type,V: Type>(tree: Tree<K,V>, p: Link<K,V>, x: Node<K,V>, link: Link<K,V>): Unit #nothrow {
+    when (p) {
+        case Option.none => setRoot<K,V>(tree,link)
+        case Option.some(n) => redirect<K,V>(n,isLeft<K,V>(n,x),link)
     }
 }
 
 private fun replace<K: Type,V: Type>(tree: Tree<K,V>, x: Node<K,V>, link: Link<K,V>): Unit #nothrow {
-    when (x.parent) {
-        case Option.none => {
-            tree.root = link
-            when (link) {
-                case Option.some(n) => { n.parent = Option.none<Node<K,V>> }
-                case Option.none => {}
-            }
-        }
-        case Option.some(p) => attach<K,V>(p,isLeft<K,V>(p,x),link)
+    val p = x.parent
+    reconnect<K,V>(tree,p,x,link)
+    when (link) {
+        case Option.some(n) => reparent<K,V>(n,p)
+        case Option.none => {}
     }
+}
+
+private fun rotateRight<K: Type,V: Type>(x: Node<K,V>, y: Node<K,V>): Link<K,V>
+    #nothrow #terminating
+    #reads { x.parent, y.right } #modifies { x.left, y.right, x.parent, y.parent }
+    #ensures { result == old(y.right) }
+    #ensures { x.left == old(y.right) }
+    #ensures { y.right == Option.some<Node<K,V>>(x) }
+    #ensures { x.parent == Option.some<Node<K,V>>(y) }
+    #ensures { sameRef(x,y) == false ->
+        And<y.parent == old(x.parent),And<x.right == old(x.right),y.left == old(y.left)>> }
+    #ensures { And<x.key == old(x.key),And<y.key == old(y.key),And<x.item == old(x.item),y.item == old(y.item)>>> } {
+    val middle = y.right
+    y.parent = x.parent
+    x.left = middle
+    y.right = Option.some<Node<K,V>>(x)
+    x.parent = Option.some<Node<K,V>>(y)
+    return middle
+}
+
+private fun rotateLeft<K: Type,V: Type>(x: Node<K,V>, y: Node<K,V>): Link<K,V>
+    #nothrow #terminating
+    #reads { x.parent, y.left } #modifies { x.right, y.left, x.parent, y.parent }
+    #ensures { result == old(y.left) }
+    #ensures { x.right == old(y.left) }
+    #ensures { y.left == Option.some<Node<K,V>>(x) }
+    #ensures { x.parent == Option.some<Node<K,V>>(y) }
+    #ensures { sameRef(x,y) == false ->
+        And<y.parent == old(x.parent),And<x.left == old(x.left),y.right == old(y.right)>> }
+    #ensures { And<x.key == old(x.key),And<y.key == old(y.key),And<x.item == old(x.item),y.item == old(y.item)>>> } {
+    val middle = y.left
+    y.parent = x.parent
+    x.right = middle
+    y.left = Option.some<Node<K,V>>(x)
+    x.parent = Option.some<Node<K,V>>(y)
+    return middle
 }
 
 // Raise one child of x, reconnect the middle subtree, then lower x.
@@ -88,10 +140,49 @@ private fun replace<K: Type,V: Type>(tree: Tree<K,V>, x: Node<K,V>, link: Link<K
 private fun rotate<K: Type,V: Type>(tree: Tree<K,V>, x: Node<K,V>, liftLeft: Bool): Unit {
     val pivot = child<K,V>(x,liftLeft)
     val y = nodeAt<K,V>(pivot)
-    val middle = child<K,V>(y,!liftLeft)
-    replace<K,V>(tree,x,pivot)
-    attach<K,V>(x,liftLeft,middle)
-    attach<K,V>(y,!liftLeft,Option.some<Node<K,V>>(x))
+    reconnect<K,V>(tree,x.parent,x,pivot)
+    val middle = if (liftLeft) rotateRight<K,V>(x,y) else rotateLeft<K,V>(x,y)
+    when (middle) {
+        case Option.some(n) => reparent<K,V>(n,Option.some<Node<K,V>>(x))
+        case Option.none => {}
+    }
+}
+
+// These routines have no adjacency precondition. Even if a call aliases
+// its arguments, the last store wins. A tree supplies the separations
+// needed for *all* colors to hold at the same time.
+private fun paint<K: Type,V: Type>(node: Node<K,V>, red: Bool): Unit
+    #nothrow #terminating #reads {} #modifies {node.red}
+    #ensures { node.red == red } {
+    node.red = red
+}
+
+private fun exchangeRed<K: Type,V: Type>(black: Node<K,V>, red: Node<K,V>): Unit
+    #nothrow #terminating #reads {} #modifies {black.red,red.red}
+    #ensures { sameRef(black,red) == false -> black.red == false }
+    #ensures { red.red == true } {
+    black.red = false
+    red.red = true
+}
+
+private fun splitRed<K: Type,V: Type>(p: Node<K,V>, u: Node<K,V>, g: Node<K,V>): Unit
+    #nothrow #terminating #reads {} #modifies {p.red,u.red,g.red}
+    #ensures { sameRef(p,u) == false -> sameRef(p,g) == false -> p.red == false }
+    #ensures { sameRef(u,g) == false -> u.red == false }
+    #ensures { g.red == true } {
+    p.red = false
+    u.red = false
+    g.red = true
+}
+
+private fun borrowBlack<K: Type,V: Type>(p: Node<K,V>, s: Node<K,V>, outer: Node<K,V>): Unit
+    #nothrow #terminating #reads {p.red} #modifies {s.red,p.red,outer.red}
+    #ensures { sameRef(s,p) == false -> sameRef(s,outer) == false -> s.red == old(p.red) }
+    #ensures { sameRef(p,outer) == false -> p.red == false }
+    #ensures { outer.red == false } {
+    s.red = p.red
+    p.red = false
+    outer.red = false
 }
 
 private fun fixInsert<K: Type,V: Type>(tree: Tree<K,V>, inserted: Node<K,V>): Unit {
@@ -102,10 +193,8 @@ private fun fixInsert<K: Type,V: Type>(tree: Tree<K,V>, inserted: Node<K,V>): Un
         val left = isLeft<K,V>(g,p)
         val uncle = child<K,V>(g,!left)
         if (isRed<K,V>(uncle)) {
-            p.red = false
             val u = nodeAt<K,V>(uncle)
-            u.red = false
-            g.red = true
+            splitRed<K,V>(p,u,g)
             x = g
         } else {
             val inner = isLeft<K,V>(p,x)
@@ -114,14 +203,13 @@ private fun fixInsert<K: Type,V: Type>(tree: Tree<K,V>, inserted: Node<K,V>): Un
                 x = p
             }
             val top = nodeAt<K,V>(x.parent)
-            top.red = false
-            g.red = true
+            exchangeRed<K,V>(top,g)
             rotate<K,V>(tree,g,left)
             break
         }
     }
     val root = nodeAt<K,V>(tree.root)
-    root.red = false
+    paint<K,V>(root,false)
 }
 
 private fun insert<K: Type,V: Type>(tree: Tree<K,V>, key: K, value: V): Option<V> {
@@ -145,8 +233,8 @@ private fun insert<K: Type,V: Type>(tree: Tree<K,V>, key: K, value: V): Option<V
     }
     val leaf = Node<K,V>(key,value,true,prev,Option.none<Node<K,V>>,Option.none<Node<K,V>>)
     val next = Option.some<Node<K,V>>(leaf)
-    if (present<K,V>(prev)) { attach<K,V>(nodeAt<K,V>(prev),left,next) }
-    else { tree.root = next }
+    if (present<K,V>(prev)) { redirect<K,V>(nodeAt<K,V>(prev),left,next) }
+    else { setRoot<K,V>(tree,next) }
     fixInsert<K,V>(tree,leaf)
     return Option.none<V>
 }
@@ -171,8 +259,7 @@ private fun fixDelete<K: Type,V: Type>(tree: Tree<K,V>, start: Link<K,V>, onLeft
         val p = nodeAt<K,V>(up)
         var s: Node<K,V> = nodeAt<K,V>(child<K,V>(p,!left))
         if (s.red) {
-            s.red = false
-            p.red = true
+            exchangeRed<K,V>(s,p)
             rotate<K,V>(tree,p,!left)
             s = nodeAt<K,V>(child<K,V>(p,!left))
         }
@@ -183,21 +270,18 @@ private fun fixDelete<K: Type,V: Type>(tree: Tree<K,V>, start: Link<K,V>, onLeft
         if (canBorrow) {
             if (!farRed) {
                 val next = nodeAt<K,V>(near)
-                next.red = false
-                s.red = true
+                exchangeRed<K,V>(next,s)
                 rotate<K,V>(tree,s,left)
                 s = next
             }
-            s.red = p.red
-            p.red = false
             val outer = nodeAt<K,V>(child<K,V>(s,!left))
-            outer.red = false
+            borrowBlack<K,V>(p,s,outer)
             rotate<K,V>(tree,p,!left)
             break
         }
-        s.red = true
+        paint<K,V>(s,true)
         if (p.red) {
-            p.red = false
+            paint<K,V>(p,false)
             break
         }
         up = p.parent
@@ -228,7 +312,7 @@ private fun erase<K: Type,V: Type>(tree: Tree<K,V>, key: K): Option<V> {
     if (black) {
         if (isRed<K,V>(next)) {
             val childNode = nodeAt<K,V>(next)
-            childNode.red = false
+            paint<K,V>(childNode,false)
         } else { fixDelete<K,V>(tree,p,left) }
     }
     return Option.some<V>(oldValue)

@@ -104,6 +104,12 @@ def alternative(name, body):
             if (before(key,x.key)) { pos = x.left }
             else { return pos }
         }"""
+        # Also exchange the independent child stores of the right rotation.
+        # The checked postconditions and the public descriptor must survive.
+        stores = "    x.left = middle\n    y.right = Option.some<Node<K,V>>(x)"
+        if body.count(stores) != 1:
+            raise RuntimeError("tree rotation replacement no longer matches the implementation")
+        body = body.replace(stores, "\n".join(reversed(stores.splitlines())))
     if body.count(original) != 1:
         raise RuntimeError(f"{name} private replacement no longer matches the implementation")
     return body.replace(original, revision)
@@ -124,6 +130,10 @@ def reject_invalid_law(name, compiler, directory, environment):
     else:
         reject_mutation(name, compiler, directory, environment, "Shape.lymx",
                         "2,recolored(3)),1,false> by proof", "2,single(3)),1,false> by proof", 1, "type mismatch")
+        reject_mutation(name, compiler, directory, environment, "TreeMap.lym",
+                        "y.parent = x.parent", "y.parent = Option.none<Node<K,V>>", 2, "#ensures")
+        reject_mutation(name, compiler, directory, environment, "TreeMap.lym",
+                        "outer.red = false", "outer.red = true", 1, "#ensures")
 
 
 def reject_mutation(name, compiler, directory, environment, file, old, new, matches, diagnostic):
