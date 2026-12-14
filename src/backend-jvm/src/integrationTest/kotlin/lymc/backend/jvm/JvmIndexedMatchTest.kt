@@ -5,12 +5,27 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import lymc.compiler.backend.KotlinBackendException
+import lymc.core.CoreKernelException
+import lymc.core.LName
+import lymc.core.LymTerm
 import lymc.erasure.lowerEffectToMir
+import lymc.erasure.lowerToMir
+import lymc.mir.MirCase
+import lymc.mir.MirDataType
+import lymc.mir.MirFunction
+import lymc.mir.MirProgram
+import lymc.mir.MirValue
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.LogicLibraryInput
 import lymc.translation.validation.CheckedEffectMir
+import lymc.translation.validation.CheckedMir
 import org.junit.jupiter.api.io.TempDir
 
 class JvmIndexedMatchTest {
@@ -99,6 +114,96 @@ class JvmIndexedMatchTest {
         withJvmFixture(jar) { runtime ->
             assertEquals("(9, (1, 1))", runtime.display(0))
             assertEquals("(9, (103, 103))", runtime.display(102))
+        }
+    }
+
+    private fun historySource(file: String): Path {
+        val path = root.resolve(file)
+        path.parent.createDirectories()
+        return Files.copy(Path.of("../../tests/installed-toolchain/indexed").resolve(file), path)
+    }
+
+    private fun historyLibrary() = listOf("Frame", "Transfer", "History").map { historySource("frame/$it.lymx") }
+
+    @Test fun eachRecursiveCallChangesStageHeaderAndDirectionTogether() {
+        val sources = historyLibrary() + listOf(historySource("client/History.lymx"))
+        val compilation = CompilationSession().use { it.check(sources, listOf(root)) }
+        sources.forEach(Files::delete)
+        val collect = compilation.program("client.collect")
+        fun at(stage: String, header: String, direction: String) = collect.specialize(emptyList(),
+            listOf("Stage.$stage", "Header.$header", "Direction.$direction").map { LymTerm.Const(LName("frame.$it")) })
+        assertEquals(1, at("active", "done", "closed").function.runtimeParameters.size)
+        assertEquals(1, at("waiting", "idle", "waiting").function.runtimeParameters.size)
+        assertFailsWith<CoreKernelException> { at("active", "idle", "waiting") }
+        assertFailsWith<CoreKernelException> { at("active", "done", "waiting") }
+        val entry = compilation.program("client.replay").prepare()
+        val mir = lowerToMir(entry)
+        val checked = CheckedMir.verifyErasure(entry, mir)
+        val counter = mir.functions.single { it.name.contains("client.count") }
+        val layout = assertIs<MirDataType>(counter.ordinaryParameterTypes.single())
+        assertEquals("frame.History", layout.classifier)
+        val selection = assertIs<MirValue.Match>(counter.returnExpression)
+        assertEquals(2, selection.cases.size)
+        val (start, record) = selection.cases
+        val fields = record.constructor.fields
+        assertEquals(2, fields.size)
+        assertEquals("frame.Transfer", assertIs<MirDataType>(fields.first()).classifier)
+        assertEquals(layout, fields.last())
+        val succ = assertIs<MirValue.Constructor>(record.body)
+        val recursive = assertIs<MirValue.Call>(succ.fields.single())
+        val wrong = MirValue.Call(recursive.target, listOf(MirValue.Parameter(0)), recursive.typeArguments)
+        val changed = MirCase(record.constructor, MirValue.Constructor(succ.type, succ.constructor, listOf(wrong)))
+        val body = MirValue.Match(layout, selection.subject, selection.result, listOf(start, changed))
+        val invalid = mir.functions.map {
+            if (it !== counter) it else MirFunction(it.name, it.ordinaryParameterTypes, it.ordinaryReturnType, body, it.typeBinders)
+        }
+        val failure = assertFailsWith<IllegalArgumentException> { CheckedMir.verifyErasure(entry, MirProgram(invalid)) }
+        assertContains(failure.message.orEmpty(), "changes the returned operand")
+        val jar = root.resolve("history.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            for (n in listOf(0, 7, 42, 127)) {
+                assertEquals("(4, [1, ${n + 2}, 0, ${n + 1}])", runtime.display(n))
+            }
+        }
+    }
+
+    @Test fun publishedHistoryMapKeepsTheTwoPayloadTypesAndErasesAllThreeIndices() {
+        val providers = historyLibrary()
+        val published = publishJvmFixtureLibrary(providers, root, root.resolve("frame.jar"), listOf("frame.relabel"))
+        providers.forEach(Files::delete)
+        val client = historySource("client/History.lymx")
+        val source = root.resolve("use").createDirectories().resolve("Replay.lymx")
+        source.writeText("""
+            package use
+            import lym.core.*
+            import frame.*
+            import client.*
+            public fun run(n: Nat, flag: Bool): Pair<Pair<Nat, List<Nat>>, List<Nat>> #transparent {
+                val event = Transfer.incoming<Bool, 1, 2>(Piece.at<Bool>(1, false), Piece.at<Bool>(2, flag))
+                val log = History.record(event, History.start<Bool>)
+                val numbers = relabel<Bool, Nat>({ b: Bool -> if (b) n else 0 }, log)
+                return Pair(replay(n), collect(numbers))
+            }
+            public theorem result(): run(7, true) == Pair(Pair(4, [1, 9, 0, 8]), [7]) by proof { @exact(refl) }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(published.logic)).use { it.check(listOf(source, client), listOf(root)) }
+        val entry = compilation.program("use.run").prepare()
+        val mir = lowerToMir(entry)
+        val imported = mir.functions.single { it.name == published.functions["frame.relabel"] }
+        assertTrue(imported.importedInterface)
+        assertEquals(2, imported.ordinaryParameterTypes.size)
+        assertEquals(setOf(0, 1), imported.typeBinders)
+        val checked = CheckedMir.verifyErasure(entry, mir)
+        val input = compileJvmFixtureLinkInput(checked, compilation.libraryOrigins, jvmNames = compilation.jvmNames)
+        listOf(client, source, published.logic.file).forEach(Files::delete)
+        assertContains(assertFailsWith<KotlinBackendException> { input.link(emptyList()) }.message.orEmpty(), "frame.relabel")
+        val jar = root.resolve("replay.jar")
+        input.link(listOf(published.jvm)).writeJar(jar)
+        Files.delete(published.jvm.file)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("((4, [1, 9, 0, 8]), [7])", runtime.display(7, true))
+            assertEquals("((4, [1, 44, 0, 43]), [0])", runtime.display(42, false))
         }
     }
 

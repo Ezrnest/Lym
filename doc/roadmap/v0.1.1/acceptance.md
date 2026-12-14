@@ -329,6 +329,10 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版 `--case history --case shapes --case simplification --profile --jobs 3` 共 48.66 秒。历史客户首次检查六条声明，同会话与新进程复查均未重新定型。移走源码、库和缓存后，`client.countMap` 的 38,400 字节附件只缺 21,924 字节的 `frame.recordMap`，补齐后复核用时 2.02 秒。具体计算 `client.observed` 的 32,362 字节附件可单独复核，用时 1.96 秒。两者均无公理依赖。
 
+[执行回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)先对 0、7、42、127 检查同一程序。输入 7 时输出 `(4, [1, 9, 0, 8])`。计数函数只接收历史，记录只保存传输和先前的历史。将递归实参改成最初的历史，独立擦除核验拒绝。给活动阶段配等待帧头，或给结束帧头配等待方向，入口检查拒绝。[固定参数反例](../../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)另让一个没有参与计算的固定参数依赖初始索引，逻辑计算成立，直接重新进入同一函数被拒绝。
+
+随后只发布泛型 `frame.relabel`，移走提供方源码。客户在同一程序里对自然数逐项加一，并把另一份布尔载荷映射成自然数。客户源文件和薄接口都移走后，缺实现时链接失败，提供库时成功。移走库再运行，输入 `(7, true)`、`(42, false)` 分别输出 `((4, [1, 9, 0, 8]), [7])` 和 `((4, [1, 44, 0, 43]), [0])`。这里核对具体执行和擦除结果。
+
 ### 良基递归的展开方程
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。

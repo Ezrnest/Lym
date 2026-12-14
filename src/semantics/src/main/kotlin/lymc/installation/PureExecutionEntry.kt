@@ -511,13 +511,26 @@ internal data class RuntimeInstantiation(
     val ambientContext = scopedArguments?.context ?: CoreContext.empty
     private val varyingIndices = binding.body.structuralReturn?.varyingIndices.orEmpty()
 
-    fun inScope(term: LymTerm, depth: Int): LymTerm {
+    fun inScope(term: LymTerm, depth: Int): LymTerm = instantiate(term, depth, varyingIndices)
+
+    /** A closed entry argument belongs to the domain at the supplied prefix,
+     * even though the body keeps all recursive indices abstract. */
+    fun checkedEntryArgument(checker: LymKernel, context: CoreContext, index: Int, domain: LymTerm): LymTerm? {
+        val known = generics[index] ?: return null
+        val initial = if (index in varyingIndices) {
+            instantiate(binding.sir.parameterTypes[index], context.size, emptySet())
+        } else domain
+        checker.checkTerm(context, known, initial)
+        return known
+    }
+
+    private fun instantiate(term: LymTerm, depth: Int, abstractIndices: Set<Int>): LymTerm {
         val specialized = term.instantiateLevels(levels)
         if (specialized.maxLooseBVarIndex < 0 || scopedArguments == null && generics.all { it == null }) return specialized
         val sourceDepth = depth - ambientContext.size
         val arguments = List(sourceDepth) { index ->
             // Even a closed first call must use a layout valid at every recursive index.
-            if (index in varyingIndices) return@List bound(sourceDepth - 1 - index)
+            if (index in abstractIndices) return@List bound(sourceDepth - 1 - index)
             generics.getOrNull(index) ?: scopedArguments?.arguments?.getOrNull(index)?.weaken(sourceDepth)
                 ?: bound(sourceDepth - 1 - index)
         }
@@ -1194,8 +1207,7 @@ class PureRuntimeFunction private constructor(
             for ((index, type) in sir.parameterTypes.withIndex()) {
                 val domain = instance.inScope(type, context.size)
                 if (index < sir.genericParameterCount) {
-                    val known = instance.generics[index]
-                    if (known != null) checker.checkTerm(context, known, domain)
+                    val known = instance.checkedEntryArgument(checker, context, index, domain)
                     if (index in instance.openTypes && checker.isGenericRuntimeTypeBinder(context, domain)) {
                         typeParameters[context.size] = index
                     }

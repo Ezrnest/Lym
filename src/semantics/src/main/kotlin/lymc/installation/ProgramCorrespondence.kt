@@ -6,6 +6,7 @@ import lymc.core.CoreLevel
 import lymc.core.CoreRecursor
 import lymc.core.LDeclaration
 import lymc.core.LDeclarationKind
+import lymc.core.LInductiveClass
 import lymc.core.LName
 import lymc.core.LRecordClass
 import lymc.core.LymKernel
@@ -13,6 +14,7 @@ import lymc.core.LymTerm
 import lymc.core.UncheckedDeclaration
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.instantiateLevels
 import lymc.core.isTypeBinding
 import lymc.core.outerBinders
 import lymc.core.weaken
@@ -161,18 +163,25 @@ internal class CheckedStructuralReturn(
  * after replacing the index binders and ordinary arguments with the recursive inputs.
  */
 private fun SirValue.Match.reentryIndices(
-    kernel: LymKernel, context: CoreContext, domains: List<LymTerm>, genericCount: Int, branches: List<LymTerm>,
+    kernel: LymKernel, context: CoreContext, family: LInductiveClass, levels: Map<Int, CoreLevel>,
+    domains: List<LymTerm>, genericCount: Int, branches: List<LymTerm>,
 ): Set<Int>? {
     val varying = mutableSetOf<Int>()
+    // The entire index telescope changes together. Each declaration slot must
+    // accept the family's domain instantiated at all earlier indices.
+    val actuals = parameters.toMutableList()
     for (index in indices) {
         val slot = domains.lastIndex - ((index as? LymTerm.BVar)?.index ?: return null)
         if (slot !in 0 until genericCount || !varying.add(slot)) return null
         val domain = kernel.infer(context, index)
         if (kernel.isTypeBinding(context, domain) || kernel.isProposition(context, domain)) return null
+        val formal = family.familyTelescope.parameters[actuals.size].type.instantiateLevels(levels)
+        if (!kernel.isTypeDefEq(context, domain, formal.instantiateArguments(actuals))) return null
+        actuals += index
     }
     // Keep every other generic argument in the same telescope when substituting new indices.
     if (varying.isNotEmpty()) for (slot in 0 until genericCount) {
-        if (domains[slot].outerBinders().any { slot - 1 - it in varying }) return null
+        if (slot !in varying && domains[slot].outerBinders().any { slot - 1 - it in varying }) return null
     }
     for (term in parameters + motive + branches) {
         if (term.outerBinders().any { domains.lastIndex - it >= genericCount || domains.lastIndex - it in varying }) return null
@@ -838,11 +847,12 @@ private fun checkProgramValueBody(
                 valueTypes[RuntimeValueSite(value, scope.runtimeBindings)] = kernel.infer(scope.context, term)
                 recordEmptyElimination(value, term, scope, recursor, arguments.last())
 
+                val recursorLevels = recursor.universeParameters.zip(value.universes).toMap()
                 val reentry = if (value === structuralReturn) {
-                    value.reentryIndices(kernel, scope.context, parameters, genericCount, arguments.take(layouts.size))
+                    value.reentryIndices(kernel, scope.context, family, recursorLevels,
+                        parameters, genericCount, arguments.take(layouts.size))
                 } else null
                 if (reentry != null) varyingIndices = reentry
-                val recursorLevels = recursor.universeParameters.zip(value.universes).toMap()
                 val familyLevels = family.universeParameters.map(recursorLevels::getValue)
                 for ((index, layout) in layouts.withIndex()) {
                     val branch = value.cases[index]

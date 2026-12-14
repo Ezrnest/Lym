@@ -43,10 +43,15 @@ internal data class PublishedJvmFixture(
 internal fun publishJvmFixtureLibrary(
     source: Path, sourceRoot: Path, jar: Path, entries: List<String>,
     checkTargets: (LibraryTargets) -> Unit = {},
+): PublishedJvmFixture = publishJvmFixtureLibrary(listOf(source), sourceRoot, jar, entries, checkTargets)
+
+internal fun publishJvmFixtureLibrary(
+    sources: List<Path>, sourceRoot: Path, jar: Path, entries: List<String>,
+    checkTargets: (LibraryTargets) -> Unit = {},
 ): PublishedJvmFixture {
     val surface = jar.resolveSibling(jar.fileName.toString().removeSuffix(".jar") + ".lymlib")
     val (logic, publication) = CompilationSession().use { session ->
-        session.publishExecutables(listOf(source), listOf(sourceRoot), surface, entries) { selected ->
+        session.publishExecutables(sources, listOf(sourceRoot), surface, entries) { selected ->
             checkTargets(selected)
             val programs = selected.programs.values.toList()
             val mir = lowerLibraryToMir(programs, selected.publicClasses, nominalTemplates = selected.nominalTemplates)

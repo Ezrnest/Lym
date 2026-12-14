@@ -342,6 +342,7 @@ class ProgramInstallationTest {
         val levels = listOf(level(1))
         val motive = LymTerm.Lam(shade, LymTerm.Lam(at(bound(0)), shade))
         val function = LName("m.original")
+        val fixed = LName("m.fixed")
         val installed = ModuleInstallation().install("m") {
             inductive(UncheckedInductive(shade.name, type(0), listOf(
                 UncheckedConstructor(light.name, shade), UncheckedConstructor(dark.name, shade))))
@@ -359,12 +360,29 @@ class ProgramInstallationTest {
             val candidate = SirFunction(function, emptyList(), listOf(shade, at(bound(0))), shade, match, 1)
             program(candidate, UncheckedDeclaration(function, LymTerm.Pi(shade, LymTerm.Pi(at(bound(0)), shade)),
                 LymTerm.Lam(shade, LymTerm.Lam(at(bound(0)), body))))
+
+            // fixed<i: Shade, saved: Chain<i>>(x: Chain<i>) has a constant
+            // base case, but saved cannot follow a recursive change of i.
+            val domains = listOf(shade, at(bound(0)), at(bound(1)))
+            val closed = listOf(motive, light, next, bound(2), bound(0))
+                .fold(LymTerm.Const(recursor.recursorName, levels) as LymTerm, LymTerm::App)
+            val selection = SirValue.Match(chain.name, levels, emptyList(), listOf(bound(2)), motive, SirValue.Local(2), listOf(
+                SirCase(end.name, emptyList(), SirValue.Constructor(shade.name, light.name)),
+                SirCase(step.name, listOf(at(light), shade), SirValue.RecursiveCall(0, 3)),
+            ), structuralReturn = true)
+            val signature = domains.foldRight(shade as LymTerm) { domain, rest -> LymTerm.Pi(domain, rest) }
+            val definition = domains.foldRight(closed) { domain, rest -> LymTerm.Lam(domain, rest) }
+            program(SirFunction(fixed, emptyList(), domains, shade, selection, 2), UncheckedDeclaration(fixed, signature, definition))
         }
         val checked = checkNotNull(installed.programOf(function))
         val outer = checked.specialize(emptyList(), listOf(dark))
         assertEquals(dark, outer.bind(listOf(LymTerm.App(step, end))).normalizeCall())
         assertEquals(light, checked.specialize(emptyList(), listOf(light)).bind(listOf(end)).normalizeCall())
         assertContains(assertFailsWith<CoreKernelException> { outer.function }.message.orEmpty(), "needs a checked structural entry")
+        val item = LymTerm.App(step, end)
+        val saved = checkNotNull(installed.programOf(fixed)).specialize(emptyList(), listOf(dark, item))
+        assertEquals(light, saved.bind(listOf(item)).normalizeCall())
+        assertContains(assertFailsWith<CoreKernelException> { saved.function }.message.orEmpty(), "needs a checked structural entry")
     }
 
     private fun keep(postcondition: LymTerm?) =
