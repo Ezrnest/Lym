@@ -62,11 +62,11 @@ class ProofAuditTest {
     private fun clientInputs(source: Path, library: Path, digest: String) =
         listOf("--source-root", root.resolve("client").toString(), "--library", library.toString(), digest, source.toString())
 
-    private fun verify(proof: Proof, extra: Proof? = null, complete: Boolean = false, expected: Int = 0): String {
+    private fun verify(proof: Proof, vararg extra: Proof, complete: Boolean = false, expected: Int = 0): String {
         val args = mutableListOf("verify-proof", proof.target, proof.file.toString(), proof.digest)
-        if (extra != null) args.addAll(listOf("--with-proof", extra.file.toString(), extra.digest))
+        for (item in extra) args.addAll(listOf("--with-proof", item.file.toString(), item.digest))
         if (complete) args.add("--complete")
-        if (extra == null || !complete || expected != 0) return maintain(args, expected)
+        if (extra.isEmpty() || !complete || expected != 0) return maintain(args, expected)
         val report = ByteArrayOutputStream()
         val timings = ByteArrayOutputStream()
         val status = runMaintenance(args + "--timings", PrintStream(report), PrintStream(timings))
@@ -128,19 +128,56 @@ class ProofAuditTest {
         assertContains(failure.message.orEmpty(), "trailing core-term bytes")
     }
 
-    @Test fun abstractRingLawsSurviveRemovalOfThePublishedInterfaceAndSources() {
-        fun ringSource(side: String, pkg: String): Path {
-            val file = Files.createDirectories(root.resolve("$side/$pkg")).resolve("Ring.lymx")
-            return Files.writeString(file, checkNotNull(javaClass.getResource("/$pkg/Ring.lymx")).readText())
+    private fun mathSource(side: String, name: String): Path {
+        val file = root.resolve("$side/$name.lymx")
+        Files.createDirectories(file.parent)
+        return Files.writeString(file, checkNotNull(javaClass.getResource("/$name.lymx")).readText())
+    }
+
+    @Test fun derivedSubgroupEvidenceFollowsTheMembershipProofs() {
+        val libraries = mutableListOf<LogicLibraryInput>()
+        fun imports() = libraries.flatMap { listOf("--library", it.file.toString(), it.sha256) }
+        fun publishPackage(resource: String, theorem: String? = null): Proof? {
+            val module = resource.substringBefore('/')
+            val file = mathSource("provider", resource)
+            val library = root.resolve("$module.lymlib")
+            val digest = CompilationSession(libraries.toList()).use {
+                it.publishInterface(listOf(file), listOf(root.resolve("provider")), library, module).sha256
+            }
+            val inputs = providerInputs(module, listOf(file)) + listOf("--publication", digest) + imports()
+            libraries.add(LogicLibraryInput(library, digest))
+            val proof = theorem?.let { export("$module.$it", inputs) }
+            Files.delete(file)
+            return proof
         }
-        val definitions = ringSource("provider", "algebra")
+        publishPackage("algebra/Ring")
+        val ext = checkNotNull(publishPackage("subgroup/Subgroup", "memberExt"))
+        val map = checkNotNull(publishPackage("hom/Hom", "mapSubAdd"))
+        val client = mathSource("client", "client/Subgroup")
+        val inputs = listOf("--source-root", root.resolve("client").toString(), client.toString()) + imports()
+        val cancel = export("client.cancelInside", inputs)
+        val add = export("client.imageAdd", inputs)
+        Files.delete(client)
+        libraries.forEach { Files.delete(it.file) }
+        checkDependency(cancel, ext)
+        assertReport(verify(add), map.target, add.target)
+        assertContains(verify(add, ext, expected = 1), "unrelated proof")
+        assertReport(verify(add, map), ext.target, add.target, map.target)
+        assertContains(verify(add, map, complete = true, expected = 1), ext.target)
+        for (proofs in listOf(listOf(map, ext), listOf(ext, map))) {
+            assertReport(verify(add, *proofs.toTypedArray(), complete = true), "", add.target, map.target, ext.target)
+        }
+    }
+
+    @Test fun abstractRingLawsSurviveRemovalOfThePublishedInterfaceAndSources() {
+        val definitions = mathSource("provider", "algebra/Ring")
         val sources = listOf(definitions)
         val library = root.resolve("ring.lymlib")
         val digest = publish("algebra", sources, library)
         val law = export("algebra.unitLaw", providerInputs("algebra", sources) + listOf("--publication", digest))
         Files.delete(definitions)
 
-        val client = ringSource("client", "client")
+        val client = mathSource("client", "client/Ring")
         val inputs = clientInputs(client, library, digest)
         val reuse = export("client.reuse", inputs)
         val inverse = export("client.multiplyInverse", inputs)

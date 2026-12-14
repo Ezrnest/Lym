@@ -2122,6 +2122,16 @@ internal class LogicTerms(
 
     fun typeAnnotation(ast: TypeAst, scope: LogicScope): LymTerm = coerceType(rawTypeTerm(ast, scope, null), scope, ast.span)
 
+    /** Initializers use an annotation as an expected type before the let binding is checked. */
+    fun localTypeAnnotation(ast: TypeAst, scope: LogicScope): LymTerm {
+        val type = typeAnnotation(ast, scope)
+        val actual = kernel.infer(scope.context, type)
+        if (kernel.whnf(scope.context, actual) !is LymTerm.Sort) {
+            throw LogicDiagnostic(ast.span, "local annotation must be a type, found a value of ${actual.renderDiagnostic()}")
+        }
+        return type
+    }
+
     fun typeTerm(ast: TypeAst, scope: LogicScope, expected: LymTerm? = null): LymTerm {
         val term = rawTypeTerm(ast, scope, expected)
         if (expected == null || scope.activatedCoercions(CoercionRole.TYPE).isEmpty()) return term
@@ -2921,7 +2931,7 @@ internal class LogicTerms(
             when (statement) {
                 is ValStmt -> {
                     name = statement.name
-                    annotation = statement.type?.let { typeAnnotation(it, local) }
+                    annotation = statement.type?.let { localTypeAnnotation(it, local) }
                     value = statement.value
                     ghost = statement.isGhost
                 }
@@ -3317,7 +3327,7 @@ internal class LogicTerms(
             val currentBinder = binder.weaken(added) as LymTerm.Pi
             term = term.weaken(added)
             context = extended
-            kernel.checkTerm(context, argument.term, currentBinder.domain)
+            kernel.checkArgument(context, argument.term, currentBinder.domain, operand.span)
             term = LymTerm.App(term, argument.term)
             signature = currentBinder.codomain.instantiateArguments(listOf(argument.term))
             depths?.set(i, context.size)

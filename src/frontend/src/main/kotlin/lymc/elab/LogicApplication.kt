@@ -206,11 +206,7 @@ internal class LogicApplication(
             val value = checkNotNull(terms[i])
             if (!checked[i]) {
                 val type = checkNotNull(domain(i))
-                try {
-                    kernel.checkTerm(context, value, type)
-                } catch (e: CoreKernelException) {
-                    throw LogicDiagnostic(arguments[i].span, e.message ?: "argument does not have the required type")
-                }
+                kernel.checkArgument(context, value, type, arguments[i].span)
             }
             value
         }
@@ -252,6 +248,15 @@ internal class LogicApplication(
 
 }
 
+internal fun CoreTypeQueries.checkArgument(context: CoreContext, term: LymTerm, type: LymTerm, span: SourceSpan) {
+    try {
+        checkTerm(context, term, type)
+    } catch (e: CoreKernelException) {
+        if (e.missingDeclaration != null) throw e
+        throw LogicDiagnostic(span, e.message ?: "argument does not have the required type").also { it.initCause(e) }
+    }
+}
+
 /** Local functions (and dependent results which reduce to functions) have ordinary Pi binders. */
 internal fun applyChecked(kernel: CoreTypeQueries, context: CoreContext, head: LymTerm, args: List<LogicArgument>): LymTerm {
     var term = head
@@ -259,11 +264,7 @@ internal fun applyChecked(kernel: CoreTypeQueries, context: CoreContext, head: L
         val pi = kernel.whnf(context, kernel.infer(context, term)) as? LymTerm.Pi
             ?: throw LogicDiagnostic(argument.span, "logical application requires a function")
         val value = argument.build?.invoke(pi.domain) ?: throw LogicUnsolved(argument.span, "unresolved logical argument")
-        try {
-            kernel.checkTerm(context, value, pi.domain)
-        } catch (e: CoreKernelException) {
-            throw LogicDiagnostic(argument.span, e.message ?: "argument does not have the required type")
-        }
+        kernel.checkArgument(context, value, pi.domain, argument.span)
         term = LymTerm.App(term, value)
     }
     return term

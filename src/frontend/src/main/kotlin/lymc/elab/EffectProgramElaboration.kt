@@ -4911,7 +4911,7 @@ internal fun elaborateEffectBody(
 
         fun establishCheck(statement: Expr.Check, name: String? = null, annotation: TypeAst? = null) {
             val (planned, dependencies) = heapProof.planAssertion(statement, annotation, scope)
-            val proposition = terms.checkGoal(statement, planned.scope, annotation?.let { terms.typeAnnotation(it, planned.scope) })
+            val proposition = terms.checkGoal(statement, planned.scope, annotation?.let { terms.localTypeAnnotation(it, planned.scope) })
             if (planned.usesHeap(proposition) || planned.hasHeap && statement.proof != null || dependencies.isNotEmpty()) {
                 val script = statement.proof?.statements?.singleOrNull() as? ProofStmt.Action
                 val byAssumption = script?.name == "assumption" && script.args.isEmpty() && script.caseBlock == null
@@ -4959,7 +4959,7 @@ internal fun elaborateEffectBody(
                 is VarStmt -> {
                     checkShadow(statement.name, statement.span)
                     val before = scope
-                    val declared = statement.type?.let { terms.typeAnnotation(it, before) }
+                    val declared = statement.type?.let { terms.localTypeAnnotation(it, before) }
                     val initializer = localInitializer(statement.value, declared)
                     val depth = before.bindings.size
                     val added = scope.bindings.size - depth
@@ -5018,7 +5018,7 @@ internal fun elaborateEffectBody(
                         establishCheck(statement.value, statement.name, statement.type)
                     } else if (statement.isGhost) {
                         val planned = heapProof.planBinding(statement, scope)
-                        val annotation = statement.type?.let { terms.typeAnnotation(it, planned.scope) }
+                        val annotation = statement.type?.let { terms.localTypeAnnotation(it, planned.scope) }
                         val (value, type) = terms.checkedGhostInitializer(statement.value, planned.scope, annotation)
                         val closed = planned.closeValue(value, type)
                         scope = if (closed.observations.isEmpty()) {
@@ -5029,7 +5029,7 @@ internal fun elaborateEffectBody(
                             else terms.bindGhostAlias(scope, statement.name, actual.first, actual.second)
                         }
                     } else if (!bindEffectGroup(statement)) {
-                        val declared = statement.type?.let { terms.typeAnnotation(it, scope) }
+                        val declared = statement.type?.let { terms.localTypeAnnotation(it, scope) }
                         val declaredGroups = terms.initializerGroups(statement.value, scope, statement.type)
                         val actual = localInitializer(statement.value, declared, statement.name)
                         rememberInitializer(statement.name, actual)

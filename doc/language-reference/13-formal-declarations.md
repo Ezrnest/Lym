@@ -235,6 +235,8 @@ public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transpar
 
 [客户](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)写下 `withContext(r, instance ringSemiring, instance ringGroup, instance semiringAddition, instance groupAddition) { withUnit(x) }`。从 `r` 构造的两条加法路径定义相等，可以合并。若将 `groupAddition` 改为 `semiringProduct`，则报出两条不同路径。同层直接提供的值优先于规则，内层可用的规则优先于外层直接值。只有缺少匹配结果或前提时，才继续尝试其他规则或外层。
 
+如果一个前提有多个定义不等的等优候选，且后续前提依赖这个值，查找在此报告歧义。不能用某个候选试探后续前提，再据此改选外层字典。例见[子群与同态](../roadmap/v0.1.1/math-library.md#子群同态与转换)。
+
 一次省略实参的查找最多同时保留 32 个目标，最多试探 256 次结果记录族相符的规则。重复活动目标按类型定义相等判定。循环和超出额度均中止查找。离开块后恢复原有规则。单独为命题条件选择 `Decidable` 仍按原有判定规则处理。 [隐式参数与受控转换](16-elaboration.md#1621-隐式参数与受控转换)
 
 ## 13.9 Operator

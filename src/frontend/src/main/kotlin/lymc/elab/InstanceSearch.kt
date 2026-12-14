@@ -179,6 +179,13 @@ internal class LexicalContextSearch(
                     is Selected -> input
                     is Missing -> return Missing("$name -> ${input.premise ?: binder.domain.renderDiagnostic()}")
                     is Ambiguous -> {
+                        // A representative can stand in for an overload trial, but must never
+                        // determine which dependent obligations are searched or skipped.
+                        if (binder.codomain.usesOuterBinder(0)) {
+                            throw IncompleteInstanceSearch(span,
+                                "ambiguous lexical context for ${binder.domain.renderDiagnostic()} " +
+                                "from ${input.names.joinToString()} via ${path.joinToString(" -> ")}")
+                        }
                         ambiguity = input.names.map { "$name($it)" }
                         input.representative
                     }

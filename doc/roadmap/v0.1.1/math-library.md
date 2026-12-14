@@ -50,9 +50,13 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 子群、同态与转换
 
-把代数接口、实例构造、子结构和定理放在不同的包。若 `H` 是给定群字典上的子群，派生群的载体是带 `H` 成员证明的元素。单位元、运算和逆元均需引用同一群字典和 `H` 的封闭性。两个底层类型相同的子群仍要分别检查各自的成员资格。
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SubgroupInterfaceTest.kt)依次发布代数、[子群](../../../src/toolchain/src/test/resources/subgroup/Subgroup.lymx)和[同态](../../../src/toolchain/src/test/resources/hom/Hom.lymx)，每次发布后都移走该包源码。`Subgroup<A, g, H>` 保存零元归属、加法封闭和取负封闭三条证明。派生加法群的元素是 `Subtype<A, H>`。其规律通过 `memberExt` 从底层等式得到。
 
-分别用 `x : H`、`φ(x)` 和需要底层元素的调用检验载体、调用头和实参的单步转换。每个位置只允许已有规则许可的一步。实例合成不应递归尝试任意转换链，转换遇到歧义也不能通过反向搜索实例消除。发布后，私有投影仍受可见性限制。 [模块审计路线](proof-audit.md)
+[客户](../../../src/toolchain/src/test/resources/client/Subgroup.lymx)在 `withContext(g, c, instance subgroupGroup)` 内调用 `cancel(x)`。第一个前提选择原群 `g`，第二个前提须提供这个群、这个谓词的封闭性。只有别的群或谓词时报告缺少前提。原群歧义时，即使只有一个候选有相应的封闭性证明，也要在调用处列出两个候选。交换声明顺序或添加外层字典均不消除歧义。
+
+同态的定义域和值域可以处在不同层级。客户在局部启用三项单步转换，先写 `val member: c = x`，再写 `f(member)`。前者使用子群的载体，后者分别把同态视为函数、把成员投影到底层元素。删除任一转换均在相应位置拒绝。客户用包含同态和限制同态证明加法与零元规律。
+
+[独立审计](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)移走两端源码和三个库后，`client.cancelInside` 需要 `subgroup.memberExt`。`client.imageAdd` 先报告缺 `hom.mapSubAdd`，补入后才出现 `subgroup.memberExt`。只提交第二份附件会被拒为无关证明。两份一起提交时，任一顺序均通过完整复核，无额外公理。
 
 ## 正反例验收
 
