@@ -161,7 +161,22 @@ public fun make(n: Nat): PairCell #nothrow #ensures { result.aligned } {
 
 对每条不变式 `P`，方法分别证明正常和语言异常出口的 `P(入口) → P(出口)`。`#nothrow` 的异常出口已由自己的证明排除。客户使用保持定理时仍需给出同一对象在相应入口的事实。例如上面的初始事实来自 `PairCell(n,n)`。凭一个普通形参的类型不能直接断言其当前状态。
 
-可以分步修改接收者。上例在第一次写入后暂时失去同步，第二次写入后恢复。异常处理及 `finally` 也按清理后的真实出口检查。当前限制对参与不变式的字段只经本方法的 `this` 写入。若即将调用其他程序或回调，必须先证明受写入影响的条件已经在该程序点恢复。证明使用此时的实际堆，后续写入无法补足更早缺失的前提。分支分别检查，异常处理器和清理还需考虑受保护区域中的写入。检查点用普通堆断言核验，当前需要相关调用带有终止证据。不同接收者、提前返回、异常漏修和绕过构造入口的重放见[不变式回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalInvariantTest.kt)。
+可以分步修改接收者。上例在第一次写入后暂时失去同步，第二次写入后恢复。异常处理及 `finally` 也按清理后的真实出口检查。当前限制对参与不变式的字段只经本方法的 `this` 写入。调用其他程序或回调前，必须证明受写入影响的条件已经在该程序点恢复，或证明调用的读写范围均与受保护对象分离。证明使用此时的实际堆，后续写入无法补足更早缺失的前提。分支分别检查，异常处理器和清理还需考虑受保护区域中的写入。检查点用普通堆断言核验，当前需要相关调用带有终止证据。不同接收者、提前返回、异常漏修和绕过构造入口的重放见[不变式回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalInvariantTest.kt)。
+
+例如 `f: fun(x: PairCell): Nat #nothrow #terminating #reads {x} #modifies {x}` 只接触实参所在的入口对象。下面的更新可以在两次写入之间调用 `f`。去掉同址判断、改传 `this` 或允许读取 `this` 都会使证明失败。
+
+```lym
+public fun put(other: PairCell, n: Nat,
+    f: fun(x: PairCell): Nat #nothrow #terminating #reads {x} #modifies {x}): Nat #nothrow {
+    if (sameRef(this,other)) { return 0 }
+    this.left = n
+    val r = f(other)
+    this.right = n
+    return r
+}
+```
+
+这段方法放在上述类体内。分离检查使用受检签名中的读、写两个上界和实际对象身份。若声明类型已排除同址，可以直接调用，例如只修改独立计数器的方法。经引用字段进一步选择目标时，不能仅凭根对象分离推断整个路径分离。保留写入值还须单独证明调用不能改写该位置。
 
 ### 公开逻辑属性与入口判定
 

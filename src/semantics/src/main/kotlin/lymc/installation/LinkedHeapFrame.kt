@@ -64,7 +64,7 @@ internal class InvocationNominalFrame(
 
 internal fun frameNominalRead(
     kernel: LymKernel, scope: CoreContext, world: LymTerm, universe: CoreLevel, before: LymTerm, writes: LymTerm,
-    reader: HeapObservationReader, actual: CompletionObject, facts: List<LymTerm>,
+    reader: HeapObservationReader, actual: CompletionObject, facts: List<LymTerm>, changes: List<CompletedProjectionChange>,
 ): InvocationNominalFrame? {
     val field = checkNotNull(reader.nominalField)
     val address = applyConstant(placeAddress, emptyList(), listOf(world))
@@ -92,9 +92,14 @@ internal fun frameNominalRead(
     val rank = listOf(universe)
     val operands = listOf(world, before, field.address, field.view, field.key)
     val location = field.at(before, actual)
-    val saved = applyConstant(readNominalField, rank, operands + location)
-    val held = applyConstant(nominalFieldHoldsAt, rank,
-        operands + listOf(location, saved, CorePrelude.eqRefl(field.fieldType, saved, universe.succ())))
+    // A prior write may be the only reason the caller knows which value
+    // this frame preserves. Use its proof at the invocation's own entry.
+    val reached = reader.afterWrites(kernel, scope, universe, before, actual, changes) {
+        ExitObservationProofs(kernel, scope, facts, includeLocalProofs = true)
+    }
+    val saved = reached?.value ?: applyConstant(readNominalField, rank, operands + location)
+    val same = reached?.proof ?: CorePrelude.eqRefl(field.fieldType, saved, universe.succ())
+    val held = applyConstant(nominalFieldHoldsAt, rank, operands + listOf(location, saved, same))
     return InvocationNominalFrame(reader.place, field, saved, held, apart)
 }
 

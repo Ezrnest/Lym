@@ -1128,6 +1128,7 @@ internal fun checkEffectProgramCorrespondence(
         }
         fun checkHeapPredicate(
             at: CoreContext, predicate: SirHeapPredicate, proof: SirHeapAssertionProof = SirHeapAssertionProof.Search,
+            separation: LymTerm? = null,
         ): CheckedEffectProofDirective.Assert {
             val inputs = predicate.inputs.map { source ->
                 when (source) {
@@ -1150,7 +1151,8 @@ internal fun checkEffectProgramCorrespondence(
                 return term.instantiateArguments(source)
             }
             fun abstract(term: LymTerm): LymTerm = domains.foldRight(term) { domain, tail -> LymTerm.Lam(domain, tail) }
-            val proposition = translate(predicate.proposition)
+            val restored = translate(predicate.proposition)
+            val proposition = if (separation == null) restored else eitherExitFact(restored, separation.weaken(added))
             kernel.checkTerm(observed, proposition, prop())
             val checked = if (proof is SirHeapAssertionProof.Explicit) {
                 val required = proof.premises.map(::translate)
@@ -1225,7 +1227,15 @@ internal fun checkEffectProgramCorrespondence(
                         null
                     }
                 } }
-                val required = restore.map { (name, predicate) -> checkHeapPredicate(scope, predicate).copy(invariant = name) }
+                val separation = if (restore.isEmpty()) null else checkNotNull(invariantReentry).separate(
+                    block.end, callees, checkedArguments, kernel, scope, nominalAt, referenceIdentity,
+                ) { local ->
+                    if (local.index !in firstLexicalValue until lexicalSize(scopeSize) || coreSlot(local.index) in hiddenSlots) null
+                    else bound(scopeSize - 1 - coreSlot(local.index))
+                }
+                val required = restore.map { (name, predicate) ->
+                    checkHeapPredicate(scope, predicate, separation = separation).copy(invariant = name)
+                }
                 if (heap.isNotEmpty() || required.isNotEmpty()) {
                     val previous = proofDirectives.put(programPoint, heap + required)
                     if (invariantReentry != null && previous != null && previous != heap + required) {

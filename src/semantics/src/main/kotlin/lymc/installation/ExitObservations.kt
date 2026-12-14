@@ -25,6 +25,12 @@ import lymc.sir.EffectRegionResult
 import lymc.sir.ReferenceIdentity
 
 private val truth = LName("lym.core.True")
+private val alternative = LName("lym.logic.Or")
+private val leftCase = alternative.child("inl")
+private val rightCase = alternative.child("inr")
+internal fun eitherExitFact(first: LymTerm, second: LymTerm): LymTerm =
+    applyConstant(alternative, emptyList(), listOf(first, second))
+
 private val and = LName("lym.logic.And")
 private val andIntro = and.child("intro")
 private val andLeft = and.child("left")
@@ -38,7 +44,7 @@ internal val addressSeparationReferences = setOf(ReferenceIdentity.comparison, n
 
 internal val exitObservationReferences = setOf(LName("lym.program.semantics.valueExit"),
     LName("lym.logic.falseElimProp"), truth, truth.child("intro"), and, andIntro, andLeft, andRight,
-    EffectRegionResult.family.child("rec"), CorePrelude.EQ_REFL, eqSym, eqTrans, transport)
+    EffectRegionResult.family.child("rec"), CorePrelude.EQ_REFL, eqSym, eqTrans, transport, alternative, leftCase, rightCase)
 
 internal data class ExitObservation(val ok: LymTerm, val failed: LymTerm) {
     fun predicate(error: LymTerm, result: LymTerm, universe: CoreLevel): LymTerm =
@@ -375,6 +381,12 @@ internal class ExitObservationProofs(
                 val equations = if (includeLocalProofs) matching + local.byShape[shape].orEmpty() else matching
                 equalityChain(type, left, right, head.levels, equations, specialize)?.let { return it }
             }
+        }
+        val disjunction = goal.constantApplication()?.takeIf { (head, args) -> head.name == alternative && args.size == 2 }
+        if (disjunction != null) {
+            val cases = disjunction.second
+            findProof(cases[0])?.let { return applyConstant(leftCase, emptyList(), cases + it) }
+            findProof(cases[1])?.let { return applyConstant(rightCase, emptyList(), cases + it) }
         }
         if (reduced is LymTerm.Pi && kernel.isProposition(scope, reduced.domain)) {
             val extended = ExitObservationProofs(kernel, scope.extend(reduced.nameHint, reduced.domain),

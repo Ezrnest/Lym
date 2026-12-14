@@ -137,6 +137,69 @@ class NominalInvariantTest {
         }
     }
 
+    @Test fun separatedCallsCanOccurBetweenWritesButCannotChangeTheEarlierWriteOrReenter() {
+        val file = root.resolve("isolated").createDirectories().resolve("Call.lym")
+        val delegated = """
+            package isolated
+            import lym.core.*
+            public class PairCell(private var left: Nat, private var right: Nat) {
+                public #invariant aligned { this.left == this.right }
+                public fun put(other: PairCell, n: Nat, f: fun(x: PairCell): Nat #nothrow #terminating #reads {x} #modifies {x}): Nat #nothrow {
+                    if (sameRef(this,other)) { return 0 }
+                    this.left = n
+                    val r = f(other)
+                    this.right = n
+                    return r
+                }
+            }
+        """.trimIndent()
+        val direct = """
+            package isolated
+            import lym.core.*
+            public class Counter(var calls: Nat)
+            public fun count(c: Counter): Nat #nothrow #terminating #reads {c} #modifies {c} {
+                c.calls = Nat.Succ(c.calls)
+                return c.calls
+            }
+            public class PairCell(private var left: Nat, private var right: Nat) {
+                public #invariant aligned { this.left == this.right }
+                public fun put(other: Counter, n: Nat): Nat #nothrow {
+                    this.left = n
+                    val r = count(other)
+                    this.right = n
+                    return r
+                }
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("isolated.snapshot")
+        val digest = CompilationSession().use { compiler ->
+            for (valid in listOf(direct, delegated, delegated.replace("this,other", "other,this"))) {
+                file.writeText(valid)
+                compiler.check(listOf(file), listOf(root))
+            }
+            for (bad in listOf(
+                delegated.replace("if (sameRef(this,other)) { return 0 }", ""),
+                delegated.replace("f(other)", "f(this)"),
+                delegated.replace("#reads {x}", "#reads {x,this}"),
+                delegated.replace("#modifies {x}", "#modifies {x,this}"),
+                direct.replace("#reads {c}", ""),
+                direct.replace("this.right = n", "this.right = 0"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "class invariant")
+            }
+            file.writeText(delegated)
+            compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            val entry = "isolated.PairCell.put"
+            val checked = compiler.checkLibraryFor(entry).selectExport(entry)
+            assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+        }
+    }
+
     @Test fun genericStorageCanBeRestoredWithoutKnowingItsElementType() {
         val file = root.resolve("cells").createDirectories().resolve("Duo.lym")
         file.writeText("""
