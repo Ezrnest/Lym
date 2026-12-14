@@ -118,7 +118,7 @@ proof 中可能被动态局部遮蔽的全局候选只作排序偏好，在不�
 
 显式源码根和清单决定哪些源码声明接受检查，项目可选择 LymStdlib 版本并恢复有效的本机工件。Kotlin/JVM 库支持分批编译与链接，下游检查仍须提供相应依赖源码根。包管理与版本求解、循环模块及跨文件 forward/mutual 声明另有待扩展。自定义 operator 的语法注册以文件为作用域。 [本机模块工件](module-artifacts.md) · [分批库编译](kotlin-library.md)
 
-普通 inductive 主构造器字段通过模式匹配消去。固定和符号层级接口的方法、数据和 law 使用 checked recursor 访问函数。单继承的 `.parent` 读取子记录实际持有的父记录，父方法和 law 再从该记录投影。跨模块选择导入和别名沿用可见性规则。一般依赖字段、递归接口和完整对象显示仍待扩展。见 [接口 law](checked-interface-laws.md)。
+普通 inductive 主构造器字段通过模式匹配消去。固定和符号层级接口的方法、数据和 law 使用 checked recursor 访问函数。单个未命名的父记录通过 `.parent` 读取，具名的父记录通过各自的角色名读取。父记录的方法和定理字段从实际传入的记录投影。跨模块选择导入和别名沿用可见性规则。一般依赖字段、递归接口和完整对象显示仍待扩展。见 [接口 law](checked-interface-laws.md)。
 
 `SourceModulesTest` 包含真实四文件契约程序、选择导入/别名/重导出、同名私有 helper、逐文件 universe、动态 proof 局部、字段及生成成员权限、隐式 operator/context 权限、坏依赖和失败证明阻断，以及缺失根、错包、循环和符号链接越界。另复验 parser、原有 proof context、universe、纯契约/控制流、operator bridge 和 trust boundary 套件。
 
