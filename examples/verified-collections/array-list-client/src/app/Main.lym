@@ -7,6 +7,40 @@ import lym.math.nat.order.*
 
 private class Counter(var value: Nat)
 
+private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size
+    #ensures { xs.length == (old(xs.length) + 1) + 1 }
+    #ensures { result == xs.length } {
+    val alias = xs
+    xs.add(x)
+    alias.insert(0,y)
+    return xs.size()
+}
+
+private fun twice<A: Type>(xs: ArrayList<A>): Unit
+    #ensures { xs.length == old(xs.length) + old(xs.length) } = xs.addAll(xs)
+
+private fun initialized(n: Size): Size
+    #ensures { result == n } {
+    val xs = withCapacity<Nat>(n)
+    return xs.capacity()
+}
+
+private fun reset<A: Type>(xs: ArrayList<A>): Size
+    #ensures { result == 0 } #ensures { xs.length == 0 } {
+    xs.clear()
+    return xs.size()
+}
+
+private fun lengths(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    val n = grow(xs,1,2)
+    twice(xs)
+    val m = xs.size()
+    val k = reset(xs)
+    val capacity = initialized(7);
+    [[n.toNat,m.toNat,k.toNat,capacity.toNat]]
+} catch { case caught: Exception => [[99]] }
+
 private fun base(): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     val ys = xs
@@ -195,4 +229,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      higher(),
      windows(),
      objects(),
-     guards()]
+     guards(),
+     lengths()]

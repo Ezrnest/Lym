@@ -9,7 +9,10 @@ public inductive class Storage<A: Type>: Type {
     private case store(capacity: Size, slots: MutableArray<Option<A>,capacity>): Storage<A>
 }
 
-private fun allocate<A: Type>(capacity: Size): Storage<A> =
+public ghost fun capacityOf<A: Type>(storage: Storage<A>): Size = storage.capacity
+
+private fun allocate<A: Type>(capacity: Size): Storage<A>
+    #ensures { capacityOf(result) == capacity } =
     Storage.store<A>(capacity,makeMutableArray<Option<A>>(capacity,Option.none<A>))
 
 private fun checkWritable(busy: Bool): Unit {
@@ -17,8 +20,14 @@ private fun checkWritable(busy: Bool): Unit {
 }
 
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
-    public fun size(): Size #nothrow = this.count
-    public fun capacity(): Size #nothrow = this.backing.capacity
+    public ghost val length: Size = this.count
+    public ghost val limit: Size = capacityOf(this.backing)
+    public fun size(): Size #nothrow #terminating
+        #ensures { result == old(this.length) }
+        #ensures { this.length == old(this.length) } = this.count
+    public fun capacity(): Size #nothrow #terminating
+        #ensures { result == old(this.limit) }
+        #ensures { this.limit == old(this.limit) } = this.backing.capacity
 
     public fun get(i: Size): A {
         if (i >= this.count) { throw RuntimeException("index out of range") }
@@ -49,14 +58,16 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         lym.collections.array.set(this.backing.slots,i,Option.some<A>(element))
     }
 
-    public fun add(element: A): Unit {
+    public fun add(element: A): Unit
+        #ensures { this.length == old(this.length) + 1 } {
         val i = this.count
         this.reserve(i + 1)
         lym.collections.array.set(this.backing.slots,i,Option.some<A>(element))
         this.count = i + 1
     }
 
-    public fun insert(i: Size, element: A): Unit {
+    public fun insert(i: Size, element: A): Unit
+        #ensures { this.length == old(this.length) + 1 } {
         val n = this.count
         if (i > n) { throw RuntimeException("insertion point out of range") }
         this.reserve(n + 1)
@@ -70,10 +81,12 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         this.count = n + 1
     }
 
-    public fun removeAt(i: Size): A {
+    public fun removeAt(i: Size): A
+        #ensures { this.length == old(this.length) - 1 } {
+        val n = this.count
         checkWritable(this.busy)
         val removed = this.get(i)
-        val last = this.count - 1
+        val last = n - 1
         val data = this.backing.slots
         var k: Size = i
         while (k < last) {
@@ -85,7 +98,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         return removed
     }
 
-    public fun clear(): Unit {
+    public fun clear(): Unit
+        #ensures { this.length == 0 } {
         checkWritable(this.busy)
         val data = this.backing.slots
         var i: Size = this.count
@@ -96,7 +110,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         this.count = 0
     }
 
-    public fun addAll(other: ArrayList<A>): Unit {
+    public fun addAll(other: ArrayList<A>): Unit
+        #ensures { this.length == old(this.length) + old(other.length) } {
         // Both limits are fixed before any growth, even if other aliases this.
         val start = this.count
         val n = other.size()
@@ -254,10 +269,14 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 }
 
-public fun withCapacity<A: Type>(capacity: Size): ArrayList<A> =
+public fun withCapacity<A: Type>(capacity: Size): ArrayList<A>
+    #ensures { result.length == 0 }
+    #ensures { result.limit == capacity } =
     ArrayList<A>(allocate<A>(capacity),0,false)
 
-public fun empty<A: Type>(): ArrayList<A> = withCapacity<A>(0)
+public fun empty<A: Type>(): ArrayList<A>
+    #ensures { result.length == 0 }
+    #ensures { result.limit == 0 } = withCapacity<A>(0)
 
 // A logical window follows the owner across backing-array replacements.
 // Revalidate the whole interval at every use, including accesses near its start.

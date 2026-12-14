@@ -19,7 +19,9 @@ Create a list with `empty<A>()` or `withCapacity<A>(n)`. A record packages the c
 
 The client exercises basic updates, four in-place transformations, cross-type mapping and folding, filtering and short circuits, overlapping windows, reference elements and reentrancy. A failed transformation preserves committed replacements, callback writes and exception identity. Stable insertion sort compares adjacent elements before swapping them. A failing comparison leaves no half-finished swap. The worst-case numbers of comparisons and swaps are quadratic.
 
-These checks cover specific runs. Live traversal guards against reentrant writes at runtime and releases the guard during cleanup. General content and exceptional prefix theorems and static rejection of alias conflicts remain open.
+Clients use the public logical properties `length` and `limit` to verify normal exits. Factories create an empty list with the requested capacity. Each successful `add` or `insert` adds one element, `removeAt` takes one away, `clear` sets the length to zero and `addAll` adds the two entry lengths. The client proves that two writes through aliases grow the list twice, self-append doubles its length, the capacity query returns the initial capacity and the size query after clearing returns zero. These claims apply to arbitrary inputs of the declared types, conditional on normal return.
+
+Live traversal guards against reentrant writes at runtime and releases the guard during cleanup. General content and exceptional prefix theorems and static rejection of alias conflicts remain open.
 
 ## TreeMap
 

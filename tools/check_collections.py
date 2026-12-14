@@ -70,11 +70,14 @@ def check_collection(name, compiler, launcher, directory):
         raise RuntimeError(f"{name} expected {expected}, got {output}")
     print(f"{name} client compiled in {compiled:.2f}s and ran {len(expected)} cases in {executed:.2f}s", flush=True)
 
-    # Reuse the same project and cache with a client that violates encapsulation.
-    shutil.copyfile(TESTS / name / "Rejected.lym", client / "src/app/Main.lym")
-    reason = (TESTS / name / "Reason.txt").read_text(encoding="utf-8").strip()
-    _, rejected = run(compiler, ["check", "--project", str(client)], client, consumer, rejection=[reason])
-    print(f"{name} invalid client rejected in {rejected:.2f}s ({reason})", flush=True)
+    # Reuse the same project and cache for violations of visibility and public contracts.
+    invalid = TESTS / name
+    for source in [invalid / "Rejected.lym", *sorted(invalid.glob("Rejected?*.lym"))]:
+        shutil.copyfile(source, client / "src/app/Main.lym")
+        reason_file = source.with_name("Reason" + source.stem.removeprefix("Rejected") + ".txt")
+        reason = reason_file.read_text(encoding="utf-8").strip()
+        _, rejected = run(compiler, ["check", "--project", str(client)], client, consumer, rejection=[reason])
+        print(f"{name} {source.name} rejected in {rejected:.2f}s ({reason})", flush=True)
 
 
 def main():

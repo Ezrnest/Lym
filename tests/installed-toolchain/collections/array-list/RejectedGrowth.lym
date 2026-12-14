@@ -1,0 +1,7 @@
+package app
+import lym.collections.arraylist.*
+
+public fun wrong<A: Type>(xs: ArrayList<A>): Unit
+    #ensures { xs.length == old(xs.length) } = xs.addAll(xs)
+
+public fun main(): Unit = Unit.unit
