@@ -1,5 +1,6 @@
 package lymc.backend.jvm.kotlin
 
+import java.util.IdentityHashMap
 import lymc.backend.jvm.abi.JvmValueAbi
 import lymc.backend.jvm.abi.JvmNominalAbi
 import lymc.backend.jvm.abi.JvmNominalAbiSurface
@@ -495,12 +496,62 @@ private fun StringBuilder.writeApplications(
     }
 }
 
+/** A boxed tabulation allocates its Object[] before calling the initializer and
+ * never passes it to the initializer. Follow only direct returns in the same
+ * generated class. A caller-owned array, an adapted result, an imported worker
+ * or a call cycle does not establish a fresh Object[] of the required shape. */
+private fun JvmValue.createsPrivateSlots(owner: String, workers: Map<JvmStaticMethod, JvmFunction>): Boolean {
+    var expression = this
+    val visited = mutableSetOf<JvmStaticMethod>()
+    while (expression is JvmValue.Call) {
+        val method = expression.method
+        if (method.className != owner || !visited.add(method)) return false
+        val producer = workers[method] ?: return false
+        if (producer.nativeBridge != null) return false
+        expression = producer.returnExpression ?: return false
+    }
+    return expression is JvmValue.Tabulate && expression.layout is JvmDataLayout.ErasedArray
+}
+
+/** Move a freshly computed, otherwise unobservable object array into a mutable
+ * allocation. Require adjacency in one block so no loop can reuse the same
+ * immutable input on another execution of the allocation. */
+private fun JvmFunction.slotTransfers(
+    uses: Map<Int, Int>, workers: Map<JvmStaticMethod, JvmFunction>,
+): Map<JvmEffectInstruction.Bind, JvmValue.Local> {
+    val moves = IdentityHashMap<JvmEffectInstruction.Bind, JvmValue.Local>()
+    for (block in blocks) {
+        for (index in 1 until block.instructions.size) {
+            val allocation = block.instructions[index] as? JvmEffectInstruction.Bind ?: continue
+            val copy = allocation.value as? JvmValue.CopyArray ?: continue
+            if (copy.result !is JvmDataLayout.ErasedArray || !copy.result.mutable ||
+                copy.source !is JvmDataLayout.ErasedArray || copy.source.mutable) continue
+            val input = copy.receiver as? JvmValue.Local ?: continue
+            if (uses[input.slot] != 1) continue
+            val producer = block.instructions[index - 1] as? JvmEffectInstruction.Bind ?: continue
+            if (producer.target == input.slot && producer.value.createsPrivateSlots(method.className, workers)) {
+                moves[allocation] = input
+            }
+        }
+    }
+    return moves
+}
+
 internal fun StringBuilder.writeRegionBody(
     function: JvmFunction, values: KotlinValues, layouts: List<JvmNominalLayout>, nominalAbi: JvmNominalAbi?,
     cleanupTags: Set<JvmCleanupTag>, bodyIndent: String, returnLabel: String? = null,
     workers: Map<JvmStaticMethod, JvmFunction> = emptyMap(),
 ) {
     fun typeName(type: JvmEffectType): String = values.nominalTypeName(type, layouts, nominalAbi)
+
+    val blocks = function.blocks.associateBy { it.id }
+    val localUses = buildMap<Int, Int> {
+        for (operand in function.operands()) operand.anyValue {
+            if (it is JvmValue.Local) put(it.slot, (get(it.slot) ?: 0) + 1)
+            false
+        }
+    }
+    val transfers = function.slotTransfers(localUses, workers)
 
     fun writeInstruction(instruction: JvmEffectInstruction, indent: String, prepareException: (JvmEffectEdge) -> Unit) {
         fun field(slot: JvmFieldSlot, receiver: JvmValue): String =
@@ -513,8 +564,10 @@ internal fun StringBuilder.writeRegionBody(
             return if (type == JvmValueType.Erased) access else values.fromErased(access, type)
         }
         when (instruction) {
-            is JvmEffectInstruction.Bind ->
-                appendLine("${indent}val v${instruction.target} = ${values.render(instruction.value)}")
+            is JvmEffectInstruction.Bind -> {
+                val value = transfers[instruction] ?: instruction.value
+                appendLine("${indent}val v${instruction.target} = ${values.render(value)}")
+            }
             is JvmEffectInstruction.Evaluate -> appendLine("$indent${values.render(instruction.value)}")
             is JvmEffectInstruction.Allocate -> {
                 val layout = layouts[instruction.layout]
@@ -578,13 +631,6 @@ internal fun StringBuilder.writeRegionBody(
         }
     }
 
-    val blocks = function.blocks.associateBy { it.id }
-    val localUses = buildMap<Int, Int> {
-        for (operand in function.operands()) operand.anyValue {
-            if (it is JvmValue.Local) put(it.slot, (get(it.slot) ?: 0) + 1)
-            false
-        }
-    }
     fun joinBinding(id: Int): String =
         blocks.getValue(id).parameters.singleOrNull()?.let { "val v${it.slot}: ${typeName(it.type)} = " }.orEmpty()
 

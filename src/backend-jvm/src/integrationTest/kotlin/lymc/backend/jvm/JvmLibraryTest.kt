@@ -1498,6 +1498,61 @@ class JvmLibraryTest {
         }
     }
 
+    @Test fun aFreshGenericTabulationMovesIntoMutableStorageOnlyWhenUnaliased() {
+        val providerRoot = root.resolve("provider")
+        val provider = Files.createDirectories(providerRoot.resolve("cells")).resolve("Slots.lym")
+        val source = """
+            package cells
+            import lym.collections.array.*
+            import lym.core.*
+
+            public fun create<A: Type>(n: Size, x: A): MutableArray<A,n> #nothrow = makeMutableArray<A>(n,x)
+        """.trimIndent()
+        fun publish(name: String): Pair<Path, Map<String, String>> {
+            val jar = root.resolve("$name.jar")
+            val (_, library, symbols) = publishJvmFixtureLibrary(provider, providerRoot, jar, listOf("cells.$name"))
+            return jar to LibrarySnapshot.read(library).exports.getValue(symbols["cells.$name"])
+        }
+        fun copies(jar: Path, export: Map<String, String>) = JarFile(jar.toFile()).use { archive ->
+            val owner = export.getValue("owner").replace('.', '/') + ".class"
+            val bytes = archive.getInputStream(archive.getJarEntry(owner)).use { it.readBytes() }
+            staticCalls(bytes).count { (owner, name) -> owner == "java/lang/System" && name == "arraycopy" }
+        }
+
+        Files.writeString(provider, source)
+        val (freshJar, create) = publish("create")
+        assertEquals(0, copies(freshJar, create))
+        URLClassLoader(arrayOf(freshJar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val worker = loader.loadClass(create.getValue("owner")).getMethod(create.getValue("method"),
+                Integer.TYPE, Any::class.java)
+            val item = Any()
+            for (size in listOf(0, 7)) {
+                val first = worker.invoke(null, size, item) as Array<*>
+                val second = worker.invoke(null, size, item) as Array<*>
+                assertEquals(size, first.size)
+                assertFalse(first === second)
+                assertTrue(first.all { it === item })
+            }
+        }
+
+        Files.writeString(provider, source + "\n" + """
+            public fun retained<A: Type>(length: Size, initial: A, next: A, slot: Index<length>): A #nothrow {
+                val original = fill<A>(length, initial)
+                val writable = MutableArray<A,length>(original)
+                writable.setIndexed(slot, next)
+                return original.getIndexed(slot)
+            }
+        """.trimIndent())
+        val (retainedJar, retained) = publish("retained")
+        assertTrue(copies(retainedJar, retained) > 0)
+        URLClassLoader(arrayOf(retainedJar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val worker = loader.loadClass(retained.getValue("owner")).getMethod(retained.getValue("method"),
+                Integer.TYPE, Any::class.java, Any::class.java, Integer.TYPE)
+            val item = Any()
+            assertTrue(worker.invoke(null, 3, item, Any(), 1) === item)
+        }
+    }
+
     @Test fun dependentCallPacketsEraseRuntimeDerivedValueIndicesAcrossLibraries() {
         val providerRoot = root.resolve("provider")
         val provider = Files.createDirectories(providerRoot.resolve("dependent")).resolve("Buffers.lym")

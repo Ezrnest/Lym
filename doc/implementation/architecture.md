@@ -66,7 +66,7 @@
 
 [JVM 布局](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValue.kt) 区分标量、记录、变体、数组、函数等表示。[值适配](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValueAdaptation.kt) 按签名处理泛型擦除、引用视图和函数参数及结果。独立库通过接口身份和 JVM ABI 绑定实际提供方。名义类在跨库传递时必须保持同一对象的身份和可见写入。
 
-已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
+已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。生成可变索引存储时，如果同一基本块的上一条指令刚按下标生成一个装箱数组，且该数组在整个函数中只用于这次分配，可以直接转交其存储。只追踪同一生成类中直接返回该数组的静态调用链。保留源数组、转换布局、导入未知实现或请求显式快照时仍需独立存储。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
 
 当多字段记录的保留字段直接使用抽象数据参数时，布局从声明取得共享存储模板。例如库返回 `List<Row<K,V>>`，其中 `Row<K: Type,V: Type>` 存储一个键和一个值，客户按同一组槽位读取实际键和值。单载荷记录仍可按载荷本身布局。可同时表示证明与数据的任意 `Sort` 参数不自动视为固定数据槽。
 
