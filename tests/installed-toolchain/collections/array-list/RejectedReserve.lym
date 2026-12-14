@@ -1,0 +1,8 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun exact<A: Type>(xs: ArrayList<A>,minimum: Size): Unit
+    #ensures { xs.limit == minimum } = xs.reserve(minimum)
+
+public fun main(): Unit = Unit.unit

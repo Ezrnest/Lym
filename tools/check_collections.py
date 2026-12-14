@@ -82,16 +82,8 @@ def check_costs(name, library, launcher, directory, environment):
 def alternative(name, body):
     # The source of a private implementation may change while the interface stays fixed.
     if name == "array-list":
-        original = """        var i: Size = 0
-        while (i < this.count) {
-            lym.collections.array.set(next.slots,i,lym.collections.array.get(oldStore.slots,i))
-            i = i + 1
-        }"""
-        revision = """        var i: Size = this.count
-        while (i > 0) {
-            i = i - 1
-            lym.collections.array.set(next.slots,i,lym.collections.array.get(oldStore.slots,i))
-        }"""
+        original = "val i = Size(previous)"
+        revision = "val i = count - Size(remaining)"
     else:
         original = """        if (before(key,x.key)) { pos = x.left }
         else {

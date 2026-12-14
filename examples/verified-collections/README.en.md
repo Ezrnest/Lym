@@ -32,6 +32,8 @@ The [growth and accounting proof](array-list/stdlib/lym/collections/arraylist/Gr
 
 Create a list with `empty<A>()` or `withCapacity<A>(n)`. A record packages the capacity with a mutable array indexed by that capacity. Growth copies the live prefix before replacing the record. A live slot holds `some`, so a valid `none` element is distinct from an empty slot. Deletion and clearing release unused references. Self-append reads only the original prefix.
 
+A successful `reserve(m)` preserves length and promises at least the previous capacity and at least `m`. Requiring exactly `m` fails. On a program exception the original length, capacity and storage record observed by `allocation` remain unchanged. The client proves both outcomes through an alias in `reserveAlias`. The termination proof of `copyPrefix` uses the number of remaining items. Reads are confined to the source array and writes to the destination. Record equality preserves the original array reference. Equality of slot contents still requires a separate proof.
+
 `snapshot()` copies slots and preserves element identity. The half-open window `view(xs,start,end)` validates the whole interval at every access. It follows the current allocation across growth. Shrinking can invalidate a view and insertion can change the element at a position.
 
 The entry conditions on `get`, `set` and `removeAt` require `i < length`. Insertion also accepts `i == length`. The decision uses the evaluated receiver and its current logical length before the method checks for reentrant writes. The client tests spare capacity with an uninhabited element type, unused slots and a stale index after removal through an alias.

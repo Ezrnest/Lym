@@ -7,6 +7,17 @@ import lym.math.nat.order.*
 
 private class Counter(var value: Nat)
 
+private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit
+    #ensures { xs.length == old(xs.length) }
+    #ensures { natLe(minimum.toNat,xs.limit.toNat) }
+    #ensures { natLe(old(xs.limit).toNat,xs.limit.toNat) }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.limit == old(xs.limit) }
+    #ensures throws { xs.allocation == old(xs.allocation) } {
+    val alias = xs
+    alias.reserve(minimum)
+}
+
 private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size
     #ensures { xs.length == (old(xs.length) + 1) + 1 }
     #ensures { result == xs.length } {
@@ -73,7 +84,7 @@ private fun base(): List<List<Nat>> #nothrow = try {
     val first = ys.snapshot()
     val gone = xs.removeAt(1)
     xs.set(1,21)
-    xs.reserve(9)
+    reserveAlias(xs,9)
     xs.addAll(xs)
     val second = xs.snapshot()
     val bad = try { xs.get(6) } catch { case caught: Exception => 88 }
@@ -169,7 +180,7 @@ private fun windows(): List<List<Nat>> #nothrow = try {
     val snapshot = xs.snapshot()
     left.set(2,31)
     val seen = right.get(0)
-    xs.reserve(12)
+    reserveAlias(xs,12)
     right.set(0,32)
     val moved = left.get(2)
     xs.removeAt(4)

@@ -1,6 +1,7 @@
 package lym.collections.arraylist
 
 import lym.core.*
+import lym.logic.*
 import lym.math.nat.order.*
 import lym.collections.array.*
 
@@ -12,7 +13,7 @@ public inductive class Storage<A: Type>: Type {
 
 public ghost fun capacityOf<A: Type>(storage: Storage<A>): Size = storage.capacity
 
-private fun allocate<A: Type>(capacity: Size): Storage<A>
+private fun allocate<A: Type>(capacity: Size): Storage<A> #nothrow #terminating #modifies {}
     #ensures { capacityOf(result) == capacity } =
     Storage.store<A>(capacity,makeMutableArray<Option<A>>(capacity,Option.none<A>))
 
@@ -22,11 +23,30 @@ private fun readSlot<A: Type>(storage: Storage<A>, i: Size): A =
         case Option.none => throw RuntimeException("empty slot")
     }
 
-private fun checkWritable(busy: Bool): Unit {
+private fun checkWritable(busy: Bool): Unit #terminating #modifies {} {
     if (busy) { throw RuntimeException("cannot modify a list during traversal") }
 }
 
+private fun copyPrefix<A: Type,n: Size,m: Size>(input: MutableArray<Option<A>,n>,next: MutableArray<Option<A>,m>,count: Size): Unit
+    #terminating #reads {input} #modifies {next} {
+    var remaining: Nat = count.toNat
+    while (true) #decreases { remaining } {
+        ghost val prior = remaining
+        when (remaining) {
+            case Zero => { break }
+            case Succ(previous) => {
+                val i = Size(previous)
+                lym.collections.array.set(next,i,lym.collections.array.get(input,i))
+                remaining = previous
+                check { Lt<remaining,prior> } by proof { @exact(ltSucc(previous)) }
+                continue
+            }
+        }
+    }
+}
+
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
+    public ghost val allocation: Storage<A> = this.backing
     public ghost val length: Size = this.count
     public ghost val limit: Size = capacityOf(this.backing)
     public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
@@ -40,18 +60,33 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #requires { valid: Lt(i.toNat,this.length.toNat) } else throw RuntimeException("index out of range") =
         readSlot<A>(this.backing,i)
 
-    public fun reserve(minimum: Size): Unit {
-        checkWritable(this.busy)
+    public fun reserve(minimum: Size): Unit
+        #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
+            ∧ natLe(old(this.limit).toNat,this.limit.toNat) }
+        #ensures throws { (this.length == old(this.length)) ∧ (this.limit == old(this.limit))
+            ∧ (this.allocation == old(this.allocation)) } {
+        if (this.busy) { throw RuntimeException("cannot modify a list during traversal") }
         val oldStore = this.backing
-        if (minimum <= oldStore.capacity) { return }
-        val capacity = expandedCapacity(oldStore.capacity,minimum)
-        val next = allocate<A>(capacity)
-        var i: Size = 0
-        while (i < this.count) {
-            lym.collections.array.set(next.slots,i,lym.collections.array.get(oldStore.slots,i))
-            i = i + 1
+        if (minimum <= oldStore.capacity) {
+            val fit = check { sizeLessEqual(minimum,oldStore.capacity) == true } by proof { @assumption() }
+            check { natLe(minimum.toNat,oldStore.capacity.toNat) } by proof {
+                @exact(natLeBoolTrue(minimum.toNat,oldStore.capacity.toNat,fit))
+            }
+            check { natLe(oldStore.capacity.toNat,oldStore.capacity.toNat) } by proof {
+                @exact(natLeReflexive(oldStore.capacity.toNat))
+            }
+            return
         }
-        this.backing = next
+        val capacity = expandedCapacity(oldStore.capacity,minimum)
+        check { natLe(minimum.toNat,capacity.toNat) } by proof {
+            @exact(expandedCapacity.ensures(oldStore.capacity,minimum))
+        }
+        check { natLe(oldStore.capacity.toNat,capacity.toNat) } by proof {
+            @exact(keepsCapacity(oldStore.capacity,minimum))
+        }
+        val slots = makeMutableArray<Option<A>>(capacity,Option.none<A>)
+        copyPrefix(oldStore.slots,slots,this.count)
+        this.backing = Storage.store<A>(capacity,slots)
     }
 
     public fun set(i: Size, element: A): Unit

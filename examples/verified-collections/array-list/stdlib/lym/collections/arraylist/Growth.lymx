@@ -54,6 +54,14 @@ private theorem expansion(capacity: Nat, need: Nat):
     })
 }
 
+internal theorem keepsCapacity(capacity: Size,minimum: Size):
+    natLe(capacity.toNat,expandedCapacity(capacity,minimum).toNat) by proof {
+    @destruct(capacity,Size(n))
+    @destruct(minimum,Size(m))
+    @exact(natLeTransitive(n,plus(n,n),expandedCapacity(Size(n),Size(m)).toNat,
+        natLePlusPrefix(n,n),expansion(n,m).right.left))
+}
+
 private theorem doubleLe(n: Nat, m: Nat, ordered: natLe(n,m)): natLe(plus(n,n),plus(m,m)) by proof {
     @exact(natLeTransitive(plus(n,n),plus(m,n),plus(m,m),
         natLeAddRight(n,m,n,ordered),natLeAddLeft(m,n,m,ordered)))

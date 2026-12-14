@@ -22,6 +22,8 @@ check { sum == 63 }
 
 ## 从定长到扩容
 
+**扩容后件**　[实际扩容方法](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym)在已有容量足够和更换存储两条正常路径上都证明长度保持、容量不减并满足请求值。异常出口保留旧长度、旧容量和原存储记录。`copyPrefix` 的下降量和读写上界分开核验。[分库客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)用别名转发两组保证。内容保持和每个下标的读写次数仍需单独证明。
+
 [定长缓冲区示例](../../../examples/program-contracts/buffer/buffers/Buffer.lym)已用私有数组字段验证了槽位写入、整个数组的更新等式和计数器更新。[独立客户](../../../examples/program-contracts/buffer/bufferclient/Main.lym)能够为任意元素类型和长度证明同下标写后读，回调只能访问公开观察选定的范围。[双数组用例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)核验同一对象上两个数组字段与计数器交错更新时彼此保持。
 
 1. **定长 Buffer。** 沿用[独立发布的 Buffer 用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L1135-L1152)，验证 `Index<n>`、固定长度替换、别名可见性和浅快照。在此基础上使用 [MutableArray](../../../prelude/lym/collections/array/Mutable.lym) 的单槽读写，验证未修改位置保持。
