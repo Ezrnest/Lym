@@ -16,9 +16,11 @@ import lymc.artifact.ArtifactIdentity
 import lymc.cli.check.runMaintenance
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
 import lymc.installation.EvidenceDeclaration
+import lymc.sir.NominalClassRecipe
 import org.junit.jupiter.api.io.TempDir
 
 class ProofAuditTest {
@@ -292,7 +294,7 @@ class ProofAuditTest {
             public theorem retained(a: Cell,b: Cell): entry(a,b) == entry(a,b) by proof { @exact(refl) }
         """.trimIndent())
         val target = export("used.retained", clientInputs(client, library, publication))
-        Files.writeString(source, declaration.replace("public fun leaf", "private class Scratch(var stored: Nat)\npublic fun leaf")
+        Files.writeString(source, declaration.replace("public fun leaf", "private inductive class Scratch(stored: Nat): Type\npublic fun leaf")
             .replace("= helper(c.value)", "= Scratch(c.value).stored"))
         val changed = publish("nested", listOf(source), library)
         assertContains(maintain(export + changed + inputs, 1), "Scratch")
@@ -307,6 +309,57 @@ class ProofAuditTest {
         val caller = selected.steps.last().copy(declaration = 0)
         Files.write(worker, selected.copy(steps = listOf(caller)).encode())
         assertContains(check(1), "leaf")
+    }
+
+    @Test fun workerEvidenceRebuildsOnlyTheRequiredPublicAndPrivateLayouts() {
+        val layouts = tests.resolve("installed-toolchain/layouts")
+        val source = source("provider/nested/Workers.lym", layouts.resolve("nested/Workers.lym"))
+        val library = root.resolve("nested.lymlib")
+        val publication = publish("nested", listOf(source), library)
+        val worker = root.resolve("nested.lymworker")
+        val export = listOf("export-worker", "nested.caller", "--output", worker.toString(), "--publication")
+        maintain(export + publication + providerInputs("nested", listOf(source)))
+        val selected = WorkerAttachment.read(ProofInput(worker, ArtifactIdentity.file(worker).hex))
+        assertEquals(listOf(LName("nested.Cell")), selected.publicLayouts)
+        assertEquals(listOf("Scratch", "Outer", "leaf", "caller"),
+            selected.steps.map { it.candidate.replayName.value.substringAfterLast('.').substringBefore('$') })
+        val client = source("client/used/Client.lymx", layouts.resolve("used/Client.lymx"))
+        val target = export("used.retained", clientInputs(client, library, publication))
+        Files.writeString(client, Files.readString(client) + "\npublic ghost fun hidden(x: Scratch<Nat>): Nat = 1")
+        CompilationSession(listOf(LogicLibraryInput(library, publication))).use { session ->
+            val hidden = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root.resolve("client"))) }
+            assertContains(hidden.message.orEmpty(), "Scratch")
+        }
+        listOf(client, source, library).forEach(Files::delete)
+
+        fun check(attachment: WorkerAttachment, expected: Int = 1): String {
+            Files.write(worker, attachment.encode())
+            return maintain(listOf("verify-proof", target.target, target.file.toString(), target.digest,
+                "--complete", "--with-worker", worker.toString(), ArtifactIdentity.file(worker).hex), expected)
+        }
+        assertContains(check(selected, 0), "verifiedWorker ${selected.target} publication=$publication")
+        val first = selected.steps.first()
+        val scratch = first.candidate as DeclarationCandidate.NominalClass
+        val rest = selected.steps.drop(1)
+        fun ordered(steps: List<ModuleReplayStep>) = selected.copy(steps = steps.mapIndexed { i, step -> step.copy(declaration = i) })
+        assertContains(check(ordered(rest)), "Scratch")
+        assertContains(check(selected.copy(publicLayouts = emptyList())), "Cell")
+        assertContains(check(selected.copy(publicLayouts = selected.publicLayouts + LName("nested.Spare"))),
+            "unrelated worker layout")
+        assertContains(check(selected.copy(publicLayouts = selected.publicLayouts + LName("nested.Unknown"))),
+            "unknown public worker layout")
+        val unrelated = DeclarationCandidate.NominalClass(LName("nested.Other"), scratch.recipe, exported = false)
+        assertContains(check(ordered(selected.steps + first.copy(candidate = unrelated))), "unrelated worker layout")
+        // The extra field is never read. Its access policy must still match the issuance.
+        val recipe = scratch.recipe
+        val fields = recipe.parameters.map { if (it.spelling == "previous") it.copy(privateToOwner = true) else it }
+        val changed = DeclarationCandidate.NominalClass(scratch.name,
+            NominalClassRecipe(fields, typeParameters = recipe.typeParameters), exported = false)
+        assertContains(check(ordered(listOf(first.copy(candidate = changed)) + rest)), "worker implementation differs")
+        val exposed = DeclarationCandidate.NominalClass(scratch.name, recipe, exported = true)
+        assertContains(assertFailsWith<LogicInputError> {
+            ordered(listOf(first.copy(candidate = exposed)) + rest).encode()
+        }.message.orEmpty(), "invalid worker declaration")
     }
 
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {

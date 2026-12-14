@@ -83,15 +83,17 @@ provider=examples/program-contracts/user-proofs/provider
   --with-worker record.lymworker "$worker_sha" --complete
 ```
 
-`verifiedWorker` 列出已重建并核对的计算入口，`--complete` 要求没有待核的实现。实现附件会披露所选工作体的代码和证据，提供方须确认允许交付。普通接口只增记实现摘要。已有的公开计算入口需用新工具链重新发布。支持范围和局限见[工作体与公开证明附件](../doc/implementation/declaration-evidence.md#工作体与公开证明附件)。
+`verifiedWorker` 列出已重建并核对的计算入口，`--complete` 要求没有待核的实现。实现附件会披露所选工作体的代码、证据和所需的私有类构造声明。私有声明的规范名可能含编码后的源文件路径，提供方须确认允许交付。普通接口只增记实现摘要。已有的公开计算入口需用新工具链重新发布，原有实现附件须重新导出。支持范围和局限见[工作体与公开证明附件](../doc/implementation/declaration-evidence.md#工作体与公开证明附件)。
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[索引归纳](../tests/installed-toolchain/indexed)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)、[第三方工作体](../examples/program-contracts/user-proofs)和[子群与函子范畴](../tests/installed-toolchain/structures)共十三个项目，导出六十七份证明附件和两份实现附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
+脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[索引归纳](../tests/installed-toolchain/indexed)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)、[第三方工作体](../examples/program-contracts/user-proofs)、[私有类布局](../tests/installed-toolchain/layouts)和[子群与函子范畴](../tests/installed-toolchain/structures)共十四个项目，导出六十八份证明附件和三份实现附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
 
 `subgroup` 依次发布环、子群与同态，核对错误群、缺少封闭性、候选冲突和三类转换的失败，再按客户的实际依赖逐层补证。`category` 分开核对两条结合律。`functorComplete` 的包公理包含 `funExt`，实际使用的公理为空。`transComplete` 的实际依赖通过 `client.transExt` 到达 `funExt`。[用例和检查](check_structure_proofs.py)
 
 `worker` 用同一份客户证明检查两种补证顺序。先交两条作者定理时仍须补入 `act.record`，先交工作体时两条定理均待核。用 `--complete` 验收全部证据时，漏交 `record` 或额外交付同类型的 `clear` 都须失败。报告中的 `workers` 分别记录两份实现附件的发布身份、摘要与大小。
+
+`layouts` 用 `nested.caller` 调用 `nested.leaf`，实际构造两个嵌套的私有对象。公开类 `Cell` 从固定的接口重建。客户不能显式导入私有类，将接收者改成未证明相等的对象也会失败。
 
 `polynomial` 分别发布策略与代数库，检查十二次 `@ring` 调用及四个反例。`sharedParents`、`inheritedParent` 和 `roundTrip` 单独核对共享父路径、自动取得加法字典和从父结构重建原值的证明。抽象与自然数客户的平方展开式都只需补入 `algebra.agree`、`algebra.normalizedAdd`、`algebra.normalizedMul`。每次补入一份时核对剩余依赖和已复核引理，共享的插入排序引理在最终报告中只出现一次。
 

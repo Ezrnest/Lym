@@ -98,6 +98,7 @@ internal fun LymKernel.theoremSupport(
 /** Only freshly checked terms and the pinned import scope contribute to this traversal. */
 internal fun LymEnvironment.evidenceReport(
     target: LName, supplied: Set<LName>, additionalRoots: Set<LName> = emptySet(),
+    layouts: WorkerLayouts? = null,
 ): VerifiedTheoremEvidence {
     val verified = linkedSetOf<LName>()
     val previous = hashMapOf<LName, LName>()
@@ -118,6 +119,7 @@ internal fun LymEnvironment.evidenceReport(
         val name = pending.removeFirst()
         val declaration = checkNotNull(lookup(name))
         linkedEntryOwner(name)?.let { linkedEntries[it] = name }
+        if (layouts != null) enqueue(name, layouts.references(name))
         when (declaration.kind) {
             LDeclarationKind.CHECKED_THEOREM -> {
                 // checkTheorem collected references from both the proposition and the actual proof.

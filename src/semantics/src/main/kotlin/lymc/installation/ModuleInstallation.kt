@@ -883,18 +883,21 @@ class CheckedModule private constructor(
         return workerDeclarations(target, entry).mapTo(hashSetOf()) { it.name }
     }
 
+    private val workerLayouts by lazy { WorkerLayouts(nominalClasses.values, exports) }
+
     private fun workerDeclarations(target: LName, entry: lymc.core.DeclarationShape): List<WorkerDeclaration> {
         val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
-        return checked.environment.workerDeclarations(entry, roots, certificates, { programs[it]?.postcondition }) { name ->
+        return checked.environment.workerDeclarations(entry, roots, certificates, workerLayouts,
+            { programs[it]?.postcondition }) { name ->
             imports.any { it.checked.environment.lookup(name) != null }
         }
     }
 
-    /** Reinstall the operation graph, clauses and proof terms in a separate transaction. Only the
-     * original public layouts and declared imports are available to the submitted implementation.
+    /** Reinstall the operation graph, clauses and proof terms in a separate transaction. Only
+     * selected public layouts and declared imports are available before checking the private inputs.
      * Build the computation from the new dispatch image, never from the imported observation. */
     fun verifyWorkerEvidence(
-        target: LName, install: InstallationTransaction.() -> Unit,
+        target: LName, publicLayouts: Set<LName>, install: InstallationTransaction.() -> Unit,
     ): VerifiedWorkerEvidence {
         val symbol = target.child("\$linkedEntry")
         val entry = checked.environment.lookup(symbol)
@@ -905,7 +908,8 @@ class CheckedModule private constructor(
         // Regenerate the provider's layouts. Importing the provider itself here would also
         // import the very effect contract and public observation that are being checked.
         val layouts = checked.environment.allDeclarations().mapNotNull { nominalClasses[it.name] }
-            .filter { it.name in exports }.toList()
+            .filter { it.name in publicLayouts && it.name in exports }.toList()
+        if (layouts.size != publicLayouts.size) throw CoreKernelException("unknown public worker layout for '$target'")
         val replay = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
             if (layouts.isNotEmpty()) {
                 val support = PublishedModuleInterface(layouts.map { CoreInterfaceEntry.Regenerate(it.name) },
@@ -933,9 +937,15 @@ class CheckedModule private constructor(
         if (replay.programs.keys.any { it !in included }) {
             throw CoreKernelException("unrelated worker helper for '$target'")
         }
+        for (name in replay.nominalClasses.keys) {
+            if (name !in included) throw CoreKernelException("unrelated worker layout '$name' for '$target'")
+            if ((name in exports) != (name in publicLayouts)) {
+                throw CoreKernelException("worker layout '$name' differs from its published visibility")
+            }
+        }
         val signature = replay.publicationInterface().effects.single { it.name == target }
         val proofs = replay.certificates.keys.intersect(included)
-        val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + proofs)
+        val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + proofs, replay.workerLayouts)
         return VerifiedWorkerEvidence(signature, dependencies, implementation)
     }
 

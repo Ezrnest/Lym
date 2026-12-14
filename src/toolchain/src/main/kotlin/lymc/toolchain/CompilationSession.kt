@@ -463,7 +463,8 @@ class CompilationSession internal constructor(
         val closure = selected.owner.workerEvidenceNames(selected.name)
         val steps = capture.workers.getValue(selected.owner.name).filter { it.candidate.replayName in closure }
             .mapIndexed { index, step -> step.copy(file = 0, declaration = index) }
-        val bytes = WorkerAttachment(selected.name, publication, steps).encode()
+        val publicLayouts = surface.nominalClasses.mapNotNull { it.name.takeIf(closure::contains) }.sorted()
+        val bytes = WorkerAttachment(selected.name, publication, steps, publicLayouts).encode()
         // A local helper or hidden layout may be available only in the issuer's source environment.
         // Commit the output only if the serialized selection is sufficient on the public interface.
         val records = published.interfaces.auditLibraries(destination)

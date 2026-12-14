@@ -556,7 +556,8 @@ internal class ModuleChecker(
         }
         if (capture.collectWorkers) {
             capture.workers[source.name] = steps.filter {
-                it.candidate is DeclarationCandidate.EffectProgram || it.candidate is DeclarationCandidate.Program
+                it.candidate is DeclarationCandidate.EffectProgram || it.candidate is DeclarationCandidate.Program ||
+                    it.candidate is DeclarationCandidate.NominalClass && !it.candidate.exported
             }
         }
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })

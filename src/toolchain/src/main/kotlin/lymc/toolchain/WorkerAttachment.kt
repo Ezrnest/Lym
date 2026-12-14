@@ -34,13 +34,28 @@ internal fun workerIdentity(declarations: List<WorkerDeclaration>): String =
             declaration.value?.let(terms::add)
         }
         hash(ArtifactIdentity.content(CoreTermCodec().encode(terms)))
+        // The layout also commits to choices such as field visibility and storage
+        // that need not occur in the computation's reachable Core equations.
+        val layouts = declarations.mapNotNull { declaration ->
+            declaration.privateLayout?.let { DeclarationCandidate.NominalClass(declaration.name, it, exported = false) }
+        }
+        if (layouts.isNotEmpty()) {
+            text("private layouts")
+            hash(ArtifactIdentity.content(ModuleReplayCodec.encode(layouts.mapIndexed { index, layout ->
+                ModuleReplayStep(0, index, layout)
+            })))
+        }
     }.hex
 
 /** Selected, untrusted implementation inputs. No source scopes, tactic bodies or library snapshots. */
 internal data class WorkerAttachment(
     val target: LName, val publication: ArtifactIdentity, val steps: List<ModuleReplayStep>,
+    val publicLayouts: List<LName>,
 ) {
     private fun validate() {
+        if (publicLayouts != publicLayouts.distinct().sorted()) {
+            throw LogicInputError("invalid public worker layouts for '$target'")
+        }
         val names = mutableSetOf<LName>()
         for ((index, step) in steps.withIndex()) {
             val candidate = step.candidate
@@ -48,11 +63,13 @@ internal data class WorkerAttachment(
                 is DeclarationCandidate.EffectProgram -> candidate.sir.name == candidate.replayName
                 is DeclarationCandidate.Program -> candidate.sir.name == candidate.replayName && candidate.sir.name != target &&
                     candidate.intrinsic == null && candidate.decision == null
+                is DeclarationCandidate.NominalClass -> !candidate.exported && candidate.members.isEmpty() &&
+                    candidate.name != target && candidate.name !in publicLayouts
                 else -> false
             }
             if (step.file != 0 || step.declaration != index || step.recursiveMemberCount != 0 ||
                 !recognized || !names.add(candidate.replayName)) {
-                throw LogicInputError("invalid worker declaration for '$target'")
+                throw LogicInputError("invalid worker declaration for '$target': '${candidate.replayName}'")
             }
         }
         if (target !in names) throw LogicInputError("missing worker implementation for '$target'")
@@ -65,6 +82,7 @@ internal data class WorkerAttachment(
             writeInt(FORMAT)
             name(target)
             writeString(publication.hex)
+            values(publicLayouts, ::name)
             write(ModuleReplayCodec.encode(steps))
         }
         return bytes.toByteArray()
@@ -74,11 +92,12 @@ internal data class WorkerAttachment(
         val identity = surface.workerIdentities[target] ?: throw LogicInputError("missing worker identity for '$target'")
         val issued = surface.effects.single { it.name == target }
         val checked = try {
-            owner.verifyWorkerEvidence(target) {
+            owner.verifyWorkerEvidence(target, publicLayouts.toSet()) {
                 for (step in steps) when (val input = step.candidate) {
                     is DeclarationCandidate.EffectProgram -> replayEffect(input, checkNotNull(step.effectProofs))
                     is DeclarationCandidate.Program -> program(input.sir, input.definition, input.certificate,
                         input.exported, input.exportEquation)
+                    is DeclarationCandidate.NominalClass -> nominalClass(input.name, input.recipe, exported = false)
                     else -> throw LogicInputError("invalid worker declaration for '$target'")
                 }
             }
@@ -100,7 +119,7 @@ internal data class WorkerAttachment(
     }
 
     companion object {
-        private const val FORMAT = 0x4C595701
+        private const val FORMAT = 0x4C595702
 
         fun read(input: ProofInput): WorkerAttachment = decode(input.readBytes("worker"), input.file)
 
@@ -111,7 +130,8 @@ internal data class WorkerAttachment(
                     format(readInt() == FORMAT, "unsupported worker format")
                     val name = name()
                     val publication = ArtifactIdentity.parse(readRequiredString())
-                    val attachment = WorkerAttachment(name, publication, ModuleReplayCodec.decode(reader, bytes))
+                    val layouts = values(::name)
+                    val attachment = WorkerAttachment(name, publication, ModuleReplayCodec.decode(reader, bytes), layouts)
                     attachment.validate()
                     return attachment
                 }

@@ -247,6 +247,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 用 `bfc88a1aa` 的检查器和三个并行任务实测，三份证明分别为 20,966、18,477、18,801 字节，所需实现为 4,457 字节。最后一项用时 2.30 秒，实际公理与申报公理均为空。四次报告都保留从客户经 `act.recordEntry` 到规范计算入口的路径。要求完整复核时，漏交实现和额外交付 `act.clear` 都被拒绝。这组结果只核对[受检实现](proof-audit.md#工作体与使用条件)，不涉及 JVM 链接。
 
+### 实现所需的私有类
+
+[提供方](../../../tests/installed-toolchain/layouts/nested/Workers.lym)的 `caller` 经 `leaf` 读取公开的 `Cell`，构造私有的 `Scratch<Nat>` 和 `Outer`，再读取嵌套字段。[客户](../../../tests/installed-toolchain/layouts/used/Client.lymx)证明当两个接收者相等时，相同起点得到的准备结果相等。换成没有相等证据的第三个对象或显式导入 `Scratch` 都会失败。
+
+安装版 `--profile --case layouts --case worker --jobs 2` 共用时 39.54 秒。`used.retained` 附件 12,875 字节，`nested.caller` 实现附件 18,755 字节。移走库、源码和缓存后，漏交实现无法通过 `--complete`。补齐后复核用时 2.30 秒，峰值 RSS 473 MiB，无待补定义和公理。客户首次检查 1,272 毫秒，同会话原样复查 3 毫秒，新进程恢复 1,559 毫秒。三次客户定型数依次为 1、0、0。同批重新导出的 `act.record` 附件 4,483 字节，含公开类名，完整复核通过。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

@@ -131,6 +131,8 @@ class CheckedNominalClass internal constructor(
     internal val parentType: LymTerm? = parent?.let { LymTerm.Const(it.name) },
     inheritedFields: List<CheckedNominalField> = emptyList(),
     val referenceProtocol: ReferenceProtocol? = null,
+    /** Checked constructor inputs for committing private layouts to an implementation identity. */
+    internal val sourceRecipe: NominalClassRecipe? = null,
 ) {
     val fields: List<CheckedNominalField> = java.util.List.copyOf(fields)
     internal val storedFields: List<CheckedNominalField> = java.util.List.copyOf(inheritedFields + fields)
@@ -405,7 +407,8 @@ internal fun installNominalClass(
     bundledPrelude: Boolean = false,
 ): CheckedNominalClass = installNominalLayout(name, recipe.parameters, recipe.open, recipe.typeParameters,
     recipe.universeParameters, parent, parentType, recipe.parent?.arguments, kernel, checkLayoutTheorem, declaresVirtualSlots = declaresVirtualSlots,
-    opaqueConstructor = opaqueConstructor, indexed = indexed, bundledPrelude = bundledPrelude, referenceProtocol = recipe.referenceProtocol)
+    opaqueConstructor = opaqueConstructor, indexed = indexed, bundledPrelude = bundledPrelude,
+    referenceProtocol = recipe.referenceProtocol, sourceRecipe = recipe)
 
 internal fun restoreNominalClass(
     specification: PublishedNominalClass, parent: CheckedNominalClass?, kernel: LymKernel,
@@ -430,6 +433,7 @@ private fun installNominalLayout(
     indexed: Boolean = false,
     bundledPrelude: Boolean = false,
     referenceProtocol: ReferenceProtocol? = null,
+    sourceRecipe: NominalClassRecipe? = null,
 ): CheckedNominalClass {
     fun reject(detail: String): Nothing = throw CoreKernelException("class '$name': $detail")
     val generatedNames = mutableSetOf<LName>()
@@ -797,7 +801,8 @@ private fun installNominalLayout(
         parentInitializers = parentInitializers, virtualAllocationDescriptor = virtualAllocationDescriptor,
         heapRankParameter = heapRankParameter,
         opaqueConstructor = opaqueConstructor?.takeUnless { parameters.any { kernel.isTypeBinding(context, it.type) } },
-        referenceNames = referenceNames, parentType = parentType, inheritedFields = inheritedFields, referenceProtocol = referenceProtocol)
+        referenceNames = referenceNames, parentType = parentType, inheritedFields = inheritedFields,
+        referenceProtocol = referenceProtocol, sourceRecipe = sourceRecipe)
 }
 
 private data class StableStorage(
