@@ -242,6 +242,22 @@ public fun twice(f: Keep, n: Nat): Nat #nothrow #ensures { result == n } =
 
 两次应用各自使用实际输入和实际返回值。把内层改成 `f(0)`，就无法证明任意 `n` 都满足最后的后件。传入具名函数或 lambda 时，绑定处必须证明回调的后件。客户可以把 `f` 存入局部 `val` 或继续转发。放弃后件的类型转换不能反向用于恢复后件。
 
+当回调既有前提又有稳定的值后件，后件还可以为下一次调用提供静态证据。例如，导入 `lym.math.nat.order.*` 后可以写
+
+```lym
+public type Positive = fun(x: Nat): Nat #nothrow
+    #requires static { valid: Lt<0,x> }
+    #ensures { Lt<0,result> }
+
+public fun twice(f: Positive, x: Nat): Nat #nothrow
+    #requires static { start: Lt<0,x> }
+    #ensures { Lt<0,result> } = f(f(x) using (valid = start))
+```
+
+内层返回的正数证明随该次结果进入外层调用。把内层结果先保存到局部 `val` 也可以。绑定 lambda 时要在返回处给出或推出这个证明。具有相应后件的具名全函数也可以直接绑定。仅在程序退出定理中可得的后件不会自动变成返回值携带的证据。
+
+这里要求返回类型属于 `Type`，值后件不依赖入口证明本身。可以另写不涉及 `result` 的堆后件，如 `#ensures { c.calls == Nat.Succ(old(c.calls)) }`。检查器对每次应用分别核对堆变化，不能把某一时刻的字段值当作永久成立的事实。运行时擦除证明，保留每次调用及其写入。
+
 调用方的证明以传入句柄的契约为条件。建立绑定时，检查器核对实际函数、捕获、前提和结果保证。重放时，即使同时移除私有函数的后件和对应证明，也无法保留原回调保证。运行时只执行实际的回调和副作用。[绑定、跨库调用与证书重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [JVM 计数器](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
 ### 回调入口和出口的字段观察

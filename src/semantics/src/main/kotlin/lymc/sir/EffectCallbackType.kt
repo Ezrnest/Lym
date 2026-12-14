@@ -24,6 +24,7 @@ import lymc.core.withoutInnerBinders
 /** Source callback signatures are independent of the ambient machine and code registry. */
 object EffectCallbackType {
     val handle = LName("lym.program.computation.ClosureHandle")
+    val certified = LName("lym.program.computation.CallbackReturns")
     val ensures = LName("lym.program.computation.CallbackEnsures")
 
     /** A contract is part of the checked handle type, independent of the runtime registry. */
@@ -38,9 +39,14 @@ object EffectCallbackType {
     private fun LymTerm.boundsLayer(): List<LymTerm>? =
         callbackApplication(CallbackBounds.family, 2)?.takeIf { it.first.isEmpty() }?.second
 
-    private fun LymTerm.withoutBounds(): LymTerm {
+    private fun LymTerm.withoutGuards(): LymTerm {
         var index = boundsLayer()?.first() ?: this
         while (true) index = CallbackGuards.split(index)?.first ?: return index
+    }
+
+    private fun LymTerm.withoutBounds(): LymTerm {
+        val raw = withoutGuards()
+        return raw.callbackApplication(certified, 1)?.second?.single() ?: raw
     }
 
     fun exceptionBound(index: LymTerm): LymTerm {
@@ -51,7 +57,8 @@ object EffectCallbackType {
     fun hasPosts(index: LymTerm): Boolean = index.withoutBounds().contractLayer() != null
 
     fun hasContract(index: LymTerm): Boolean =
-        index.contractLayer() != null || index.boundsLayer() != null || CallbackGuards.split(index) != null
+        index.contractLayer() != null || index.boundsLayer() != null || CallbackGuards.split(index) != null ||
+            index.callbackApplication(certified, 1) != null
 
     val packet = LName("lym.core.Sigma")
     internal val publicError = LymTerm.Const(CorePrelude.NOTHING)
@@ -293,6 +300,7 @@ object EffectCallbackType {
         private val dataResult: LymTerm?,
     ) {
         val hasSupportedBound: Boolean get() = supportsBound(errorType)
+        val certifiedResult: Boolean get() = errorType.withoutGuards().callbackApplication(certified, 1) != null
         val bounds: CallbackBounds? get() = errorType.boundsLayer()?.let { CallbackBounds.decode(it[1], parameterTypes) }
 
         /** Open each proposition over the same telescope as this packet and the actual reply. */

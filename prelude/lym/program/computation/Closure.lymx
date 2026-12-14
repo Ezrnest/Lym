@@ -50,6 +50,9 @@ public inductive class CallbackRange<lower: Prop, upper: Prop>: Prop {}
 // Caller checks are indexed by the executable decision and the signed
 // failure payload. The worker itself receives only the resulting proof.
 public inductive class CallbackCheck<E: Type, P: Prop>: Type {}
+// A checked return has a dependent pair as its reply. The marker distinguishes
+// it from a user-authored callback returning a Subtype as ordinary data.
+public inductive class CallbackReturns<E: Type>: Type {}
 public inductive class CallbackDecision<P: Prop, check: Decidable<P>, erased: Nat, failure: Prop>: Prop {}
 public inductive class CallbackFailure<F: Type, args: Prop>: Prop {}
 public inductive class CallbackArgument<A: Type u, value: A, rest: Prop>: Prop {}

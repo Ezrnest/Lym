@@ -22,6 +22,53 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun certifiedReplyProvidesEvidenceForTheNextApplication() {
+        val file = root.resolve("positive").createDirectories().resolve("Library.lym")
+        val source = """
+            package positive
+            import lym.core.*
+            import lym.math.nat.order.*
+            public type Positive = fun(x: Nat): Nat #nothrow
+                #requires static { valid: Lt<0,x> } #ensures { Lt<0,result> }
+            public fun twice(f: Positive, x: Nat): Nat #nothrow
+                #requires static { start: Lt<0,x> } #ensures { Lt<0,result> } = f(f(x) using (valid = start))
+            public fun saved(f: Positive, x: Nat): Nat #nothrow
+                #requires static { start: Lt<0,x> } #ensures { Lt<0,result> } {
+                val y = f(x)
+                return f(y)
+            }
+            public fun run(): Nat #nothrow = twice({ n -> Nat.Succ(n) }, 1)
+            private fun advance(n: Nat): Nat #total #requires static { Lt<0,n> }
+                #ensures { Lt<0,result> } by proof { @exact(True.intro) } = Nat.Succ(n)
+            public fun direct(): Nat #nothrow = twice(advance, 1)
+            public type Action = fun(x: Nat): Nat #nothrow #requires static { start: Lt<0,x> }
+            public fun forget(f: Positive): Action #nothrow = f
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.check(listOf(file), listOf(root))
+            val run = checked.selectExport("positive.run")
+            assertEquals(emptySet(), run.owner.linkedEffectNormalExitsOf(run.name).axioms)
+            val snapshot = root.resolve("positive.snapshot")
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            Files.delete(file)
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { restored ->
+                val entry = restored.checkLibraryFor("positive.saved").selectExport("positive.saved")
+                assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            }
+            for (bad in listOf(
+                source.replace("f(y)", "f(0)"),
+                source.replace("forget(f: Positive): Action", "forget(f: Action): Positive"),
+                source.replace("Nat.Succ(n)", "0"),
+                source.replaceFirst("Lt<0,result>", "Lt<0,x>"),
+                source.replaceFirst("Lt<0,x>", "Lt<10,x>"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun executableCallbackChecksFollowThePublicHandleAndReplay() {
         val file = root.resolve("guarded").createDirectories().resolve("Library.lym")
         val source = """

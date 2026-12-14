@@ -37,6 +37,55 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals("[17, 2]", runtime.display(17)) }
     }
 
+    @Test fun positiveReplyEntersTheNextCheckedInvocationOnlyOnce() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("positive").createDirectories().resolve("Library.lym")
+        provider.writeText("""
+            package positive
+            import lym.core.*
+            import lym.math.nat.order.*
+            public type Positive = fun(x: Nat): Nat #nothrow
+                #requires static { valid: Lt<0,x> } #ensures { Lt<0,result> }
+            public fun twice(f: Positive, x: Nat): Nat #nothrow
+                #requires static { start: Lt<0,x> } #ensures { Lt<0,result> } = f(f(x) using (valid = start))
+            public class Counter(var calls: Nat)
+            public fun counted(c: Counter, f: fun(x: Nat): Nat #nothrow
+                #requires static { valid: Lt<0,x> }
+                #ensures { Lt<0,result> } #ensures { c.calls == Nat.Succ(old(c.calls)) }, x: Nat): Nat #nothrow
+                #requires static { start: Lt<0,x> }
+                #ensures { Lt<0,result> } #ensures { c.calls == Nat.Succ(Nat.Succ(old(c.calls))) } = f(f(x))
+            public fun saved(f: Positive, x: Nat): Nat #nothrow
+                #requires static { start: Lt<0,x> } #ensures { Lt<0,result> } {
+                val y = f(x)
+                return f(y)
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("positive.jar"),
+            listOf("positive.twice", "positive.saved", "positive.counted"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        client.writeText("""
+            package use
+            import lym.core.*
+            import lym.math.nat.order.*
+            import positive.*
+            private fun apply(c: Counter): Nat #nothrow #ensures { c.calls == Nat.Succ(Nat.Succ(old(c.calls))) } =
+                counted(c, { x -> { c.calls = Nat.Succ(c.calls); Nat.Succ(x) } }, 1)
+            public fun entry(): List<Nat> #nothrow {
+                val count = Counter(0)
+                val f: Positive = { x -> { count.calls = Nat.Succ(count.calls); Nat.Succ(x) } }
+                return [twice(f,1), count.calls, saved(f,4), count.calls, apply(count), count.calls]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[3, 2, 6, 4, 3, 6]", runtime.display()) }
+    }
+
     @Test fun publishedCallbackGuardsRunInOrderBeforeBodyEntry() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("guards").createDirectories().resolve("Library.lym")

@@ -264,7 +264,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
-    CallbackGuards.family, CallbackGuards.decision, CallbackGuards.failure, CallbackGuards.argument, CallbackGuards.text,
+    EffectCallbackType.certified, CallbackGuards.family, CallbackGuards.decision, CallbackGuards.failure, CallbackGuards.argument, CallbackGuards.text,
     CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.member,
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
@@ -2052,6 +2052,12 @@ internal class LogicTerms(
         return establish(0, arguments, emptyMap())
     }
 
+    fun callbackResultProjection(packet: EffectValueRefinement, span: SourceSpan): ResolvedProjection {
+        val key = EffectValueRefinement.family.child("value")
+        return ResolvedProjection(checkedAccessor(key) ?: throw LogicPendingDeclaration(key, span),
+            packet.constructor.levels, listOf(packet.data, packet.predicate))
+    }
+
     fun effectArgumentAccessor(projection: LName, span: SourceSpan): LName =
         checkedAccessor(projection)?.accessor
             ?: throw LogicDiagnostic(span, "effectful call needs the checked '$projection' projection")
@@ -2339,8 +2345,7 @@ internal class LogicTerms(
         val outcome = CallbackOutcome.forBound(bound, contracted = clauses.isNotEmpty())
         val reply = outcome?.packet(result, resultRank) ?: result
         val returned = result.weaken(requirements.size)
-        val packetScope = entry.scope.extend("result", reply.weaken(requirements.size))
-        val posts = clauses.foldRight(bound) { clause, rest ->
+        val observationsByClause = clauses.map { clause ->
             val exception = if (clause !is ExceptionalEnsures) null else {
                 checkNotNull(outcome).errors.fold(EffectCallbackType.runtimeError) { prior, name ->
                     joinFailureCarriers(prior, LymTerm.Const(name), { exceptionLineage(it.name) }, clause.span)
@@ -2356,7 +2361,7 @@ internal class LogicTerms(
             val (observations, predicate) = plan.close(goal)
             val condition = outcome?.post(this, entry.scope, clause.span, predicate, observations.size,
                 returned, resultRank, exception) ?: predicate
-            if (observations.isEmpty()) return@foldRight EffectCallbackType.withPost(rest, packetScope.pi(condition, scope.bindings.size))
+            if (observations.isEmpty()) return@map false to condition
             val observed = observations.foldRightIndexed(LymTerm.App(LymTerm.Const(CallbackHeapContract.fact), condition) as LymTerm) {
                     index, item, tail ->
                 val receiver = when (val origin = item.receiver) {
@@ -2368,9 +2373,26 @@ internal class LogicTerms(
                 CallbackHeapContract.observe(rank(exit.context, domain, clause.span), domain.weaken(index), receiver.weaken(index),
                     field, item.phase, plan.domain(item).weaken(index), tail)
             }
-            CallbackHeapContract.withPost(rest, packetScope.pi(observed, scope.bindings.size))
+            true to observed
         }
-        val contract = guards.foldRight(posts) { guard, rest ->
+        // Carry stable claims in the ordinary return type. A heap observation
+        // stays in the exit law and never becomes timeless packet evidence.
+        val stable = observationsByClause.filterNot { it.first }.map { it.second }
+        val carried = if (ast.noThrow && requirements.isNotEmpty() && resultRank == level(0) && stable.isNotEmpty() &&
+            observationsByClause.none { (heap, clause) -> heap && clause.usesOuterBinder(0) }) {
+            val predicate = LymTerm.Lam(returned, ContractConjunction(stable).type).withoutInnerBinders(requirements.size)
+            predicate?.let { EffectValueRefinement(result, it, resultRank.succ()) }
+        } else null
+        val packetScope = entry.scope.extend("result", (carried?.type ?: reply).weaken(requirements.size))
+        val posts = observationsByClause.foldRight(bound) { (heap, condition), rest ->
+            when {
+                heap -> CallbackHeapContract.withPost(rest, packetScope.pi(condition, scope.bindings.size))
+                carried != null -> rest
+                else -> EffectCallbackType.withPost(rest, packetScope.pi(condition, scope.bindings.size))
+            }
+        }
+        val postIndex = if (carried == null) posts else LymTerm.App(LymTerm.Const(EffectCallbackType.certified), posts)
+        val contract = guards.foldRight(postIndex) { guard, rest ->
             LymTerm.App(LymTerm.App(LymTerm.Const(CallbackGuards.family), rest), guard)
         }
         val terminating = FunModifier.TERMINATING in ast.modifiers
@@ -2392,7 +2414,7 @@ internal class LogicTerms(
             val bounds = CallbackBounds.encode(ast.reads?.places != null, ast.modifies?.places != null, terminating, places)
             CallbackBounds.withBounds(contract, authored.pi(bounds, scope.bindings.size))
         }
-        return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, index, requirements) {
+        return EffectCallbackType.callable(parameters.zip(ranks), carried?.type ?: reply, resultRank, index, requirements) {
             effectArgumentAccessor(it, ast.span)
         }
     }
@@ -2576,6 +2598,10 @@ internal class LogicTerms(
         }
         return ContextOverload({ staged.commitUsage(); staged.value() }, staged.exactExplicit, trial.context)
     }
+
+    fun isTotalCallbackReference(name: LName): Boolean = checkedCallable(name)?.let { signature ->
+        !signature.isValue && signature.phase == CallPhase.PROGRAM && signature.requirements.all { it.isStatic }
+    } == true
 
     fun <T : Any> directEffectReference(
         reference: Expr, scope: LogicScope, pending: Set<LName>, prepared: Set<LName>, select: (LName) -> T?,
@@ -3474,11 +3500,7 @@ internal class LogicTerms(
         val contract = alias?.totalContract
         val packet = if (contract?.hasPostcondition == true)
             contract.refinement(kernel, scope, kernel.infer(scope.context, function.term), span) else null
-        val selected = if (packet == null) function else {
-            val field = EffectValueRefinement.family.child("value")
-            val projection = checkedAccessor(field) ?: throw LogicPendingDeclaration(field, span)
-            ResolvedProjection(projection, packet.constructor.levels, listOf(packet.data, packet.predicate)).programValue(function)
-        }
+        val selected = if (packet == null) function else callbackResultProjection(packet, span).programValue(function)
         val evidence = when {
             contract != null -> CallbackEvidence(scope, currentScope, packet?.property(function.term) { effectArgumentAccessor(it, span) })
             function.remainingPostGroups > 0 -> CallbackEvidence(scope, currentScope, function.postconditionProof)

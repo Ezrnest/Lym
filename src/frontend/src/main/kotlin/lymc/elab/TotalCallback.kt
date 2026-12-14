@@ -56,6 +56,12 @@ internal fun SourceShape.TotalContract.refinement(
     kernel: CoreTypeQueries, scope: LogicScope, type: LymTerm, span: SourceSpan,
 ): EffectValueRefinement? {
     if (!hasPostcondition) return null
+    return checkedResultRefinement(kernel, scope, type, span)
+}
+
+internal fun checkedResultRefinement(
+    kernel: CoreTypeQueries, scope: LogicScope, type: LymTerm, span: SourceSpan,
+): EffectValueRefinement {
     val (head, args) = familyApplication(kernel.whnf(scope.context, type))
     if (head?.name != EffectValueRefinement.family || head.levels.size != 1 || args.size != 2) {
         throw LogicDiagnostic(span, "a total callback postcondition needs evidence for the selected function")

@@ -185,10 +185,14 @@ private data class CheckedLocal(
     val operand: SirValue.Local,
     val term: LymTerm,
     val definition: ProgramLocalDefinition? = null,
+    val resultProof: LymTerm? = null,
 ) {
     fun value(): PureValue = PureValue(operand, term)
 
-    fun pureArgument(): PureValue = PureValue(operand, definition?.use((term as LymTerm.BVar).index) ?: term)
+    fun pureArgument(): PureValue {
+        val depth = (term as? LymTerm.BVar)?.index ?: return value()
+        return PureValue(operand, definition?.use(depth) ?: term, resultProof?.weaken(depth + 1))
+    }
 }
 
 private data class CheckedConditionalGuard(val value: PureValue, val isDecision: Boolean, val local: CheckedLocal? = null)
@@ -750,6 +754,7 @@ internal fun elaborateEffectBody(
     literalTerms: (() -> LogicTerms)? = null,
     bindGroup: ((LogicScope, Int) -> LogicScope)? = null,
     callbackBody: CallbackOutcome.ProtectedBody? = null,
+    certifiedCallbackReturn: Boolean = false,
 ): ElaboratedEffectBody {
     val declaration = prepared.declaration
     terms.grouping.definition(declaration)
@@ -1287,7 +1292,8 @@ internal fun elaborateEffectBody(
                     when (it) {
                         is EffectInvocation.Callback -> it.shapeAt(scope).let { shape ->
                             shape.independentResult?.let { reply ->
-                                CallbackOutcome.forBound(shape.errorType)?.valueType(reply, expression.span) ?: reply
+                                if (shape.certifiedResult) checkedResultRefinement(kernel.typeQueries(), scope, reply, expression.span).data
+                                else CallbackOutcome.forBound(shape.errorType)?.valueType(reply, expression.span) ?: reply
                             }
                         }
                         else -> it.returnType.takeIf { result -> result.maxLooseBVarIndex < 0 }
@@ -1494,7 +1500,7 @@ internal fun elaborateEffectBody(
             if (prefix != null) {
                 scope = scope.copy(dynamicGroupCalls = scope.dynamicGroupCalls.put(scope.bindings.lastIndex, prefix))
             }
-            return reply().copy(definition = ProgramLocalDefinition(result, value.term))
+            return reply().copy(definition = ProgramLocalDefinition(result, value.term), resultProof = value.postconditionProof)
         }
 
         fun recordEvaluation(value: PureValue, result: LymTerm, span: SourceSpan, binding: String? = null): CheckedLocal {
@@ -2878,7 +2884,8 @@ internal fun elaborateEffectBody(
                     }
                     is EffectInvocation.Callback -> invocation.shapeAt(scope).let { shape ->
                         val reply = shape.resultFor(actuals())
-                        CallbackOutcome.forBound(shape.errorType)?.valueType(reply, span) ?: reply
+                        if (shape.certifiedResult) checkedResultRefinement(kernel.typeQueries(), scope, reply, span).data
+                        else CallbackOutcome.forBound(shape.errorType)?.valueType(reply, span) ?: reply
                     }
                     is EffectInvocation.Peer -> invocation.target.resultFor(actuals())
                     else -> invocation.returnType.instantiateArguments(actuals())
@@ -3015,7 +3022,22 @@ internal fun elaborateEffectBody(
             }
             val reply = CheckedLocal(value.sir as SirValue.Local, value.term)
             val outcome = (invocation as? EffectInvocation.Callback)?.let { CallbackOutcome.forBound(it.shape.errorType) }
-            val result = if (outcome == null) reply else inValueScope {
+            val result = if (invocation is EffectInvocation.Callback && invocation.shape.certifiedResult) {
+                val packet = checkedResultRefinement(kernel.typeQueries(), scope, kernel.infer(scope.context, reply.term), call.span)
+                val valueProjection = terms.callbackResultProjection(packet, call.span).programValue(reply.value())
+                val evidence = packet.property(reply.term, ::accessor)
+                val local = recordEvaluation(valueProjection, packet.data, call.span)
+                val observed = checkNotNull(observeEvaluation(local))
+                val selected = observed.local(scope)
+                val proof = listOf(observed.type(scope), packet.predicate.weaken(2), observed.initializer(scope),
+                    selected.term, observed.equality(scope), evidence.weaken(2))
+                    .fold(LymTerm.Const(LName("lym.core.subst"), listOf(level(1))) as LymTerm, LymTerm::App)
+                for (fact in kernel.typeQueries().resultFacts(scope, proof)) {
+                    scope = scope.withFact(fact)
+                    noteProofDirective(SirEffectProofDirective.StaticFact(kernel.infer(scope.context, fact), fact))
+                }
+                selected
+            } else if (outcome == null) reply else inValueScope {
                 val slot = Expr.Name("\$callbackReply${reply.operand.index}", call.span)
                 val type = outcome.valueType(kernel.infer(scope.context, reply.term), call.span)
                 scope = scope.withAlias(slot.value, reply.term)
@@ -3323,7 +3345,7 @@ internal fun elaborateEffectBody(
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
                 pendingCalls, lookupCall, nominalConstructorCall, emptyMap(), null, indexedObject, literalTerms = literalTerms,
-                bindGroup = adapter?.inLiteral(::rebase), callbackBody = protected)
+                bindGroup = adapter?.inLiteral(::rebase), callbackBody = protected, certifiedCallbackReturn = shape.certifiedResult)
             if (region.inferredError != null) {
                 if (outcome != null) {
                     throw LogicDiagnostic(expression.span, "a callback can raise an exception outside its declared #throws bound")
@@ -3510,6 +3532,22 @@ internal fun elaborateEffectBody(
                 }
                 bindCallback(expression, expected, binding) { literal, type, slot -> bindLiteral(literal, type, slot) }
                     ?.let { return it }
+                val view = EffectCallbackType.shape(kernel.whnf(scope.context, expected))
+                if (view != null && !view.certifiedResult && expression is Expr.Name && literalTerms != null) {
+                    val local = scope.runtimeLocal(expression.value, expression.span)
+                    val source = local?.let { EffectCallbackType.shape(kernel.whnf(scope.context, kernel.infer(scope.context, it))) }
+                    if (source?.certifiedResult == true &&
+                        source.requirements.mapNotNull { it.runtime } == view.requirements.mapNotNull { it.runtime }) {
+                        // Dropping a carried proof changes the reply packet. Use
+                        // the normal checked projection once inside the adapter.
+                        return bindLiteral(callbackForwarder(expression, view.parameterTypes.size), expected, binding)
+                    }
+                }
+                if (view != null && terms.directEffectReference(expression, scope, pendingCalls, peers.keys) {
+                        it.takeIf(terms::isTotalCallbackReference)
+                    } != null) {
+                    return bindLiteral(callbackForwarder(expression, view.parameterTypes.size), expected, binding)
+                }
             }
             if (expression is Expr.Field && !terms.isQualifiedValue(expression, scope)) {
                 return selectMember(expression, expected, binding, ::bindReceiver)
@@ -4950,6 +4988,18 @@ internal fun elaborateEffectBody(
             }
             return retain(evaluated(expression, expected, inFunctionFlow = inFunctionFlow))
         }
+        fun functionReturnValue(expression: Expr): PureValue {
+            val depth = scope.bindings.size
+            val result = resultAt(depth)
+            if (!certifiedCallbackReturn) return returnedValue(expression, result)
+            val packet = checkedResultRefinement(kernel.typeQueries(), scope, result, expression.span)
+            val value = returnedValue(expression, packet.data, inFunctionFlow = true, retain = CheckedLocal::pureArgument)
+            val actual = packet.weaken(scope.bindings.size - depth)
+            val proof = terms.returnEvidence(scope, value, actual.goal(value.term))
+                ?: throw LogicDiagnostic(expression.span, "cannot establish the callback #ensures for the returned value")
+            return actual.certified(value, proof)
+        }
+
         evaluateField = { expression, expected ->
             attemptOperand {
                 inStandaloneValueBlock(expression) { returnedValue(expression, expected, retain = CheckedLocal::pureArgument) }
@@ -5139,7 +5189,7 @@ internal fun elaborateEffectBody(
                 }
                 is ReturnStmt -> {
                     if (!inFunctionFlow) throw LogicDiagnostic(statement.span, "return needs a function control-flow position")
-                    val value = returnedValue(statement.value ?: Expr.UnitLiteral(statement.span), resultAt(scope.bindings.size))
+                    val value = functionReturnValue(statement.value ?: Expr.UnitLiteral(statement.span))
                     val type = resultAt(scope.bindings.size)
                     kernel.checkTerm(scope.context, value.term, type)
                     proveReturn(value)
@@ -5343,6 +5393,10 @@ internal fun elaborateEffectBody(
         val tailScope = scope.bindings.size
         val tailType = expected?.weaken(tailScope - incoming.bindings.size)
         if (tail == null) reachedExit?.let { return finishExit(it) }
+        if (functionBody && certifiedCallbackReturn && tail !is Expr.Throw) {
+            val value = functionReturnValue(tail ?: Expr.UnitLiteral(block.span))
+            return finishTailValue(value, tailType, tailScope, tail?.span ?: block.span)
+        }
         if (tail == null || tail is Expr.UnitLiteral) {
             if (loop != null) return transfer(fallthrough, tail?.span ?: block.span)
             if (tailType != null && !kernel.isTypeDefEq(scope.context, tailType, unit)) {
