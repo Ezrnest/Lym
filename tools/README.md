@@ -40,7 +40,7 @@ src/toolchain/build/install/lymc-checker/libexec/lym-maintenance replay demo.sam
 
 ### 独立复核普通定理
 
-`lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明。使用与签发接口相同的模块名、源文件和已固定的库。已有库的提供方用发布回执中的 `publication` 作为 `--publication SHA256` 的参数，要求导出匹配这次逻辑发布的证书。导入库时，`--library` 使用接口文件的 SHA-256。摘要不符时保留原输出文件。导出回执给出定理的规范全名和 `publication`，复核时使用该全名。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
+`lym-maintenance export-proof` 从本地源码导出一条公开定理及其所需的同模块证明和私有计算定义。使用与签发接口相同的模块名、源文件和已固定的库。已有库的提供方用发布回执中的 `publication` 作为 `--publication SHA256` 的参数，要求导出匹配这次逻辑发布的证书。导入库时，`--library` 使用接口文件的 SHA-256。摘要不符时保留原输出文件。导出回执给出定理的规范全名和 `publication`，复核时使用该全名。命令打印的 `sha256` 覆盖整个附件，包含原发布身份、去除策略执行段的公开逻辑接口、所选证明和规则清单。接收方须从可信渠道取得目标名称和预期附件摘要。仅有原库摘要无法验证裁剪后的内容，摘要也不证明签发者身份。
 
 以下示例从仓库根目录执行。生成阶段需要提供方源码与工具链。接收方只需要匹配的检查器和附件，可在独立目录运行最后两条命令。首次复核时，`opaque` 指出客户证明仍缺 `trees.mapSize` 的证据。第二次提供该证明，`--complete` 要求目标所需的定理和定义都有可核验的证据。
 
@@ -60,11 +60,11 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 "$maintenance" verify-proof customer.preservedSize client.lymproof "$client_sha" --with-proof tree.lymproof "$tree_sha" --complete
 ```
 
-`verified` 仅列已核验的公开定理。私有辅助引理在独立作用域内检查。`opaque` 仅列目标证明依赖且尚缺证据的外部定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
+`verified` 仅列已核验的公开定理。私有引理和定义在独立作用域内检查，它们引用的公理仍会计入报告。`opaque` 仅列目标证明依赖且尚缺证据的外部定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
 
 每行 `dependency` 给出目标到一个不透明前提或实际公理的引用路径。只核验客户时，路径止于签发定理。补入提供方证明后，路径沿已核对的引用继续延伸。仅由签发者申报的公理不会产生路径。
 
-当前支持能由公开逻辑方程和附件中的同模块引理核验的普通定理。需要未公开的计算定义、工作体或额外布局证据的证明尚不在此范围。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
+导出前请确认可以交付所选证明用到的私有定义体和文件信息。私有声明的[规范名](../src/frontend/src/main/kotlin/lymc/elab/LogicSymbols.kt)含可还原的源文件路径，附件和依赖路径报告都会保留该名字。接收方按附件摘要固定这些内容。已发布的不透明签名不能由附件改写或展开。需要工作体或额外布局证据的证明尚不在此范围。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
 
 ### 单独验收安装版证明附件
 

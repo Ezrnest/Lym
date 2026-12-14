@@ -33,6 +33,7 @@ import lymc.core.normalize
 import lymc.core.projectCoreImplementation
 import lymc.core.projectCoreInterface
 import lymc.core.replayTheoremClosure
+import lymc.core.sameStructure
 import lymc.core.shareSubterms
 import lymc.core.termDependencies
 import lymc.core.trustedAxiomsOf
@@ -832,29 +833,45 @@ class CheckedModule private constructor(
         return CheckedProofReplay(java.util.Collections.unmodifiableMap(owners), replay.opaqueTheorems, replay.axioms)
     }
 
-    /** Retain only the selected ordinary theorem and its own module's checked proof dependencies. */
-    fun exportTheoremEvidence(target: LName): List<TheoremEvidence> {
+    /** Export only the local proofs and private equations needed beyond the pinned interface. */
+    fun exportTheoremEvidence(target: LName, surface: PublishedModuleInterface): List<EvidenceDeclaration> {
         if (target !in exports || target !in certificates ||
             checked.environment.lookup(target)?.kind != LDeclarationKind.CHECKED_THEOREM) {
             throw CoreKernelException("no exported theorem certificate for '$target'")
         }
-        return replayDependencies(target).certificates.mapNotNull { (name, owner) ->
-            if (owner !== this) return@mapNotNull null
-            val declaration = checkNotNull(checked.environment.lookup(name))
-            TheoremEvidence(name, declaration.universeParameters, declaration.type, certificates.getValue(name))
+        // Layout definitions belong to the class bundle, including initializers sealed on publication.
+        val generated = nominalClasses.values.flatMapTo(hashSetOf()) { it.generatedNames }
+        return checked.collectEvidence(target, surface, certificates) { name ->
+            name in generated || imports.any { it.checked.environment.lookup(name) != null }
         }
     }
 
     /** Recheck a selected proof on a fresh transaction, never making its private helpers public. */
-    fun verifyTheoremEvidence(target: LName, evidence: List<TheoremEvidence>): VerifiedTheoremEvidence {
+    fun verifyTheoremEvidence(target: LName, evidence: List<EvidenceDeclaration>): VerifiedTheoremEvidence {
         if (interfaceImports == null || target !in exports ||
             checked.environment.lookup(target)?.kind != LDeclarationKind.IMPORTED_THEOREM) {
             throw CoreKernelException("expected a published theorem '$target' in '$name'")
         }
-        val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
-            installTheoremEvidence(checked, target, evidence)
+        val supplied = hashSetOf<LName>()
+        for (item in evidence) {
+            val symbol = item.name
+            if (!supplied.add(symbol)) throw CoreKernelException("duplicate evidence for '$symbol'")
+            if (imports.any { it.checked.environment.lookup(symbol) != null || symbol in it.exports }) {
+                throw CoreKernelException("cannot replace imported declaration '$symbol'")
+            }
+            val signature = checked.environment.lookup(symbol)
+            if (signature == null && symbol !in exports) continue // Fresh private helper on the isolated fork.
+            if (!item.theorem) throw CoreKernelException("cannot replace published declaration '$symbol'")
+            if (signature?.kind != LDeclarationKind.IMPORTED_THEOREM ||
+                signature.universeParameters != item.universes || !signature.type.sameStructure(item.type)) {
+                throw CoreKernelException("certificate does not match published theorem '$symbol'")
+            }
         }
-        return verified.checked.environment.evidenceReport(target, verified.certificates.keys)
+        if (target !in supplied) throw CoreKernelException("missing certificate for '$target'")
+        val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
+            installTheoremEvidence(checked, evidence, supplied)
+        }
+        return verified.checked.environment.evidenceReport(target, supplied)
     }
 
     private fun replayRoots(name: LName, modules: Collection<CheckedModule>): List<LName> {
@@ -2650,9 +2667,8 @@ class InstallationTransaction internal constructor(
         submit { installTheorem(declaration, exported) }
 
     internal fun installTheoremEvidence(
-        publication: LymKernel, target: LName, evidence: List<TheoremEvidence>,
+        publication: LymKernel, evidence: List<EvidenceDeclaration>, supplied: Set<LName>,
     ): Unit = submit {
-        val supplied = publication.checkedEvidenceNames(priorEnvironment, target, evidence)
         val remaining = publication.environment.allDeclarations().mapNotNullTo(hashSetOf()) { declaration ->
             declaration.name.takeIf { priorEnvironment.lookup(it) == null }
         }
@@ -2663,8 +2679,9 @@ class InstallationTransaction internal constructor(
                 localNames.addAll(installed)
                 remaining.removeAll(installed)
             }
-            val declaration = UncheckedDeclaration(item.name, item.proposition, item.proof, universeParameters = item.universes)
-            installTheorem(declaration, exported = false)
+            val declaration = UncheckedDeclaration(item.name, item.type, item.value, universeParameters = item.universes)
+            if (item.theorem) installTheorem(declaration, exported = false)
+            else installDefinition(declaration, exported = false, exportEquation = false)
             remaining.remove(item.name)
         }
     }

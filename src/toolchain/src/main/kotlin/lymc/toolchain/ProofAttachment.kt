@@ -13,7 +13,7 @@ import lymc.artifact.readCount
 import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
 import lymc.core.LName
-import lymc.installation.TheoremEvidence
+import lymc.installation.EvidenceDeclaration
 
 internal data class ProofInput(val file: Path, val sha256: String)
 
@@ -29,7 +29,7 @@ internal data class ProofAttachment(
     val publication: ArtifactIdentity,
     val interfaces: Map<ArtifactIdentity, ByteArray>,
     val rules: List<String>,
-    val evidence: List<TheoremEvidence>,
+    val evidence: List<EvidenceDeclaration>,
 ) {
     fun encode(): ByteArray {
         val metadata = BoundedBytes(LogicLibraryCodec.maxBytes)
@@ -46,8 +46,9 @@ internal data class ProofAttachment(
             values(evidence) { item ->
                 name(item.name)
                 values(item.universes, ::writeInt)
-                term(item.proposition)
-                term(item.proof)
+                term(item.type)
+                term(item.value)
+                writeBoolean(item.theorem)
             }
         }
         val terms = CoreTermCodec().encode(writer.roots)
@@ -62,15 +63,14 @@ internal data class ProofAttachment(
     }
 
     companion object {
-        private const val FORMAT = 0x4C595001
+        private const val FORMAT = 0x4C595002
 
         fun create(
             selected: CheckedDeclaration, contents: LogicLibraryContents, imports: List<PublishedLogicLibrary>,
         ): ProofAttachment {
-            if (selected.owner.name !in contents.modules) {
-                throw LogicInputError("export the proof from the defining module of '${selected.name}'")
-            }
-            val evidence = selected.owner.exportTheoremEvidence(selected.name)
+            val surface = contents.modules[selected.owner.name]?.surface
+                ?: throw LogicInputError("export the proof from the defining module of '${selected.name}'")
+            val evidence = selected.owner.exportTheoremEvidence(selected.name, surface)
             val archive = LogicLibraryCodec.encode(contents)
             val publication = ArtifactIdentity.content(archive)
             val interfaces = buildMap {
@@ -116,7 +116,7 @@ internal data class ProofAttachment(
                     val interfaces = materials.toMap()
                     format(materials.size == interfaces.size && publication in interfaces, "invalid proof publication records")
                     val rules = values(::readRequiredString)
-                    val evidence = values { TheoremEvidence(name(), values(::index), term(), term()) }
+                    val evidence = values { EvidenceDeclaration(name(), values(::index), term(), term(), flag()) }
                     format(available() == 0, "trailing proof metadata")
                     return ProofAttachment(target, publication, interfaces, rules, evidence)
                 }

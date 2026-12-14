@@ -16,6 +16,7 @@ import lymc.artifact.ArtifactIdentity
 import lymc.cli.check.runMaintenance
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.installation.EvidenceDeclaration
 import org.junit.jupiter.api.io.TempDir
 
 class ProofAuditTest {
@@ -112,6 +113,8 @@ class ProofAuditTest {
         }
         val encoded = attachment.encode()
         val pinned = read(encoded)
+        val oldFormat = encoded.copyOf().also { ByteBuffer.wrap(it).putInt(0x4C595001) }
+        assertContains(assertFailsWith<LogicInputError> { read(oldFormat) }.message.orEmpty(), "unsupported proof format")
         val supplement = attachment.copy(target = LName("laws.second"))
         assertSame(pinned.interfaces.getValue(publication), read(supplement.encode(), pinned).interfaces.getValue(publication))
         val changed = supplement.copy(interfaces = mapOf(publication to byteArrayOf(1, 2, 4)))
@@ -267,6 +270,62 @@ class ProofAuditTest {
         assertContains(verify(forward, expected = 1), "circular or forward theorem dependency")
     }
 
+    @Test fun privateEquationsAndLemmasAreCheckedInDependencyOrderOnlyWithinTheAttachment() {
+        val provider = Files.createDirectories(root.resolve("provider/laws")).resolve("Local.lymx")
+        Files.writeString(provider, """
+            package laws
+            import lym.core.*
+            universe u
+            private ghost fun localId<A: Type u>(x: A): A = x
+            private theorem inside<A: Type u>(x: A): localId<A>(x) == x by proof { @exact(refl) }
+            private ghost fun justify<A: Type u>(x: A): x == x = inside<A>(x)
+            public theorem identityLaw<A: Type u>(x: A): x == x by proof { @exact(justify<A>(x)) }
+            public ghost fun hidden<A: Type u>(x: A): x == x = justify<A>(x)
+            public theorem viaSignature<A: Type u>(x: A): x == x by proof { @exact(hidden<A>(x)) }
+        """.trimIndent())
+        val sources = listOf(provider)
+        val library = root.resolve("laws.lymlib")
+        val publication = publish("laws", sources, library)
+        val inputs = providerInputs("laws", sources) + listOf("--publication", publication)
+        val local = export("laws.identityLaw", inputs)
+        val signature = export("laws.viaSignature", inputs)
+        Files.delete(provider)
+
+        val client = Files.createDirectories(root.resolve("client/users")).resolve("Use.lymx")
+        Files.writeString(client, """
+            package users
+            import lym.core.*
+            import laws.*
+            public theorem useLaw(x: Nat): x == x by proof { @exact(identityLaw<Nat>(x)) }
+        """.trimIndent())
+        val use = export("users.useLaw", clientInputs(client, library, publication))
+        Files.delete(client)
+        Files.delete(library)
+        checkDependency(use, local)
+        assertContains(verify(local, complete = true), "verified=[laws.identityLaw]")
+        val opaque = ProofAttachment.read(ProofInput(signature.file, signature.digest))
+        assertEquals(signature.target, opaque.evidence.single().name.value)
+        assertContains(verify(signature), "opaqueDefinitions=[laws.hidden")
+        assertContains(verify(signature, complete = true, expected = 1), "laws.hidden")
+
+        val evidence = ProofAttachment.read(ProofInput(local.file, local.digest)).evidence
+        assertEquals(listOf(false, true, false, true), evidence.map { it.theorem })
+        val (id, inside, justify, target) = evidence
+        fun reject(reason: String, change: List<EvidenceDeclaration>) {
+            val altered = tamper(local) { it.copy(evidence = change) }
+            assertContains(verify(use, altered, expected = 1), reason)
+        }
+        reject("missing dependency", evidence - id)
+        reject("circular or forward", listOf(id, justify, inside, target))
+        reject("duplicate evidence", evidence + id)
+        reject("unrelated evidence", evidence + id.copy(name = LName("laws.extra")))
+        reject("cannot replace imported", evidence + id.copy(name = LName("lym.core.Nat")))
+        reject("cannot replace published", evidence.dropLast(1) + target.copy(theorem = false))
+        reject("cannot replace published", evidence + id.copy(name = LName("laws.hidden")))
+        reject("type mismatch", listOf(id.copy(value = id.type), inside, justify, target))
+        reject("universe", listOf(id.copy(universes = emptyList()), inside, justify, target))
+    }
+
     @Test fun sharedTheoremIsDischargedOnlyByItsOwnerAndReportedAxiomsBecomeChecked() {
         val provider = root.resolve("provider/laws/Rules.lymx")
         Files.createDirectories(provider.parent)
@@ -275,7 +334,8 @@ class ProofAuditTest {
             import lym.core.*
             import lym.logic.*
             import lym.logic.classical.excludedMiddle
-            public theorem first(P: Prop): Or<P, Not(P)> by proof { @exact(excludedMiddle(P)) }
+            private ghost fun decide(P: Prop): Or<P, Not(P)> = excludedMiddle(P)
+            public theorem first(P: Prop): Or<P, Not(P)> by proof { @exact(decide(P)) }
             public theorem second(P: Prop): Or<P, Not(P)> by proof { @exact(first(P)) }
             public ghost fun hidden(x: Nat): Nat = x
         """.trimIndent())
@@ -307,6 +367,9 @@ class ProofAuditTest {
         assertContains(complete, "verified=[laws.first, laws.second, users.useBoth]")
         assertContains(complete, "opaque=[]")
         assertContains(complete, "axioms=[lym.logic.classical.excludedMiddle]")
+        val helper = ProofAttachment.read(ProofInput(supplement.file, supplement.digest)).evidence.single { !it.theorem }
+        assertEquals("decide", helper.name.value.substringAfterLast('.'))
+        assertContains(complete, "laws.first -> ${helper.name} -> lym.logic.classical.excludedMiddle")
         assertContains(complete, "reportedAxioms=[]")
         assertContains(verify(signature), "opaqueDefinitions=[laws.hidden")
         assertContains(verify(signature, complete = true, expected = 1), "laws.hidden")
@@ -335,7 +398,7 @@ class ProofAuditTest {
         assertContains(verify(proof, missing, expected = 1), "missing dependency")
         val circular = tamper(provider) {
             val target = it.evidence.last()
-            it.copy(evidence = listOf(target.copy(proof = LymTerm.Const(target.name, emptyList()))))
+            it.copy(evidence = listOf(target.copy(value = LymTerm.Const(target.name, emptyList()))))
         }
         assertContains(verify(proof, circular, expected = 1), "circular")
         val wrongLevels = tamper(provider) {
