@@ -1,408 +1,73 @@
 package lym.collections.treemap
 
 import lym.core.*
-import lym.logic.And
+import lym.collections.listSize
+import lym.collections.Option.isSome
 
-private class Node<K: Type,V: Type>(
-    var key: K, var item: V, var red: Bool, var parent: Option<Node<K,V>>,
-    var left: Option<Node<K,V>>, var right: Option<Node<K,V>>
-)
-
-private type Link<K: Type,V: Type> = Option<Node<K,V>>
-
-private class Tree<K: Type,V: Type>(var root: Link<K,V>, var visiting: Bool, val before: Order<K>)
-
-public inductive class Storage<K: Type,V: Type>: Type {
-    private case store(tree: Tree<K,V>): Storage<K,V>
-}
-
-private fun present<K: Type,V: Type>(link: Link<K,V>): Bool #nothrow =
-    when (link) {
-        case Option.some(node) => true
-        case Option.none => false
-    }
-
-private fun nodeAt<K: Type,V: Type>(link: Link<K,V>): Node<K,V> =
-    when (link) {
-        case Option.some(node) => node
-        case Option.none => throw RuntimeException("expected a nonempty subtree")
-    }
-
-private fun lookup<K: Type,V: Type>(tree: Tree<K,V>, key: K): Link<K,V> {
-    val before = tree.before
-    var pos: Link<K,V> = tree.root
-    while (present<K,V>(pos)) {
-        val x = nodeAt<K,V>(pos)
-        if (before(key,x.key)) { pos = x.left }
-        else {
-            if (before(x.key,key)) { pos = x.right }
-            else { return pos }
-        }
-    }
-    return pos
-}
-
-private fun checkWritable(visiting: Bool): Unit {
-    if (visiting) { throw RuntimeException("cannot modify a map during traversal") }
-}
-
-private fun isRed<K: Type,V: Type>(link: Link<K,V>): Bool #nothrow =
-    when (link) {
-        case Option.some(node) => node.red
-        case Option.none => false
-    }
-
-private fun isLeft<K: Type,V: Type>(p: Node<K,V>, x: Node<K,V>): Bool #nothrow =
-    when (p.left) {
-        case Option.some(n) => sameRef(n,x)
-        case Option.none => false
-    }
-
-private fun child<K: Type,V: Type>(p: Node<K,V>, left: Bool): Link<K,V> #nothrow =
-    if (left) p.left else p.right
-
-// Changing one child edge does not give permission to edit its endpoint.
-private fun redirect<K: Type,V: Type>(p: Node<K,V>, left: Bool, link: Link<K,V>): Unit
-    #nothrow #terminating #reads {} #modifies {p.left,p.right}
-    #ensures { p.left == (if (left) link else old(p.left)) }
-    #ensures { p.right == (if (left) old(p.right) else link) } {
-    if (left) { p.left = link } else { p.right = link }
-}
-
-private fun reparent<K: Type,V: Type>(n: Node<K,V>, up: Link<K,V>): Unit
-    #nothrow #terminating #reads {} #modifies {n.parent}
-    #ensures { n.parent == up } {
-    n.parent = up
-}
-
-private fun setRoot<K: Type,V: Type>(tree: Tree<K,V>, link: Link<K,V>): Unit
-    #nothrow #terminating #reads {} #modifies {tree.root}
-    #ensures { tree.root == link } {
-    tree.root = link
-}
-
-private fun reconnect<K: Type,V: Type>(tree: Tree<K,V>, p: Link<K,V>, x: Node<K,V>, link: Link<K,V>): Unit #nothrow {
-    when (p) {
-        case Option.none => setRoot<K,V>(tree,link)
-        case Option.some(n) => redirect<K,V>(n,isLeft<K,V>(n,x),link)
-    }
-}
-
-private fun replace<K: Type,V: Type>(tree: Tree<K,V>, x: Node<K,V>, link: Link<K,V>): Unit #nothrow {
-    val p = x.parent
-    reconnect<K,V>(tree,p,x,link)
-    when (link) {
-        case Option.some(n) => reparent<K,V>(n,p)
-        case Option.none => {}
-    }
-}
-
-private fun rotateRight<K: Type,V: Type>(x: Node<K,V>, y: Node<K,V>): Link<K,V>
-    #nothrow #terminating
-    #reads { x.parent, y.right } #modifies { x.left, y.right, x.parent, y.parent }
-    #ensures { result == old(y.right) }
-    #ensures { x.left == old(y.right) }
-    #ensures { y.right == Option.some<Node<K,V>>(x) }
-    #ensures { x.parent == Option.some<Node<K,V>>(y) }
-    #ensures { sameRef(x,y) == false ->
-        And<y.parent == old(x.parent),And<x.right == old(x.right),y.left == old(y.left)>> }
-    #ensures { And<x.key == old(x.key),And<y.key == old(y.key),And<x.item == old(x.item),y.item == old(y.item)>>> } {
-    val middle = y.right
-    y.parent = x.parent
-    x.left = middle
-    y.right = Option.some<Node<K,V>>(x)
-    x.parent = Option.some<Node<K,V>>(y)
-    return middle
-}
-
-private fun rotateLeft<K: Type,V: Type>(x: Node<K,V>, y: Node<K,V>): Link<K,V>
-    #nothrow #terminating
-    #reads { x.parent, y.left } #modifies { x.right, y.left, x.parent, y.parent }
-    #ensures { result == old(y.left) }
-    #ensures { x.right == old(y.left) }
-    #ensures { y.left == Option.some<Node<K,V>>(x) }
-    #ensures { x.parent == Option.some<Node<K,V>>(y) }
-    #ensures { sameRef(x,y) == false ->
-        And<y.parent == old(x.parent),And<x.left == old(x.left),y.right == old(y.right)>> }
-    #ensures { And<x.key == old(x.key),And<y.key == old(y.key),And<x.item == old(x.item),y.item == old(y.item)>>> } {
-    val middle = y.left
-    y.parent = x.parent
-    x.right = middle
-    y.left = Option.some<Node<K,V>>(x)
-    x.parent = Option.some<Node<K,V>>(y)
-    return middle
-}
-
-// Raise one child of x, reconnect the middle subtree, then lower x.
-// A left child rises in a right rotation. No comparison runs during repair.
-private fun rotate<K: Type,V: Type>(tree: Tree<K,V>, x: Node<K,V>, liftLeft: Bool): Unit {
-    val pivot = child<K,V>(x,liftLeft)
-    val y = nodeAt<K,V>(pivot)
-    reconnect<K,V>(tree,x.parent,x,pivot)
-    val middle = if (liftLeft) rotateRight<K,V>(x,y) else rotateLeft<K,V>(x,y)
-    when (middle) {
-        case Option.some(n) => reparent<K,V>(n,Option.some<Node<K,V>>(x))
-        case Option.none => {}
-    }
-}
-
-// These routines have no adjacency precondition. Even if a call aliases
-// its arguments, the last store wins. A tree supplies the separations
-// needed for *all* colors to hold at the same time.
-private fun paint<K: Type,V: Type>(node: Node<K,V>, red: Bool): Unit
-    #nothrow #terminating #reads {} #modifies {node.red}
-    #ensures { node.red == red } {
-    node.red = red
-}
-
-private fun exchangeRed<K: Type,V: Type>(black: Node<K,V>, red: Node<K,V>): Unit
-    #nothrow #terminating #reads {} #modifies {black.red,red.red}
-    #ensures { sameRef(black,red) == false -> black.red == false }
-    #ensures { red.red == true } {
-    black.red = false
-    red.red = true
-}
-
-private fun splitRed<K: Type,V: Type>(p: Node<K,V>, u: Node<K,V>, g: Node<K,V>): Unit
-    #nothrow #terminating #reads {} #modifies {p.red,u.red,g.red}
-    #ensures { sameRef(p,u) == false -> sameRef(p,g) == false -> p.red == false }
-    #ensures { sameRef(u,g) == false -> u.red == false }
-    #ensures { g.red == true } {
-    p.red = false
-    u.red = false
-    g.red = true
-}
-
-private fun borrowBlack<K: Type,V: Type>(p: Node<K,V>, s: Node<K,V>, outer: Node<K,V>): Unit
-    #nothrow #terminating #reads {p.red} #modifies {s.red,p.red,outer.red}
-    #ensures { sameRef(s,p) == false -> sameRef(s,outer) == false -> s.red == old(p.red) }
-    #ensures { sameRef(p,outer) == false -> p.red == false }
-    #ensures { outer.red == false } {
-    s.red = p.red
-    p.red = false
-    outer.red = false
-}
-
-private fun fixInsert<K: Type,V: Type>(tree: Tree<K,V>, inserted: Node<K,V>): Unit {
-    var x: Node<K,V> = inserted
-    while (isRed<K,V>(x.parent)) {
-        val p = nodeAt<K,V>(x.parent)
-        val g = nodeAt<K,V>(p.parent)
-        val left = isLeft<K,V>(g,p)
-        val uncle = child<K,V>(g,!left)
-        if (isRed<K,V>(uncle)) {
-            val u = nodeAt<K,V>(uncle)
-            splitRed<K,V>(p,u,g)
-            x = g
-        } else {
-            val inner = isLeft<K,V>(p,x)
-            if (if (left) !inner else inner) {
-                rotate<K,V>(tree,p,inner)
-                x = p
-            }
-            val top = nodeAt<K,V>(x.parent)
-            exchangeRed<K,V>(top,g)
-            rotate<K,V>(tree,g,left)
-            break
-        }
-    }
-    val root = nodeAt<K,V>(tree.root)
-    paint<K,V>(root,false)
-}
-
-private fun insert<K: Type,V: Type>(tree: Tree<K,V>, key: K, value: V): Option<V> {
-    checkWritable(tree.visiting)
-    val before = tree.before
-    var prev: Link<K,V> = Option.none<Node<K,V>>
-    var pos: Link<K,V> = tree.root
-    var left: Bool = false
-    while (present<K,V>(pos)) {
-        val x = nodeAt<K,V>(pos)
-        prev = pos
-        left = before(key,x.key)
-        if (!left) {
-            if (!before(x.key,key)) {
-                val oldValue = x.item
-                x.item = value
-                return Option.some<V>(oldValue)
-            }
-        }
-        pos = child<K,V>(x,left)
-    }
-    val leaf = Node<K,V>(key,value,true,prev,Option.none<Node<K,V>>,Option.none<Node<K,V>>)
-    val next = Option.some<Node<K,V>>(leaf)
-    if (present<K,V>(prev)) { redirect<K,V>(nodeAt<K,V>(prev),left,next) }
-    else { setRoot<K,V>(tree,next) }
-    fixInsert<K,V>(tree,leaf)
-    return Option.none<V>
-}
-
-// Descend to the leftmost (or rightmost) node in this nonempty subtree.
-private fun edge<K: Type,V: Type>(root: Node<K,V>, left: Bool): Node<K,V> {
-    var x: Node<K,V> = root
-    var next: Link<K,V> = child<K,V>(x,left)
-    while (present<K,V>(next)) {
-        x = nodeAt<K,V>(next)
-        next = child<K,V>(x,left)
-    }
-    return x
-}
-
-// A black leaf was spliced out on the named side. Unlike a sentinel node,
-// the empty link has no parent field. Carry that position explicitly.
-private fun fixDelete<K: Type,V: Type>(tree: Tree<K,V>, start: Link<K,V>, onLeft: Bool): Unit {
-    var up: Link<K,V> = start
-    var left: Bool = onLeft
-    while (present<K,V>(up)) {
-        val p = nodeAt<K,V>(up)
-        var s: Node<K,V> = nodeAt<K,V>(child<K,V>(p,!left))
-        if (s.red) {
-            exchangeRed<K,V>(s,p)
-            rotate<K,V>(tree,p,!left)
-            s = nodeAt<K,V>(child<K,V>(p,!left))
-        }
-        val near = child<K,V>(s,left)
-        val far = child<K,V>(s,!left)
-        val farRed = isRed<K,V>(far)
-        val canBorrow = if (farRed) true else isRed<K,V>(near)
-        if (canBorrow) {
-            if (!farRed) {
-                val next = nodeAt<K,V>(near)
-                exchangeRed<K,V>(next,s)
-                rotate<K,V>(tree,s,left)
-                s = next
-            }
-            val outer = nodeAt<K,V>(child<K,V>(s,!left))
-            borrowBlack<K,V>(p,s,outer)
-            rotate<K,V>(tree,p,!left)
-            break
-        }
-        paint<K,V>(s,true)
-        if (p.red) {
-            paint<K,V>(p,false)
-            break
-        }
-        up = p.parent
-        if (present<K,V>(up)) { left = isLeft<K,V>(nodeAt<K,V>(up),p) }
-    }
-}
-
-private fun erase<K: Type,V: Type>(tree: Tree<K,V>, key: K): Option<V> {
-    checkWritable(tree.visiting)
-    val hit = lookup<K,V>(tree,key)
-    if (!present<K,V>(hit)) { return Option.none<V> }
-    val target = nodeAt<K,V>(hit)
-    val oldValue = target.item
-    var victim: Node<K,V> = target
-    if (present<K,V>(target.left)) {
-        if (present<K,V>(target.right)) {
-            victim = edge<K,V>(nodeAt<K,V>(target.right),true)
-            target.key = victim.key
-            target.item = victim.item
-        }
-    }
-    // The color at the vacated position determines the black-height deficit.
-    val next = if (present<K,V>(victim.left)) victim.left else victim.right
-    val p = victim.parent
-    val left = if (present<K,V>(p)) isLeft<K,V>(nodeAt<K,V>(p),victim) else false
-    val black = !victim.red
-    replace<K,V>(tree,victim,next)
-    if (black) {
-        if (isRed<K,V>(next)) {
-            val childNode = nodeAt<K,V>(next)
-            paint<K,V>(childNode,false)
-        } else { fixDelete<K,V>(tree,p,left) }
-    }
-    return Option.some<V>(oldValue)
-}
-
-// Traverse forward for callbacks and backward to build the immutable snapshot.
-private fun first<K: Type,V: Type>(root: Link<K,V>, forward: Bool): Link<K,V> {
-    if (!present<K,V>(root)) { return root }
-    return Option.some<Node<K,V>>(edge<K,V>(nodeAt<K,V>(root),forward))
-}
-
-private fun adjacent<K: Type,V: Type>(x: Node<K,V>, forward: Bool): Link<K,V> {
-    val branch = child<K,V>(x,!forward)
-    if (present<K,V>(branch)) { return first<K,V>(branch,forward) }
-    var at: Node<K,V> = x
-    var upper: Link<K,V> = x.parent
-    while (present<K,V>(upper)) {
-        val p = nodeAt<K,V>(upper)
-        val left = isLeft<K,V>(p,at)
-        if (if (forward) left else !left) { break }
-        at = p
-        upper = p.parent
-    }
-    return upper
-}
-
-public class TreeMap<K: Type,V: Type>(private var storage: Storage<K,V>, private var count: Size) {
-    public ghost val length: Size = this.count
+public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
+    public ghost val order: Order<K> = indexOrder(this.state)
+    public ghost val entries: List<Entry<K,V>> = indexRows(this.state)
+    public ghost val length: Size = indexSize(this.state)
 
     public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.length) }
-        #ensures { this.length == old(this.length) } = this.count
-
-    public fun contains(key: K): Bool {
-        val data = this.storage
-        return present<K,V>(lookup<K,V>(data.tree,key))
+        #ensures { increasing(this.order,this.entries) }
+        #ensures { lawful(this.order) }
+        #ensures { this.length == Size(listSize(this.entries)) } {
+        val s = this.state
+        check { increasing(indexOrder(s),indexRows(s)) } by proof { @exact(indexSorted(s)) }
+        check { lawful(indexOrder(s)) } by proof { @exact(indexLaws(s)) }
+        check { indexSize(s) == Size(listSize(indexRows(s))) } by proof { @exact(indexMeasured(s)) }
+        return indexSize(s)
     }
 
-    public fun get(key: K): Option<V> {
-        val data = this.storage
-        return when (lookup<K,V>(data.tree,key)) {
-            case Option.some(n) => Option.some<V>(n.item)
-            case Option.none => Option.none<V>
-        }
+    public fun get(k: K): Option<V> #nothrow #terminating #reads {this} #modifies {}
+        #ensures { result == binding(old(this.order),k,old(this.entries)) } =
+        queryIndex(this.state,k)
+
+    public fun contains(k: K): Bool #nothrow #terminating #reads {this} #modifies {}
+        #ensures { result == binding(old(this.order),k,old(this.entries)).isSome() } =
+        queryIndex(this.state,k).isSome()
+
+    public fun put(k: K,v: V): Option<V> #nothrow #terminating #reads {this} #modifies {this}
+        #ensures { result == binding(old(this.order),k,old(this.entries)) }
+        #ensures { increasing(old(this.order),old(this.entries)) }
+        #ensures { lawful(old(this.order)) }
+        #ensures { old(this.length) == Size(listSize(old(this.entries))) }
+        #ensures { this.entries == revised(old(this.order),k,Option.some<V>(v),old(this.entries)) }
+        #ensures { increasing(this.order,this.entries) }
+        #ensures { lawful(this.order) }
+        #ensures { this.length == Size(listSize(this.entries)) }
+        #ensures { this.order == old(this.order) }
+        #ensures { this.length == sizeAfterPut(old(this.length),result) } {
+        val d = updateIndex(this.state,k,Option.some<V>(v))
+        this.state = d.first
+        return d.second
     }
 
-    public fun put(key: K, value: V): Option<V>
-        #ensures { this.length == sizeAfterPut<V>(old(this.length),result) } {
-        val n = this.count
-        val previous = insert<K,V>(this.storage.tree,key,value)
-        this.count = sizeAfterPut<V>(n,previous)
-        return previous
+    public fun remove(k: K): Option<V> #nothrow #terminating #reads {this} #modifies {this}
+        #ensures { result == binding(old(this.order),k,old(this.entries)) }
+        #ensures { increasing(old(this.order),old(this.entries)) }
+        #ensures { lawful(old(this.order)) }
+        #ensures { old(this.length) == Size(listSize(old(this.entries))) }
+        #ensures { this.entries == revised(old(this.order),k,Option.none<V>,old(this.entries)) }
+        #ensures { increasing(this.order,this.entries) }
+        #ensures { lawful(this.order) }
+        #ensures { this.length == Size(listSize(this.entries)) }
+        #ensures { this.order == old(this.order) }
+        #ensures { this.length == sizeAfterRemove(old(this.length),result) } {
+        val d = updateIndex(this.state,k,Option.none<V>)
+        this.state = d.first
+        return d.second
     }
 
-    public fun remove(key: K): Option<V>
-        #ensures { this.length == sizeAfterRemove<V>(old(this.length),result) } {
-        val n = this.count
-        val previous = erase<K,V>(this.storage.tree,key)
-        this.count = sizeAfterRemove<V>(n,previous)
-        return previous
-    }
-
-    public fun snapshot(): List<Entry<K,V>> {
-        val tree = this.storage.tree
-        var entries: List<Entry<K,V>> = List.nil<Entry<K,V>>
-        var pos: Link<K,V> = first<K,V>(tree.root,false)
-        while (present<K,V>(pos)) {
-            val x = nodeAt<K,V>(pos)
-            entries = List.cons<Entry<K,V>>(Entry<K,V>(x.key,x.item),entries)
-            pos = adjacent<K,V>(x,false)
-        }
-        return entries
-    }
-
-    public fun forEach(visit: fun(key: K, value: V): Unit #throws Exception): Unit #throws Exception {
-        val tree = this.storage.tree
-        checkWritable(tree.visiting)
-        tree.visiting = true
-        try {
-            var pos: Link<K,V> = first<K,V>(tree.root,true)
-            while (present<K,V>(pos)) {
-                val x = nodeAt<K,V>(pos)
-                visit(x.key,x.item)
-                pos = adjacent<K,V>(x,true)
-            }
-        } finally { tree.visiting = false }
-    }
+    public fun snapshot(): List<Entry<K,V>> #nothrow #terminating #reads {this} #modifies {}
+        #ensures { result == old(this.entries) } = readIndex(this.state)
 }
 
-public fun empty<K: Type,V: Type>(before: Order<K>): TreeMap<K,V>
-    #requires static { laws: lawful(before) }
-    #ensures { result.length == 0 } {
-    val tree = Tree<K,V>(Option.none<Node<K,V>>,false,before)
-    return TreeMap<K,V>(Storage.store<K,V>(tree),0)
-}
+public fun empty<K: Type,V: Type>(o: Order<K>): TreeMap<K,V> #nothrow #terminating #modifies {}
+    #requires static { laws: lawful(o) }
+    #ensures { result.length == 0 }
+    #ensures { result.order == o }
+    #ensures { result.entries == List.nil<Entry<K,V>> } =
+    TreeMap<K,V>(newIndex<K,V>(o) using (laws))

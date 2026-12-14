@@ -4,7 +4,9 @@
 
 标准库用普通 Lym 源码实现可变的 `TreeMap<K,V>`。客户只凭公开契约证明键值变化和遍历顺序。实现方用插入、删除和两种修复过程检验跨对象不变式，尤其要证明辅助方法可以安全地处理一棵暂时失衡的树。
 
-**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md#treemap)实现了双向链接、两向旋转、插入与删除修复、等价键覆盖、有序快照和遍历。工厂初值、读取大小以及插入和删除正常返回时计数与旧值选项的关系已有受检后件。独立客户用别名调用并按旧值选项分支证明大小变化。内部结构检查经过公开写方法，逐次比较计数和实际节点数。五键交叉穷举和故障变体提供有限执行证据。[旋转与修复的实际写入](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/TreeMap.lym)已有局部后件。公开映射定理、整树恢复和成本界仍是验收目标。
+**可变树的整树证明**　[公开接口](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/TreeMap.lym)以一份可变记录保存有序映射。[私有节点和修复](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Ranked.lymx)把黑节点及可选的左红孩子合存。每层由类型保证所有孩子等黑高，空叶黑高为零。中序序列索引约束查找、分裂、借位、合并和后继替换。更新只重建路径和修复所需的邻接节点，其他子树不可变并可共享。新根必须具有准确的序列、严格顺序和计数证明。独立客户凭公开契约证明了别名写入后读回及下文三键例子的精确快照。把缺黑误报为等高、合并时重复同一支点和漏装新根均在发布时失败。
+
+**原地更新的对照实现**　[独立发布示例](../../../examples/verified-collections/README.md#treemap)实现了双向链接、两向旋转、插入与删除修复、等价键覆盖、有序快照和遍历。工厂初值、读取大小以及插入和删除正常返回时计数与旧值选项的关系已有受检后件。独立客户用别名调用并按旧值选项分支证明大小变化。内部结构检查经过公开写方法，逐次比较计数和实际节点数。五键交叉穷举和故障变体提供有限执行证据。[旋转与修复的实际写入](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Linked.lym)已有局部后件。双向链接表示的整树恢复仍由有限执行检验。
 
 **结构证明进度**　[树形定理](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Shape.lymx)已证明局部旋转保持完整的中序序列，遍历长度等于节点数，合法黑根树的高度及查找访问量均不超过两倍黑高，且黑高为 `b` 时 `2^b ≤ n+1`。三节点全黑树两侧删除黑叶后省略修复的反例及重新着色后的正例均有证明。[字节码计数](../../../examples/verified-collections/README.md#运行成本)按真实节点身份记录有限输入的访问。仍要把可变节点链接及每一次修复与有限树模型联系起来。
 
@@ -30,9 +32,9 @@ private #invariant balance { redBlack(root) }
 
 ## 键与比较器
 
-**已实现的纯比较器**　[顺序协议](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Order.lymx)用 `lawful(before)` 约束实际函数，工厂显式收取该函数的证据。通过严格先于和补关系的传递性，已证不可比的键构成等价类，且对任意支点的比较结果一致。客户覆盖升序、捕获方向、按不可变编号投影三种构造，检查错配顺序证明和读可变开关两种反例。[分库检查](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TreeOrderJvmTest.kt)分别发布树和比较器，移走两份源码，再由第三方把比较器保存到局部值、传入工厂并执行两种方向的遍历。方法使用建树时保存的同一函数，独立 JVM 探针仍只传一个比较函数。实际堆上等价键的查找定理、可抛错比较器的协议仍待核验。
+**已实现的纯比较器**　[顺序协议](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Order.lymx)用 `lawful(before)` 约束实际函数，工厂显式收取该函数的证据。通过严格先于和补关系的传递性，已证不可比的键构成等价类，且对任意支点的比较结果一致。客户覆盖升序、捕获方向、按不可变编号投影三种构造，检查错配顺序证明和读可变开关两种反例。[分库检查](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TreeOrderJvmTest.kt)分别发布树和比较器，移走两份源码，再由第三方把比较器保存到局部值、传入工厂并执行两种方向的遍历。方法使用建树时保存的同一函数，独立 JVM 探针仍只传一个比较函数。`TreeMap.get` 的入口绑定可直接使用等价键定理。可抛错比较器的协议仍待核验。
 
-**序列模型的公开定理**　[映射规律](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Mapping.lymx)按实际比较器证明了 `sameBinding`、`revisedBinding`、`otherBinding`、`removeMissing`、`revisedOrder` 和 `revisedSize`。前四项分别是等价键查询一致、更新后目标查询、其他等价类保持和缺失删除不变。后两项给出严格顺序保持和大小公式。独立客户还检查了相同编号但不同序号的具体代表键。这些定理的自变量是条目序列。要用于可变树，还需要实际操作交还相应序列后件。
+**序列模型的公开定理**　[映射规律](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Mapping.lymx)按实际比较器证明了 `sameBinding`、`revisedBinding`、`otherBinding`、`removeMissing`、`revisedOrder` 和 `revisedSize`。前四项分别是等价键查询一致、更新后目标查询、其他等价类保持和缺失删除不变。后两项给出严格顺序保持和大小公式。独立客户还检查了相同编号但不同序号的具体代表键。`TreeMap` 的更新方法交还入口绑定、修订后的序列、原顺序和大小后件，客户可直接使用上述定理。
 
 映射按实际比较器定义的键等价关系解释。比较为相等的两个键查询同一绑定。比较器须给出等价类上的全序规律，查找和更新使用同一份顺序证据。若遍历暴露具体的代表键，公开契约还要说明等价键覆盖时保留哪个代表，不能仅凭比较相等推出对象身份相同。
 

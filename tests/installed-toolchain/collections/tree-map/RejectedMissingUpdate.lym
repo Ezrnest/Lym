@@ -1,0 +1,18 @@
+package app
+import lym.collections.treemap.*
+import lym.core.*
+import lym.math.nat.order.*
+
+private fun staged(): List<Entry<Nat,Nat>> #nothrow #terminating
+    #ensures { result == [Entry<Nat,Nat>(1,10),Entry<Nat,Nat>(2,22)] } {
+    val tree = empty<Nat,Nat>(natLess) using (naturalOrder())
+    val alias = tree
+    tree.put(3,30)
+    tree.put(2,20)
+    alias.put(1,10)
+    tree.put(2,22)
+    alias.remove(4)
+    return tree.snapshot()
+}
+
+public fun main(): Nat = 1

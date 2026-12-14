@@ -78,7 +78,7 @@ private fun permutation(seed: Nat, n: Size): List<Nat> {
 
 private fun verifyOrders(additions: List<Nat>, deletions: List<Nat>): Bool {
     val tree = Tree<Nat,Nat>(Option.none<Node<Nat,Nat>>,false,{ a,b -> natLess(a,b) })
-    val map = TreeMap<Nat,Nat>(Storage.store<Nat,Nat>(tree),0)
+    val map = LinkedTreeMap<Nat,Nat>(Storage.store<Nat,Nat>(tree),0)
     var expected: Size = 0
     var todo: List<Nat> = additions
     while (true) {
@@ -122,7 +122,7 @@ private fun verifyOrders(additions: List<Nat>, deletions: List<Nat>): Bool {
 // Check both orientations and the ordinary erase path on an all-black tree.
 private fun detectBrokenTree(dropLeft: Bool): Bool {
     val tree = Tree<Nat,Nat>(Option.none<Node<Nat,Nat>>,false,{ a,b -> natLess(a,b) })
-    val map = TreeMap<Nat,Nat>(Storage.store<Nat,Nat>(tree),0)
+    val map = LinkedTreeMap<Nat,Nat>(Storage.store<Nat,Nat>(tree),0)
     map.put(2,3)
     map.put(1,2)
     map.put(3,4)

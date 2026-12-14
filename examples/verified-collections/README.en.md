@@ -106,7 +106,21 @@ python3 tools/check_collections.py tree-map
 
 `empty<K,V>(before) using (laws)` binds the actual pure comparator. [Order laws](tree-map/stdlib/lym/collections/treemap/Order.lymx) require irreflexivity of strict precedence and transitivity of both the relation and its complement. They imply asymmetry, an equivalence relation on ties and identical search decisions at every pivot for equivalent keys. The client supplies evidence for the natural, captured reverse and projected orders. An ascending proof cannot certify the reverse comparator. A mutable direction flag cannot be read from a pure comparator. Only the function is passed at run time.
 
-Two keys identify the same binding when neither precedes the other. Replacement retains the first representative and returns the previous value. The immutable snapshot holds ordered `Entry<K,V>` values. Live traversal follows parent links with a constant number of cursors. A callback failure stops the traversal and releases the reentrancy guard.
+Two keys identify the same binding when neither precedes the other. Replacement retains the first representative and returns the previous value. The immutable snapshot holds ordered `Entry<K,V>` values. Live traversal in `LinkedTreeMap` follows parent links with a constant number of cursors. A callback failure stops the traversal and releases the reentrancy guard.
+
+### Mutable tree with checked black heights and entries
+
+The [public methods](tree-map/stdlib/lym/collections/treemap/TreeMap.lym) write a single state record on the receiver. It stores the order, count and root. [Nodes and repairs](tree-map/stdlib/lym/collections/treemap/Ranked.lymx) carry indices for the black height and the in-order sequence. A `Page` represents a black node alone or together with its red left child. Its children have black roots of equal black height. Empty leaves have height zero. Adjacent red nodes and unequal black heights are unrepresentable.
+
+Updates rebuild the search path and share unaffected subtrees. Insertion can pass a split with two equal-height children and one pivot up one level. Deletion can borrow from a sibling or merge, propagating a one-level deficit. For an internal pivot, `takeMin` returns the successor and the right subtree without it. Each intermediate type constrains both the height and the sequence. The root can gain or lose one level. The count must equal the new sequence length before the new root can be installed. Clients cannot modify subtrees.
+
+`get`, `contains` and `snapshot` are read-only. Each write returns the entry binding and specifies the entire new sequence using `revised`. The client proves a read after an aliased write for arbitrary keys and values in `storeAndRead`. After inserting 3, 2 and 1, replacing 2 and removing 3, `staged` proves that the snapshot is exactly `[(1,10),(2,22)]`. Removing 4 instead, duplicating a pivot in a merge, losing a deficit or failing to install the new root all fail verification.
+
+The black height, sequence indices and proofs erase. Only explicit snapshots allocate result lists. For 16,384 keys in ascending and seeded shuffled order, the maximum numbers of distinct pages visited per lookup were 14 and 11. Updates allocated at most 27 and 21 new pages including repairs. These counts exclude other objects.
+
+### Linked nodes with in-place updates
+
+The [second representation](tree-map/stdlib/lym/collections/treemap/Linked.lym) uses `linked<K,V>(before) using (laws)` to create a `LinkedTreeMap`. It keeps mutable node identities and tests in-place writes and intermediate states separately.
 
 The public `length` observation reads the private count. A new map starts at zero and `size()` returns the entry count unchanged. On normal return, `sizeAfterPut` and `sizeAfterRemove` relate the old value option to the new count. The independent client proves that only a new insertion increments the count and only a successful deletion decrements it. The walk below separately compares this count with the actual number of nodes.
 
@@ -114,4 +128,4 @@ Both rotation directions use one local helper. Deleting a node with two children
 
 A temporary module runs the internal checks in the same file as the implementation. All insertion and deletion orders on five keys give 14,400 combinations. A separate walk checks root color, key bounds, parent links, red nodes, black height, values and counts after each update. Further checks cover two all-black tree deletions, four monotone 63-key sequences and a mixed sequence. The checker must detect a missing parent link, a red root and a missing black level. The standalone client uses an independently published library without test code.
 
-These are finite execution checks. General red-black proofs, throwing comparators and static isolation of reentrant callbacks remain open.
+Whole-tree checks on the linked representation cover these finite inputs. Throwing comparators and static isolation of reentrant callbacks remain open.

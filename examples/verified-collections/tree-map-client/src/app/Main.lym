@@ -1,11 +1,12 @@
 package app
 import lym.collections.treemap.*
 import lym.core.*
+import lym.collections.listSize
 import lym.math.nat.*
 import lym.math.nat.compare.*
 import lym.math.nat.order.*
 
-private fun read(tree: TreeMap<Nat,Nat>, key: Nat): Nat = when (tree.get(key)) {
+private fun read(tree: LinkedTreeMap<Nat,Nat>, key: Nat): Nat = when (tree.get(key)) {
     case Option.some(n) => n
     case Option.none => 0
 }
@@ -38,12 +39,12 @@ private theorem pointUpdates<K: Type,V: Type>(o: Order<K>, laws: lawful(o), k: K
     })
 }
 
-private fun fromOption(item: Option<Nat>): Nat #nothrow = when (item) {
+private fun fromOption(item: Option<Nat>): Nat #nothrow #terminating = when (item) {
     case Option.some(n) => n
     case Option.none => 0
 }
 
-private fun visit(tree: TreeMap<Nat,Nat>): List<Nat> #throws Exception {
+private fun visit(tree: LinkedTreeMap<Nat,Nat>): List<Nat> #throws Exception {
     val log = Log(List.nil<Nat>,0)
     tree.forEach({ k,v -> { log.keys = List.cons<Nat>(k,log.keys) } })
     var out: List<Nat> = List.nil<Nat>
@@ -61,7 +62,7 @@ private fun visit(tree: TreeMap<Nat,Nat>): List<Nat> #throws Exception {
 }
 
 private fun updates(): List<List<Nat>> #nothrow = try {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
+    val tree = linked<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     val emptyOrder = visit(tree)
     val missing = read(tree,3)
     tree.put(3,30)
@@ -90,7 +91,7 @@ private fun updates(): List<List<Nat>> #nothrow = try {
 } catch { case err: Exception => [[99]] }
 
 private fun ordered(reverse: Bool): List<List<Nat>> #nothrow = try {
-    val tree = empty<Nat,Nat>({ a,b -> if (reverse) natLess(b,a) else natLess(a,b) }) using (
+    val tree = linked<Nat,Nat>({ a,b -> if (reverse) natLess(b,a) else natLess(a,b) }) using (
         selectedOrder<Nat>(natLess,naturalOrder(),reverse))
     tree.put(7,70)
     tree.put(3,30)
@@ -111,7 +112,7 @@ private fun ordered(reverse: Bool): List<List<Nat>> #nothrow = try {
 } catch { case err: Exception => [[99]] }
 
 private fun equivalentKeys(): List<List<Nat>> #nothrow = try {
-    val tree = empty<Badge,Nat>({ a,b -> natLess(a.id,b.id) }) using (
+    val tree = linked<Badge,Nat>({ a,b -> natLess(a.id,b.id) }) using (
         projectedOrder<Badge,Nat>({ a -> a.id },natLess,naturalOrder()))
     tree.put(Badge(4,75),10)
     val old = fromOption(tree.put(Badge(4,76),20))
@@ -127,7 +128,7 @@ private fun equivalentKeys(): List<List<Nat>> #nothrow = try {
 } catch { case err: Exception => [[99]] }
 
 private fun interruptions(): List<List<Nat>> #nothrow = try {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
+    val tree = linked<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     tree.put(2,22)
     tree.put(1,10)
     val log = Log(List.nil<Nat>,0)
@@ -150,7 +151,7 @@ private fun interruptions(): List<List<Nat>> #nothrow = try {
     [[caught,log.count,blocked],log.keys,stillThere,[value,tree.size().toNat]]
 } catch { case err: Exception => [[99]] }
 
-private fun changed(tree: TreeMap<Nat,Nat>, k: Nat, v: Nat): Bool
+private fun changed(tree: LinkedTreeMap<Nat,Nat>, k: Nat, v: Nat): Bool
     #ensures { tree.length == (if (result) old(tree.length) + 1 else old(tree.length)) } {
     val alias = tree
     return when (alias.put(k,v)) {
@@ -159,7 +160,7 @@ private fun changed(tree: TreeMap<Nat,Nat>, k: Nat, v: Nat): Bool
     }
 }
 
-private fun deleted(tree: TreeMap<Nat,Nat>, k: Nat): Bool
+private fun deleted(tree: LinkedTreeMap<Nat,Nat>, k: Nat): Bool
     #ensures { tree.length == (if (result) old(tree.length) - 1 else old(tree.length)) } {
     return when (tree.remove(k)) {
         case Option.none => false
@@ -167,17 +168,17 @@ private fun deleted(tree: TreeMap<Nat,Nat>, k: Nat): Bool
     }
 }
 
-private fun count<K: Type,V: Type>(map: TreeMap<K,V>): Size #nothrow #terminating
+private fun count<K: Type,V: Type>(map: LinkedTreeMap<K,V>): Size #nothrow #terminating
     #noescape(map) #reads {map} #modifies {}
     #ensures { result == old(map.length) } = map.size()
 
 private fun initial(): Size #ensures { result == 0 } {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
+    val tree = linked<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     return tree.size()
 }
 
 private fun lengths(): List<List<Nat>> #nothrow = try {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
+    val tree = linked<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     val put: Nat = if (changed(tree,5,10)) 1 else 0
     val installed = count(tree)
     val overwrite: Nat = if (changed(tree,5,12)) 1 else 0
@@ -189,5 +190,55 @@ private fun lengths(): List<List<Nat>> #nothrow = try {
     [[put,overwrite,missing,found],[initial().toNat,installed.toNat,replaced.toNat,kept.toNat,finalSize.toNat]]
 } catch { case err: Exception => [[99]] }
 
+private fun measured<K: Type,V: Type>(map: TreeMap<K,V>): Size #nothrow #terminating
+    #noescape(map) #reads {map} #modifies {}
+    #ensures { result == old(map.length) }
+    #ensures { increasing(map.order,map.entries) }
+    #ensures { lawful(map.order) }
+    #ensures { map.length == Size(listSize(map.entries)) } = map.size()
+
+private fun staged(): List<Entry<Nat,Nat>> #nothrow #terminating
+    #ensures { result == [Entry<Nat,Nat>(1,10),Entry<Nat,Nat>(2,22)] } {
+    val tree = empty<Nat,Nat>(natLess) using (naturalOrder())
+    val alias = tree
+    tree.put(3,30)
+    tree.put(2,20)
+    alias.put(1,10)
+    tree.put(2,22)
+    alias.remove(3)
+    return tree.snapshot()
+}
+
+private fun storeAndRead<K: Type,V: Type>(tree: TreeMap<K,V>,k: K,v: V): Option<V>
+    #nothrow #terminating #reads {tree} #modifies {tree}
+    #ensures { result == Option.some<V>(v) } {
+    ghost val o = tree.order
+    ghost val xs = tree.entries
+    val alias = tree
+    alias.put(k,v)
+    val sorted = check { increasing(o,xs) } by proof { @assumption() }
+    val laws = check { lawful(o) } by proof { @assumption() }
+    check { binding(o,k,revised(o,k,Option.some<V>(v),xs)) == Option.some<V>(v) } by proof {
+        @exact(revisedBinding(o,laws,k,Option.some<V>(v),xs,sorted))
+    }
+    return tree.get(k)
+}
+
+private fun certified(): List<List<Nat>> #nothrow #terminating {
+    val tree = empty<Nat,Nat>(natLess) using (naturalOrder())
+    val v = storeAndRead(tree,2,9)
+    val hit = tree.contains(2)
+    val removed = tree.remove(2)
+    val missing = tree.get(2)
+    val reached: List<Nat> = when (staged()) {
+        case List.cons(a,tail) => when (tail) {
+            case List.cons(b,more) => [a.key,a.value,b.key,b.value]
+            case List.nil => [88]
+        }
+        case List.nil => [89]
+    };
+    [reached,[fromOption(v),if (hit) 1 else 0,fromOption(removed),fromOption(missing),measured(tree).toNat]]
+}
+
 public fun main(): List<List<List<Nat>>> #nothrow =
-    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions(),lengths()]
+    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions(),lengths(),certified()]

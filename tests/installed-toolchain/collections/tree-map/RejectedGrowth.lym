@@ -2,7 +2,7 @@ package app
 import lym.collections.treemap.*
 import lym.core.*
 
-public fun wrong<K: Type,V: Type>(tree: TreeMap<K,V>, key: K, value: V): Option<V>
+public fun wrong<K: Type,V: Type>(tree: LinkedTreeMap<K,V>, key: K, value: V): Option<V>
     #ensures { tree.length == old(tree.length) + 1 } = tree.put(key,value)
 
 public fun main(): Unit = Unit.unit

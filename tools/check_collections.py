@@ -22,6 +22,12 @@ TESTS = ROOT / "tests/installed-toolchain/collections"
 FULL_INPUT_TIMEOUT = 180
 
 
+def provider_path(name, root):
+    file = "ArrayList.lym" if name == "array-list" else "Linked.lym"
+    path, = root.glob("stdlib/**/" + file)
+    return path
+
+
 def check_representation(name, compiler, launcher, provider, directory, environment):
     """Compile the real implementation and private audit in one temporary source file."""
     fixture = TESTS / name / "Audit.lym"
@@ -130,16 +136,33 @@ def reject_invalid_law(name, compiler, directory, environment):
     else:
         reject_mutation(name, compiler, directory, environment, "Shape.lymx",
                         "2,recolored(3)),1,false> by proof", "2,single(3)),1,false> by proof", 1, "type mismatch")
-        reject_mutation(name, compiler, directory, environment, "TreeMap.lym",
+        reject_mutation(name, compiler, directory, environment, "Linked.lym",
                         "y.parent = x.parent", "y.parent = Option.none<Node<K,V>>", 2, "#ensures")
-        reject_mutation(name, compiler, directory, environment, "TreeMap.lym",
+        reject_mutation(name, compiler, directory, environment, "Linked.lym",
                         "outer.red = false", "outer.red = true", 1, "#ensures")
+        reject_mutation(name, compiler, directory, environment, "Ranked.lymx",
+                        "case Bridge.merge(n,a,p) => Edit.down(p)", "case Bridge.merge(n,a,p) => Edit.stay(p)",
+                        1, "type mismatch")
+        reject_mutation(name, compiler, directory, environment, "Ranked.lymx",
+                        "Bridge.merge(Page.three(l,x,m,y,r))", "Bridge.merge(Page.three(l,x,m,x,r))",
+                        1, "type mismatch")
+        reject_mutation(name, compiler, directory, environment, "TreeMap.lym",
+                        "this.state = d.first", "this.state = this.state", 2, "#ensures")
 
 
 def reject_mutation(name, compiler, directory, environment, file, old, new, matches, diagnostic):
     with tempfile.TemporaryDirectory(dir=directory) as work:
         publisher = Path(work)
-        source = shutil.copytree(EXAMPLES / name, publisher / "source")
+        # Only the altered definition and its dependencies are needed for
+        # rejection. The three successful publications use the full source.
+        skip = {
+            "Ranked.lymx": ["Linked.lym", "Shape.lymx"],
+            "TreeMap.lym": ["Linked.lym", "Shape.lymx"],
+            "Linked.lym": ["TreeMap.lym", "Ranked.lymx", "Shape.lymx"],
+            "Shape.lymx": ["TreeMap.lym", "Ranked.lymx", "Linked.lym"],
+        }
+        source = shutil.copytree(EXAMPLES / name, publisher / "source",
+                                 ignore=shutil.ignore_patterns(*skip.get(file, [])))
         law, = source.glob(f"stdlib/**/{file}")
         body = law.read_text(encoding="utf-8")
         if body.count(old) != matches:
@@ -162,7 +185,7 @@ def publish(name, compiler, directory, release, version, variant):
         home.mkdir()
         environment = {**os.environ, "JAVA_OPTS": f'{os.environ.get("JAVA_OPTS", "")} "-Dlymc.home={home}"'}
         source = shutil.copytree(EXAMPLES / name, publisher / "source")
-        provider, = source.glob("stdlib/**/*.lym")
+        provider = provider_path(name, source)
         body = provider.read_text(encoding="utf-8")
         if variant == "compatible":
             provider.write_text(alternative(name, body), encoding="utf-8")
@@ -171,9 +194,12 @@ def publish(name, compiler, directory, release, version, variant):
             # result guarantee that the independent client alone depends on.
             observation = "limit" if name == "array-list" else "length"
             law = "#ensures { result == old(this." + observation + ") }"
-            if body.count(law) != 1:
-                raise RuntimeError(f"{name} missing result postcondition for {observation}")
-            provider.write_text(body.replace(law, "#ensures { result == result }"), encoding="utf-8")
+            targets = [provider] if name == "array-list" else [provider, provider.with_name("TreeMap.lym")]
+            for target in targets:
+                body = target.read_text(encoding="utf-8")
+                if body.count(law) != 1:
+                    raise RuntimeError(f"{target.name} missing result postcondition for {observation}")
+                target.write_text(body.replace(law, "#ensures { result == result }"), encoding="utf-8")
         descriptor, identity, elapsed = publish_extension(
             compiler, publisher, source, release, sources(source), version,
             isolated_home(environment, publisher / "state"), timeout=FULL_INPUT_TIMEOUT,
@@ -315,8 +341,9 @@ def check_collection(name, compiler, launcher, directory):
         }
         descriptor, identity = jobs.pop("original").result()
         replacements = {variant: job.result() for variant, job in jobs.items()}
+        provider = provider_path(name, EXAMPLES / name)
         representation = workers.submit(check_representation, name, compiler, launcher,
-                                        next((EXAMPLES / name).glob("stdlib/**/*.lym")), directory, env)
+                                        provider, directory, env)
         cache = workers.submit(check_cache, name, compiler, directory, locations, descriptor, identity)
         mutations = workers.submit(reject_invalid_law, name, compiler, directory, env)
         client = shutil.copytree(EXAMPLES / f"{name}-client", directory / "consumer")

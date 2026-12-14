@@ -42,7 +42,7 @@ public final class Costs {
         var keys = new ArrayList<Integer>();
         for (int i = 0; i < n; i++) keys.add(i);
         if (shuffled) Collections.shuffle(keys, new Random(982_451_653));
-        var tree = $Fns.empty(x -> y -> {
+        var tree = $Fns.linked(x -> y -> {
             comparisons++;
             return (int) x < (int) y;
         });
@@ -118,10 +118,90 @@ public final class Costs {
                 maxCompared, insertionRotations, deletionRotations, walkReads, n, insertBoxes, removeBoxes);
     }
 
+    // Each black level stores one or two bindings. A point update can
+    // rebuild the path and one adjacent sibling per level during repair.
+    private static void path(int size, boolean update) {
+        int levels = heightLimit(size) / 2;
+        require(comparisons <= 4 * levels && (size == 0 || comparisons != 0), "page comparisons");
+        require(visited.size() <= (update ? 2 : 1) * levels, "page path length");
+        require(nodeReads <= 10 * levels && nodeWrites >= 3 * cells && nodeWrites <= 5 * cells, "immutable page work");
+        require(cells <= (update ? 3 * levels + 1 : 0), "page allocations");
+        require(listCells == 0 && arrays == 0 && bulkCopies == 0, "materialized model");
+    }
+
+    private static void ranked(int n, boolean shuffled) {
+        var keys = new ArrayList<Integer>();
+        for (int i = 0; i < n; i++) keys.add(i);
+        if (shuffled) Collections.shuffle(keys, new Random(982_451_653));
+        var tree = $Fns.empty(x -> y -> {
+            comparisons++;
+            return (int) x < (int) y;
+        });
+        int maxInsert = 0, maxLookup = 0, maxRemove = 0, maxCompared = 0, maxPages = 0;
+        int length = 0;
+        for (int key : keys) {
+            start();
+            require($Fns.put(tree, key, key) == Option$none.INSTANCE, "new page binding");
+            path(length, true);
+            require(cells > 0, "unobserved page allocation");
+            maxPages = Math.max(maxPages, cells);
+            maxInsert = Math.max(maxInsert, visited.size());
+            require($Fns.size$(tree) == ++length, "count after page insert");
+        }
+        for (int key = -1; key <= n; key++) {
+            boolean found = 0 <= key && key < n;
+            start();
+            var value = $Fns.get(tree, key);
+            require(found ? (int) ((Option$some) value).f0 == key : value == Option$none.INSTANCE, "page lookup");
+            path(n, false);
+            maxLookup = Math.max(maxLookup, visited.size());
+            maxCompared = Math.max(maxCompared, comparisons);
+            start();
+            require($Fns.contains(tree, key) == found, "page membership");
+            path(n, false);
+            if (found) {
+                start();
+                var prior = $Fns.put(tree, key, ~key);
+                require((int) ((Option$some) prior).f0 == key && $Fns.size$(tree) == n, "page replacement");
+                path(n, true);
+                maxPages = Math.max(maxPages, cells);
+            }
+        }
+        start();
+        var rows = $Fns.snapshot(tree);
+        require(visited.size() <= n && 2 * visited.size() >= n && nodeReads <= 3 * n, "page walk");
+        require(cells == 0 && listCells == n && comparisons == 0, "explicit page snapshot");
+        for (int i = 0; i < n; i++) {
+            var head = (List$cons) rows;
+            var pair = (Pair$OO) head.f0;
+            require((int) pair.f0 == i && (int) pair.f1 == ~i, "page order");
+            rows = head.f1;
+        }
+        require(rows == List$nil.INSTANCE, "page snapshot length");
+        start();
+        require($Fns.remove(tree, -1) == Option$none.INSTANCE, "page absent removal");
+        path(n, true);
+        if (shuffled) Collections.shuffle(keys, new Random(1_000_003));
+        for (int key : keys) {
+            start();
+            var prior = $Fns.remove(tree, key);
+            require((int) ((Option$some) prior).f0 == ~key, "page removal");
+            path(length, true);
+            maxPages = Math.max(maxPages, cells);
+            maxRemove = Math.max(maxRemove, visited.size());
+            require($Fns.size$(tree) == --length, "count after page removal");
+        }
+        System.out.printf("tree-map n=%d order=%s maxDistinctPages(insert,get,remove)=%d,%d,%d " +
+                "maxGetComparisons=%d maxAllocatedPages=%d%n", n, shuffled ? "shuffled" : "ascending",
+                maxInsert, maxLookup, maxRemove, maxCompared, maxPages);
+    }
+
     public static void main(String[] args) {
         for (int n : new int[]{0, 1, 2, 3, 17, 256, 4096, 16384}) {
             check(n, false);
             check(n, true);
+            ranked(n, false);
+            ranked(n, true);
         }
     }
 }

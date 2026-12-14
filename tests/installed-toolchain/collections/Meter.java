@@ -27,6 +27,7 @@ public final class Meter {
     private static final IdentityHashMap<Object, BitSet> filled = new IdentityHashMap<>();
     private static final ClassDesc SELF = ClassDesc.of("audit.Meter");
     private static String node;
+    private static final String PAGE = "lym/collections/treemap/Page$pRanked$";
 
     public static void reset() {
         arrays = slots = initialized = reads = writes = bulkCopies = wrappers = cells = rotations = 0;
@@ -115,14 +116,15 @@ public final class Meter {
         }
         if (element instanceof NewObjectInstruction allocation) {
             String type = allocation.className().asInternalName();
-            if (type.equals(node)) count(code, "newNode");
+            if (type.equals(node) || type.startsWith(PAGE)) count(code, "newNode");
             if (type.equals("lym/core/Option$some")) count(code, "box");
             if (type.equals("lym/core/List$cons")) count(code, "cons");
         }
         if (element instanceof FieldInstruction access && access.opcode() == Opcode.GETFIELD &&
                 access.owner().asInternalName().equals("lym/collections/arraylist/ArrayList") &&
                 access.name().equalsString("f0")) count(code, "backingRead");
-        if (element instanceof FieldInstruction access && access.owner().asInternalName().equals(node)) {
+        if (element instanceof FieldInstruction access &&
+                (access.owner().asInternalName().equals(node) || access.owner().asInternalName().startsWith(PAGE))) {
             if (access.opcode() == Opcode.GETFIELD) {
                 code.dup().invokestatic(SELF, "readNode", MethodTypeDesc.of(CD_void, CD_Object));
             }
@@ -140,6 +142,10 @@ public final class Meter {
             require(!classes.isEmpty(), "missing implementation");
             for (var entry : classes) {
                 var model = codec.parse(jar.getInputStream(entry).readAllBytes());
+                if (model.thisClass().asInternalName().startsWith(PAGE)) {
+                    require(model.fields().stream().allMatch(f -> f.flags().has(java.lang.reflect.AccessFlag.FINAL)),
+                            "mutable page field");
+                }
                 var fields = model.fields().stream().filter(f -> !f.flags().has(java.lang.reflect.AccessFlag.STATIC))
                     .map(f -> f.fieldType().stringValue()).toList();
                 if (fields.equals(java.util.List.of("Ljava/lang/Object;", "Ljava/lang/Object;", "Z",

@@ -3,7 +3,7 @@ import lym.collections.treemap.*
 import lym.math.nat.order.*
 
 public fun main(): Size {
-    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
+    val tree = linked<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
     val data = tree.storage
     return tree.size()
 }

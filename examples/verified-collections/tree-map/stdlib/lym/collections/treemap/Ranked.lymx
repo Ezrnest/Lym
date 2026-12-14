@@ -1,0 +1,566 @@
+package lym.collections.treemap
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.math.nat.*
+import lym.math.nat.order.*
+import lym.collections.listSize
+
+// The second index is the in-order sequence as a function adding it to
+// a tail. Both indices are erased. Re-associating children is definitional.
+private type Rows<A: Type> = List<A> -> List<A>
+
+private ghost fun blank<A: Type>(): Rows<A> #transparent =
+    { tail -> tail }
+
+private ghost fun around<A: Type>(a: Rows<A>, x: A, b: Rows<A>): Rows<A> #transparent =
+    { tail -> a(List.cons<A>(x,b(tail))) }
+
+private ghost fun couple<A: Type>(a: Rows<A>, b: Rows<A>): Rows<A> #transparent =
+    { tail -> a(b(tail)) }
+
+private ghost fun ahead<A: Type>(x: A, a: Rows<A>): Rows<A> #transparent =
+    { tail -> List.cons<A>(x,a(tail)) }
+
+// A black node stands alone or shares its level with its red left child.
+// All child subtrees start at black roots of the same height.
+private inductive class Page<A: Type,h: Nat,f: Rows<A>>: Type {
+    case leaf: Page<A,Zero,blank<A>()>
+    case two<n: Nat,a: Rows<A>,b: Rows<A>>(
+        l: Page<A,n,a>, x: A, r: Page<A,n,b>
+    ): Page<A,Succ(n),around(a,x,b)>
+    case three<n: Nat,a: Rows<A>,b: Rows<A>,c: Rows<A>>(
+        l: Page<A,n,a>, x: A, m: Page<A,n,b>, y: A, r: Page<A,n,c>
+    ): Page<A,Succ(n),around(a,x,around(b,y,c))>
+}
+
+private inductive class Root<A: Type,f: Rows<A>>(ghost h: Nat, page: Page<A,h,f>): Type
+
+// A split or a deficit moves up exactly one black level. All constructors
+// retain the same in-order index as the repaired interval.
+private inductive class Edit<A: Type,h: Nat,f: Rows<A>>: Type {
+    case stay<n: Nat,a: Rows<A>>(p: Page<A,n,a>): Edit<A,n,a>
+    case down<n: Nat,a: Rows<A>>(p: Page<A,n,a>): Edit<A,Succ(n),a>
+    case up<n: Nat,a: Rows<A>,b: Rows<A>>(
+        l: Page<A,n,a>, x: A, r: Page<A,n,b>
+    ): Edit<A,n,around(a,x,b)>
+}
+
+private fun finish<A: Type,h: Nat,f: Rows<A>>(d: Edit<A,h,f>): Root<A,f> #transparent = when (d) {
+    case Edit.stay(n,a,p) => Root<A,a>(n,p)
+    case Edit.down(n,a,p) => Root<A,a>(n,p)
+    case Edit.up(n,a,b,l,x,r) => Root<A,around(a,x,b)>(Succ(n),Page.two<A,n,a,b>(l,x,r))
+}
+
+// Absorb a one-level deficit. The sibling can lend its red child or
+// coalesce with the short side. The parent decides whether to propagate.
+private inductive class Bridge<A: Type,h: Nat,f: Rows<A>>: Type {
+    case merge<n: Nat,a: Rows<A>>(p: Page<A,n,a>): Bridge<A,n,a>
+    case lend<n: Nat,a: Rows<A>,b: Rows<A>>(
+        l: Page<A,n,a>, x: A, r: Page<A,n,b>
+    ): Bridge<A,n,around(a,x,b)>
+}
+
+private ghost fun prev(h: Nat): Nat #transparent = when (h) {
+    case Zero => Zero
+    case Succ(n) => n
+}
+
+private fun shortLeft<A: Type,h: Nat,a: Rows<A>,f: Rows<A>>(
+    t: Page<A,prev(h),a>, x: A, next: Page<A,h,f>
+): Bridge<A,h,around(a,x,f)> #transparent =
+    (when (next) motive (k,p,_) { Page<A,prev(k),a> -> Bridge<A,k,around(a,x,p)> } {
+        case Page.leaf => { l -> Bridge.lend(l,x,Page.leaf<A>) }
+        case Page.two(n,b,c,m,y,r) => { l -> Bridge.merge(Page.three(l,x,m,y,r)) }
+        case Page.three(n,b,c,d,p,y,q,z,r) =>
+            { l -> Bridge.lend<A,Succ(n),around(a,x,b),around(c,z,d)>(Page.two(l,x,p),y,Page.two(q,z,r)) }
+    })(t)
+
+private fun shortRight<A: Type,h: Nat,f: Rows<A>,d: Rows<A>>(
+    next: Page<A,h,f>, z: A, t: Page<A,prev(h),d>
+): Bridge<A,h,around(f,z,d)> #transparent =
+    (when (next) motive (k,p,_) { Page<A,prev(k),d> -> Bridge<A,k,around(p,z,d)> } {
+        case Page.leaf => { r -> Bridge.lend(Page.leaf<A>,z,r) }
+        case Page.two(n,b,c,l,y,m) => { r -> Bridge.merge(Page.three<A,n,b,c,d>(l,y,m,z,r)) }
+        case Page.three(n,a,b,c,l,x,p,y,q) =>
+            { r -> Bridge.lend<A,Succ(n),around(a,x,b),around(c,z,d)>(Page.two(l,x,p),y,Page.two(q,z,r)) }
+    })(t)
+
+private fun absorb<A: Type,h: Nat,f: Rows<A>>(span: Bridge<A,h,f>): Edit<A,Succ(h),f>
+    #transparent = when (span) {
+    case Bridge.merge(n,a,p) => Edit.down(p)
+    case Bridge.lend(n,a,b,l,x,r) => Edit.stay(Page.two(l,x,r))
+}
+
+private fun left<A: Type,h: Nat,a: Rows<A>,b: Rows<A>>(
+    d: Edit<A,h,a>, x: A, r: Page<A,h,b>
+): Edit<A,Succ(h),around(a,x,b)> #transparent =
+    (when (d) motive (k,f,_) { Page<A,k,b> -> Edit<A,Succ(k),around(f,x,b)> } {
+        case Edit.stay(n,p,t) => { next -> Edit.stay(Page.two(t,x,next)) }
+        case Edit.up(n,p,q,l,y,m) => { next -> Edit.stay(Page.three<A,n,p,q,b>(l,y,m,x,next)) }
+        case Edit.down(n,p,t) => { next -> absorb(shortLeft<A,Succ(n),p,b>(t,x,next)) }
+    })(r)
+
+private fun right<A: Type,h: Nat,a: Rows<A>,b: Rows<A>>(
+    l: Page<A,h,a>, x: A, d: Edit<A,h,b>
+): Edit<A,Succ(h),around(a,x,b)> #transparent =
+    (when (d) motive (k,f,_) { Page<A,k,a> -> Edit<A,Succ(k),around(a,x,f)> } {
+        case Edit.stay(n,p,t) => { prior -> Edit.stay(Page.two(prior,x,t)) }
+        case Edit.up(n,p,q,m,y,r) => { prior -> Edit.stay(Page.three(prior,x,m,y,r)) }
+        case Edit.down(n,p,t) => { prior -> absorb(shortRight<A,Succ(n),a,p>(prior,x,t)) }
+    })(l)
+
+private fun absorbLeft<A: Type,h: Nat,f: Rows<A>,g: Rows<A>>(
+    span: Bridge<A,h,f>, y: A, r: Page<A,h,g>
+): Edit<A,Succ(h),around(f,y,g)> #transparent =
+    (when (span) motive (k,p,_) { Page<A,k,g> -> Edit<A,Succ(k),around(p,y,g)> } {
+        case Bridge.merge(n,a,t) => { next -> Edit.stay(Page.two(t,y,next)) }
+        case Bridge.lend(n,a,b,l,x,m) => { next -> Edit.stay(Page.three<A,n,a,b,g>(l,x,m,y,next)) }
+    })(r)
+
+private fun absorbRight<A: Type,h: Nat,f: Rows<A>,g: Rows<A>>(
+    l: Page<A,h,f>, x: A, span: Bridge<A,h,g>
+): Edit<A,Succ(h),around(f,x,g)> #transparent =
+    (when (span) motive (k,p,_) { Page<A,k,f> -> Edit<A,Succ(k),around(f,x,p)> } {
+        case Bridge.merge(n,a,t) => { prior -> Edit.stay(Page.two(prior,x,t)) }
+        case Bridge.lend(n,a,b,m,y,r) => { prior -> Edit.stay(Page.three(prior,x,m,y,r)) }
+    })(l)
+
+private fun first<A: Type,h: Nat,a: Rows<A>,b: Rows<A>,c: Rows<A>>(
+    d: Edit<A,h,a>, x: A, m: Page<A,h,b>, y: A, r: Page<A,h,c>
+): Edit<A,Succ(h),around(a,x,around(b,y,c))> #transparent =
+    (when (d) motive (k,f,_) { (Page<A,k,b>,Page<A,k,c>) -> Edit<A,Succ(k),around(f,x,around(b,y,c))> } {
+        case Edit.stay(n,p,t) => { mid,last -> Edit.stay(Page.three(t,x,mid,y,last)) }
+        case Edit.up(n,p,q,l,z,s) => { mid,last ->
+            Edit.up<A,Succ(n),around(p,z,q),around(b,y,c)>(Page.two(l,z,s),x,Page.two(mid,y,last))
+        }
+        case Edit.down(n,p,t) => { mid,last -> absorbLeft<A,Succ(n),around(p,x,b),c>(shortLeft<A,Succ(n),p,b>(t,x,mid),y,last) }
+    })(m,r)
+
+private fun middle<A: Type,h: Nat,a: Rows<A>,b: Rows<A>,c: Rows<A>>(
+    l: Page<A,h,a>, x: A, d: Edit<A,h,b>, y: A, r: Page<A,h,c>
+): Edit<A,Succ(h),around(a,x,around(b,y,c))> #transparent =
+    (when (d) motive (k,f,_) { (Page<A,k,a>,Page<A,k,c>) -> Edit<A,Succ(k),around(a,x,around(f,y,c))> } {
+        case Edit.stay(n,p,t) => { front,last -> Edit.stay(Page.three(front,x,t,y,last)) }
+        case Edit.up(n,p,q,u,z,v) => { front,last ->
+            Edit.up<A,Succ(n),around(a,x,p),around(q,y,c)>(Page.two(front,x,u),z,Page.two(v,y,last))
+        }
+        case Edit.down(n,p,t) => { front,last -> absorbRight(front,x,shortLeft<A,Succ(n),p,c>(t,y,last)) }
+    })(l,r)
+
+private fun last<A: Type,h: Nat,a: Rows<A>,b: Rows<A>,c: Rows<A>>(
+    l: Page<A,h,a>, x: A, m: Page<A,h,b>, y: A, d: Edit<A,h,c>
+): Edit<A,Succ(h),around(a,x,around(b,y,c))> #transparent =
+    (when (d) motive (k,f,_) { (Page<A,k,a>,Page<A,k,b>) -> Edit<A,Succ(k),around(a,x,around(b,y,f))> } {
+        case Edit.stay(n,p,t) => { front,mid -> Edit.stay(Page.three(front,x,mid,y,t)) }
+        case Edit.up(n,p,q,s,z,r) => { front,mid ->
+            Edit.up<A,Succ(n),around(a,x,b),around(p,z,q)>(Page.two(front,x,mid),y,Page.two(s,z,r))
+        }
+        case Edit.down(n,p,t) => { front,mid -> absorbRight(front,x,shortRight<A,Succ(n),b,p>(mid,y,t)) }
+    })(l,m)
+
+// Extract the actual successor. The index reconstructs its old position
+// from that binding followed by exactly the remaining subtree.
+private inductive class Take<A: Type,h: Nat,f: Rows<A>>: Type {
+    case empty: Take<A,0,blank<A>()>
+    case head<n: Nat,a: Rows<A>>(x: A, d: Edit<A,n,a>): Take<A,n,ahead(x,a)>
+}
+
+private fun takeLeft<A: Type,h: Nat,a: Rows<A>,b: Rows<A>>(
+    t: Take<A,h,a>, x: A, r: Page<A,h,b>
+): Take<A,Succ(h),around(a,x,b)> #transparent =
+    (when (t) motive (k,f,_) { Page<A,k,b> -> Take<A,Succ(k),around(f,x,b)> } {
+        case Take.empty => { next -> Take.head<A,1,b>(x,Edit.down(next)) }
+        case Take.head(n,p,z,d) => { next -> Take.head<A,Succ(n),around(p,x,b)>(z,left(d,x,next)) }
+    })(r)
+
+private fun takeFirst<A: Type,h: Nat,a: Rows<A>,b: Rows<A>,c: Rows<A>>(
+    t: Take<A,h,a>, x: A, m: Page<A,h,b>, y: A, r: Page<A,h,c>
+): Take<A,Succ(h),around(a,x,around(b,y,c))> #transparent =
+    (when (t) motive (k,f,_) { (Page<A,k,b>,Page<A,k,c>) -> Take<A,Succ(k),around(f,x,around(b,y,c))> } {
+        case Take.empty => { mid,last -> Take.head<A,1,around(b,y,c)>(x,Edit.stay(Page.two(mid,y,last))) }
+        case Take.head(n,p,z,d) => { mid,last ->
+            Take.head<A,Succ(n),around(p,x,around(b,y,c))>(z,first(d,x,mid,y,last))
+        }
+    })(m,r)
+
+private fun takeMin<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>): Take<A,h,f> #transparent = when (t) {
+    case Page.leaf => Take.empty<A>
+    case Page.two(n,a,b,l,x,r) => takeLeft(takeMin(l),x,r)
+    case Page.three(n,a,b,c,l,x,m,y,r) => takeFirst(takeMin(l),x,m,y,r)
+}
+
+private fun omit<A: Type,h: Nat,a: Rows<A>,b: Rows<A>>(
+    l: Page<A,h,a>, t: Take<A,h,b>
+): Edit<A,Succ(h),couple(a,b)> #transparent =
+    (when (t) motive (k,f,_) { Page<A,k,a> -> Edit<A,Succ(k),couple(a,f)> } {
+        case Take.empty => { prior -> Edit.down(prior) }
+        case Take.head(n,p,z,d) => { prior -> right(prior,z,d) }
+    })(l)
+
+private fun omitFirst<A: Type,h: Nat,a: Rows<A>,b: Rows<A>,c: Rows<A>>(
+    l: Page<A,h,a>, t: Take<A,h,b>, y: A, r: Page<A,h,c>
+): Edit<A,Succ(h),couple(a,around(b,y,c))> #transparent =
+    (when (t) motive (k,f,_) { (Page<A,k,a>,Page<A,k,c>) -> Edit<A,Succ(k),couple(a,around(f,y,c))> } {
+        case Take.empty => { front,last -> Edit.stay(Page.two(front,y,last)) }
+        case Take.head(n,p,z,d) => { front,last -> middle(front,z,d,y,last) }
+    })(l,r)
+
+private fun omitLast<A: Type,h: Nat,a: Rows<A>,b: Rows<A>,c: Rows<A>>(
+    l: Page<A,h,a>, x: A, m: Page<A,h,b>, t: Take<A,h,c>
+): Edit<A,Succ(h),around(a,x,couple(b,c))> #transparent =
+    (when (t) motive (k,f,_) { (Page<A,k,a>,Page<A,k,b>) -> Edit<A,Succ(k),around(a,x,couple(b,f))> } {
+        case Take.empty => { front,mid -> Edit.stay(Page.two(front,x,mid)) }
+        case Take.head(n,p,z,d) => { front,mid -> last(front,x,mid,z,d) }
+    })(l,m)
+
+private type Prefix<A: Type>(f: Rows<A>) =
+    (P: Rows<A> -> Prop) -> P(blank<A>()) -> ((x: A, p: Rows<A>) -> P(p) -> P(ahead(x,p))) -> P(f)
+
+private theorem extend<A: Type,a: Rows<A>,b: Rows<A>>(x: A, l: Prefix<A>(a), r: Prefix<A>(b)):
+    Prefix<A>(around(a,x,b)) by proof {
+    @exact({ P,base,step ->
+        l({ p -> P(around(p,x,b)) })(step(x,b)(r(P)(base)(step)))(
+            { y,p -> { ih -> step(y,around(p,x,b))(ih) } })
+    })
+}
+
+private theorem finite<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>): Prefix<A>(f) by proof {
+    @induct(t) {
+        case Page.leaf => @exact({ P,base,step -> base })
+        case Page.two(n,a,b,l,x,r) with s,t => @exact(extend<A,a,b>(x,s,t))
+        case Page.three(n,a,b,c,l,x,m,y,r) with s,t,u =>
+            @exact(extend<A,a,around(b,y,c)>(x,s,extend<A,b,c>(y,t,u)))
+    }
+}
+
+private theorem pastLower<K>(o: Order<K>,laws: lawful(o),a: K,x: K,k: K,
+    ax: o(a,x) == true, notBefore: o(k,x) == false):
+    o(a,k) == true by proof {
+    @have(reason, (flag: Bool) -> o(a,k) == flag -> flag == true) {
+        @intro(flag)
+        when (flag) {
+            case true => { @intro(ok) @exact(refl) }
+            case false => {
+                @intro(bad)
+                @have(impossible, true == false) {
+                    @exact(eqTrans(true,o(a,x),false,eqSym(o(a,x),true,ax),laws.negative(a,k,x,bad,notBefore)))
+                }
+                when (impossible) {}
+            }
+        }
+    }
+    @exact(reason(o(a,k))(eqRefl(o(a,k))))
+}
+
+private type Segment<K: Type,V: Type> = Rows<Entry<K,V>>
+
+private theorem lowerPrefix<K,V>(o: Order<K>,k: K,a: Segment<K,V>,x: Entry<K,V>,
+    xs: List<Entry<K,V>>,pre: Prefix<Entry<K,V>>(a)):
+    earlier(o,k,a(List.cons(x,xs))) -> o(k,x.key) == true by proof {
+    @exact(pre({ p -> earlier(o,k,p(List.cons(x,xs))) -> o(k,x.key) == true })
+        ({ h -> h.left })({ y,p -> { ih -> { h -> ih(h.right) } } }))
+}
+
+// Skip an entire preceding interval only if its keys are strictly below
+// the pivot and the requested key is not below that pivot.
+private theorem pass<K,V>(o: Order<K>, laws: lawful(o), k: K, w: Option<V>, a: Segment<K,V>,
+    x: Entry<K,V>, xs: List<Entry<K,V>>, v: Option<V>, ys: List<Entry<K,V>>,
+    pre: Prefix<Entry<K,V>>(a), notBefore: o(k,x.key) == false,
+    step: increasing(o,xs) -> Change<K,V>(o,k,w,List.cons(x,xs),v,ys)):
+    increasing(o,a(List.cons(x,xs))) -> Change<K,V>(o,k,w,a(List.cons(x,xs)),v,a(ys)) by proof {
+    @exact(pre({ p -> And<Prefix<Entry<K,V>>(p),
+        increasing(o,p(List.cons(x,xs))) -> Change<K,V>(o,k,w,p(List.cons(x,xs)),v,p(ys))> })
+        (And({ P,base,next -> base }, { sorted -> step(sorted.right) }))
+        ({ y,p -> { ih -> And(
+            { P,base,next -> next(y,p)(ih.left(P)(base)(next)) },
+            { sorted -> skipEarlier(o,laws,k,w,y,p(List.cons(x,xs)),v,p(ys),
+                pastLower(o,laws,y.key,x.key,k,lowerPrefix(o,y.key,p,x,xs,ih.left,sorted.left),notBefore),
+                ih.right(sorted.right)) }) } }).right)
+}
+
+private ghost fun above<K,V>(o: Order<K>, k: K, tail: List<Entry<K,V>>): Prop #transparent = when (tail) {
+    case List.nil => True
+    case List.cons(x,xs) => o(k,x.key) == true
+}
+
+private type Accurate<K: Type,V: Type>(o: Order<K>, k: K, w: Option<V>, f: Segment<K,V>, v: Option<V>, g: Segment<K,V>) =
+    (laws: lawful(o), tail: List<Entry<K,V>>, bound: above(o,k,tail), sorted: increasing(o,f(tail))) ->
+        Change<K,V>(o,k,w,f(tail),v,g(tail))
+
+// The same evidence verifies a lookup and the update computed at that
+// position. A lookup needs only the previous value at runtime.
+private inductive class Answer<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>,f: Segment<K,V>>(
+    prior: Option<V>, ghost after: Segment<K,V>,
+    correct: Accurate<K,V>(o,k,w,f,prior,after)
+): Type
+
+private theorem stopped<K,V>(o: Order<K>, k: K, w: Option<V>, tail: List<Entry<K,V>>):
+    above(o,k,tail) -> Change<K,V>(o,k,w,tail,Option.none<V>,place(k,w,tail)) by proof {
+    when (tail) {
+        case List.nil => {
+            @intro(ok)
+            @exact(And(eqRefl(Option.none<V>),eqRefl(place(k,w,List.nil<Entry<K,V>>))))
+        }
+        case List.cons(x,xs) => { @intro(lo) @exact(startBefore(o,k,w,x,xs,lo)) }
+    }
+}
+
+private fun absent<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>>():
+    Answer<K,V,o,k,w,blank<Entry<K,V>>()> #transparent =
+    Answer<K,V,o,k,w,blank<Entry<K,V>>()>(Option.none<V>,{ tail -> place(k,w,tail) },
+        { laws,tail,ok,sorted -> stopped(o,k,w,tail,ok) })
+
+private fun onLeft<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>,a: Segment<K,V>,b: Segment<K,V>>(
+    d: Answer<K,V,o,k,w,a>, ghost x: Entry<K,V>
+): Answer<K,V,o,k,w,around(a,x,b)> #transparent
+    #requires static { lo: o(k,x.key) == true } =
+    Answer<K,V,o,k,w,around(a,x,b)>(d.prior,around(d.after,x,b),
+        { laws,tail,ok,sorted -> d.correct(laws,List.cons(x,b(tail)),lo,sorted) })
+
+private fun onRight<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>,a: Segment<K,V>,b: Segment<K,V>>(
+    pre: Prefix<Entry<K,V>>(a), ghost x: Entry<K,V>, d: Answer<K,V,o,k,w,b>
+): Answer<K,V,o,k,w,around(a,x,b)> #transparent
+    #requires static { lo: o(k,x.key) == false }
+    #requires static { hi: o(x.key,k) == true } =
+    Answer<K,V,o,k,w,around(a,x,b)>(d.prior,around(a,x,d.after),
+        { laws,tail,ok,sorted -> pass(o,laws,k,w,a,x,b(tail),d.prior,List.cons(x,d.after(tail)),pre,lo,
+            { later -> skipEarlier(o,laws,k,w,x,b(tail),d.prior,d.after(tail),hi,d.correct(laws,tail,ok,later)) },sorted) })
+
+private fun atPivot<K: Type,V: Type,o: Order<K>,k: K,w: Option<V>,a: Segment<K,V>,b: Segment<K,V>>(
+    pre: Prefix<Entry<K,V>>(a), x: Entry<K,V>
+): Answer<K,V,o,k,w,around(a,x,b)> #transparent
+    #requires static { lo: o(k,x.key) == false }
+    #requires static { hi: o(x.key,k) == false } =
+    Answer<K,V,o,k,w,around(a,x,b)>(Option.some<V>(x.value),{ tail -> a(place(x.key,w,b(tail))) },
+        { laws,tail,ok,sorted -> pass(o,laws,k,w,a,x,b(tail),Option.some<V>(x.value),place(x.key,w,b(tail)),pre,lo,
+            { later -> changeExisting(o,k,w,x,b(tail),lo,hi) },sorted) })
+
+private fun seek<K: Type,V: Type,h: Nat,f: Segment<K,V>>(
+    o: Order<K>, k: K, t: Page<Entry<K,V>,h,f>
+): Answer<K,V,o,k,Option.none<V>,f> #transparent = when (t) {
+    case Page.leaf => absent<K,V,o,k,Option.none<V>>()
+    case Page.two(n,a,b,l,x,r) =>
+        if (o(k,x.key)) onLeft<K,V,o,k,Option.none<V>,a,b>(seek(o,k,l),x)
+        else if (o(x.key,k)) onRight<K,V,o,k,Option.none<V>,a,b>(finite(l),x,seek(o,k,r))
+        else atPivot<K,V,o,k,Option.none<V>,a,b>(finite(l),x)
+    case Page.three(n,a,b,c,l,x,m,y,r) =>
+        if (o(k,x.key)) onLeft<K,V,o,k,Option.none<V>,a,around(b,y,c)>(seek(o,k,l),x)
+        else if (o(x.key,k)) {
+            val result: Answer<K,V,o,k,Option.none<V>,around(b,y,c)> = if (o(k,y.key)) onLeft<K,V,o,k,Option.none<V>,b,c>(seek(o,k,m),y)
+                else if (o(y.key,k)) onRight<K,V,o,k,Option.none<V>,b,c>(finite(m),y,seek(o,k,r))
+                else atPivot<K,V,o,k,Option.none<V>,b,c>(finite(m),y)
+            onRight<K,V,o,k,Option.none<V>,a,around(b,y,c)>(finite(l),x,result)
+        } else atPivot<K,V,o,k,Option.none<V>,a,around(b,y,c)>(finite(l),x)
+}
+
+// The edited tree must carry precisely the sequence certified by the
+// answer. No layer of the update can invent a different prior value.
+private inductive class ChangeSet<K: Type,V: Type,h: Nat,o: Order<K>,k: K,w: Option<V>,f: Segment<K,V>>(
+    answer: Answer<K,V,o,k,w,f>, edit: Edit<Entry<K,V>,h,answer.after>
+): Type
+
+private fun newKey<K: Type,V: Type,o: Order<K>>(k: K,w: Option<V>):
+    ChangeSet<K,V,0,o,k,w,blank<Entry<K,V>>()> #transparent = when (w) {
+    case Option.none =>
+        ChangeSet<K,V,0,o,k,Option.none<V>,blank<Entry<K,V>>()>(
+            absent<K,V,o,k,Option.none<V>>(),Edit.stay(Page.leaf<Entry<K,V>>))
+    case Option.some(v) => {
+        val e = Page.leaf<Entry<K,V>>
+        ChangeSet<K,V,0,o,k,Option.some(v),blank<Entry<K,V>>()>(
+            absent<K,V,o,k,Option.some(v)>(),Edit.up(e,Entry<K,V>(k,v),e))
+    }
+}
+
+private fun replaceAt<K: Type,V: Type,h: Nat,o: Order<K>,k: K,a: Segment<K,V>,b: Segment<K,V>>(
+    w: Option<V>, l: Page<Entry<K,V>,h,a>, x: Entry<K,V>, r: Page<Entry<K,V>,h,b>
+): ChangeSet<K,V,Succ(h),o,k,w,around(a,x,b)> #transparent
+    #requires static { lo: o(k,x.key) == false }
+    #requires static { hi: o(x.key,k) == false } = when (w) {
+    case Option.none =>
+        ChangeSet<K,V,Succ(h),o,k,Option.none<V>,around(a,x,b)>(
+            atPivot<K,V,o,k,Option.none<V>,a,b>(finite(l),x),omit(l,takeMin(r)))
+    case Option.some(v) =>
+        ChangeSet<K,V,Succ(h),o,k,Option.some(v),around(a,x,b)>(
+            atPivot<K,V,o,k,Option.some(v),a,b>(finite(l),x),
+            Edit.stay(Page.two(l,Entry<K,V>(x.key,v),r)))
+}
+
+private fun replaceFirst<K: Type,V: Type,h: Nat,o: Order<K>,k: K,a: Segment<K,V>,b: Segment<K,V>,c: Segment<K,V>>(
+    w: Option<V>, l: Page<Entry<K,V>,h,a>, x: Entry<K,V>, m: Page<Entry<K,V>,h,b>, y: Entry<K,V>, r: Page<Entry<K,V>,h,c>
+): ChangeSet<K,V,Succ(h),o,k,w,around(a,x,around(b,y,c))> #transparent
+    #requires static { lo: o(k,x.key) == false }
+    #requires static { hi: o(x.key,k) == false } = when (w) {
+    case Option.none =>
+        ChangeSet<K,V,Succ(h),o,k,Option.none<V>,around(a,x,around(b,y,c))>(
+            atPivot<K,V,o,k,Option.none<V>,a,around(b,y,c)>(finite(l),x),
+            omitFirst(l,takeMin(m),y,r))
+    case Option.some(v) =>
+        ChangeSet<K,V,Succ(h),o,k,Option.some(v),around(a,x,around(b,y,c))>(
+            atPivot<K,V,o,k,Option.some(v),a,around(b,y,c)>(finite(l),x),
+            Edit.stay(Page.three(l,Entry<K,V>(x.key,v),m,y,r)))
+}
+
+private fun replaceLast<K: Type,V: Type,h: Nat,o: Order<K>,k: K,a: Segment<K,V>,b: Segment<K,V>,c: Segment<K,V>>(
+    w: Option<V>, l: Page<Entry<K,V>,h,a>, x: Entry<K,V>, m: Page<Entry<K,V>,h,b>, y: Entry<K,V>, r: Page<Entry<K,V>,h,c>
+): ChangeSet<K,V,Succ(h),o,k,w,around(a,x,around(b,y,c))> #transparent
+    #requires static { greater: o(k,x.key) == false }
+    #requires static { beyond: o(x.key,k) == true }
+    #requires static { lo: o(k,y.key) == false }
+    #requires static { hi: o(y.key,k) == false } = when (w) {
+    case Option.none =>
+        ChangeSet<K,V,Succ(h),o,k,Option.none<V>,around(a,x,around(b,y,c))>(
+            onRight<K,V,o,k,Option.none<V>,a,around(b,y,c)>(finite(l),x,
+                atPivot<K,V,o,k,Option.none<V>,b,c>(finite(m),y)),
+            omitLast(l,x,m,takeMin(r)))
+    case Option.some(v) =>
+        ChangeSet<K,V,Succ(h),o,k,Option.some(v),around(a,x,around(b,y,c))>(
+            onRight<K,V,o,k,Option.some(v),a,around(b,y,c)>(finite(l),x,
+                atPivot<K,V,o,k,Option.some(v),b,c>(finite(m),y)),
+            Edit.stay(Page.three(l,x,m,Entry<K,V>(y.key,v),r)))
+}
+
+private fun adjust<K: Type,V: Type,h: Nat,f: Segment<K,V>>(
+    o: Order<K>, k: K, w: Option<V>, t: Page<Entry<K,V>,h,f>
+): ChangeSet<K,V,h,o,k,w,f> #transparent = when (t) {
+    case Page.leaf => newKey<K,V,o>(k,w)
+    case Page.two(n,a,b,l,x,r) =>
+        if (o(k,x.key)) {
+            val d = adjust(o,k,w,l)
+            ChangeSet<K,V,Succ(n),o,k,w,around(a,x,b)>(
+                onLeft<K,V,o,k,w,a,b>(d.answer,x),left(d.edit,x,r))
+        } else if (o(x.key,k)) {
+            val d = adjust(o,k,w,r)
+            ChangeSet<K,V,Succ(n),o,k,w,around(a,x,b)>(
+                onRight<K,V,o,k,w,a,b>(finite(l),x,d.answer),right(l,x,d.edit))
+        } else replaceAt<K,V,n,o,k,a,b>(w,l,x,r)
+    case Page.three(n,a,b,c,l,x,m,y,r) =>
+        if (o(k,x.key)) {
+            val d = adjust(o,k,w,l)
+            ChangeSet<K,V,Succ(n),o,k,w,around(a,x,around(b,y,c))>(
+                onLeft<K,V,o,k,w,a,around(b,y,c)>(d.answer,x),first(d.edit,x,m,y,r))
+        } else if (o(x.key,k)) {
+            if (o(k,y.key)) {
+                val d = adjust(o,k,w,m)
+                ChangeSet<K,V,Succ(n),o,k,w,around(a,x,around(b,y,c))>(
+                    onRight<K,V,o,k,w,a,around(b,y,c)>(finite(l),x,onLeft<K,V,o,k,w,b,c>(d.answer,y)),
+                    middle(l,x,d.edit,y,r))
+            } else if (o(y.key,k)) {
+                val d = adjust(o,k,w,r)
+                ChangeSet<K,V,Succ(n),o,k,w,around(a,x,around(b,y,c))>(
+                    onRight<K,V,o,k,w,a,around(b,y,c)>(finite(l),x,onRight<K,V,o,k,w,b,c>(finite(m),y,d.answer)),
+                    last(l,x,m,y,d.edit))
+            } else replaceLast<K,V,n,o,k,a,b,c>(w,l,x,m,y,r)
+        } else replaceFirst<K,V,n,o,k,a,b,c>(w,l,x,m,y,r)
+}
+
+// The root, order, and cardinality change as a single sealed record.
+// Only a checked edit can install a different tree.
+public inductive class IndexState<K: Type,V: Type>: Type {
+    private case store(order: Order<K>, count: Size, ghost segment: Segment<K,V>, data: Root<Entry<K,V>,segment>,
+        laws: lawful(order), sorted: increasing(order,segment(List.nil<Entry<K,V>>)),
+        measured: count == Size(listSize(segment(List.nil<Entry<K,V>>)))): IndexState<K,V>
+}
+
+public ghost fun indexRows<K,V>(s: IndexState<K,V>): List<Entry<K,V>> #transparent =
+    s.segment(List.nil<Entry<K,V>>)
+
+public ghost fun indexOrder<K,V>(s: IndexState<K,V>): Order<K> #transparent = s.order
+
+public fun indexSize<K,V>(s: IndexState<K,V>): Size #transparent = s.count
+
+public theorem indexLaws<K,V>(s: IndexState<K,V>): lawful(indexOrder(s)) by proof { @exact(s.laws) }
+
+public theorem indexSorted<K,V>(s: IndexState<K,V>): increasing(indexOrder(s),indexRows(s)) by proof {
+    @exact(s.sorted)
+}
+
+public theorem indexMeasured<K,V>(s: IndexState<K,V>): indexSize(s) == Size(listSize(indexRows(s))) by proof {
+    @exact(s.measured)
+}
+
+public fun newIndex<K: Type,V: Type>(o: Order<K>): IndexState<K,V> #transparent
+    #requires static { evidence: lawful(o) } =
+    IndexState.store<K,V>(o,0,blank<Entry<K,V>>(),Root<Entry<K,V>,blank<Entry<K,V>>()>(0,Page.leaf<Entry<K,V>>),
+        evidence,True.intro,eqRefl<Size>(0))
+
+public fun queryIndex<K,V>(s: IndexState<K,V>,k: K): Option<V> #transparent
+    #ensures { result == binding(indexOrder(s),k,indexRows(s)) } by proof {
+        @exact(seek(s.order,k,s.data.page).correct(s.laws,List.nil<Entry<K,V>>,True.intro,s.sorted).left)
+    }
+= seek(s.order,k,s.data.page).prior
+
+private theorem measuredChange<K,V>(s: IndexState<K,V>,k: K,w: Option<V>,v: Option<V>,ys: List<Entry<K,V>>,
+    ok: Change<K,V>(s.order,k,w,indexRows(s),v,ys)):
+    sizeAfterChange(s.count,w,v) == Size(listSize(ys)) by proof {
+    @rewrite(s.measured)
+    @rewrite(ok.left)
+    @rewrite(ok.right)
+    @exact(revisedSize(s.order,k,w,indexRows(s)))
+}
+
+private theorem sortedChange<K,V>(s: IndexState<K,V>,k: K,w: Option<V>,v: Option<V>,ys: List<Entry<K,V>>,
+    ok: Change<K,V>(s.order,k,w,indexRows(s),v,ys)):
+    increasing(s.order,ys) by proof {
+    @rewrite(ok.right)
+    @exact(revisedOrder(s.order,s.laws,k,w,indexRows(s),s.sorted))
+}
+
+public fun updateIndex<K,V>(s: IndexState<K,V>,k: K,w: Option<V>): Pair<IndexState<K,V>,Option<V>>
+    #transparent
+    #ensures { increasing(indexOrder(s),indexRows(s)) } by proof { @exact(indexSorted(s)) }
+    #ensures { lawful(indexOrder(s)) } by proof { @exact(indexLaws(s)) }
+    #ensures { indexSize(s) == Size(listSize(indexRows(s))) } by proof { @exact(indexMeasured(s)) }
+    #ensures { Change<K,V>(indexOrder(s),k,w,indexRows(s),result.second,indexRows(result.first)) } by proof {
+        @exact(adjust(s.order,k,w,s.data.page).answer.correct(s.laws,List.nil<Entry<K,V>>,True.intro,s.sorted))
+    }
+    #ensures { increasing(indexOrder(result.first),indexRows(result.first)) } by proof { @exact(indexSorted(result.first)) }
+    #ensures { lawful(indexOrder(result.first)) } by proof { @exact(indexLaws(result.first)) }
+    #ensures { indexSize(result.first) == Size(listSize(indexRows(result.first))) } by proof { @exact(indexMeasured(result.first)) }
+    #ensures { indexOrder(result.first) == indexOrder(s) } by proof { @exact(refl) }
+    #ensures { indexSize(result.first) == sizeAfterChange(indexSize(s),w,result.second) } by proof { @exact(refl) } {
+    val update = adjust(s.order,k,w,s.data.page)
+    val d = update.answer
+    val ok = d.correct(s.laws,List.nil<Entry<K,V>>,True.intro,s.sorted)
+    val next = IndexState.store<K,V>(s.order,sizeAfterChange(s.count,w,d.prior),d.after,finish(update.edit),
+        s.laws,sortedChange(s,k,w,d.prior,d.after(List.nil<Entry<K,V>>),ok),
+        measuredChange(s,k,w,d.prior,d.after(List.nil<Entry<K,V>>),ok))
+    return (next,d.prior)
+}
+
+private fun gather<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>,tail: List<A>): List<A> #transparent = when (t) {
+    case Page.leaf => tail
+    case Page.two(n,a,b,l,x,r) => gather(l,List.cons(x,gather(r,tail)))
+    case Page.three(n,a,b,c,l,x,m,y,r) => gather(l,List.cons(x,gather(m,List.cons(y,gather(r,tail)))))
+}
+
+private theorem gathered<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>):
+    (tail: List<A>) -> gather(t,tail) == f(tail) by proof {
+    @induct(t) {
+        case Page.leaf => { @intro(tail) @exact(refl) }
+        case Page.two(n,a,b,l,x,r) with il,ir => {
+            @intro(tail)
+            @exact(eqTrans(gather(l,List.cons(x,gather(r,tail))),a(List.cons(x,gather(r,tail))),a(List.cons(x,b(tail))),
+                il(List.cons(x,gather(r,tail))),congrArg({ ys: List<A> -> a(List.cons(x,ys)) },gather(r,tail),b(tail),ir(tail))))
+        }
+        case Page.three(n,a,b,c,l,x,m,y,r) with il,im,ir => {
+            @intro(tail)
+            @exact({
+                val right = gather(r,tail)
+                val mid = gather(m,List.cons(y,right))
+                val center = eqTrans(mid,b(List.cons(y,right)),b(List.cons(y,c(tail))),im(List.cons(y,right)),
+                    congrArg({ ys: List<A> -> b(List.cons(y,ys)) },right,c(tail),ir(tail)))
+                eqTrans(gather(l,List.cons(x,mid)),a(List.cons(x,mid)),a(List.cons(x,b(List.cons(y,c(tail))))),
+                    il(List.cons(x,mid)),congrArg({ ys: List<A> -> a(List.cons(x,ys)) },mid,b(List.cons(y,c(tail))),center))
+            })
+        }
+    }
+}
+
+public fun readIndex<K,V>(s: IndexState<K,V>): List<Entry<K,V>>
+    #ensures { result == indexRows(s) } by proof {
+        @exact(gathered(s.data.page,List.nil<Entry<K,V>>))
+    }
+= gather(s.data.page,List.nil<Entry<K,V>>)
