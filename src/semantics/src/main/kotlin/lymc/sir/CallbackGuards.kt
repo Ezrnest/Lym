@@ -2,8 +2,10 @@ package lymc.sir
 
 import lymc.core.CoreKernelException
 import lymc.core.CoreLiteral
+import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.signature.NominalFieldName
 import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirement
 import lymc.signature.RuntimeRequirementArgument
@@ -13,6 +15,7 @@ import lymc.signature.RuntimeRequirementFailure
  * under the public inputs and preceding proofs, without running a new search
  * for a decision in the importing module. */
 object CallbackGuards {
+    val input = LName("lym.program.computation.CallbackInput")
     val family = LName("lym.program.computation.CallbackCheck")
     val decision = LName("lym.program.computation.CallbackDecision")
     val failure = LName("lym.program.computation.CallbackFailure")
@@ -38,6 +41,35 @@ object CallbackGuards {
         return arguments
     }
 
+    fun withInputs(index: LymTerm, observations: List<EffectEntryObservation>): LymTerm =
+        observations.foldRight(index) { observation, body ->
+            val field = (observation.projection as SirHeapProjection.Field).field
+            listOf(body, CorePrelude.natLiteral(observation.parameter.toBigInteger()), CorePrelude.textLiteral(field.owner.value),
+                CorePrelude.textLiteral(field.spelling)).fold(LymTerm.Const(input) as LymTerm, LymTerm::App)
+        }
+
+    internal class Inputs(val body: LymTerm, val paths: List<EffectEntryPath>)
+
+    internal fun inputs(index: LymTerm): Inputs {
+        var rest = index
+        val paths = mutableListOf<EffectEntryPath>()
+        fun text(term: LymTerm): String = ((term as? LymTerm.Literal)?.value as? CoreLiteral.TextValue)?.value ?: reject()
+        while (rest is LymTerm.App) {
+            var root: LymTerm = rest
+            while (root is LymTerm.App) root = root.function
+            if ((root as? LymTerm.Const)?.name != input) break
+            val (head, args) = application(rest)
+            if (args.size != 4 || head.levels.isNotEmpty()) reject()
+            val position = ((args[1] as? LymTerm.Literal)?.value as? CoreLiteral.NatValue)?.value ?: reject()
+            if (position.bitLength() > 31) reject()
+            val field = NominalFieldName(LName(text(args[2])), text(args[3]))
+            paths.add(EffectEntryPath(position.toInt(), SirHeapProjection.Field(field)))
+            rest = args.first()
+        }
+        if (paths.distinct().size != paths.size) reject()
+        return Inputs(rest, paths)
+    }
+
     internal fun split(term: LymTerm): Pair<LymTerm, LymTerm>? {
         val checked = term as? LymTerm.App ?: return null
         val inner = checked.function as? LymTerm.App ?: return null
@@ -46,7 +78,7 @@ object CallbackGuards {
     }
 
     internal fun open(
-        index: LymTerm, parameters: List<LymTerm>, requirements: List<EffectRequirement>,
+        index: LymTerm, parameters: List<LymTerm>, requirements: List<EffectRequirement>, valueCount: Int,
     ): List<EffectRequirement> {
         if (split(index) == null) return requirements
         val result = requirements.toMutableList()
@@ -83,7 +115,9 @@ object CallbackGuards {
                     fields.addFirst(projection.name)
                     root = terms.lastOrNull() ?: reject()
                 }
-                return RuntimeDecisionArgument.Parameter(position(root), fields.toList())
+                val parameter = position(root)
+                return if (parameter < valueCount) RuntimeDecisionArgument.Parameter(parameter, fields.toList())
+                else RuntimeDecisionArgument.Observation(parameter - valueCount, fields.toList())
             }
             val (owner, payload) = error.layer(failure, 2)
             if (owner !is LymTerm.Const || owner.levels.isNotEmpty()) reject()
@@ -95,7 +129,7 @@ object CallbackGuards {
                     argument -> {
                         if (values.size != 3) reject()
                         val value = values[1]
-                        if (value is LymTerm.BVar) RuntimeRequirementArgument.Parameter(position(value))
+                        if (value is LymTerm.BVar) RuntimeRequirementArgument.Parameter(position(value).takeIf { it < valueCount } ?: reject())
                         else RuntimeRequirementArgument.Literal(value)
                     }
                     text -> {

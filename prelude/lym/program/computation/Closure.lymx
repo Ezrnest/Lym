@@ -50,6 +50,9 @@ public inductive class CallbackRange<lower: Prop, upper: Prop>: Prop {}
 
 // Caller checks are indexed by the executable decision and the signed
 // failure payload. The worker itself receives only the resulting proof.
+// An entry field is checked against the selected value parameter at each
+// application. Its logical value follows the data in the argument packet.
+public inductive class CallbackInput<E: Type, parameter: Nat, owner: String, key: String>: Type {}
 public inductive class CallbackCheck<E: Type, P: Prop>: Type {}
 // A checked return has a dependent pair as its reply. The marker distinguishes
 // it from a user-authored callback returning a Subtype as ordinary data.

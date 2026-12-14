@@ -924,11 +924,13 @@ private fun callbackHeapLaw(
     val clauses = declaration.contractPosts((0 until parameter).reversed().map(::bound)).map {
         it.observedExit()?.also(record) ?: throw CoreKernelException("a callback needs a checked exit observation")
     }
-    val posts = CompletionCallPosts(clauses, layouts)
+    val paths = declaration.entryObservations.map { EffectEntryPath(parameter + it.parameter, it.projection) }
+    val posts = CompletionCallPosts(clauses, layouts, paths)
     val inputs = body.arguments.parameterTypes.take(parameter) + declaration.parameterTypes
     val receivers = clauses.flatMap { it.observations }.mapNotNullTo(sortedSetOf()) {
         (it.receiver as? SirHeapReceiver.Parameter)?.index
     }
+    receivers.addAll(paths.map { it.parameter })
     val entries = receivers.associateWith { position ->
         admissions.layoutOf(inputs[position]) ?: throw CoreKernelException("callback observation needs a known receiver layout")
     }

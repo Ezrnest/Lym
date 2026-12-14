@@ -678,8 +678,6 @@ internal class ElaboratedEffectBody(
     }
 }
 
-private fun EffectCallbackType.Shape.callArguments() = EffectArgumentTelescope(parameterTypes, requirements)
-
 internal fun prepareEffectSource(
     declaration: FunDecl,
     name: LName,
@@ -705,7 +703,7 @@ internal fun prepareEffectSource(
             typeParameters.size until parameters.bindings.size, terms, kernel.typeQueries(),
             { scope, receiver, member -> resolveNominalField(kernel, scope, receiver, member, nominalField) }, SirHeapPhase.ENTRY)
         val bound = terms.bindRequirements(declaration, plan.scope, runtimeFailure, entryObservationCount = plan.observations.size)
-        val entry = plan.closeEntryRequirements(bound, kernel)
+        val entry = plan.closeEntryRequirements(bound, kernel.typeQueries())
         Triple(entry.requirements.scope, entry.requirements.clauses.map { clause ->
             EffectRequirement(clause.declaration.name, clause.proposition, clause.declaration.runtime)
         }, entry.observations)
@@ -3405,7 +3403,8 @@ internal fun elaborateEffectBody(
             // These parameters and the dependent reply came from the already elaborated outer telescope.
             val lifted = prepareEffectSource(function, worker, childTerms, parameters, result, kernel, exceptionClass, nominalField,
                 inheritedArguments = shape.takeIf { it.workerRequirements.isNotEmpty() }?.let {
-                    EffectArgumentTelescope(it.parameterTypes, it.workerRequirements)
+                    EffectArgumentTelescope(it.parameterTypes, it.workerRequirements,
+                        entryObservations = it.entryObservations.map { path -> path.copy(parameter = captures.size + path.parameter) })
                 },
                 inheritedUniverses = prepared.universeParameters + terms.usedUniverses())
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,

@@ -36,13 +36,13 @@ import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
 import lymc.signature.preludeMember
 import lymc.sir.AdaptedEffectCallback
-import lymc.sir.CallableContract
 import lymc.sir.EffectCallOperands
 import lymc.sir.EffectCleanupBack
 import lymc.sir.EffectCleanupExit
 import lymc.sir.EffectCleanupOperands
 import lymc.sir.EffectCallSignature
 import lymc.sir.EffectCallInstance
+import lymc.sir.EffectEntryObservation
 import lymc.sir.RuntimeGuardCallee
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectIterationResult
@@ -264,7 +264,7 @@ private class CheckedEntryRead(val requirement: Int, private val receiver: LymTe
 }
 
 /** Observations remain current on the checked entrance from the first request to its selected call. */
-private class ObservedCallEntrance(val target: RuntimeGuardCallee.Effect, arguments: EffectArgumentTelescope) {
+private class ObservedCallEntrance(val target: RuntimeGuardCallee, arguments: EffectArgumentTelescope) {
     val readOrder = buildMap {
         for (requirement in arguments.requirements.indices) {
             for (position in arguments.observationPositionsForRequirement(requirement).sorted()) putIfAbsent(position, requirement)
@@ -589,12 +589,6 @@ internal fun checkEffectProgramCorrespondence(
         callees.keys.any { calledFieldAdmissions(it).isNotEmpty() } ||
         effectTerminators(sir.blocks).any { it is SirEffectTerminator.InvokeCallback }
 
-    fun rejectUncheckedObservationCall(target: LName, arguments: EffectArgumentTelescope, contract: CallableContract? = null) {
-        if (arguments.entryObservations.isNotEmpty() || contract?.entryObservations?.isNotEmpty() == true) {
-            reject("call to '$target' has unchecked entry heap observations")
-        }
-    }
-
     fun operands(term: LymTerm, head: LymTerm, count: Int): List<LymTerm> {
         fun headName() = checkNotNull(nominalTypeHead(head)).name
         var target = term
@@ -700,7 +694,6 @@ internal fun checkEffectProgramCorrespondence(
     for (instance in directTargets) {
         val name = instance.target
         val callee = directCalls[instance] ?: reject("no checked direct call instance of '$name'")
-        if (instance in callbacks) rejectUncheckedObservationCall(name, callee.arguments, callee.contract)
         val outcomeCarrier = callee.outcomeCarrier(coreCarrier)
         val family = callee.registeredResultFamily(argumentAccessor, outcomeCarrier, workUniverse)
         if (sortOf(authoredTypeContext, family.domain)?.leq(workUniverse.succ()) != true ||
@@ -1378,6 +1371,60 @@ internal fun checkEffectProgramCorrespondence(
                 }
                 val site = EffectConstructionSite(block.end, value)
                 constructions.getOrPut(site, ::mutableListOf).add(CheckedEffectValueType(scope, kernel.infer(scope, term)))
+            }
+            fun observationArguments(target: RuntimeGuardCallee): EffectArgumentTelescope? {
+                if (target !is RuntimeGuardCallee.Callback) return authoredObservationArguments(target)
+                val handle = localOperand(target.handle) ?: reject("entry observation needs the actual callback handle")
+                val shape = EffectCallbackType.shape(kernel.whnf(scope, kernel.infer(scope, handle)))
+                    ?: reject("entry observation needs a checked callback signature")
+                return shape.takeIf { it.entryObservations.isNotEmpty() }?.callArguments()
+            }
+            fun checkEntry(
+                target: RuntimeGuardCallee, declaredObservations: List<EffectEntryObservation>,
+                observations: List<LymTerm>, operands: List<SirValue>, receiverOperand: SirValue.Local? = null,
+                receiver: LymTerm.BVar? = null,
+            ): Map<Int, CheckedEntryRead> {
+                val entryReads = observationEntrance?.reads.orEmpty()
+                if (declaredObservations.isNotEmpty() || observations.isNotEmpty() || observationEntrance != null) {
+                    if (observations.size != declaredObservations.size ||
+                        observationEntrance != null && (observationEntrance.target != target || entryReads.size != declaredObservations.size)) {
+                        reject("call to '${target.name}' needs its own checked entry heap observations")
+                    }
+                    for ((position, observation) in declaredObservations.withIndex()) {
+                        val receiverLocal = if (receiver != null && observation.parameter == 0) receiverOperand else {
+                            val argument = if (receiver == null) observation.parameter else observation.parameter - 1
+                            operands.getOrNull(argument) as? SirValue.Local
+                        }
+                        val received = observations[position]
+                        val read = entryReads[position]
+                        if (read == null) {
+                            val field = (observation.projection as? SirHeapProjection.Field)?.field
+                            val latest = if (receiverLocal == null || field == null) null else fieldsBefore(index)(receiverLocal, field)
+                            if (latest == null) reject("call to '${target.name}' needs a current field observation")
+                            if (!kernel.isDefEq(scope, kernel.infer(scope, received), latest.at(scopeSize), received)) {
+                                reject("call changes the current entry heap observation")
+                            }
+                        } else {
+                            val actualReceiver = if (receiver != null && observation.parameter == 0) receiver
+                                else receiverLocal?.let(::availableOperand)
+                            if (actualReceiver != read.receiverAt(scopeSize)) {
+                                reject("entry heap observation changes the actual call receiver")
+                            }
+                            if (!read.isReply(received, scopeSize)) reject("call changes the actual entry heap observation reply")
+                        }
+                    }
+                }
+                return entryReads
+            }
+            fun consumeEntry(end: SirEffectTerminator, entryReads: Map<Int, CheckedEntryRead>) {
+                if (observationEntrance != null) {
+                    val matched = generateSequence(guardEntrance, ActiveRuntimeGuard::preceding)
+                        .filter { it.matchedCall?.site === end }.map { it.requirementIndex }.toSet()
+                    if (entryReads.values.any { it.requirement !in matched }) {
+                        reject("entry heap observation does not reach its signed runtime guard")
+                    }
+                    observationEntrance.consumed = true
+                }
             }
             fun noteGuardedCall(
                 site: SirEffectTerminator, callee: RuntimeGuardCallee, actuals: List<LymTerm>, operands: List<SirValue>,
@@ -2335,8 +2382,9 @@ internal fun checkEffectProgramCorrespondence(
                                         ?: reject("runtime guard has no matching callback premise")
                                     val runtime = requirement.runtime
                                         ?: reject("runtime guard needs a signed callback decision")
-                                    RuntimeGuardTarget(callee, view.parameterTypes.size + guard.requirementIndex, 0,
-                                        view.parameterTypes.size + view.requirements.size, requirement.proposition, runtime)
+                                    val dataCount = view.parameterTypes.size + view.entryObservations.size
+                                    RuntimeGuardTarget(callee, dataCount + guard.requirementIndex, 0,
+                                        dataCount + view.requirements.size, requirement.proposition, runtime)
                                 } else runtimeGuardTargets[checkNotNull(marked)] ?: reject("runtime guard has no visible checked callee")
                                 if (guardEntrance != null && (guardEntrance.target.callee != target.callee ||
                                         target.proofPosition <= guardEntrance.proofPosition)) {
@@ -2345,7 +2393,7 @@ internal fun checkEffectProgramCorrespondence(
                                 if (observationEntrance != null && observationEntrance.target != target.callee) {
                                     reject("entry heap observations must belong to the same checked call as its guard")
                                 }
-                                authoredObservationArguments(target.callee)?.let { arguments ->
+                                observationArguments(target.callee)?.let { arguments ->
                                     val reads = observationEntrance?.reads.orEmpty()
                                     val required = arguments.observationPositionsForRequirement(guard.requirementIndex)
                                     if (!reads.keys.containsAll(required) || reads.values.any { it.requirement > guard.requirementIndex }) {
@@ -2743,36 +2791,8 @@ internal fun checkEffectProgramCorrespondence(
                             actual.add(proof)
                         }
                     }
-                    val entryReads = observationEntrance?.reads.orEmpty()
-                    if (declaredObservations.isNotEmpty() || decoded.observations.isNotEmpty() || observationEntrance != null) {
-                        if (authoredArguments == null || decoded.observations.size != declaredObservations.size ||
-                            observationEntrance != null && (observationEntrance.target != target || entryReads.size != declaredObservations.size)) {
-                            reject("call to '${end.target}' needs its own checked entry heap observations")
-                        }
-                        for ((position, observation) in declaredObservations.withIndex()) {
-                            val receiverLocal = if (receiver != null && observation.parameter == 0) receiverOperand else {
-                                val argument = if (receiver == null) observation.parameter else observation.parameter - 1
-                                end.arguments.getOrNull(argument) as? SirValue.Local
-                            }
-                            val received = decoded.observations[position]
-                            val read = entryReads[position]
-                            if (read == null) {
-                                val field = (observation.projection as? SirHeapProjection.Field)?.field
-                                val latest = if (receiverLocal == null || field == null) null else fieldsBefore(index)(receiverLocal, field)
-                                if (latest == null) reject("call to '${end.target}' needs a current field observation")
-                                if (!kernel.isDefEq(scope, kernel.infer(scope, received), latest.at(scopeSize), received)) {
-                                    reject("call changes the current entry heap observation")
-                                }
-                            } else {
-                                val actualReceiver = if (receiver != null && observation.parameter == 0) receiver
-                                    else receiverLocal?.let(::availableOperand)
-                                if (actualReceiver != read.receiverAt(scopeSize)) {
-                                    reject("entry heap observation changes the actual call receiver")
-                                }
-                                if (!read.isReply(received, scopeSize)) reject("call changes the actual entry heap observation reply")
-                            }
-                        }
-                    }
+                    val entryReads = checkEntry(target, declaredObservations, decoded.observations, end.arguments,
+                        receiverOperand, receiver)
                     val reply = when {
                         virtual != null -> virtual.resultFor(decoded.values)
                         peer != null -> declaredReply.instantiateArguments(decoded.values)
@@ -2791,14 +2811,7 @@ internal fun checkEffectProgramCorrespondence(
                             reject("runtime guard success does not supply evidence to its checked call")
                         }
                     }
-                    if (observationEntrance != null) {
-                        val matched = generateSequence(guardEntrance, ActiveRuntimeGuard::preceding)
-                            .filter { it.matchedCall?.site === end }.map { it.requirementIndex }.toSet()
-                        if (entryReads.values.any { it.requirement !in matched }) {
-                            reject("entry heap observation does not reach its signed runtime guard")
-                        }
-                        observationEntrance.consumed = true
-                    }
+                    consumeEntry(end, entryReads)
                     val escapingType = if (peer != null) {
                         if (end.target !in escapingPeers) null else peer.coreErrorType as? LymTerm.Const
                             ?: reject("escaping recursive call needs a checked exception carrier")
@@ -2919,7 +2932,7 @@ internal fun checkEffectProgramCorrespondence(
                     val view = EffectCallbackType.shape(candidate[2])?.takeIf { it.hasSupportedBound }
                         ?: reject("callback binding needs a supported public exception bound")
                     val boundType = view.errorType
-                    if (EffectCallbackType.hasContract(boundType)) {
+                    if (EffectCallbackType.hasContract(boundType) || callback.signature.arguments.entryObservations.isNotEmpty()) {
                         ReferencePublication.checkCallback(kernel, scope, view, nominalAt)
                         checkCallbackContract(kernel, scope, view, callees.getValue(end.target), end.instance,
                             scopeSize - typeScope, captures)
@@ -3002,10 +3015,14 @@ internal fun checkEffectProgramCorrespondence(
                     val arguments = packetArguments.take(shape.parameterTypes.size)
                     ReferencePublication.checkCallback(kernel, scope, shape, nominalAt)
                     if (publication != null) publication.invokeCallback(shape.bounds?.protectedAt(arguments).orEmpty(), ::authoredParameter)
+                    val target = RuntimeGuardCallee.Callback(end.handle)
+                    val entryReads = checkEntry(target, shape.entryObservations, packetArguments.subList(arguments.size,
+                        arguments.size + shape.entryObservations.size), end.arguments)
                     if (guardEntrance != null) {
-                        noteGuardedCall(end, RuntimeGuardCallee.Callback(end.handle), packetArguments, end.arguments)
+                        noteGuardedCall(end, target, packetArguments, end.arguments, entryReads = entryReads)
                         if (guardEntrance.matchedCall?.site !== end) reject("runtime guard needs its checked callback invocation")
                     }
+                    consumeEntry(end, entryReads)
                     if (end.arguments.size != arguments.size) reject("callback invocation changes the authored argument count")
                     for ((source, actual) in end.arguments.zip(arguments)) checkReturnValue(source, actual, "callback invocation changes an argument")
                     val domains = shape.parameterTypes.mapIndexed { slot, type ->
@@ -4045,9 +4062,8 @@ internal fun checkEffectProgramCorrespondence(
                                     else checkValue(source, args[4], "field write changes its SIR operand")
                                 }
                                 markedRead?.let { marked ->
-                                    val target = marked.guard.target as? RuntimeGuardCallee.Effect
-                                        ?: reject("entry heap observation needs a checked effect call")
-                                    val layout = authoredObservationArguments(target)
+                                    val target = marked.guard.target
+                                    val layout = observationArguments(target)
                                         ?: reject("entry heap observation needs a signed observation path")
                                     val entrance = observationEntrance ?: ObservedCallEntrance(target, layout).also { observedCall = it }
                                     val requirement = marked.guard.requirementIndex

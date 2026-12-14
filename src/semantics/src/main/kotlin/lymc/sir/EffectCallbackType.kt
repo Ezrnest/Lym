@@ -18,6 +18,7 @@ import lymc.core.level
 import lymc.core.max
 import lymc.core.normalize
 import lymc.core.substituteParams
+import lymc.core.succ
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 
@@ -40,7 +41,7 @@ object EffectCallbackType {
         callbackApplication(CallbackBounds.family, 2)?.takeIf { it.first.isEmpty() }?.second
 
     private fun LymTerm.withoutGuards(): LymTerm {
-        var index = boundsLayer()?.first() ?: this
+        var index = CallbackGuards.inputs(boundsLayer()?.first() ?: this).body
         while (true) index = CallbackGuards.split(index)?.first ?: return index
     }
 
@@ -58,6 +59,7 @@ object EffectCallbackType {
 
     fun hasContract(index: LymTerm): Boolean =
         index.contractLayer() != null || index.boundsLayer() != null || CallbackGuards.split(index) != null ||
+            CallbackGuards.inputs(index).paths.isNotEmpty() ||
             index.callbackApplication(certified, 1) != null
 
     val packet = LName("lym.core.Sigma")
@@ -108,6 +110,15 @@ object EffectCallbackType {
         val requirements: List<EffectRequirement>,
     ) {
         val parameterTypes: List<LymTerm> = cells.map(Cell::domain)
+
+        fun observations(paths: List<EffectEntryPath>): List<EffectEntryObservation> {
+            val count = cells.size - paths.size
+            return paths.mapIndexed { index, path ->
+                if (path.parameter !in 0 until count) throw CoreKernelException("invalid callback entry receiver")
+                val cell = cells[count + index]
+                EffectEntryObservation(path.parameter, path.projection, cell.domain, cell.levels.first().succ())
+            }
+        }
 
         fun weakenAmbient(count: Int): Packet = if (count == 0 || type.maxLooseBVarIndex < 0) this else
             transform({ term, depth -> term.weaken(count, depth) })
@@ -276,13 +287,14 @@ object EffectCallbackType {
         private val result: LymTerm,
         private val resultRank: CoreLevel,
         requirements: List<EffectRequirement> = emptyList(),
+        observations: List<EffectEntryObservation> = emptyList(),
     ) {
-        val layout = Packet.of(parameters, requirements)
+        val layout = Packet.of(parameters + observations.map { CoreBinding(null, it.type) to effectPayloadUniverse(it.sort) }, requirements)
         private val count = parameters.size
 
         fun family(accessor: (LName) -> LName): LymTerm.Lam {
             val body = result.withoutInnerBinders(count)?.weaken(1)
-                ?: result.instantiateArguments(layout.weakenAmbient(1).unpack(bound(0), accessor, includeProofs = false),
+                ?: result.instantiateArguments(layout.weakenAmbient(1).unpack(bound(0), accessor, includeProofs = false).take(count),
                     addedBinders = 1)
             return LymTerm.Lam("arguments", layout.type, body)
         }
@@ -309,7 +321,7 @@ object EffectCallbackType {
             while (true) {
                 val (rest, clause) = current.contractLayer() ?: break
                 var goal = clause
-                repeat(parameterTypes.size + requirements.size + 1) {
+                repeat(layout.parameterTypes.size + requirements.size + 1) {
                     goal = (goal as? LymTerm.Pi)?.codomain
                         ?: throw CoreKernelException("a callback postcondition needs its full invocation telescope")
                 }
@@ -326,17 +338,21 @@ object EffectCallbackType {
 
         /** Captures and outer parameters precede the callback data in a lifted worker. */
         fun contractPosts(prefix: List<LymTerm>): List<SirEffectPost> = clauses().map { (heap, goal) ->
-            if (heap) CallbackHeapContract.decode(goal, prefix, parameterTypes.size, requirements.size)
+            if (heap) CallbackHeapContract.decode(goal, prefix, parameterTypes.size, entryObservations.size + requirements.size)
             else SirValuePost(goal)
         }
 
         val argumentType: LymTerm get() = layout.type
         val argumentUniverse: CoreLevel get() = layout.rank
         val payloadUniverse: CoreLevel get() = argumentUniverse.max(resultUniverse)
-        val parameterTypes: List<LymTerm> get() = layout.parameterTypes
+        private val inputs = CallbackGuards.inputs(errorType.boundsLayer()?.first() ?: errorType)
+        val entryObservations = layout.observations(inputs.paths)
+        val parameterTypes: List<LymTerm> = layout.parameterTypes.dropLast(entryObservations.size)
         val workerRequirements: List<EffectRequirement> get() = layout.requirements
-        val requirements: List<EffectRequirement> = CallbackGuards.open(errorType.boundsLayer()?.first() ?: errorType,
-            layout.parameterTypes, layout.requirements)
+        val requirements: List<EffectRequirement> = CallbackGuards.open(inputs.body, layout.parameterTypes,
+            layout.requirements, parameterTypes.size)
+        fun callArguments(): EffectArgumentTelescope =
+            EffectArgumentTelescope(parameterTypes, requirements, entryObservations = entryObservations)
         val independentResult: LymTerm? get() = resultFamily.body.withoutInnerBinders(1)
 
         fun handleType(): LymTerm =
@@ -375,7 +391,7 @@ object EffectCallbackType {
         fun repackFrom(
             source: Shape, types: CoreTypeQueries, scope: CoreContext, accessor: (LName) -> LName,
         ): LymTerm.Lam? {
-            if (source.parameterTypes.size != parameterTypes.size) return null
+            if (source.parameterTypes.size != parameterTypes.size || inputs.paths != source.inputs.paths) return null
             // A view whose caller may execute both sets of checks must retain
             // the published order, checker instances and failure payloads.
             val offeredChecks = source.requirements.mapNotNull { it.runtime }
@@ -387,11 +403,12 @@ object EffectCallbackType {
             val target = weaken(1)
             val actual = source.weaken(1)
             val publicFields = target.layout.unpack(bound(0), accessor)
-            val fields = publicFields.take(parameterTypes.size).toMutableList()
-            for (position in parameterTypes.indices) {
+            val dataCount = layout.parameterTypes.size
+            val fields = publicFields.take(dataCount).toMutableList()
+            for (position in 0 until dataCount) {
                 val prefix = fields.subList(0, position)
-                val from = actual.parameterTypes[position].instantiateArguments(prefix)
-                val to = target.parameterTypes[position].instantiateArguments(prefix)
+                val from = actual.layout.parameterTypes[position].instantiateArguments(prefix)
+                val to = target.layout.parameterTypes[position].instantiateArguments(prefix)
                 if (!types.isTypeDefEq(local, from, to)) return null
             }
             // Match on the instantiated proposition. A source may need only a
@@ -399,10 +416,10 @@ object EffectCallbackType {
             for (requirement in actual.requirements) {
                 val goal = requirement.proposition.instantiateArguments(fields)
                 val evidence = target.requirements.indices.firstOrNull { index ->
-                    val prefix = publicFields.subList(0, parameterTypes.size + index)
+                    val prefix = publicFields.subList(0, dataCount + index)
                     types.isTypeDefEq(local, goal, target.requirements[index].proposition.instantiateArguments(prefix))
                 } ?: return null
-                fields.add(publicFields[parameterTypes.size + evidence])
+                fields.add(publicFields[dataCount + evidence])
             }
             val packed = actual.pack(fields)
             val result = target.resultAt(bound(0))
@@ -456,14 +473,18 @@ object EffectCallbackType {
 
     private fun Packet.shape(result: LymTerm.Lam, resultUniverse: CoreLevel, error: LymTerm): Shape? {
         val authored = if (requirements.isEmpty() || result.body.withoutInnerBinders(1) != null) null
-            else dataResult(result) ?: return null
+            else {
+                val count = CallbackGuards.inputs(error.boundsLayer()?.first() ?: error).paths.size
+                dataResult(result)?.withoutInnerBinders(count) ?: return null
+            }
         return Shape(this, result, resultUniverse, error, authored)
     }
 
     fun callable(
         parameters: List<Pair<CoreBinding, CoreLevel>>, result: LymTerm, resultRank: CoreLevel,
-        errorType: LymTerm, requirements: List<EffectRequirement> = emptyList(), accessor: (LName) -> LName,
-    ): LymTerm = Signature(parameters, result, resultRank, requirements).handleType(accessor, errorType)
+        errorType: LymTerm, requirements: List<EffectRequirement> = emptyList(),
+        observations: List<EffectEntryObservation> = emptyList(), accessor: (LName) -> LName,
+    ): LymTerm = Signature(parameters, result, resultRank, requirements, observations).handleType(accessor, errorType)
 
     private fun LymTerm.callbackApplication(name: LName, arity: Int): Pair<List<CoreLevel>, List<LymTerm>>? {
         val arguments = ArrayDeque<LymTerm>(arity)

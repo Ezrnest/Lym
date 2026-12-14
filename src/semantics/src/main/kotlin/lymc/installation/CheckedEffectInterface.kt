@@ -6,6 +6,7 @@ import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.bound
+import lymc.core.equivalentTo
 import lymc.core.firstUniverseParameterOutside
 import lymc.core.instantiateArgumentsUnder
 import lymc.core.instantiateLevels
@@ -136,7 +137,10 @@ class CheckedEffectInterface private constructor(
             val parameters = List(convention.explicitParameterCount - convention.genericParameterCount) { takeBinder() }
             val callbacks = linkedMapOf<Int, EffectCallbackType.Shape>()
             val parameterSorts = parameters.mapIndexed { position, binder ->
-                checkedCallbackShape(kernel, prefix, binder.domain)?.let { callbacks[position] = it }
+                checkedCallbackShape(kernel, prefix, binder.domain)?.let { shape ->
+                    shape.checkEntryProjections(kernel, prefix, observationLayouts)
+                    callbacks[position] = shape
+                }
                 val sort = kernel.whnf(prefix, kernel.infer(prefix, binder.domain)) as? LymTerm.Sort
                     ?: throw CoreKernelException("invalid parameter type in public effect signature '${signature.name}'")
                 prefix = prefix.extend(binder.nameHint, binder.domain)
@@ -192,6 +196,25 @@ class CheckedEffectInterface private constructor(
             }
             return CheckedEffectInterface(arguments, authoredResult, contract, universes, errorBound, kernel)
         }
+    }
+}
+
+/** A callback need not be invoked by the declaration that exports it. Independently
+ * check its hidden packet cells even when no invocation supplies a concrete read. */
+internal fun EffectCallbackType.Shape.checkEntryProjections(
+    kernel: LymKernel, scope: CoreContext, layouts: HeapObservationLayouts?,
+) {
+    if (entryObservations.isEmpty()) return
+    var context = parameterTypes.fold(scope) { current, type -> current.extend(null, type) }
+    for (input in entryObservations) {
+        val receiver = bound(context.size - scope.size - 1 - input.parameter)
+        val type = layouts?.type(context, input.projection, kernel.infer(context, receiver))
+            ?: throw CoreKernelException("callback entry observation requires a checked receiver layout")
+        val sort = kernel.whnf(context, kernel.infer(context, type)) as? LymTerm.Sort
+        if (sort?.level?.equivalentTo(input.sort) != true || !kernel.isTypeDefEq(context, type, input.type)) {
+            throw CoreKernelException("callback entry observation changes the type or sort of the checked projection")
+        }
+        context = context.extend(null, input.type)
     }
 }
 

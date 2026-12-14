@@ -32,7 +32,7 @@ internal class CallbackInvocation(
     private val slot = scope.size
     private val shape = checkNotNull(workers.body.arguments.callbackShapeAt(parameter,
         (first until handle).map(scope::termAt), typeSlots.map(scope::termAt)))
-    private val domains = shape.parameterTypes + shape.requirements.map { it.proposition }
+    private val domains = shape.callArguments().workerDomains
     val entered = domains.fold(scope) { at, domain -> at.extend(null, domain) }
     val system = workers.systemAt(entered)
     val error = workers.errorAt(entered)
@@ -50,7 +50,7 @@ internal class CallbackInvocation(
     private fun arguments(context: CoreContext, supplied: List<LymTerm>): EffectCallPacketArguments {
         val count = parameter + shape.parameterTypes.size
         return EffectCallPacketArguments(typeSlots.map(context::termAt),
-            (first until handle).map(context::termAt) + supplied, 0, count, count)
+            (first until handle).map(context::termAt) + supplied, 0, count, count + shape.entryObservations.size)
     }
 
     fun quantify(statement: LymTerm): LymTerm = domains.foldRight(statement, LymTerm::Pi)

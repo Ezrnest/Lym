@@ -196,7 +196,10 @@ internal class PlannedDeclarationHeapObservations(
 ) {
     private val sourceDepth = source.bindings.size
     data class Closed(val observations: List<SirHeapObservation>, val proposition: LymTerm)
-    data class EntryRequirements(val observations: List<EffectEntryObservation>, val requirements: BoundCallRequirements)
+    class EntryRequirements(
+        val observations: List<EffectEntryObservation>, val requirements: BoundCallRequirements,
+        val compactDecision: (LymTerm, Int) -> LymTerm = { decision, _ -> decision },
+    )
 
     fun domain(observation: SirHeapObservation): LymTerm {
         val offset = observations.indexOf(observation)
@@ -209,7 +212,7 @@ internal class PlannedDeclarationHeapObservations(
     }
 
     /** Retain the logical values referenced by a checked premise or its signed runtime decision. */
-    fun closeEntryRequirements(elaborated: BoundCallRequirements, kernel: LymKernel): EntryRequirements {
+    fun closeEntryRequirements(elaborated: BoundCallRequirements, kernel: CoreTypeQueries): EntryRequirements {
         if (observations.isEmpty()) return EntryRequirements(emptyList(), elaborated)
         check(observations.all { it.phase == SirHeapPhase.ENTRY })
         val used = BooleanArray(observations.size)
@@ -289,7 +292,9 @@ internal class PlannedDeclarationHeapObservations(
             closed = closed.extend(requirement.declaration.name, proposition).withFact(bound(0))
             requirement
         }
-        return EntryRequirements(entry, BoundCallRequirements(closed, clauses))
+        return EntryRequirements(entry, BoundCallRequirements(closed, clauses)) { decision, index ->
+            compact(decision, observations.size, index)
+        }
     }
 }
 

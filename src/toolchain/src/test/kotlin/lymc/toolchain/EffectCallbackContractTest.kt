@@ -132,6 +132,47 @@ class EffectCallbackContractTest {
         }
     }
 
+    @Test fun currentCallbackPremisesCanBeProvedOnlyUntilTheNextAliasedWrite() {
+        val file = root.resolve("calls").createDirectories().resolve("Current.lym")
+        val source = """
+            package calls
+            import lym.core.*
+            public class Cell(var n: Nat, var other: Nat)
+            public class Failed(var code: Nat): RuntimeException("guard")
+            public type Start = fun(c: Cell): Nat #nothrow #requires { active: c.n == 0 } else throw Failed(41)
+            public fun apply(c: Cell, op: Start): Nat #nothrow =
+                try { op(c) } catch { case caught: Failed => caught.code }
+            public fun inc(c: Cell): Nat #nothrow #requires { c.n == 0 } else throw Failed(41) {
+                c.n = Nat.Succ(c.n)
+                return c.n
+            }
+            public fun entry(): List<Nat> #nothrow {
+                val c = Cell(0,0)
+                val f: Start = inc
+                return [apply(c,f),apply(c,f),c.n]
+            }
+            public fun known(c: Cell,f: Start): Nat #nothrow #requires static { c.n == 0 } {
+                val alias = c
+                return f(c)
+            }
+            public type Other = fun(c: Cell): Nat #nothrow #requires { c.n == 0 } else throw Failed(41)
+            public fun forward(f: Start): Other #nothrow = f
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root)).selectExport("calls.entry")
+            for (bad in listOf(
+                source.replace("return f(c)", "alias.n = 1; return f(c)"),
+                source.replaceFirst("requires { c.n == 0 }", "requires { c.other == 0 }"),
+                source.replace("Other = fun(c: Cell): Nat #nothrow #requires { c.n",
+                    "Other = fun(c: Cell): Nat #nothrow #requires { c.other"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun indexedAccessRetainsTheActualArrayAndHalfOpenEndpoints() {
         val file = root.resolve("slices").createDirectories().resolve("Library.lym")
         val source = """

@@ -246,6 +246,67 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { assertEquals("[41, 3, 0, 9, 5, 7, 2, 6]", it.display()) }
     }
 
+    @Test fun callbackDecisionsReadOnlyTheReachedFieldsAtEachCallAcrossLibraries() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Guards.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            public class Slot(private var current: Nat) {
+                public ghost val value: Nat = this.current
+                public fun take(): Nat #nothrow #requires { this.value == 0 } {
+                    this.current = 1
+                    return this.current
+                }
+            }
+            public class Denied(var code: Nat): RuntimeException("denied")
+            public type Open = fun(s: Slot): Nat #nothrow #requires { s.value == 0 } else throw Denied(29)
+            public class Cell(var n: Nat, var other: Nat)
+            public class Failed(var code: Nat): RuntimeException("guard")
+            public type Start = fun(c: Cell): Nat #nothrow #terminating #reads {c} #modifies {c.n}
+                #requires { active: c.n == 0 } else throw Failed(41)
+                #requires { other: c.other == 0 } else throw Failed(42)
+                #ensures { c.n == Nat.Succ(old(c.n)) }
+            public fun apply(c: Cell, op: Start): Nat #nothrow =
+                try { op(c) } catch { case caught: Failed => caught.code }
+            public fun pre(c: Cell, op: Start): Nat #terminating #nothrow #reads {c} #modifies {c.n}
+                #requires static { c.n == 0 } #requires static { c.other == 0 }
+                #ensures { c.n == Nat.Succ(old(c.n)) } = op(c)
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"),
+            listOf("cells.apply", "cells.pre", "cells.Slot.take"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        client.writeText("""
+            package use
+            import lym.core.*
+            import cells.*
+            public fun use(s: Slot, read: Open): Nat #nothrow =
+                try { read(s) } catch { case caught: Denied => caught.code }
+            public fun entry(): List<Nat> #nothrow {
+                val read: Open = { s -> s.take() }
+                val slot = Slot(0)
+                val c = Cell(0,0)
+                val alias = c
+                val f: Start = { x -> { x.n = Nat.Succ(x.n); x.n } }
+                val a = apply(c,f)
+                alias.other = 9
+                val b = apply(c,f)
+                val after = c.n
+                alias.n = 0
+                val d = apply(c,f)
+                return [a,b,after,d,c.n,use(slot,read),use(slot,read)]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("use.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("[1, 41, 1, 42, 0, 1, 29]", it.display()) }
+    }
+
     @Test fun publishedCallbackGuardsRunInOrderBeforeBodyEntry() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("guards").createDirectories().resolve("Library.lym")

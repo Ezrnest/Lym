@@ -20,6 +20,14 @@ internal fun checkCallbackContract(
     kernel: LymKernel, scope: CoreContext, view: EffectCallbackType.Shape, worker: EffectCallSignature,
     instance: EffectCallInstance, added: Int, captures: List<LymTerm>,
 ) {
+    val inputs = worker.arguments.entryObservations
+    if (view.entryObservations.size != inputs.size || view.entryObservations.indices.any { index ->
+            val declared = view.entryObservations[index]
+            val actual = inputs[index]
+            actual.parameter != captures.size + declared.parameter || actual.projection != declared.projection
+        }) {
+        throw CoreKernelException("callback binding of '${worker.name}' changes the entry observation path")
+    }
     view.bounds?.let { bounds ->
         if (bounds.terminating && worker.contract?.guarantees?.terminating != true) {
             throw CoreKernelException("callback binding of '${worker.name}' lacks the requested #terminating guarantee")
@@ -40,15 +48,17 @@ internal fun checkCallbackContract(
     if (!EffectCallbackType.hasPosts(view.errorType)) return
     val levels = worker.universeParameters.zip(instance.universeArguments).toMap()
     val fixed = instance.typeArguments.map { it.weaken(added) } + captures
-    val n = view.parameterTypes.size + view.requirements.size + 1
+    val evidence = view.entryObservations.size + view.requirements.size
+    val n = view.parameterTypes.size + evidence + 1
     val posts = worker.contract?.postconditions.orEmpty()
     val installed = posts.filterIsInstance<SirValuePost>().map { post ->
         post.proposition.instantiateLevels(levels).instantiateArgumentsUnder(fixed, n)
     }
     var inner = scope
     for (domain in view.parameterTypes) inner = inner.extend(null, domain)
+    for (path in view.entryObservations) inner = inner.extend(null, path.type)
     for (requirement in view.requirements) inner = inner.extend(null, requirement.proposition)
-    val actuals = view.parameterTypes.indices.reversed().map { lymc.core.bound(it + view.requirements.size) }
+    val actuals = view.parameterTypes.indices.reversed().map { lymc.core.bound(it + evidence) }
     inner = inner.extend("result", view.weaken(n - 1).resultFor(actuals))
     for (clause in view.contractPosts(captures).filterIsInstance<SirHeapPost>()) {
         val depth = n + clause.observations.size

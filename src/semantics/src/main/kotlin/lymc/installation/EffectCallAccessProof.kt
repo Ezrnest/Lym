@@ -117,7 +117,7 @@ internal fun callbackAccessRequests(
     reference: LinkedCallReference, arguments: EffectCallPacketArguments, callee: EffectCallBinding,
 ): List<CallbackAccessRequest> = callee.callbackPolicies.map { (parameter, policy) ->
     val shape = checkNotNull(reference.arguments.callbackShapeForPacket(parameter, arguments))
-    val domains = shape.parameterTypes + shape.requirements.map { it.proposition }
+    val domains = shape.callArguments().workerDomains
     val generic = arguments.generics.map { it.weaken(domains.size) }
     val values = arguments.values.take(parameter).map { it.weaken(domains.size) } +
         domains.indices.reversed().take(shape.parameterTypes.size).map(::bound)

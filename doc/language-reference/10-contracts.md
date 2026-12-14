@@ -238,7 +238,17 @@ public fun known(f: Guarded): Nat #nothrow = f(0,0)
 
 这里 `#nothrow` 约束进入回调体后的行为。若两个实参都是 17，`run` 返回 41。若只有第二个实参为 17，则返回 17。`known` 的两份证明都能静态取得。把带运行判定的回调值转换为另一个也保留运行判定的视图时，要求执行相同的判定序列，失败构造和载荷也要匹配。使用者仍可显式写 lambda 描述额外处理。
 
-目前运行判定的操作数可用本组普通形参、受检投影和字面量。读取当前可变字段的判定可以放在显式包装里。回调形参的调用失败若需要向外传播，仍受[异常上界](08-effects-purity-termination.md#回调签名与异常上界)和链接证明能力限制。 [判定与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [错误句柄反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+运行判定可用本组普通形参、受检投影、字面量，以及本次调用时从实参读取的可变字段。字段也可以由公开逻辑属性给出。签名记录所属形参及对应字段。静态前提与运行判定都使用这次调用的入口值。
+
+```lym
+public class Cell(var n: Nat)
+public class Failed(var code: Nat): RuntimeException("guard")
+public type Start = fun(c: Cell): Nat #nothrow #requires { active: c.n == 0 } else throw Failed(41)
+public fun apply(c: Cell, op: Start): Nat #nothrow =
+    try { op(c) } catch { case caught: Failed => caught.code }
+```
+
+若 `op` 把 `n` 从零改成一并返回一，对同一对象连续执行两次 `apply` 会先得到一，再得到 41。第二次判定看到更新后的值，跳过回调体。`#nothrow` 约束满足前提后进入的回调体。当前外层可以就地处理判定失败，或用 `#throws Exception` 允许它向外传播。其他[异常上界](08-effects-purity-termination.md#回调签名与异常上界)仍受链接证明能力限制。 [判定与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [错误句柄反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
 ### 程序回调的正常后件
 

@@ -28,13 +28,17 @@ class RegisteredEffectCallback private constructor(
         return shifted
     }
 
+    private val observations = signature.arguments.entryObservations.mapIndexed { index, path ->
+        require(path.parameter >= captureCount)
+        path.copy(parameter = path.parameter - captureCount, type = requireNotNull(strengthen(path.type, remaining.size + index)))
+    }
     private val authored = EffectCallbackType.Signature(remaining.indices.map { index ->
         CoreBinding(null, requireNotNull(strengthen(remaining[index], index))) to
             effectPayloadUniverse(signature.arguments.parameterSorts[captureCount + index])
     }, requireNotNull(strengthen(signature.returnType, remaining.size)), resultUniverse,
         signature.arguments.requirements.mapIndexed { index, premise ->
-            premise.copy(proposition = requireNotNull(strengthen(premise.proposition, remaining.size + index)))
-        })
+            premise.copy(proposition = requireNotNull(strengthen(premise.proposition, remaining.size + observations.size + index)))
+        }, observations)
     private val captureArguments = EffectArgumentTelescope(signature.parameterTypes.take(captureCount), emptyList(),
         parameterSorts = signature.arguments.parameterSorts.take(captureCount))
     private val packet = authored.layout
@@ -159,7 +163,7 @@ class RegisteredEffectCallback private constructor(
 
         fun resolve(signature: EffectCallSignature, types: CoreTypeQueries, ambient: CoreContext, captureCount: Int = 0): RegisteredEffectCallback? {
             if (!signature.noThrow || signature.nominalOwner != null || signature.arguments.typeParameters.isNotEmpty() ||
-                signature.arguments.entryObservations.isNotEmpty() || signature.arguments.requirements.any { it.runtime != null } ||
+                signature.arguments.requirements.any { it.runtime != null } ||
                 signature.arguments.callSignature.contextParameters.isNotEmpty()) return null
             if (captureCount !in 0..signature.parameterTypes.size) return null
             return try {

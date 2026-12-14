@@ -89,6 +89,67 @@ class EffectCallReplayTest {
         }
     }
 
+    @Test fun callbackEntryReadsAreTiedToTheExactCalleeFieldAndDecision() {
+        val providerRoot = root.resolve("producer")
+        val provider = source("producer/cells/Guarded.lym", """
+            package cells
+            import lym.core.*
+            public class Cell(var n: Nat, var other: Nat)
+            public class Failed(var code: Nat): RuntimeException("guard")
+            public type Start = fun(c: Cell): Nat #nothrow #terminating #reads {c} #modifies {c.n}
+                #requires { active: c.n == 0 } else throw Failed(41)
+                #requires { other: c.other == 0 } else throw Failed(42)
+                #ensures { c.n == Nat.Succ(old(c.n)) }
+            public fun apply(c: Cell, op: Start): Nat #nothrow =
+                try { op(c) } catch { case caught: Failed => caught.code }
+            public fun pre(c: Cell, op: Start): Nat #terminating #nothrow #reads {c} #modifies {c.n}
+                #requires static { c.n == 0 } #requires static { c.other == 0 }
+                #ensures { c.n == Nat.Succ(old(c.n)) } = op(c)
+            public fun enter(c: Cell,d: Cell,f: Start,g: Start): Nat #throws Exception = f(c)
+        """)
+        val name = provider.functionName("cells.enter")
+        val archive = root.resolve("callback-entry.snapshot")
+        CompilationSession().use { session ->
+            val digest = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), archive)
+            val valid = LogicLibraryInput.localSnapshot(archive, digest)
+            Files.delete(provider)
+            session.replaceLibraries(listOf(valid))
+            val restored = session.checkLibraryFor(name.value)
+            val resolved = restored.selectExport("cells.pre")
+            val pre = assertNotNull(resolved.owner.effectProgramOf(resolved.name))
+            assertEquals(0, effectTerminators(pre.blocks).filterIsInstance<SirEffectTerminator.Decide>().count())
+            val contents = PublishedLogicLibrary.read(valid).contents
+            val module = contents.modules.getValue("cells")
+            val step = module.steps.single { it.candidate.replayName == name }
+            val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
+            val sir = candidate.sir
+            val reads = effectTerminators(sir.blocks).filterIsInstance<SirEffectTerminator.ReadField>().toList()
+            assertEquals(listOf("n","other"), reads.map { it.field.spelling })
+            val read = reads.first()
+            val observed = assertNotNull(read.observation)
+            val guard = observed.guard
+            val callback = assertIs<RuntimeGuardCallee.Callback>(guard.target)
+            val wrong = RuntimeGuardCallee.Callback(SirValue.Local(callback.handle.index + 1))
+            for ((index, changed) in listOf(
+                read.copy(observation = null),
+                read.copy(observation = observed.copy(position = 1)),
+                read.copy(observation = observed.copy(guard = guard.copy(requirementIndex = 1))),
+                read.copy(observation = observed.copy(guard = guard.copy(target = wrong))),
+                read.copy(field = reads.last().field),
+                read.copy(receiver = SirValue.Local(read.receiver.index + 1)),
+            ).withIndex()) {
+                val changedSir = sir.replacingBlocks(sir.blocks.map { if (it.end === read) it.copy(end = changed) else it })
+                val altered = module.copy(steps = module.steps.map {
+                    if (it === step) it.copy(candidate = candidate.copy(sir = changedSir)) else it
+                })
+                val bytes = LogicLibraryCodec.encode(contents.copy(modules = contents.modules + ("cells" to altered)))
+                val file = Files.write(root.resolve("entry-$index.snapshot"), bytes)
+                session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(file, ArtifactIdentity.content(bytes).hex)))
+                assertFailsWith<LogicInputError> { session.checkLibraryFor(name.value) }
+            }
+        }
+    }
+
     @Test fun recursiveCallsBindDependentValuesToTheActualSize() {
         val providerRoot = root.resolve("producer")
         val path = "producer/dependent/Calls.lym"

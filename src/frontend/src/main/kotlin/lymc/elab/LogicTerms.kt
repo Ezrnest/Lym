@@ -265,7 +265,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
-    EffectCallbackType.certified, CallbackGuards.family, CallbackGuards.decision, CallbackGuards.failure, CallbackGuards.argument, CallbackGuards.text,
+    EffectCallbackType.certified, CallbackGuards.input, CallbackGuards.family, CallbackGuards.decision, CallbackGuards.failure, CallbackGuards.argument, CallbackGuards.text,
     CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.protection, CallbackBounds.member,
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
@@ -2365,14 +2365,32 @@ internal class LogicTerms(
         }
         val resultRank = rank(authored.context, result, ast.result.span)
 
-        val guards = mutableListOf<LymTerm>()
-        val entry = bindRequirements(ast.requirements, authored, parameters.size, ghost = false,
+        val entryPlan = planDeclarationHeapObservations(ast.requirements.map { it.expr }, authored,
+            scope.bindings.size until authored.bindings.size, this, kernel, { at, receiver, member ->
+                resolveNominalField(at.context, kernel.whnf(at.context, kernel.infer(at.context, receiver)), member, nominalField)
+            }, SirHeapPhase.ENTRY)
+        val decisions = ArrayDeque<LymTerm>()
+        val checked = bindRequirements(ast.requirements, entryPlan.scope, parameters.size, ghost = false,
             runtimeFailure = { clause, prefix ->
                 runtimeRequirementFailure(clause, prefix, this, kernel, nominalAllocation, exceptionClass)
-            }, recordDecision = { prefix, premise, applied, runtime ->
-                guards += callbackGuard(kernel, scope.bindings.size, prefix, premise, applied, runtime)
-            })
-        val requirements = entry.clauses.map { EffectRequirement(it.declaration.name, it.proposition) }
+            }, entryObservationCount = entryPlan.observations.size,
+            recordDecision = { _, _, applied, _ -> decisions.addLast(applied) })
+        val closed = entryPlan.closeEntryRequirements(checked, kernel)
+        val entry = closed.requirements
+        val observations = closed.observations
+        // Rebase the decision and the proposition together after unused
+        // observation binders have been removed from the entry telescope.
+        val guards = mutableListOf<LymTerm>()
+        var decisionScope = observations.fold(authored) { at, path -> at.extend(null, path.type, isGhost = true) }
+        val requirements = entry.clauses.mapIndexed { index, clause ->
+            clause.declaration.runtime?.let { runtime ->
+                val decision = closed.compactDecision(decisions.removeFirst(), index)
+                guards += callbackGuard(kernel, scope.bindings.size, decisionScope, clause.proposition, decision, runtime)
+            }
+            decisionScope = decisionScope.extend(clause.declaration.name, clause.proposition)
+            EffectRequirement(clause.declaration.name, clause.proposition)
+        }
+        val evidenceCount = requirements.size + observations.size
 
         val bound = if (ast.noThrow) LymTerm.Const(CorePrelude.NOTHING) else {
             val errors = declaredExceptions(ast.throwsTypes, authored, exceptionClass).filter {
@@ -2386,7 +2404,7 @@ internal class LogicTerms(
         val clauses = ast.ensures + listOfNotNull(ast.exceptional)
         val outcome = CallbackOutcome.forBound(bound, contracted = clauses.isNotEmpty())
         val reply = outcome?.packet(result, resultRank) ?: result
-        val returned = result.weaken(requirements.size)
+        val returned = result.weaken(evidenceCount)
         val observationsByClause = clauses.map { clause ->
             val exception = if (clause !is ExceptionalEnsures) null else {
                 checkNotNull(outcome).errors.fold(EffectCallbackType.runtimeError) { prior, name ->
@@ -2422,9 +2440,9 @@ internal class LogicTerms(
         val stable = observationsByClause.filterNot { it.first }.map { it.second }
         val carried = if (ast.noThrow && resultRank == level(0) &&
             observationsByClause.none { (heap, clause) -> heap && clause.usesOuterBinder(0) }) {
-            stableReply(result, requirements.size, stable)
+            stableReply(result, evidenceCount, stable)
         } else null
-        val packetScope = entry.scope.extend("result", (carried?.type ?: reply).weaken(requirements.size))
+        val packetScope = entry.scope.extend("result", (carried?.type ?: reply).weaken(evidenceCount))
         val posts = observationsByClause.foldRight(bound) { (heap, condition), rest ->
             when {
                 heap -> CallbackHeapContract.withPost(rest, packetScope.pi(condition, scope.bindings.size))
@@ -2433,9 +2451,10 @@ internal class LogicTerms(
             }
         }
         val postIndex = if (carried == null) posts else LymTerm.App(LymTerm.Const(EffectCallbackType.certified), posts)
-        val contract = guards.foldRight(postIndex) { guard, rest ->
+        val guarded = guards.foldRight(postIndex) { guard, rest ->
             LymTerm.App(LymTerm.App(LymTerm.Const(CallbackGuards.family), rest), guard)
         }
+        val contract = CallbackGuards.withInputs(guarded, observations)
         val terminating = FunModifier.TERMINATING in ast.modifiers
         val index = if (!ast.hasAccessBound && !terminating && ast.noEscape.isEmpty()) contract else {
             fun location(place: Expr, write: Boolean, tail: LymTerm): LymTerm {
@@ -2467,7 +2486,7 @@ internal class LogicTerms(
             val bounds = CallbackBounds.encode(ast.reads?.places != null, ast.modifies?.places != null, terminating, protected)
             CallbackBounds.withBounds(contract, authored.pi(bounds, scope.bindings.size))
         }
-        return EffectCallbackType.callable(parameters.zip(ranks), carried?.type ?: reply, resultRank, index, requirements) {
+        return EffectCallbackType.callable(parameters.zip(ranks), carried?.type ?: reply, resultRank, index, requirements, observations) {
             effectArgumentAccessor(it, ast.span)
         }
     }

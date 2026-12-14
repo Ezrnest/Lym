@@ -80,7 +80,7 @@ internal fun elaboratePureProgram(
         { scope, receiver, member -> resolveNominalField(kernel, scope, receiver, member, nominalField) }, SirHeapPhase.ENTRY)
     val entry = plan.closeEntryRequirements(terms.bindRequirements(entryDeclaration, plan.scope, runtimeFailure = { clause, prefix ->
         runtimeRequirementFailure(clause, prefix, terms, kernel.typeQueries(), nominalAllocation, exceptionClass)
-    }, entryObservationCount = plan.observations.size), kernel)
+    }, entryObservationCount = plan.observations.size), kernel.typeQueries())
     val bound = entry.requirements
     val observedFields = entry.observations.map { observation ->
         ParameterField(observation.parameter, (observation.projection as lymc.sir.SirHeapProjection.Field).field)

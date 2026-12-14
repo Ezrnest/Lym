@@ -2964,7 +2964,7 @@ class InstallationTransaction internal constructor(
             val name = EffectLiteralWorkerCandidate.name(parents[parent].name, nextOrdinal[parent]++)
             val proof = supplied?.get(index)
             if (signature.name != name || worker.definition.name != name ||
-                signature.pure || signature.coreErrorType != null || signature.arguments.entryObservations.isNotEmpty() ||
+                signature.pure || signature.coreErrorType != null ||
                 signature.arguments.requirements.any { it.runtime != null } || proof?.literalWorkers.orEmpty().isNotEmpty()) {
                 throw CoreKernelException("program '${owner.name}' changes its checked private literal worker '$name'")
             }
@@ -4109,11 +4109,19 @@ class InstallationTransaction internal constructor(
                 observationCount = source.arguments.entryObservations.size)
         }
         for ((position, shape) in source.arguments.callbackParameters) {
-            if (shape.requirements.none { it.runtime != null }) continue
+            val runtime = shape.requirements.any { it.runtime != null }
+            if (!runtime && shape.entryObservations.isEmpty()) continue
             val prefix = (source.arguments.typeParameters.map { it.type } + source.arguments.parameterTypes.take(position))
                 .fold(CoreContext.empty) { context, type -> context.extend(null, type) }
-            val inputs = EffectArgumentTelescope(shape.parameterTypes, shape.requirements)
-            checkRuntimeBindings(sourceName, inputs.callSignature, inputs.workerDomains, exported, sir.universeParameters, prefix = prefix)
+            if (shape.entryObservations.isNotEmpty()) {
+                shape.checkEntryProjections(kernel, prefix, HeapObservationLayouts({ context, field, type ->
+                    findObservedField(context, field, type, memberOwner.takeUnless { exported })
+                }, ::findIndexedObject))
+            }
+            if (!runtime) continue
+            val inputs = shape.callArguments()
+            checkRuntimeBindings(sourceName, inputs.callSignature, inputs.workerDomains, exported, sir.universeParameters,
+                observationCount = shape.entryObservations.size, prefix = prefix)
         }
         // The call can use checked proof points only while this worker's equation is in the caller's conversion scope.
         val staticLeaf = if (noThrow && memberOwner == null && constructorOwner == null && group == null &&
