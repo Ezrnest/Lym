@@ -7,7 +7,6 @@ import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.equivalentTo
 import lymc.core.instantiateArguments
-import lymc.core.level
 import lymc.core.max
 import lymc.core.normalize
 import lymc.core.parameterIds
@@ -128,11 +127,7 @@ internal class TelescopeInference(
             var pattern = constraint.pattern
             var value = constraint.actual.normalize()
             while (pattern is CoreLevel.Succ) {
-                value = when (value) {
-                    is CoreLevel.Fixed -> if (value.value > 0) level(value.value - 1) else break
-                    is CoreLevel.Succ -> value.level
-                    else -> break
-                }
+                value = value.exactPredecessor() ?: break
                 pattern = pattern.level
             }
             if (pattern is CoreLevel.Param && pattern.id !in levels) {
@@ -173,11 +168,8 @@ internal class TelescopeInference(
                 if (pattern.id !in universeParameters) pattern.equivalentTo(actual)
                 else levels.putIfAbsent(pattern.id, actual)?.equivalentTo(actual) ?: (conflict() == null)
             }
-            is CoreLevel.Succ -> when (val rhs = actual.normalize()) {
-                is CoreLevel.Fixed -> rhs.value > 0 && matchLevel(pattern.level, level(rhs.value - 1), head)
-                is CoreLevel.Succ -> matchLevel(pattern.level, rhs.level, head)
-                else -> pattern.equivalentTo(actual)
-            }
+            is CoreLevel.Succ -> actual.normalize().exactPredecessor()?.let { matchLevel(pattern.level, it, head) }
+                ?: pattern.equivalentTo(actual)
             is CoreLevel.Max -> if (actual is CoreLevel.Max) {
                 val left = matchLevel(pattern.left, actual.left)
                 matchLevel(pattern.right, actual.right) && left

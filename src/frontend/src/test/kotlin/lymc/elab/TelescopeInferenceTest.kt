@@ -64,6 +64,29 @@ class TelescopeInferenceTest {
     private fun inference() = TelescopeInference(1, listOf(0, 1, 2), environment = environment)
     private fun witness(level: CoreLevel) = LymTerm.Const(family, listOf(level))
 
+    @Test fun successorInferenceRequiresAnExactPredecessorAcrossAllCallerLevels() {
+        for ((actual, expected) in listOf(
+            level(1).max(w.succ()) to w,
+            w.succ().max(v.succ()) to w.max(v),
+            w.succ().imax(v.succ()) to w.max(v),
+        )) {
+            val rigid = inference()
+            assertTrue(rigid.match(witness(u.succ()), witness(actual), 0))
+            assertEquals(expected, rigid.levels[0])
+            val sort = inference()
+            assertTrue(sort.match(LymTerm.Sort(u.succ()), LymTerm.Sort(actual), 0, sort = LevelRelation.AT_LEAST))
+            assertEquals(expected, sort.argumentSorts()[0])
+            assertTrue(sort.match(LymTerm.Sort(u.succ()), LymTerm.Sort(actual), 0, sort = LevelRelation.AT_MOST))
+            assertEquals(expected, sort.levels[0])
+        }
+        for (actual in listOf(level(0), w, level(1).max(w), w.imax(v.succ()), v.succ().imax(w))) {
+            assertNull(actual.exactPredecessor())
+            val solver = inference()
+            assertFalse(solver.match(witness(u.succ()), witness(actual), 0))
+            assertNull(solver.levels[0])
+        }
+    }
+
     @Test fun maximaUseBoundsAcrossEquationsWithoutPairingOperandsByPosition() {
         // Caller levels deliberately reuse the ids of the unknowns.
         val upper = u.succ().max(v)

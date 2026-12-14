@@ -3,12 +3,21 @@ package lymc.elab
 import lymc.core.CoreLevel
 import lymc.core.LName
 import lymc.core.PROP_SORT_LEVEL
+import lymc.core.dataUniverse
 import lymc.core.equivalentTo
 import lymc.core.leq
 import lymc.core.level
 import lymc.core.max
 import lymc.core.render
 import lymc.core.substituteParams
+
+/** dataUniverse is an upper bound. Only invert a successor when the bound is exact for every
+ * instantiation, e.g. max(1, u + 1) but not max(1, u). Caller parameters are rigid here. */
+internal fun CoreLevel.exactPredecessor(): CoreLevel? = when (this) {
+    is CoreLevel.Succ -> level
+    is CoreLevel.Fixed, is CoreLevel.Param -> dataUniverse()
+    is CoreLevel.Max, is CoreLevel.IMax -> dataUniverse()?.takeIf { CoreLevel.Succ(it).equivalentTo(this) }
+}
 
 /** Relation of the declaration's pattern to a rigid level in the caller's scope. */
 internal enum class LevelRelation(val symbol: String) {
@@ -109,12 +118,8 @@ internal class UniversePropagation(
         val atMost = relation == LevelRelation.AT_MOST
         if (!atMost && actual.leq(PROP_SORT_LEVEL)) return true
         return when (pattern) {
-            is CoreLevel.Succ -> when (actual) {
-                is CoreLevel.Fixed -> actual.value > 0 && constrain(pattern.level, relation, level(actual.value - 1))
-                is CoreLevel.Succ -> constrain(pattern.level, relation, actual.level)
-                // A symbolic maximum need not have an expressible predecessor.
-                else -> !atMost || level(1).leq(actual)
-            }
+            is CoreLevel.Succ -> actual.exactPredecessor()?.let { constrain(pattern.level, relation, it) }
+                ?: (!atMost || level(1).leq(actual))
             is CoreLevel.Max -> maximum(pattern.left, pattern.right, relation, actual)
             is CoreLevel.IMax -> {
                 // imax(x, y) is zero exactly when y is zero. Its left branch can
