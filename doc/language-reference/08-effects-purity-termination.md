@@ -96,7 +96,7 @@ mutual {
 
 [自然数阶段秩](../../prelude/lym/math/nat/recursion/Phase.lymx)将组内调用的度量与阶段合为 `度量 × 组大小 + 阶段`。阶段从 `组大小 - 1` 逐个降到 `0`，由声明次序决定。调用较靠后的成员时，即使度量相等，阶段也会下降。其他方向由度量严格减小保证整个秩下降。
 
-有状态成员可以采用不同的参数和依赖结果类型。实际调用须选中本组安装的工作体并带入它需要的堆位置。调用者在该次正常或异常出口产生的堆上继续。每条递归边分别核对下降、入口前提及公开访问范围。例如排序的第二个子区间可以使用分区返回后已证的边界。[良基递归](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [跨成员传回同一对象](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt) · [两次实际子区间调用](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
+有状态成员可以采用不同的参数和依赖结果类型。实际调用须选中本组安装的工作体并带入它需要的堆位置。调用者在该次正常或异常出口产生的堆上继续。每条递归边分别核对下降、入口前提及公开访问范围。例如排序的第二个子区间可以使用分区返回后已证的边界。[良基递归](../../prelude/lym/logic/wellfounded/Accessibility.lymx) · [带依赖结果和共享计数器的互递归](../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym) · [JVM 回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt) · [两次实际子区间调用](../../examples/program-contracts/quicksort/sortengine/Sort.lym)
 
 ### 虚方法的递归限制
 

@@ -33,7 +33,7 @@ tasks.register<Test>(integrationTest.name) {
     testClassesDirs = integrationTest.output.classesDirs
     classpath = integrationTest.runtimeClasspath
     inputs.files(rootProject.fileTree("tests/fixtures/program-contracts") {
-        include("quicksort/jvm/**/*.lym", "measured-linked-loop/**/*.lym")
+        include("quicksort/jvm/**/*.lym", "measured-linked-loop/**/*.lym", "surface/MeasuredHeapPeers.lym")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(rootProject.file("tests/installed-toolchain/recursion/stride/Countdown.lymx"))
     inputs.file(rootProject.file("tests/installed-toolchain/recursion/client/Countdown.lymx"))

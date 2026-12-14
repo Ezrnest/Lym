@@ -273,22 +273,34 @@ internal fun proveCheckedEffectSelection(
         val recursor = elimination.recursor
         val domain = elimination.domain
         val equality = CorePrelude.eqType(domain.weaken(1), source.subject.weaken(1), bound(0), observedSort)
-        val family = goal(selected).abstractOccurrences(selected)?.weaken(2, under = 1) ?: return null
         val selecting = arguments.take(recursor.fixedArgumentCount).mapIndexed { index, argument ->
             if (index == recursor.targetArgumentOffset) bound(1) else argument.weaken(2)
         }
         val calculation = applyConstant(head.name, head.levels, selecting + bound(0))
-        val motive = LymTerm.Lam(domain, LymTerm.Pi(equality, family.instantiateArguments(listOf(calculation))))
+        // Change the selected computation and its indexed result together. The original
+        // subject still occurs in the evidence supplied to each branch, including descent.
+        val result = source.observedResultType
+        val selectedGoal = goal(selected).abstractOccurrences(selected) ?: return null
+        val family = if (result == null) {
+            selectedGoal.weaken(2, under = 1).instantiateArguments(listOf(calculation))
+        } else {
+            val atSubject = CoreOccurrenceSpecialization(source.subject, bound(1), 2)(result)
+            // Replace the abstract computation binder with the two binders of the motive.
+            CoreOccurrenceSpecialization(listOf(bound(0) to calculation, result.weaken(1) to atSubject), 1)(selectedGoal)
+        }
+        val motive = LymTerm.Lam(domain, LymTerm.Pi(equality, family))
         val cases = elimination.cases(kernel, scope, motiveForRecursion = motive, checked = true) ?: return null
         val proofs = cases.map { case ->
             val depth = case.scope.size - scope.size
             val equality = CorePrelude.eqType(domain.weaken(depth), source.subject.weaken(depth), case.specialize(source.subject), observedSort)
             val inner = case.scope.extend("observed", equality)
             val added = inner.size - scope.size
-            val weaken: (LymTerm) -> LymTerm = { it.weaken(added) }
+            val specialize: (LymTerm) -> LymTerm = if (result == null) {
+                { it.weaken(added) }
+            } else CoreOccurrenceSpecialization(result, case.specialize(result).weaken(1), added)
             val arm = code.selectUnder(case.name, added, case.fields.map { it.weaken(1) }, bound(0))
             // The original evaluated subject and its dependent facts stay bound in the outer scope.
-            case.close(LymTerm.Lam(equality, prove(inner, weaken, arm)))
+            case.close(LymTerm.Lam(equality, prove(inner, specialize, arm)))
         }
         return LymTerm.App(elimination.apply(level(0), motive, proofs), arguments.last())
     }

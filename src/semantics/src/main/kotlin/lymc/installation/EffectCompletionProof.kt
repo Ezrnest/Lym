@@ -815,7 +815,7 @@ internal class MeasuredPeer(
         val added = inside.size - initial.size
         val packet = inside.termAt(scope.size)
         val before = inside.termAt(scope.size + 1)
-        val result = LymTerm.App(family, packet)
+        val result = family.applyKnownLambdas(listOf(packet))
         val computation = LymTerm.App(worker.weaken(added), packet)
         val current = machine.map { it.weaken(added) }
         val target = demand(inside, result)

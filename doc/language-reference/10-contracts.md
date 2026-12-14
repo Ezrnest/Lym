@@ -286,7 +286,7 @@ fun keep(flag: Bool): Bool
 
 函数自身的后置条件不能在函数体中提前假设。需要归纳的 `#ensures` 应使用显式归纳，并量化适当的参数。
 
-[有状态的互递归](08-effects-purity-termination.md#互递归)允许成员采用不同数量的参数，结果类型可依赖实参。对带 `#terminating #nothrow`、静态前提和 `Nat` 下降量的成员，先核对调用前提，再检查下降。调用返回后可以继续访问之前获准的位置。[异签名互递归样例](../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)中的两个成员都返回 `Vec<n>`。其中 `left` 调用 `right` 时保持同一度量，展示了按成员次序下降的规则。当前检查器对这类调用的额外限制见[互递归](08-effects-purity-termination.md#互递归)。
+[有状态的互递归](08-effects-purity-termination.md#互递归)允许成员采用不同数量的参数，结果类型可依赖实参。对带 `#terminating #nothrow`、静态前提和 `Nat` 下降量的成员，先核对调用前提，再检查下降。调用返回后可以继续访问之前获准的位置。[异签名互递归样例](../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)中的两个成员都返回 `Vec<n>`。其中 `left` 调用 `right` 时保持同一度量，展示了按成员次序下降的规则。在 `right` 的末尾匹配 `n` 时，零分支检查 `Vec<Zero>`，后继分支检查 `Vec<Succ(k)>`。分支另保留入口值与构造器的等式，用于证明传给 `left` 的 `k` 小于本次入口度量。该等式和静态前提都不作为运行参数传递。相关限制见[互递归](08-effects-purity-termination.md#互递归)。
 
 同一调用者可在一个堆上依次调用采用不同异常上界的递归组。各组的完成定理须能在调用者的异常类型、当前堆和实际登记表中使用。处理器接收本次逸出的异常及包含已完成写入的堆。独立客户端可使用已发布成员的接口取得该定理，成员的私有工作体可以保持不透明。 [异常类型的解释](../../prelude/lym/program/linking/ExceptionCarriers.lymx)
 

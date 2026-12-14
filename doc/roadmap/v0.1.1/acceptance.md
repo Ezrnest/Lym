@@ -323,6 +323,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 | `peers` | 10,963 与 24,179 | 1,530、2、1,427 | 2.31 秒 | 451 MiB |
 | `phases` | 10,499 与 25,946 | 1,520、2、1,468 | 2.00 秒 | 463 MiB |
 
+### 带度量分支的依赖返回
+
+[依赖返回](../../../tests/fixtures/program-contracts/surface/MeasuredPeerReturns.lym)和[共享计数器](../../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)两个原例都以 `left(n)` 同度量调用后续成员，在 `right` 的后继分支以 `k` 调回。两者都保留静态布尔前提，结果长度由输入决定。安装版分别用 2.55、4.54 秒检查源码，未使用公理。
+
+[本机构建快照测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)移走源码后重放两个成员以及入口、观察函数。重编码快照时分别取消等式观察和依赖结果标记，两种变体都会被拒绝。将后继分支的向量缩短一项或给回边传入错误的布尔值，源码检查也会失败。
+
+[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)移走源码后生成两个 JAR，分别从 `run`、`runRight` 执行。对于长度 0、1、2、5 和 9，核对每个元素、共享计数和最后写入的初值。左侧入口的计数为 `3n+2`，右侧入口为 `3n+1`。右侧入口仅在非空时以 29 开头，其余元素都是 17。这些等式用于核对所列输入，尚无任意长度的结果证明。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

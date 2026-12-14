@@ -29,6 +29,63 @@ import org.junit.jupiter.api.io.TempDir
 class IndexedEffectProgramTest {
     @TempDir lateinit var root: Path
 
+    @Test fun indexedResultsAndObservedMeasuresSurvivePeerReplayTogether() {
+        val fixture = Path.of("../../tests/fixtures/program-contracts/surface/MeasuredPeerReturns.lym")
+        val source = Files.copy(fixture, root.resolve("twophase").createDirectories().resolve(fixture.fileName))
+        val original = Files.readString(source)
+        val library = root.resolve("dependent.lymlib")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), library) }
+        fun reject(change: String, diagnostic: String) {
+            Files.writeString(source, change)
+            val error = assertFailsWith<IllegalArgumentException> {
+                CompilationSession().use { it.check(listOf(source), listOf(root)) }
+            }
+            assertContains(error.message.orEmpty(), diagnostic)
+        }
+        reject(original.replace("Vec.cons<k>(seed,left(k, allowed))", "left(k, allowed)"), "type mismatch")
+        reject(original.replace("left(k, allowed)", "left(k, false)"), "missing static evidence for precondition")
+        Files.delete(source)
+        val input = LogicLibraryInput.localSnapshot(library, digest)
+        val image = PublishedLogicLibrary.read(input).contents
+        val publication = image.modules.getValue("twophase")
+        val name = publication.functionName("twophase.right")
+        CompilationSession(listOf(input)).use { session ->
+            val owner = session.checkLibraryFor("twophase.run").selectExport("twophase.run").owner
+            for (method in listOf("left", "right", "run", "observe")) {
+                val worker = publication.functionName("twophase.$method")
+                assertTrue(assertNotNull(owner.effectInterfaceOf(worker)).terminating)
+                assertTrue(assertNotNull(owner.localDeclarationEvidence(worker.child("\$termination"))).trustedAxioms.isEmpty())
+                owner.replay(worker)
+            }
+        }
+        fun mismatch(observes: Boolean, dependent: Boolean) {
+            val steps = publication.steps.map { step ->
+                val candidate = step.candidate
+                if (candidate !is DeclarationCandidate.EffectProgram || candidate.sir.name != name) return@map step
+                val sir = candidate.sir
+                val blocks = sir.blocks.map blocks@ { block ->
+                    val match = block.end as? SirEffectTerminator.Match ?: return@blocks block
+                    assertTrue(match.observesSubject && match.dependentResult)
+                    block.copy(end = SirEffectTerminator.Match(match.subject, match.subjectType, match.cases, match.join,
+                        observesSubject = observes, dependentResult = dependent))
+                }
+                val altered = SirEffectFunction(name, sir.parameterTypes, sir.returnType, blocks, requirements = sir.arguments.requirements,
+                    coreErrorType = sir.coreErrorType, measure = sir.measure)
+                step.copy(candidate = candidate.copy(sir = altered))
+            }
+            val changed = LogicLibraryCodec.encode(image.copy(modules = mapOf("twophase" to publication.copy(steps = steps))))
+            val corrupt = Files.write(root.resolve("wrong-$observes-$dependent.lymlib"), changed)
+            val wrong = LogicLibraryInput.localSnapshot(corrupt, ArtifactIdentity.content(changed).hex)
+            val failure = assertFailsWith<LogicInputError> {
+                CompilationSession(listOf(wrong)).use { it.checkLibraryFor("twophase.run") }
+            }
+            assertContains(failure.message.orEmpty(), "program correspondence")
+            assertContains(failure.message.orEmpty(), if (observes) "computation motive" else "at the SIR operation")
+        }
+        mismatch(observes = false, dependent = true)
+        mismatch(observes = true, dependent = false)
+    }
+
     @Test fun namedEffectArgumentsKeepTheirDeclaredUniverseConstraintPositions() {
         val file = root.resolve("Calls.lym")
         val prefix = """

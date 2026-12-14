@@ -25,6 +25,7 @@ tasks.test {
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(rootProject.fileTree("tests") {
         include("installed-toolchain/**/*.lymx", "installed-toolchain/worker-evidence/**/*.lym", "fixtures/language/packages/**/*.lymx")
+        include("fixtures/program-contracts/surface/MeasuredPeerReturns.lym")
         exclude("installed-toolchain/polynomial/**", "installed-toolchain/structures/**")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
 }

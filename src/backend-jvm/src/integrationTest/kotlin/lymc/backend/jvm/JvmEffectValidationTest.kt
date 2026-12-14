@@ -2722,6 +2722,35 @@ class JvmEffectValidationTest {
         }
     }
 
+    @Test fun measuredPeersPreserveEveryReturnedIndexAndTheSharedCounter() {
+        val fixture = Path.of("../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym")
+        val source = Files.copy(fixture, root.resolve("ranked").createDirectories().resolve(fixture.fileName))
+        val symbols = FixtureFunctions(source)
+        val left = symbols["ranked.left"]
+        val right = symbols["ranked.right"]
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        Files.delete(source)
+        fun vector(values: List<Int>): String = values.foldRight("Vec.nil") { value, tail -> "Vec.cons($value, $tail)" }
+        for (start in listOf("run", "runRight")) {
+            val entry = assertNotNull(checked.effectExecutionEntry("ranked.$start"))
+            val mir = lowerEffectToMir(entry)
+            val verified = CheckedEffectMir.verifyErasure(entry, mir)
+            assertEquals(3, mir.functions.single { it.name == left }.parameterTypes.size)
+            assertEquals(4, mir.functions.single { it.name == right }.parameterTypes.size)
+            val jar = root.resolve("$start.jar")
+            generateJvmFixture(verified).compile().writeJar(jar)
+            withJvmFixture(jar) { executable ->
+                for (n in listOf(0, 1, 2, 5, 9)) {
+                    val fromRight = start == "runRight"
+                    val expected = vector(List(n) { if (fromRight && it == 0) 29 else 17 })
+                    val visits = 3 * n + if (fromRight) 1 else 2
+                    val last = if (fromRight && n == 0) 29 else 17
+                    assertEquals("($expected, ($visits, $last))", executable.display(n))
+                }
+            }
+        }
+    }
+
     @Test fun measuredPeersReturnTheSameObjectAtTheActualSmallerCalls() {
         val source = root.resolve("measuredpeers").createDirectories().resolve("Example.lym")
         source.writeText("""

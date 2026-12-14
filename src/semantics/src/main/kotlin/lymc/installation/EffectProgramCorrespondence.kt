@@ -2409,23 +2409,21 @@ internal fun checkEffectProgramCorrespondence(
                     val target = apply(coreHead(EffectCore.computation), staticTypes(scopeSize) + armResult.type)
                     val domain = apply(head, parameters)
                     val dependent = if (!end.dependentResult) null else {
-                        if (joined != null || observation != null || armCompletion !is RegionCompletion.Ordinary ||
+                        if (joined != null || armCompletion !is RegionCompletion.Ordinary ||
                             armResult !is EffectRegionResult || armResult.type != armResult.normal || armCompletion.carried.isNotEmpty()) {
                             reject("dependent match needs an ordinary terminal result")
                         }
                         armResult.type.abstractOccurrences(subject) ?: reject("match result does not depend on its actual subject")
                     }
-                    val result = when {
-                        observation != null -> {
-                            if (observation.argument != CorePrelude.eqRefl(domain, subject, subjectSort)) {
-                                reject("match changes its observation of the evaluated subject")
-                            }
-                            val equality = CorePrelude.eqType(domain.weaken(1), subject.weaken(1), bound(0), subjectSort)
-                            LymTerm.Pi(equality, target.weaken(2))
+                    val atSubject = if (dependent == null) target.weaken(1) else
+                        apply(coreHead(EffectCore.computation), staticTypes(scopeSize).map { it.weaken(1) } + dependent)
+                    val result = if (observation != null) {
+                        if (observation.argument != CorePrelude.eqRefl(domain, subject, subjectSort)) {
+                            reject("match changes its observation of the evaluated subject")
                         }
-                        dependent != null -> apply(coreHead(EffectCore.computation), staticTypes(scopeSize).map { it.weaken(1) } + dependent)
-                        else -> target.weaken(1)
-                    }
+                        val equality = CorePrelude.eqType(domain.weaken(1), subject.weaken(1), bound(0), subjectSort)
+                        LymTerm.Pi(equality, atSubject.weaken(1))
+                    } else atSubject
                     val motive = LymTerm.Lam(domain, result)
                     if (selection.take(parameters.size) != parameters || selection[recursor.motiveArgumentOffset] != motive) {
                         reject("match changes constructor parameters or the computation motive")
@@ -2489,7 +2487,8 @@ internal fun checkEffectProgramCorrespondence(
                         }
                         val depth = armScope.size - scopeSize
                         val completion = if (dependent == null) armCompletion.weaken(depth) else {
-                            val branch = dependent.weaken(depth, under = 1).instantiateArguments(listOf(checkNotNull(instance)))
+                            val branch = dependent.weaken(depth, under = 1).instantiateArguments(
+                                listOf(checkNotNull(instance).weaken(if (observation == null) 0 else 1)))
                             RegionCompletion.Ordinary(EffectRegionResult(branch, workUniverse = workUniverse))
                         }
                         checkRegion(case.region.blocks, armBody,
@@ -2499,7 +2498,8 @@ internal fun checkEffectProgramCorrespondence(
                     }
                     val application = if (observation == null) selection else selection + observation.argument
                     val checkedSelection = EffectProofStep.Selection(elimination to application, subject, arms,
-                        observedSubjectSort = subjectSort.takeIf { observation != null })
+                        observedSubjectSort = subjectSort.takeIf { observation != null },
+                        observedResultType = armResult.type.takeIf { observation != null && dependent != null })
                     if (bind == null) checkedSelection else {
                         proofPoints[selectionTerm] = checkedSelection
                         val join = bind[5] as? LymTerm.Lam ?: reject("match has no checked join continuation")
