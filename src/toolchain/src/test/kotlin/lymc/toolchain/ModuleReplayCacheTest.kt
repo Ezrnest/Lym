@@ -70,7 +70,8 @@ internal abstract class ReplayCacheFixture {
             }
         }
 
-    protected fun clientSession() = CompilationSession(replayCache(), sharedSourcePrelude = checkedPrelude)
+    protected fun clientSession(libraries: List<LogicLibraryInput> = emptyList()) =
+        CompilationSession(replayCache(), libraries, sharedSourcePrelude = checkedPrelude)
 
     protected fun compile(vararg files: Path, tacticLimits: TacticLimits = TacticLimits()): CheckedCompilation =
         cachedSession(tacticLimits).use {

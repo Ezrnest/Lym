@@ -115,4 +115,81 @@ internal class ScopedSimplificationTest : ReplayCacheFixture() {
             reject("@simpOnly(unpack,\n        bad)", "requires an equality or Iff", line = 6)
         }
     }
+
+    @Test fun higherOrderPatternsSkipIllTypedApplicationsBeforeSearchingTheirPremises() {
+        val law = publish("laws/Rule.lymx", """
+            package laws
+            import lym.core.*
+            universe u
+            public theorem atPoint<A: Type u>(f: A -> A, x: A, p: f(x) == x): f(x) == x by proof {
+                @exact(p)
+            }
+            public rulegroup points { atPoint }
+        """.trimIndent())
+        val strategy = publish("strategy/Simplify.lymx")
+        val text = """
+            package client
+            import laws.*
+            import strategy.simplify
+            universe u
+            public theorem use<A: Type u, B: Type u>(q: A -> B, f: A -> A, x: A, p: f(x) == x):
+                q(f(x)) == q(x) by proof {
+                @simplify(points, points, false)
+            }
+            public theorem other<A: Type u, B: Type u>(q: A -> B, x: A): q(x) == q(x) by proof {
+                @simpOnly(atPoint)
+                @simp()
+            }
+        """.trimIndent()
+        val client = source("client/Use.lymx", text)
+        CompilationSession(listOf(law, strategy)).use { session ->
+            fun check() = session.check(listOf(client), roots)
+            val checked = check()
+            fun used(name: String) = checked.selectExport(name).owner.replayDependencies(LName(name)).opaqueTheorems
+            assertEquals(setOf(LName("laws.atPoint")), used("client.use"))
+            assertEquals(emptySet(), used("client.other"))
+            fun reject(before: String, after: String, reason: String) {
+                client.writeText(text.replace(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { check() }
+                assertContains(error.message.orEmpty(), reason)
+            }
+            reject("p: f(x) == x", "p: x == x", "no evidence for")
+            reject("@simpOnly(atPoint)", "@rewrite(atPoint)", "pattern did not match")
+            reject("@simplify(points, points, false)", "@rewrite(atPoint)", "left parameter 'p' unsolved")
+        }
+    }
+
+    @Test fun replayTracksTheGroupThatSuppliesAConditionEvenWhenTheClientIsUnchanged() {
+        val strategy = publish("strategy/Simplify.lymx")
+        val fixed = publish("guard/Fixed.lymx")
+        val client = source("client/Simplify.lymx", fixture.resolve("client/Simplify.lymx").readText())
+        val original = fixture.resolve("boxes/Rules.lymx").readText() + "\n" + """
+            public theorem alternate<A: Type u>(flag: Bool, x: A): box<A>(flag)(x) == x by proof {
+                @induct(flag) {
+                    case Bool.false => @exact(refl)
+                    case Bool.true => @exact(refl)
+                }
+            }
+            public theorem conditional<A: Type u>(flag: Bool, x: A, missing: False):
+                box<A>(flag)(x) == x by proof { @exact(remove<A>(flag, x)) }
+        """.trimIndent()
+        fun enable(name: String) = publish("boxes/Rules.lymx", original.replace("unpack { remove }", "unpack { $name }"))
+        var boxes = enable("remove")
+        fun check() = clientSession(listOf(strategy, fixed, boxes)).use { it.check(listOf(client), roots) }
+        fun verify(expected: String): CheckedCompilation {
+            val checked = check()
+            val name = LName("client.useBoth")
+            val report = checked.selectExport(name.value).owner.replayDependencies(name)
+            assertEquals(setOf(LName("guard.fixed"), LName("boxes.$expected")), report.opaqueTheorems)
+            return checked
+        }
+        verify("remove")
+        assertContains(verify("remove").restoredModules, "client")
+        boxes = enable("alternate")
+        verify("alternate")
+        boxes = enable("conditional")
+        assertContains(assertFailsWith<LogicDiagnostic> { check() }.message.orEmpty(), "no evidence for")
+        boxes = enable("remove")
+        verify("remove")
+    }
 }

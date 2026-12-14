@@ -204,6 +204,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版单独运行这一组用时 15.07 秒。删除源码、库及生成缓存后，19,496 字节的 `client.useBoth` 附件先列出 `boxes.remove` 与 `guard.fixed`。补入 7,403 字节的前者后只缺后者，再补入 7,601 字节的后者即通过完整复核，额外公理为空。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)还核对相反补入顺序和手写 `@simpOnly` 的结果。以局部假设证明前提时仅需 `guard.fixed`。关闭第二组且没有局部证据、换成不相关假设、提交无关证明都被拒绝。
 
+[增量回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedSimplificationTest.kt)保持策略包、第一组和客户源码不变，先确认复用了客户缓存。只替换第二组的成员，客户依赖随之从 `boxes.remove` 改为 `boxes.alternate`。再换成需要 `False` 的规则时，客户因缺少证据失败，恢复原组后重新通过。含条件简化的七组安装版审计共二十二份附件，`--jobs 3` 一次运行用时 49.93 秒。
+
 ### 多重集的商归约与公理依赖
 
 [多重集](../../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)的同一份发布包含 `cardOfList` 和 `swapAdjacent`。移走生成目录后，安装版单独复核 `cardOfList`，先检查 `sizeStable` 再恢复 `card` 方程。代表元上的基数等式通过 `refl` 和 `--complete` 检查。包公理列有 `lym.quotient.quotSound`，实际公理、申报公理和不透明前提均为空。

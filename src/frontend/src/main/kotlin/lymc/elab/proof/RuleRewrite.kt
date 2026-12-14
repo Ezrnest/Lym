@@ -70,31 +70,19 @@ internal fun rewriteByRule(
 
     val arity = parameters.size
     var unresolved: RewriteRuleFailure? = null
-    fun instantiate(inference: TelescopeInference): List<LymTerm>? {
-        val arguments = ArrayList<LymTerm>(arity)
-        for ((index, parameter) in parameters.withIndex()) {
-            val known = inference.arguments[index]
-            if (known != null) {
-                arguments.add(known)
-                continue
-            }
-            val name = parameter.nameHint ?: "#${index + 1}"
-            val message = "left parameter '$name' unsolved"
-            val domain = parameter.type.instantiateLevels(inference.levels).instantiateArguments(arguments)
-            // The chosen side must determine all data. Only a genuine proof premise
-            // can be obtained by search, in the scope of this particular occurrence.
-            if (prove == null || queries.whnf(context, queries.infer(context, domain)) != prop()) {
-                unresolved = RewriteRuleFailure("$message; provide the argument explicitly")
-                return null
-            }
-            val evidence = prove(domain)
-            if (evidence == null) {
-                unresolved = unresolved ?: MissingRewritePremise("$message: no evidence for ${domain.renderDiagnostic()}")
-                return null
-            }
-            arguments.add(evidence)
+    fun premise(index: Int, domain: LymTerm): LymTerm? {
+        val name = parameters[index].nameHint ?: "#${index + 1}"
+        val message = "left parameter '$name' unsolved"
+        // The chosen side must determine all data. Only genuine proof premises may be searched.
+        if (prove == null || queries.whnf(context, queries.infer(context, domain)) != prop()) {
+            unresolved = RewriteRuleFailure("$message; provide the argument explicitly")
+            return null
         }
-        return arguments
+        val evidence = prove(domain)
+        if (evidence == null) {
+            unresolved = unresolved ?: MissingRewritePremise("$message: no evidence for ${domain.renderDiagnostic()}")
+        }
+        return evidence
     }
 
     fun attempt(view: RewriteRelation, target: LymTerm): RewrittenGoal? {
@@ -111,15 +99,16 @@ internal fun rewriteByRule(
                 inference.matchLevel(view.level, sort.level)
             }
             matcher.constrainKnownArguments(parameters, arity, inference)
-            val universes = rule.universeParameters.mapNotNull(inference.levels::get)
-            if (universes.size != rule.universeParameters.size) {
+            val candidate = RuleApplication(rule, parameters, result, inference.arguments.asList(), inference.levels)
+            val head = candidate.reference()
+            if (head == null) {
                 unresolved = unresolved ?: RewriteRuleFailure("left a universe argument unsolved")
                 continue
             }
-            val arguments = instantiate(inference) ?: continue
+            val arguments = candidate.completeArguments(queries, context, execution::spend, ::premise) ?: continue
             val carrier = view.carrier.instantiateLevels(inference.levels).instantiateArguments(arguments)
             if (!queries.isTypeDefEq(context, carrier, type)) continue
-            val evidence = arguments.fold(rule.reference(universes), LymTerm::App)
+            val evidence = arguments.fold(head, LymTerm::App)
             val checkedType = queries.infer(context, evidence)
             val checked = relationIn(checkedType) ?: checkNotNull(relationIn(queries.whnf(context, checkedType)))
             rewrite(checked, evidence)?.let { return it }

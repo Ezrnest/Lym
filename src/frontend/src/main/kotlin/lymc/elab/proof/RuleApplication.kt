@@ -165,14 +165,28 @@ internal class RuleApplication(
     fun checkedArguments(
         queries: CoreTypeQueries, context: CoreContext, target: LymTerm, charge: () -> Unit,
     ): List<LymTerm>? {
+        val actual = completeArguments(queries, context, charge) { _, _ -> null } ?: return null
+        return actual.takeIf { queries.isTypeDefEq(context, conclusion(it), target) }
+    }
+
+    /** A structural match alone cannot authorize using an argument in a later dependent domain. */
+    fun completeArguments(
+        queries: CoreTypeQueries, context: CoreContext, charge: () -> Unit,
+        supplyChecked: (Int, LymTerm) -> LymTerm?,
+    ): List<LymTerm>? {
         if (unresolvedUniverses != 0) return null
         val actual = ArrayList<LymTerm>(parameters.size)
         for ((index, argument) in arguments.withIndex()) {
             charge()
-            if (argument == null || !queries.fits(context, argument, domain(index, actual))) return null
-            actual.add(argument)
+            val expected = domain(index, actual)
+            if (argument == null) {
+                actual.add(supplyChecked(index, expected) ?: return null)
+            } else {
+                if (!queries.fits(context, argument, expected)) return null
+                actual.add(argument)
+            }
         }
-        return actual.takeIf { queries.isTypeDefEq(context, conclusion(it), target) }
+        return actual
     }
 
     /** Inferred slots have no goal number but wait for their own domains to become ready. */
