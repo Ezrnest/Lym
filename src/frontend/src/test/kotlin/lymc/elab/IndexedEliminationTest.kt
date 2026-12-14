@@ -610,6 +610,77 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun aThirdIndexCanDistinguishCasesAfterDependentTransport() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+
+            public inductive class Stage: Type { case off: Stage; case on: Stage }
+            public inductive class Code<t: Stage>: Type {
+                case wait: Code<Stage.off>
+                case stop: Code<Stage.on>
+                case go: Code<Stage.on>
+            }
+            public inductive class Slot<t: Stage, c: Code<t>>: Type {
+                case hold: Slot<Stage.off, Code.wait>
+                case done: Slot<Stage.on, Code.stop>
+                case left: Slot<Stage.on, Code.go>
+                case right: Slot<Stage.on, Code.go>
+            }
+            public inductive class Packet<t: Stage, c: Code<t>, s: Slot<t,c>>: Type {
+                case a: Packet<Stage.off, Code.wait, Slot.hold>
+                case b: Packet<Stage.on, Code.stop, Slot.done>
+                case l: Packet<Stage.on, Code.go, Slot.left>
+                case r(x: Stage): Packet<Stage.on, Code.go, Slot.right>
+            }
+            public fun extract(p: Packet<Stage.on, Code.go, Slot.right>): Stage #transparent =
+                when (p) { case Packet.r(x) => x }
+            public theorem saved(x: Stage): extract(Packet.r(x)) == x by proof { @exact(refl) }
+            public theorem atRight(goal: (t: Stage, c: Code<t>, s: Slot<t,c>, p: Packet<t,c,s>) -> Prop,
+                step: (x: Stage) -> goal(Stage.on, Code.go, Slot.right, Packet.r(x)),
+                p: Packet<Stage.on, Code.go, Slot.right>): goal(Stage.on, Code.go, Slot.right, p) by proof {
+                @induct(p) { case Packet.r(x) => @exact(step(x)) }
+            }
+        """
+        check(source)
+        // The last two cases agree even on the fourth constructor. Only
+        // disjointness of its argument rules out the other stamped bit.
+        check(source.substringBefore("public inductive class Packet") + """
+            public inductive class Seal<t: Stage, c: Code<t>, s: Slot<t,c>>: Type {
+                case stamped(bit: Stage): Seal<Stage.on, Code.go, Slot.right>
+                case other: Seal<Stage.on, Code.go, Slot.left>
+            }
+            public inductive class Token<t: Stage, c: Code<t>, s: Slot<t,c>, k: Seal<t,c,s>>: Type {
+                case ignore: Token<Stage.on, Code.go, Slot.left, Seal.other>
+                case off: Token<Stage.on, Code.go, Slot.right, Seal.stamped(Stage.off)>
+                case on(value: Stage): Token<Stage.on, Code.go, Slot.right, Seal.stamped(Stage.on)>
+            }
+            public fun extract(p: Token<Stage.on, Code.go, Slot.right, Seal.stamped(Stage.on)>): Stage #transparent =
+                when (p) { case Token.on(x) => x }
+            public theorem saved(x: Stage): extract(Token.on(x)) == x by proof { @exact(refl) }
+        """)
+        val missing = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case r(x:", "case alt: Packet<Stage.on, Code.go, Slot.right>\n                case r(x:"))
+        }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Packet.alt'")
+        val explicit = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case Packet.r(x) => x", "case Packet.l => Stage.off\n                    case Packet.r(x) => x"))
+        }
+        assertContains(explicit.message.orEmpty(), "case 'lym.core.Packet.l' is unreachable")
+        val open = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("extract(p: Packet<Stage.on, Code.go, Slot.right>",
+                "extract<s: Slot<Stage.on, Code.go>>(p: Packet<Stage.on, Code.go, s>"))
+        }
+        assertContains(open.message.orEmpty(), "missing constructor case 'lym.core.Packet.l'")
+        assertFailsWith<LogicDiagnostic> { check(source.replace("@exact(step(x))", "@exact(step(Stage.off))")) }
+    }
+
+    @Test
     fun aPairOfEqualWrittenTagsStillTransportsAlongTwoDifferentSlots() {
         val source = """
             package lym.core

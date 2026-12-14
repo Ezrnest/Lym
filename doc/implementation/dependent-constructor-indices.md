@@ -37,6 +37,14 @@
 
 若实际写的是 `Packed<A, Code.left<A>>`，新索引是 `T`、`c : Code<T>`，可在 `T` 上直接形成 `Code.left<T>`。此时既不需要 `T == A`，也不能假设 `T` 与 `A` 定义相等。分支字段和返回值随 `T` 定型。含有两个相同固定标签的索引族分别使用两个位置的证据。每个新前提都在已引入的前提下检查，并在原实参和先前证据上核对其自反证明。无法形成同类型等式时，保留分支检查义务。[正反例](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)
 
+### 多层依赖
+
+在 `Packet<t, c, k>` 中，`c : Code<t>`，`k : Slot<t,c>`。比较第三项时，第二项的等式可能已经用到第一项的等式证明。直接抽象 `t` 会把这份证明留在原类型上。若已有的逐项转换不能成型，可以把第三项的完整载体也列为前提。
+
+例如，输入的索引是 `Stage.on, Code.go, Slot.right`，则先要求 `h : Slot<t,c> == Slot<Stage.on,Code.go>`。用 `Eq.rec` 沿 `h` 把右端的 `Slot.right` 搬到左侧类型，再要求它等于 `k`。载体等式的层级由载体所在的排序决定。两个前提都要在一般上下文中成型，分别代入原实参和先前的自反证据后，必须各自能用自反性证明。
+
+分支若已确定前两项恰为 `Stage.on, Code.go`，这个搬运可以归约。此时 `Slot.left` 与 `Slot.right` 的互斥性可排除前者。[四层回归](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)还让最后两种情况都使用 `Seal.stamped`，通过它们所带的两个互斥标签区分。若同一位置又增加一个符合全部索引的构造器，仍须写出它的分支。
+
 ## 索引本身也有索引
 
 [帧](../../tests/installed-toolchain/indexed/frame/Frame.lymx)的阶段 `s` 决定帧头类型 `Header<s>`。在 [second](../../tests/installed-toolchain/indexed/client/Frame.lymx) 中，具体帧头为 `Header.pair(left, right)`，返回类型是 `Piece<A, right>`。帧头的消去器需要同时绑定阶段和帧头。先传入统一参数，按消去器的实际签名引入新索引和新帧头，再把剩余的参数及返回类型一起抽象。消去器应用于原阶段和帧头后，数据分支可以在自己的两个字段 `i,j` 上计算返回类型 `Piece<A, j>`。

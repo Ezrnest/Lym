@@ -14,7 +14,9 @@ import lymc.core.LymTerm
 import lymc.core.abstractOccurrences
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.prop
 import lymc.core.sameStructure
+import lymc.core.succ
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.elab.proof.Equality
@@ -42,6 +44,10 @@ internal class FixedIndexMotive(
 
     private fun equations(scope: CoreContext): List<Equation> = buildList {
         var local = scope
+        fun bind(guard: Equation) {
+            add(guard)
+            local = local.extend(null, guard.type)
+        }
         for ((i, original) in written.withIndex()) {
             val index = bound(written.size - i + size)
             // A repeated variable imposes equality between its two slots. An
@@ -58,9 +64,9 @@ internal class FixedIndexMotive(
             val type = if (kernel.isTypeDefEq(local, actual, lifted) &&
                 kernel.isTypeDefEq(local, kernel.infer(local, endpoint), lifted)) {
                 CorePrelude.eqType(lifted, index, endpoint, level)
-            } else dependentEquation(local, i, index, actual, endpoint, level, proof, this) ?: continue
-            add(Equation(type, proof))
-            local = local.extend(null, type)
+            } else dependentEquation(local, i, index, actual, endpoint, level, proof, this)
+            if (type != null) bind(Equation(type, proof))
+            else carrierEquations(local, index, actual, endpoint, level, proof, this)?.forEach(::bind)
         }
     }
 
@@ -103,6 +109,37 @@ internal class FixedIndexMotive(
         }
         if (transports.isEmpty()) return null
         return checked(transports.foldRight(endpoint) { move, value -> LymTerm.App(move, value) })
+    }
+
+    /** In Slot<i, j> the equality for j may itself use the proof for i.
+     * Abstracting i alone would then leave that proof at the old endpoint.
+     * Guard the whole carrier before transporting the written value. At the
+     * original indices both guards must be witnessed by reflexivity. */
+    private fun carrierEquations(
+        scope: CoreContext, index: LymTerm, carrier: LymTerm, endpoint: LymTerm, level: CoreLevel,
+        proof: LymTerm, earlier: List<Equation>,
+    ): List<Equation>? {
+        if (!visible(CorePrelude.EQ_REC)) return null
+        val sort = LymTerm.Sort(level)
+        val actual = kernel.infer(scope, endpoint)
+        val path = Equality(sort, carrier, actual, level.succ())
+        val guard = path.proposition()
+        val inputs = written + subject + earlier.map { it.proof }
+        val same = CorePrelude.eqRefl(sort, carrier.instantiateArguments(inputs), path.level)
+        val move = path.copy(left = carrier.weaken(1), right = actual.weaken(1))
+            .transport(bound(0), LymTerm.Lam(sort, bound(0)), fromRight = true, resultLevel = level)
+        val value = LymTerm.App(move, endpoint.weaken(1))
+        val comparison = CorePrelude.eqType(carrier.weaken(1), index.weaken(1), value, level)
+        return try {
+            kernel.checkTerm(scope, guard, prop())
+            kernel.checkTerm(outer, same, guard.instantiateArguments(inputs))
+            kernel.checkTerm(scope.extend(null, guard), comparison, prop())
+            kernel.checkTerm(outer, proof, comparison.instantiateArguments(inputs + same))
+            listOf(Equation(guard, same), Equation(comparison, proof))
+        } catch (error: CoreKernelException) {
+            if (error.missingDeclaration != null) throw error
+            null
+        }
     }
 
     fun build(scope: CoreContext, binders: List<CoreBinding>): FixedIndexResult? {
