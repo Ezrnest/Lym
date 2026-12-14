@@ -26,6 +26,7 @@ internal val proofApplicationName = LName("lym.proof.plan.ProofApplication")
 internal val proofPreviewName = LName("lym.proof.plan.ProofPreview")
 private val proofActionName = LName("lym.proof.plan.ProofAction")
 private val proofRuleGroupName = LName("lym.proof.plan.ProofRuleGroup")
+private val proofBranchName = LName("lym.proof.plan.ProofBranch")
 private val proofPlanResultName = LName("lym.proof.plan.ProofPlanResult")
 private val proofStepName = LName("lym.proof.plan.ProofStep")
 private val proofTermQueryName = LName("lym.proof.plan.ProofTermQuery")
@@ -103,6 +104,8 @@ internal sealed interface SourcePlanContinuation {
 }
 
 internal sealed interface SourceTacticStep {
+    data class Save(val identity: Int, val state: LymTerm) : SourceTacticStep
+    data class Restore(val identity: Int, val state: LymTerm) : SourceTacticStep
     data class Perform(val action: SourcePlanAction, val state: LymTerm) : SourceTacticStep
     data class Focus(val position: Int, val state: LymTerm) : SourceTacticStep
     data class RunPlan(val plan: LymTerm, val continuation: SourcePlanContinuation) : SourceTacticStep
@@ -115,14 +118,27 @@ internal class SelectedRuleGroup(val name: LName, val members: List<LName>)
 /** Snapshot only printable data. A failed trial must not keep its proof state alive. */
 internal class TacticRecording(private val visibleNames: Set<LName>) {
     val events = mutableListOf<TacticTrace.Event>()
+    private var retained = 0
+    var peakSavedBranches = 0
+        private set
+
+    fun save(focus: SourceProofPlan.Focus, identity: Int) {
+        peakSavedBranches = maxOf(peakSavedBranches, ++retained)
+        record(focus, "save", savedBranch = identity)
+    }
+
+    fun release(count: Int) {
+        retained -= count
+        check(retained >= 0)
+    }
 
     fun record(
         focus: SourceProofPlan.Focus, operation: String, groups: List<SelectedRuleGroup> = emptyList(),
-        rules: List<String> = emptyList(),
+        rules: List<String> = emptyList(), savedBranch: Int? = null,
     ) {
         events += TacticTrace.Event(operation, focus.target.renderDiagnostic(), focus.position, focus.count,
             focus.branch?.takeIf { it in visibleNames }?.value,
-            groups.map { TacticTrace.Group(it.name.value, it.members.map(LName::value)) }, rules)
+            groups.map { TacticTrace.Group(it.name.value, it.members.map(LName::value)) }, rules, savedBranch)
     }
 }
 
@@ -150,6 +166,7 @@ internal class SourceProofPlan(
         private set
     private var nextDeferred = 0
     private var nextGroup = 0
+    private var nextBranch = 0
     val exhaustion: SourcePlanResult? get() = when {
         active.exhaustedGeneration() != null -> SourcePlanResult.GENERATION_EXHAUSTED
         active.output.exhausted -> SourcePlanResult.OUTPUT_EXHAUSTED
@@ -185,6 +202,7 @@ internal class SourceProofPlan(
 
     private val referenceConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofReferenceName, "slot") }
     private val groupConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofRuleGroupName, "checked") }
+    private val branchConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofBranchName, "saved") }
 
     fun allocateGroup(): Pair<Int, LymTerm> {
         if (nextGroup == Int.MAX_VALUE) throw CoreKernelException("source tactic rule group limit exhausted")
@@ -304,6 +322,17 @@ internal class SourceProofPlan(
             decision = checkedDecision(LymTerm.App(decision.fields.last(), answer))
         }
         when (decision.name) {
+            proofStepName.child("save") -> {
+                if (nextBranch == Int.MAX_VALUE) throw CoreKernelException("source tactic branch limit exhausted")
+                val identity = nextBranch++
+                val handle = token(branchConstructor, identity)
+                queries.checkTerm(CoreContext.empty, handle, LymTerm.Const(proofBranchName))
+                SourceTacticStep.Save(identity, LymTerm.App(decision.fields.last(), handle))
+            }
+            proofStepName.child("restore") -> {
+                val (handle, state) = decision.fields.takeLast(2)
+                SourceTacticStep.Restore(naturalIndex(variant(proofBranchName, handle).fields.single()), state)
+            }
             proofStepName.child("perform") -> {
                 SourceTacticStep.Perform(decode(decision.fields[decision.fields.lastIndex - 1], 0), decision.fields.last())
             }

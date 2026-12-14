@@ -68,13 +68,13 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 ### 单独验收安装版证明附件
 
-脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索及评分调度](../tests/installed-toolchain/heuristic)五个项目，导出十四份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
+脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索及评分调度](../tests/installed-toolchain/heuristic)五个项目，导出十六份证明附件。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。
 
 Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典上用 `@applyLaw` 得到的右单位律。该证明移走策略实现后须单独通过完整复核。`groupOnly` 和 `groupWithProvider` 记录显式规则组生成的证明在补入折叠定理前后的依赖。Tree 还尝试用错误的发布摘要覆盖已有附件，核对失败诊断和原文件摘要。
 
 `heuristic` 分别发布策略、见证为 0 的规则包与见证为 1 的规则包。[搜索检查](check_heuristic_search.py)在两个独立进程中使用 `--tactic-trace`，对照实际查询的规则、回退前后的目标和三项消耗。报告中 `tacticTrace` 保留策略记录，`searchSeconds` 另列两次耗时。客户的 `client.reconsider` 只有后一种证据。`clientOnly` 应仅缺 `one.atOne`，`withProvider` 补入该证明后须完整通过。
 
-`schedule` 对照[评分函数和调度策略](../tests/installed-toolchain/heuristic/planner/Schedule.lymx)使用相同前提时的分支顺序。分别记录从根重放和共用前缀时的引入与查询次数。`client.replayFirst` 访问两组后回到第一组，独立复核只需补充 `zero.atZero`。
+`schedule` 对照[评分函数和调度策略](../tests/installed-toolchain/heuristic/planner/Schedule.lymx)使用相同前提时的分支顺序。分别记录从根重放和共用前缀时的引入与查询次数。对照重放与保存分支的开销，用同一客户缓存分别检查默认预算和 100 个执行单位的预算。`client.replayFirst`、`client.savedFirst`、`client.longSaved` 访问两组后回到第一组，独立复核各自只需补充 `zero.atZero`。
 
 报告中的 `multiset` 使用同一次[多重集发布](../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)导出的 `cardOfList` 和 `swapAdjacent`。前者用商归约证明 `card(ofList(xs)) == length(xs)`，后者由[独立客户](../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)引用。三次核验的 `packageAxioms` 均只含 `lym.quotient.quotSound`。脚本分别核对以下结果。
 

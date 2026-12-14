@@ -71,13 +71,13 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 **重放对照。** [调度策略](../../../tests/installed-toolchain/heuristic/planner/Schedule.lymx)用 `ProofPlan.firstPlan` 试探并给当前前提评分。分数为零时立即尝试局部证据。其余候选在一轮结束后按原顺序再试。固定四层引入、两轮试探和唯一证据 `p : P(0)`，两种重放都能用默认额度通过。将共同的引入和查询移出循环确实减少开销，仍重复应用了三次规则。在执行额度 100 下，两种重放都不足以完成。详见[验收记录](acceptance.md#用户自定义启发式求解器)。
 
-因此下一步考虑让分步计划保存当前证明树并取得私有句柄，恢复时取回相同的目标选择、依赖前提、局部作用域和证书构造。句柄只在同一次分步计划内有效，恢复后消耗该句柄。恢复不重置计数器，不延长当前步引用的有效期。子计划不能恢复父计划的树。评估时需同时记录存活的快照数及调度工作量，比较最终证书需要的定理。
+**已实现[保存和恢复分支](../../language-reference/11-proof-language.md#保存和恢复分支)。** 分步计划保存当前证明树并取得私有句柄，恢复时取回相同的目标选择、依赖前提、局部作用域和证书构造。句柄只在同一次分步计划内有效，恢复后消耗该句柄。恢复不重置计数器，不延长当前步引用的有效期。子计划不能恢复父计划的树。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofBranchTest.kt)从同一未填实参分别选择 `a` 和 `b`，恢复后只接受匹配当前前提的局部证据。四层前缀、两轮切换时，保存分支消耗 72 个执行单位，峰值同时保存两条分支。
 
 #### 预算与搜索结果
 
 每次最外层源码策略调用已有三项工作额度。策略求值、目标查询和规则预览计入生成额度。生成的计划、分步决定及其载荷按大小计入输出额度。调度、规则匹配、搜索和试验证据计入执行额度。`--tactic-budget GENERATION,OUTPUT,EXECUTION` 的现行默认值为 `65536,4096,16384`。`ProofPlan.withBudget` 可对一次子搜索另设三项上限，回溯保留已花的额度。分支切换、恢复、重放和重试也应按实际工作计入当次外层调用及所在分支仍有效的子额度。整条定理或项目的墙钟超时、任务取消和进程内存上限需要检查任务层另行控制。 [预算和诊断](../../language-reference/11-proof-language.md#预算和诊断) · [检查器选项](../../implementation/project-cli.md#策略检查预算)
 
-**已有跨包回归。** `runPlan` 仍给出成功和失败两个去向。`runPlanWithResult` 把 `ProofPlanResult` 交给策略。[提供方](../../../src/toolchain/src/test/resources/strategies/Retry.lymx)根据计量项只提高一项子额度，[客户](../../../src/toolchain/src/test/resources/client/Retry.lymx)分别压低三项并复用原证明块。执行额度用尽前已引入参数，重试须从原绑定器重新开始。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)还覆盖普通失败、只提高一项仍然不足、父子同时耗尽、父额度累计耗尽以及过期引用。[独立复核](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)在移走源码、库及策略实现后检查重试成功的证书。以上只覆盖一次重试，多分支恢复仍待验收。 [子计划接口](../../language-reference/11-proof-language.md#子计划和多目标组合)
+**已有跨包回归。** `runPlan` 仍给出成功和失败两个去向。`runPlanWithResult` 把 `ProofPlanResult` 交给策略。[提供方](../../../src/toolchain/src/test/resources/strategies/Retry.lymx)根据计量项只提高一项子额度，[客户](../../../src/toolchain/src/test/resources/client/Retry.lymx)分别压低三项并复用原证明块。执行额度用尽前已引入参数，重试须从原绑定器重新开始。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)还覆盖普通失败、只提高一项仍然不足、父子同时耗尽、父额度累计耗尽以及过期引用。[独立复核](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)在移走源码、库及策略实现后检查重试成功的证书。以上只覆盖一次重试。将子额度调节与多分支评分合并到同一策略仍待验收。 [子计划接口](../../language-reference/11-proof-language.md#子计划和多目标组合)
 
 ### 5. 用源码策略验证通用接口
 

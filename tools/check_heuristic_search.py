@@ -1,6 +1,7 @@
 """Observe installed search plans independently of the final proof dependency audit."""
 
 import json
+from pathlib import Path
 
 from check_installed_toolchain import run
 
@@ -47,10 +48,11 @@ def check_search(checker, inputs, issuer, environment, record):
 
 def check_schedule(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
-    if len(traces) != 6 or not all(t["result"] == "closed" for t in traces):
+    if len(traces) != 13 or not all(t["result"] == "closed" for t in traces):
         raise RuntimeError(f"unexpected scheduling attempts: {traces}")
     a, b = "zero.atZero", "one.atOne"
     expected = [[a], [a, b], [a, b, a], [a, b, a, b], [a, b, a, b, a], [a, b, a, b, a]]
+    expected.extend([[a, b], [a, b], [a, b], [a], [a, b], [a, b] * 4 + [a], [a, b]])
     for trace, rules in zip(traces, expected):
         if [r for e in trace["events"] if e["operation"] == "apply" for r in e["rules"]] != rules:
             raise RuntimeError(f"unexpected candidate order: {trace}")
@@ -58,4 +60,36 @@ def check_schedule(checker, inputs, issuer, environment, record):
         actions = [e["operation"] for e in trace["events"]]
         if actions.count("matchRules") != size or actions.count("intro") != 4 * size:
             raise RuntimeError(f"wrong prefix replay count: {actions}")
-    record("schedule", searchSeconds=elapsed, tacticTrace=traces)
+    for index, switches in [(6, 2), (7, 3), (8, 4), (12, 8)]:
+        trace = traces[index]
+        saved = {}
+        restores = []
+        for event in trace["events"]:
+            key = event["savedBranch"]
+            if event["operation"] == "save":
+                saved[key] = event["target"]
+            if event["operation"] == "restore":
+                if saved.pop(key) != event["target"]:
+                    raise RuntimeError(f"branch {key} resumed with another goal")
+                restores.append(event["target"])
+        if len(restores) != switches or trace["peakSavedBranches"] != 2:
+            raise RuntimeError(f"unexpected branch usage: {trace}")
+        for i, premise in enumerate(restores[1:]):
+            if f"Nat({i % 2})" not in premise:
+                raise RuntimeError(f"wrong witness on resume: {premise}")
+
+    # Use one temporary source identity and a populated client cache for both budget decisions.
+    client = Path(inputs[-1])
+    original = client.read_text()
+    try:
+        for name, succeeds in [("longReplay", False), ("longSaved", True)]:
+            header = original.split("public theorem")[0]
+            body = original.split(f"public theorem {name}", 1)[1].split("public theorem")[0]
+            client.write_text(header + f"public theorem {name}" + body)
+            _, elapsed[name] = run(checker, ["check", *inputs], issuer, environment)
+            _, elapsed[name + "Limited"] = run(checker, [
+                "check", "--tactic-budget", "65536,4096,100", *inputs,
+            ], issuer, environment, rejection=None if succeeds else ["execution budget exhausted", "@atFork", "at goal"])
+    finally:
+        client.write_text(original)
+    record("schedule", searchSeconds=elapsed, tacticTrace=traces, executionLimit=100)

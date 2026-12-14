@@ -73,7 +73,7 @@ internal class LogicProofScripts(
     private val ruleGroup: (Expr, LogicScope) -> SelectedRuleGroup?,
     private val visibleNames: Set<LName>,
     private val observeGoal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
-    private val tryAlternative: (() -> ProofProgress<LogicScope>?) -> ProofProgress<LogicScope>?,
+    private val proofCheckpoint: () -> (() -> Unit),
     private val sourceTactic: (ProofStmt.Action, LogicScope, SourceProofPlan) -> SourceTacticCall,
     private val tacticLimits: TacticLimits,
     private val onTactic: ((TacticTrace) -> Unit)?,
@@ -413,8 +413,9 @@ internal class LogicProofScripts(
             if (activeEvaluator == null && onTactic != null) {
                 val outcome = evaluator.exhaustion?.constructor ?: if (tacticExecution.exhausted)
                     SourcePlanResult.EXECUTION_EXHAUSTED.constructor else result
+                val trace = checkNotNull(evaluator.trace)
                 onTactic(TacticTrace(action.span, action.name, outcome, evaluator.generationUsed, evaluator.outputUsed,
-                    tacticExecution.used, checkNotNull(evaluator.trace).events.toList()))
+                    tacticExecution.used, trace.peakSavedBranches, trace.events.toList()))
             }
         }
     }
@@ -424,6 +425,11 @@ internal class LogicProofScripts(
     private data class DeferredProof(val identity: Int, val body: ProofBlock, val scope: LogicScope)
 
     private class InvalidTacticReference(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+
+    private class InvalidProofBranch(span: SourceSpan) :
+        LogicDiagnostic(span, "source tactic branch was consumed or belongs to another stepping plan")
+
+    private class SavedBranch(val open: ProofProgress.Open<LogicScope>, val restoreUsage: () -> Unit)
 
     private class ChildBudgetExhausted(
         span: SourceSpan, val result: SourcePlanResult, error: RuntimeException,
@@ -470,7 +476,16 @@ internal class LogicProofScripts(
         }
         return when (plan) {
             is SourcePlan.Fixed -> executePlanAction(start, plan.action, run, reference)
-            is SourcePlan.Stepping -> executeStepping(start, plan, run, depth, reference)
+            is SourcePlan.Stepping -> {
+                // Only this frame can resume one of its trees. A subplan gets a separate table
+                // even when its continuation carries a handle issued by the parent.
+                val saved = hashMapOf<Int, SavedBranch>()
+                try {
+                    executeStepping(start, plan, run, depth, reference, saved)
+                } finally {
+                    run.evaluator.trace?.release(saved.size)
+                }
+            }
             is SourcePlan.Sequence -> {
                 run.execution.spend()
                 var current: ProofProgress<LogicScope> = start
@@ -548,6 +563,7 @@ internal class LogicProofScripts(
 
     private fun executeStepping(
         start: ProofProgress.Open<LogicScope>, initial: SourcePlan.Stepping, run: TacticRun, depth: Int, reference: TacticReference,
+        saved: MutableMap<Int, SavedBranch>,
     ): ProofProgress<LogicScope> {
         var plan = initial
         var open = start
@@ -601,6 +617,22 @@ internal class LogicProofScripts(
                 }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm)
             }
             when (step) {
+                is SourceTacticStep.Save -> {
+                    saved[step.identity] = SavedBranch(open, proofCheckpoint())
+                    run.evaluator.trace?.save(run.evaluator.focus, step.identity)
+                    plan = plan.copy(state = step.state)
+                }
+                is SourceTacticStep.Restore -> {
+                    val branch = saved.remove(step.identity) ?: throw InvalidProofBranch(run.span)
+                    branch.restoreUsage()
+                    open = branch.open
+                    run.evaluator.focus = open.diagnosticFocus()
+                    run.evaluator.trace?.let {
+                        it.release(1)
+                        it.record(run.evaluator.focus, "restore", savedBranch = step.identity)
+                    }
+                    plan = plan.copy(state = step.state)
+                }
                 is SourceTacticStep.Perform -> {
                     val current = withinGoal(open, run.execution) { selected ->
                         executePlanAction(selected, step.action, run, visible)
@@ -815,13 +847,15 @@ internal class LogicProofScripts(
     private fun attemptProgress(
         execution: ProofExecution, span: SourceSpan, evaluator: SourceProofPlan? = null,
         continuation: SourcePlanContinuation? = null, rejected: (LogicDiagnostic) -> Unit = {}, advance: () -> ProofProgress<LogicScope>?,
-    ): ProofProgress<LogicScope>? = tryAlternative {
-        try {
-            advance()
+    ): ProofProgress<LogicScope>? {
+        val rollback = proofCheckpoint()
+        var accepted = false
+        return try {
+            advance()?.also { accepted = true }
         } catch (error: LogicDiagnostic) {
             // The original two-way runPlan exposes expired references to its failure branch.
             if (error is InvalidTacticReference && continuation !is SourcePlanContinuation.Branch) throw error
-            if (error is InvocationExhausted) throw error
+            if (error is InvocationExhausted || error is InvalidProofBranch) throw error
             if (error is LogicPendingDeclaration || execution.exhausted || evaluator?.exhaustion != null) throw error
             evaluator?.trace?.record(evaluator.focus, (error as? ChildBudgetExhausted)?.result?.constructor ?: "rollback")
             rejected(error)
@@ -832,6 +866,8 @@ internal class LogicProofScripts(
             evaluator?.trace?.record(evaluator.focus, "rollback")
             rejected(LogicDiagnostic(span, error.message ?: "proof candidate did not check"))
             null
+        } finally {
+            if (!accepted) rollback()
         }
     }
 

@@ -15,6 +15,11 @@ public inductive class ProofRuleGroup: Type {
     private case checked(identity: Nat): ProofRuleGroup
 }
 
+// A single-use snapshot, local to the stepping plan which saved it.
+public inductive class ProofBranch: Type {
+    private case saved(identity: Nat): ProofBranch
+}
+
 public inductive class ProofTerm: Type {
     case opaque: ProofTerm
     case local(reference: ProofRef): ProofTerm
@@ -143,6 +148,8 @@ public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case sameTerm(left: ProofRef, right: ProofRef, resume: Bool -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case matchRules(groups: List<ProofRuleGroup>, resume: List<ProofRuleMatch> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case previewWithDependencies(rule: ProofAction, resume: Option<ProofPreview> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case save(resume: ProofBranch -> State): ProofStep<State, Plan>
+    case restore(branch: ProofBranch, next: State): ProofStep<State, Plan>
 }
 
 public inductive class ProofPlan: Type 1 {

@@ -68,3 +68,56 @@ public fun atFork(first: ProofRuleGroup, second: ProofRuleGroup, score: ProofGoa
         if (tried) ProofStep.fail<Bool, ProofPlan>("no premise closed")
         else ProofStep.matchRules<Bool, ProofPlan>([first, second], { choices -> schedule(choices, score, turns) })
     } })])
+
+// Each candidate is expanded once. A round revisits the suspended premises in query order.
+private inductive class Stage: Type {
+    case start: Stage
+    case expand(rule: ProofRef, next: Stage): Stage
+    case load(branch: ProofBranch, next: Stage): Stage
+    case first(root: ProofBranch): Stage
+    case rate(peer: ProofBranch, right: Bool, rounds: Nat): Stage
+    case last: Stage
+}
+
+private fun tryHere(other: Stage): ProofStep<Stage, ProofPlan> =
+    ProofStep.runPlan<Stage, ProofPlan>(ProofPlan.complete(ProofPlan.sequence([ProofAction.assumption])), Stage.last, other)
+
+private fun ready(score: ProofGoal -> Nat, goal: ProofGoal, rounds: Nat): Bool = when (rounds) {
+    case Nat.Zero => true
+    case Nat.Succ(_) => when (score(goal)) {
+        case Nat.Zero => true
+        case Nat.Succ(_) => false
+    }
+}
+
+private fun rateAgain(peer: ProofBranch, right: Bool, rounds: Nat, score: ProofGoal -> Nat, goal: ProofGoal): ProofStep<Stage, ProofPlan> =
+    when (rounds) {
+        case Nat.Zero => tryHere(Stage.load(peer, Stage.last))
+        case Nat.Succ(n) => if (ready(score, goal, rounds)) tryHere(Stage.load(peer, Stage.last))
+            else ProofStep.save<Stage, ProofPlan>({ here ->
+                Stage.load(peer, if (right) Stage.rate(here, false, n) else Stage.rate(here, true, rounds))
+            })
+    }
+
+private fun advance(stage: Stage, a: ProofRef, b: ProofRef, score: ProofGoal -> Nat, turns: Nat, goal: ProofGoal): ProofStep<Stage, ProofPlan> =
+    when (stage) {
+        case Stage.start => ProofStep.save<Stage, ProofPlan>({ root -> Stage.expand(a, Stage.first(root)) })
+        case Stage.expand(rule, next) => ProofStep.perform<Stage, ProofPlan>(ProofAction.apply(rule), next)
+        case Stage.load(branch, next) => ProofStep.restore<Stage, ProofPlan>(branch, next)
+        case Stage.first(root) => if (ready(score, goal, turns)) tryHere(Stage.load(root, Stage.expand(b, Stage.last)))
+            else ProofStep.save<Stage, ProofPlan>({ here -> Stage.load(root, Stage.expand(b, Stage.rate(here, true, turns))) })
+        case Stage.rate(peer, right, rounds) => rateAgain(peer, right, rounds, score, goal)
+        case Stage.last => ProofStep.perform<Stage, ProofPlan>(ProofAction.assumption, Stage.last)
+    }
+
+private fun suspend(choices: List<ProofRuleMatch>, score: ProofGoal -> Nat, turns: Nat): ProofStep<Bool, ProofPlan> =
+    two(choices, { a -> { b -> ProofStep.runPlan<Bool, ProofPlan>(
+        proofStepping(Stage.start, { stage: Stage -> { goal: ProofGoal -> advance(stage, a, b, score, turns, goal) } }), true, true)
+    } })
+
+@tactic
+public fun resumeBranches(first: ProofRuleGroup, second: ProofRuleGroup, score: ProofGoal -> Nat, depth: Nat, turns: Nat): ProofPlan =
+    ProofPlan.sequencePlans([introduce(depth), proofStepping(false, { tried: Bool -> { _: ProofGoal ->
+        if (tried) ProofStep.fail<Bool, ProofPlan>("no premise closed")
+        else ProofStep.matchRules<Bool, ProofPlan>([first, second], { choices -> suspend(choices, score, turns) })
+    } })])

@@ -8,6 +8,7 @@ data class TacticTrace(
     val generation: Int,
     val output: Int,
     val execution: Int,
+    val peakSavedBranches: Int,
     val events: List<Event>,
 ) {
     data class Group(val name: String, val members: List<String>)
@@ -20,5 +21,6 @@ data class TacticTrace(
         val branch: String?,
         val groups: List<Group>,
         val rules: List<String>,
+        val savedBranch: Int?,
     )
 }

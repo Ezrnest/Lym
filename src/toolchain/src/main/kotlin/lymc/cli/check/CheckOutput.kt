@@ -62,11 +62,13 @@ internal fun renderCheckReport(
 private fun tacticJson(trace: TacticTrace) = jsonObject(
     "span" to spanJson(trace.span), "tactic" to jsonString(trace.tactic), "result" to jsonString(trace.result),
     "generation" to trace.generation.toString(), "output" to trace.output.toString(), "execution" to trace.execution.toString(),
+    "peakSavedBranches" to trace.peakSavedBranches.toString(),
     "events" to jsonArray(trace.events.map { event ->
         jsonObject(
             "operation" to jsonString(event.operation), "target" to jsonString(event.target),
             "position" to event.position.toString(), "goalCount" to event.goalCount.toString(),
             "branch" to (event.branch?.let(::jsonString) ?: "null"),
+            "savedBranch" to (event.savedBranch?.toString() ?: "null"),
             "groups" to jsonArray(event.groups.map { group ->
                 jsonObject("name" to jsonString(group.name), "members" to jsonStrings(group.members))
             }),
@@ -77,12 +79,13 @@ private fun tacticJson(trace: TacticTrace) = jsonObject(
 
 internal fun PrintStream.printTacticTrace(trace: TacticTrace) {
     println("${trace.span} @${trace.tactic} ${trace.result} generation=${trace.generation} " +
-        "output=${trace.output} execution=${trace.execution}")
+        "output=${trace.output} execution=${trace.execution} peakSavedBranches=${trace.peakSavedBranches}")
     for (event in trace.events) {
         val groups = event.groups.joinToString(" ") { "${it.name}=${it.members}" }
         val branch = event.branch?.let { " in $it" }.orEmpty()
+        val saved = event.savedBranch?.let { " #$it" }.orEmpty()
         val rules = if (event.rules.isEmpty() && event.operation != "matchRules") "" else " rules=${event.rules}"
-        println("  ${event.operation}${if (groups.isEmpty()) "" else " $groups"}$rules " +
+        println("  ${event.operation}$saved${if (groups.isEmpty()) "" else " $groups"}$rules " +
             "goal ${event.position}/${event.goalCount}$branch ${event.target}")
     }
 }

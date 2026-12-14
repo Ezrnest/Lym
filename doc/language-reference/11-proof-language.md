@@ -226,6 +226,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | [`queryTerm`、`sameTerm`](#当前目标中的项) | 在本步的局部绑定下构造项、查询类型和比较定义相等。 |
 | [`runPlan`](#子计划和多目标组合) | 在当前目标上运行子计划，成功和普通失败分别进入指定状态。 |
 | [`runPlanWithResult`](#子计划和多目标组合) | 在当前目标上运行子计划，按成功、普通失败或耗尽的子额度选择下一状态。 |
+| [`save`、`restore`](#保存和恢复分支) | 保存当前证明状态，用同一分步计划取得的句柄恢复一次。 |
 
 从视图或查询取得的引用在本步续体和本步调度的子计划中有效。下一步须从新视图重新取得引用，即使目标和绑定未变。
 
@@ -306,6 +307,16 @@ public fun allGoals(body: ProofPlan): ProofPlan #total = ProofPlan.allGoals(body
 ```
 
 在多个前提打开后可写 `@allGoals() { @assumption() }`，让每个目标在自己的上下文中查找证据。
+
+### 保存和恢复分支
+
+`ProofStep.save(resume)` 保存当前分步计划可见的整棵证明树，包括选中的目标、其余子目标、局部绑定、前提之间的依赖和已经填好的证据。下一步仍在当前目标上执行，状态由 `resume : ProofBranch -> State` 给出。`ProofBranch` 的构造器私有。
+
+`ProofStep.restore(branch, next)` 消耗句柄，放弃当前树并在保存的树上以状态 `next` 继续。要稍后返回当前分支，可先保存再恢复另一条分支。重复使用句柄或在内层分步计划中恢复外层句柄会终止检查。退出计划即释放尚未使用的句柄。
+
+两个操作都开始新的一步。保存分支不会延长局部 `ProofRef` 的有效期。恢复后要从新视图重新取得引用。外层调用传入的引用仍受原来的上下文约束。已消耗的生成、输出和执行额度不会恢复。
+
+[评分调度示例](../../tests/installed-toolchain/heuristic/planner/Schedule.lymx)先保存存在目标，展开第一个见证并给新前提评分。需要比较另一条路线时，策略保存第一个前提，回到存在目标，展开第二个见证。之后可直接切换两个前提。[客户](../../tests/installed-toolchain/heuristic/client/Schedule.lymx)分别提供第一种和第二种证据。
 
 ### 尾随证明块
 

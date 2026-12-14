@@ -28,3 +28,33 @@ public theorem repeatRoot(P: Nat -> Prop): (a: Nat) -> (b: Nat) -> (c: Nat) -> (
 public theorem repeatFork(P: Nat -> Prop): (a: Nat) -> (b: Nat) -> (c: Nat) -> (p: P(0)) -> Exists<Nat, P> by proof {
     @atFork(initial, successor, tied, 4, 2)
 }
+
+public theorem savedFirst(P: Nat -> Prop, p: P(0)): Exists<Nat, P> by proof {
+    @resumeBranches(initial, successor, tied, 0, 1)
+}
+
+public theorem savedSecond(P: Nat -> Prop, q: P(1)): Exists<Nat, P> by proof {
+    @resumeBranches(initial, successor, tied, 0, 1)
+}
+
+public theorem repeatSaved(P: Nat -> Prop): (a: Nat) -> (b: Nat) -> (c: Nat) -> (p: P(0)) -> Exists<Nat, P> by proof {
+    @resumeBranches(initial, successor, tied, 4, 2)
+}
+
+public theorem savedFavorFirst(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+    @resumeBranches(initial, successor, preferZero, 0, 1)
+}
+
+public theorem savedFavorSecond(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+    @resumeBranches(initial, successor, preferOne, 0, 1)
+}
+
+public theorem longReplay(P: Nat -> Prop): (a: Nat) -> (b: Nat) -> (c: Nat) -> (d: Nat) ->
+    (e: Nat) -> (f: Nat) -> (g: Nat) -> (p: P(0)) -> Exists<Nat, P> by proof {
+    @atFork(initial, successor, tied, 8, 4)
+}
+
+public theorem longSaved(P: Nat -> Prop): (a: Nat) -> (b: Nat) -> (c: Nat) -> (d: Nat) ->
+    (e: Nat) -> (f: Nat) -> (g: Nat) -> (p: P(0)) -> Exists<Nat, P> by proof {
+    @resumeBranches(initial, successor, tied, 8, 4)
+}

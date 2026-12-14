@@ -6,8 +6,8 @@ import lymc.core.*
 import lymc.elab.proof.Equality
 import lymc.elab.proof.RewriteDirection
 import lymc.elab.proof.RewriteRule
-import lymc.elab.proof.SourceProofPlan
 import lymc.elab.proof.SelectedRuleGroup
+import lymc.elab.proof.SourceProofPlan
 import lymc.elab.proof.rewriteEqualityGoal
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceSpan
@@ -518,7 +518,7 @@ internal class LogicTerms(
             typeTerm(ast, scope)
         }
     private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, ::namedRuleGroup, visibleNames, onGoal,
-        ::proofAlternative, ::sourceTacticPlan, tacticLimits, onTactic) { type, field, span ->
+        ::proofCheckpoint, ::sourceTacticPlan, tacticLimits, onTactic) { type, field, span ->
             val projection = findProjection(type, field, span)
             onLookup(field, span, listOfNotNull(projection?.field?.projection))
             projection
@@ -555,19 +555,15 @@ internal class LogicTerms(
         implicitConversions = usage.implicitConversions
     }
 
-    private fun <T : Any> proofAlternative(build: () -> T?): T? {
+    /** Restore the elaboration decisions belonging to this proof tree, never its work counters or read observations. */
+    private fun proofCheckpoint(): () -> Unit {
         val before = elaborationUsage()
         val trial = callTrial
         val contextRank = trial?.context
-        var accepted = false
-        return try {
-            build().also { accepted = it != null }
-        } finally {
-            if (!accepted) {
-                restoreUsage(before)
-                callTrial = trial
-                if (trial != null) trial.context = checkNotNull(contextRank)
-            }
+        return {
+            restoreUsage(before)
+            callTrial = trial
+            if (trial != null) trial.context = checkNotNull(contextRank)
         }
     }
 

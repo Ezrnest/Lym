@@ -182,6 +182,7 @@ def main():
                         independent=(("search", "search/Select.lymx"), ("zero", "zero/Choose.lymx"))),
             pool.submit(check_case, checker, reporter("schedule"), "zero", ["zero/Choose.lymx"],
                         "client/Schedule.lymx", "zero.atZero", "client.replayFirst",
+                        variants=(("saved", "client.savedFirst"), ("long", "client.longSaved")),
                         provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_schedule,
                         independent=(("planner", "planner/Schedule.lymx"), ("one", "one/Choose.lymx"))),
             pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",

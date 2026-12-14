@@ -126,11 +126,11 @@ internal class RuleQueryTest : ReplayCacheFixture() {
         val checked = CompilationSession(inputs).use { it.inspect(files, roots, observations) }
         val traces = checkNotNull(observations.tacticTrace)
         fun actions(index: Int, operation: String) = traces[index].events.filter { it.operation == operation }
-        fun verify(index: Int, theorem: String, vararg attempts: String) {
+        fun verify(index: Int, theorem: String, vararg attempts: String, selected: String = attempts.last()) {
             assertEquals(attempts.toList(), actions(index, "apply").flatMap { it.rules })
             val name = LName("client.$theorem")
             val replay = checked.selectExport(name.value).owner.replayDependencies(name)
-            assertEquals(setOf(LName(attempts.last())), replay.opaqueTheorems)
+            assertEquals(setOf(LName(selected)), replay.opaqueTheorems)
             assertEquals(emptySet(), replay.axioms)
         }
         val a = "zero.atZero"
@@ -149,12 +149,34 @@ internal class RuleQueryTest : ReplayCacheFixture() {
         assertTrue(traces[4].execution > traces[5].execution)
         assertEquals(actions(4, "assumption").single().target, actions(5, "assumption").single().target)
 
-        client.writeText(original.substringBefore("public theorem") + "public theorem repeatFork" +
-            original.substringAfter("public theorem repeatFork"))
-        val failure = assertFailsWith<LogicDiagnostic> {
-            CompilationSession(TacticLimits(execution = 100), inputs).use { it.check(files, roots) }
+        verify(6, "savedFirst", a, b, selected = a)
+        verify(7, "savedSecond", a, b)
+        verify(8, "repeatSaved", a, b, selected = a)
+        verify(9, "savedFavorFirst", a)
+        verify(10, "savedFavorSecond", a, b)
+        verify(11, "longReplay", a, b, a, b, a, b, a, b, a)
+        verify(12, "longSaved", a, b, selected = a)
+        assertEquals(2, traces[12].peakSavedBranches)
+        assertEquals(8, actions(12, "restore").size)
+        assertEquals(actions(2, "assumption").single().target, actions(6, "restore").last().target)
+        assertEquals(actions(3, "assumption").map { it.target }, actions(7, "restore").drop(1).map { it.target })
+        assertEquals(actions(5, "assumption").single().target, actions(8, "restore").last().target)
+        assertEquals(2, traces[8].peakSavedBranches)
+        fun isolate(theorem: String) {
+            client.writeText(original.substringBefore("public theorem") + "public theorem $theorem" +
+                original.substringAfter("public theorem $theorem").substringBefore("public theorem"))
         }
-        assertContains(failure.message.orEmpty(), "execution budget exhausted")
+        CompilationSession(TacticLimits(execution = 100), inputs).use { limited ->
+            for (name in listOf("repeatRoot", "repeatFork", "longReplay")) {
+                isolate(name)
+                val failure = assertFailsWith<LogicDiagnostic> { limited.check(files, roots) }
+                assertContains(failure.message.orEmpty(), "execution budget exhausted")
+            }
+            isolate("repeatSaved")
+            limited.check(files, roots)
+            isolate("longSaved")
+            limited.check(files, roots)
+        }
         client.writeText(original.replaceFirst("p: P(0), q: P(1)", "q: P(2)"))
         val unrelated = assertFailsWith<LogicDiagnostic> { CompilationSession(inputs).use { it.check(files, roots) } }
         assertContains(unrelated.message.orEmpty(), "no premise closed")
