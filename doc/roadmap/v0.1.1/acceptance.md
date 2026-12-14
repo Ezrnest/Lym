@@ -4,7 +4,7 @@
 
 ## 安装版首次导入 Prelude
 
-取[商类型客户](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt#L488-L502)中的 `Quotient.lymx`，对同一源码运行 `lymc check --work --timings --source-root sources sources/client/Quotient.lymx`。每次使用独立 JVM 和空用户缓存，保留随包发布物。环境为 Linux x86-64、4 核配额、JDK 28-ea+28、`-Xmx512m` 和默认分层编译。各取三次中位数，耗时含进程启动和客户检查。
+取[商类型客户](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)的 `restoresTheBundledQuotientAndReducesItsPublicLift` 中的 `Quotient.lymx`，对同一源码运行 `lymc check --work --timings --source-root sources sources/client/Quotient.lymx`。每次使用独立 JVM 和空用户缓存，保留随包发布物。环境为 Linux x86-64、4 核配额、JDK 28-ea+28、`-Xmx512m` 和默认分层编译。各取三次中位数，耗时含进程启动和客户检查。
 
 | 安装版 | 墙钟时间及范围 | 峰值 RSS | `source-check` 线程累计分配 |
 | --- | --- | --- | --- |

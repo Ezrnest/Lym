@@ -3,7 +3,6 @@ package lymc.toolchain
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.util.IdentityHashMap
 import lymc.artifact.BoundedBytes
 import lymc.artifact.CoreTermCodec
 import lymc.artifact.CoreTermLimits
@@ -152,16 +151,17 @@ internal object ModuleReplayCodec {
 
     // The publication keeps a single declaration schedule. Only audits need its theorem bodies.
     fun encodeBundled(steps: List<ModuleReplayStep>): ByteArray =
-        encode(steps, proofs = mutableListOf()) { roots -> terms.encode(shareSubterms(roots)) }
+        encode(steps, proofs = mutableListOf(), encodeCore = ::encodeModuleTerms)
 
-    fun encodeLocal(steps: List<ModuleReplayStep>): ByteArray = encode(steps) { roots ->
+    fun encodeLocal(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = ::encodeModuleTerms)
+
+    private fun encodeModuleTerms(roots: List<LymTerm>): ByteArray =
         try {
             terms.encode(roots)
         } catch (_: CoreTermNodeLimitExceeded) {
-            // Independent declarations can repeat identical Core syntax in distinct nodes.
+            // A whole module can exceed the input node budget before the codec interns its DAG.
             terms.encode(shareSubterms(roots))
         }
-    }
 
     private fun encode(
         steps: List<ModuleReplayStep>, proofs: MutableList<LymTerm>? = null, encodeCore: (List<LymTerm>) -> ByteArray,
@@ -763,10 +763,15 @@ private enum class CallableTag(val phase: CallPhase) {
 
 internal class ReplayWriter(metadata: BoundedBytes) : DataOutputStream(metadata) {
     val roots = ArrayList<LymTerm>()
-    private val indices = IdentityHashMap<LymTerm, Int>()
 
     fun name(value: LName) = writeString(value.value)
-    fun term(value: LymTerm) = writeInt(indices.getOrPut(value) { roots.size.also { roots.add(value) } })
+
+    // Number occurrences in metadata order. CoreTermCodec shares the nodes themselves.
+    // Sharing roots here by object identity would change indices on re-encoding.
+    fun term(value: LymTerm) {
+        writeInt(roots.size)
+        roots.add(value)
+    }
 
     fun requirements(values: List<CallRequirement>) = values(values, ::requirement)
 

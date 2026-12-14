@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -181,6 +182,8 @@ class ModuleReplayCodecTest {
         assertFailsWith<IOException> { read(revision) }
         val restored = decoded.module.steps
         assertEquals(steps, restored)
+        assertContentEquals(ModuleReplayCodec.encode(steps), ModuleReplayCodec.encode(restored))
+        assertContentEquals(ModuleReplayCodec.encodeBundled(steps), ModuleReplayCodec.encodeBundled(restored))
         val values = restored.map { assertIs<LymTerm.Lam>(assertIs<DeclarationCandidate.Definition>(it.candidate).declaration.value) }
         assertSame(values.first(), values[1])
         assertEquals(listOf("x", "x", "y"), values.map { it.nameHint })

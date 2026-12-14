@@ -13,7 +13,6 @@ import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
 import lymc.core.LDeclarationOrigin
 import lymc.core.LName
-import lymc.core.shareSubterms
 import lymc.core.termDependencies
 import lymc.core.trustedAxiomsOf
 import lymc.elab.DeclarationCandidate
@@ -171,7 +170,7 @@ private fun proofGroupReadIdentity(
         if (name in unfolded && !visibleEquation) return null
         val body = checked.value.takeIf { visibleEquation && name in unfolded }
         val shape = try {
-            ArtifactIdentity.content(groupTerms.encode(shareSubterms(listOfNotNull(checked.type, body))))
+            ArtifactIdentity.content(groupTerms.encode(listOfNotNull(checked.type, body)))
         } catch (_: IOException) {
             return null
         }

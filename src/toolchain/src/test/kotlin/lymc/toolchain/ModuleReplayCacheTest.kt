@@ -98,6 +98,23 @@ internal abstract class ReplayCacheFixture {
 }
 
 internal class ModuleReplayCacheTest : ReplayCacheFixture() {
+    @Test fun restoredProjectionsRetainTheExactPublicationForProofExport() {
+        val files = listOf(source("algebra/Ring.lymx", checkNotNull(javaClass.getResource("/algebra/Ring.lymx")).readText()))
+        val roots = listOf(root.resolve("sources"))
+        val first = root.resolve("cold.lymlib")
+        val second = root.resolve("restored.lymlib")
+        val digest = clientSession().use { it.publishInterface(files, roots, first).sha256 }
+        clientSession().use { session ->
+            assertContains(session.check(files, roots).restoredModules, "algebra")
+            assertEquals(digest, session.publishInterface(files, roots, second).sha256)
+            assertContentEquals(Files.readAllBytes(first), Files.readAllBytes(second))
+        }
+        clientSession().use { session ->
+            session.exportProof("algebra.squareSum", files, roots, root.resolve("square.lymproof"),
+                expectedPublication = digest)
+        }
+    }
+
     @Test fun waitsOnlyForTheMissingForwardDeclaration() {
         val depth = 20
         val chain = buildString {

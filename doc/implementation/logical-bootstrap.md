@@ -150,7 +150,7 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 上例的 `digest` 是 `sha256` 报告的完整文件摘要。客户端可以在自己的证明中引用发行的定理。本机增量工件独立保存构建所需的待重放材料，发行输入只接受公开接口格式。[导入与复用用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
-[核心项编码](../../src/semantics/src/main/kotlin/lymc/artifact/CoreTermCodec.kt)按层级构造子和有序子节点编号共享相同的层级表达式。首次定型和缓存恢复时，即使相同层级使用了不同数量的对象，这一差异也不会改变发布摘要。编码保留 `max`、`imax` 和原操作数顺序。解码格式不变。重新发布后若摘要变化，请同步更新所固定的接口及配套附件。见[层级编码回归](../../src/semantics/src/test/kotlin/lymc/artifact/CoreTermCodecTest.kt)。
+[核心项编码](../../src/semantics/src/main/kotlin/lymc/artifact/CoreTermCodec.kt)先按对象身份检查输入节点与引用预算，再按构造子和有序子节点编号分别共享层级与项。`max`、`imax`、常量的层级实参次序、绑定名和源码位置均保留。外层[声明表](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleReplayCodec.kt)按引用出现顺序写入根编号。首次定型、缓存恢复和读回后再次编码由此可以使用同一份字节表示。解码格式保持不变，换用新编码重新发布时须同步更新发生变化的摘要和配套附件。见[核心项编码回归](../../src/semantics/src/test/kotlin/lymc/artifact/CoreTermCodecTest.kt)和[按原发布摘要导出证明](../../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)。
 
 公开接口使用 `0x4C594D34`，本地快照沿用 `0x4C594D33`。两个开发分支曾用相同的格式号 `0x4C594D30` 和 `0x4C594D32` 表示不同内容，涉及调用分组、归纳族消去权限、编译期策略实现及 JVM 名称。工具链拒绝旧接口。请从源码按依赖顺序重新检查和发布，更新客户固定的 SHA-256，并重新导出证明附件。配套的 JVM 归档用同一次 `publish-jvm` 的输出。 [普通函数身份迁移](module-artifacts.md#普通函数身份迁移) · [编码与格式检查](../../src/toolchain/src/main/kotlin/lymc/toolchain/LogicLibraryCodec.kt) · [旧格式拒绝用例](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)
 

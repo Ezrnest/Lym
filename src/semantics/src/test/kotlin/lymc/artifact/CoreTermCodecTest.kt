@@ -14,9 +14,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import lymc.core.CoreBindingOrigin
 import lymc.core.CoreLevel
 import lymc.core.CoreLiteral
 import lymc.core.CorePrelude
+import lymc.core.CoreSourcePosition
 import lymc.core.LName
 import lymc.core.LymTerm
 
@@ -168,6 +170,49 @@ class CoreTermCodecTest {
         assertFailsWith<CoreTermNodeLimitExceeded> {
             CoreTermCodec(CoreTermLimits(nodes = 8)).encode(roots(level()))
         }
+    }
+
+    @Test
+    fun sourceAndReplayEncodeTheSameSyntaxRegardlessOfObjectSharing() {
+        fun accessor() = LymTerm.Const(LName("Box.value"), listOf(CoreLevel.Succ(CoreLevel.Param(0))))
+        fun term(head: LymTerm = accessor()) = LymTerm.App(head, LymTerm.BVar(0, "box"))
+        val codec = CoreTermCodec()
+        val original = term()
+        val bytes = codec.encode(listOf(original, original, original.function))
+        assertContentEquals(bytes, codec.encode(listOf(term(), term(), accessor())))
+        val restored = codec.decode(bytes)
+        assertEquals(3, restored.termNodes)
+        assertSame(restored.roots[0], restored.roots[1])
+        assertSame((restored.roots[0] as LymTerm.App).function, restored.roots[2])
+        assertContentEquals(bytes, codec.encode(restored.roots))
+        assertFailsWith<CoreTermNodeLimitExceeded> {
+            CoreTermCodec(CoreTermLimits(nodes = 6)).encode(listOf(term(), term()))
+        }
+        assertFailsWith<IOException> {
+            CoreTermCodec(CoreTermLimits(references = 7)).encode(listOf(term(), term()))
+        }
+    }
+
+    @Test
+    fun interningKeepsSourceLocationsNamesAndOrderedArguments() {
+        val start = CoreSourcePosition(0, 1, 1)
+        val origin = CoreBindingOrigin("Body.lymx", start, CoreSourcePosition(4, 1, 5), false)
+        fun binding(location: CoreBindingOrigin?, hint: String = "value") =
+            LymTerm.Let("bind", LymTerm.Const(CorePrelude.NAT), LymTerm.Literal(CoreLiteral.NatValue(5)),
+                LymTerm.BVar(0, hint), location)
+        val locations = listOf(null, origin, origin.copy(fallback = true), origin.copy(path = "Other.lymx"),
+            origin.copy(end = CoreSourcePosition(5, 1, 6)))
+        val a = CoreLevel.Param(0)
+        val b = CoreLevel.Param(1)
+        val operators = listOf(listOf(a, b), listOf(b, a)).map { LymTerm.Const(LName("poly"), it) }
+        val roots = locations.map { binding(it) } + binding(origin, "other") + operators +
+            LymTerm.App(operators.first(), operators.last()) + LymTerm.App(operators.last(), operators.first())
+        val codec = CoreTermCodec()
+        val decoded = codec.decode(codec.encode(roots)).roots
+        assertEquals(roots, decoded)
+        assertEquals(locations, decoded.take(locations.size).map { (it as LymTerm.Let).bindingOrigin })
+        val body = (decoded[locations.size] as LymTerm.Let).body
+        assertEquals("other", assertIs<LymTerm.BVar>(body).nameHint)
     }
 
     @Test
