@@ -20,7 +20,7 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 
 `build/reports/installed-toolchain/evidence.json` 保存 Prelude 证据、扩展检查、实际工件摘要和阶段耗时。
 
-其中 `publishedFoldProof` 和 `nestedTree` 分别从独立的客户源码目录检查 Fold 和 Tree，避免同包文件引入另一个项目的依赖。两项均记录提供方源码证明重放、移走提供方源码后的客户重放、客户的 `trustSummary`、选中的发布物与模块接口摘要，以及可用的内核规则。客户重放仍使用客户源码和完整库。对照 [v0.1.1 安装版验收](../doc/roadmap/v0.1.1/acceptance.md#首个跨包用例) 查看各目标预期的外部定理。
+其中 `publishedFoldProof` 和 `nestedTree` 分别从独立的客户源码目录检查 Fold 和 Tree，避免同包文件引入另一个项目的依赖。两项均记录提供方源码证明重放、移走提供方源码后的客户重放、客户的 `trustSummary`、选中的发布物与模块接口摘要，以及可用的内核规则。客户重放仍使用客户源码和完整库。`publishedFoldProof.jvm` 还记录从同一逻辑接口签发的两个实现库、独立链接输入和 `customer.foldChoices` 的运行结果。移走源码和接口后，缺乘法字典的版本须在链接时失败，完整版本须输出 `(5, 6)`。[运行记录](../doc/roadmap/v0.1.1/acceptance.md#泛型折叠的-jvm-入口)对照 [v0.1.1 安装版验收](../doc/roadmap/v0.1.1/acceptance.md#首个跨包用例) 查看各目标预期的外部定理。
 
 ## 文档和示例
 

@@ -477,7 +477,51 @@ def replay_formalization_proof(maintenance, target, inputs, project, environment
     return lines, elapsed
 
 
-def check_published_fold_proof(checker, maintenance, directory, environment):
+def publish_fold_library(compiler, project, provider_inputs, environment, interface, name, entries):
+    jar, logic = project / f"{name}.jar", project / f"{name}.lymlib"
+    selections = [arg for entry in entries for arg in ("--main", f"algebra.{entry}")]
+    output, elapsed = run(compiler, [
+        "publish-jvm", "--interface", str(logic), "--jar", str(jar), *selections, *provider_inputs,
+    ], project, isolated_home(environment, project / f"{name}-state"))
+    digest = receipt(output, "sha256")
+    if (hashlib.sha256(jar.read_bytes()).hexdigest() != digest
+            or receipt(output, "interface-sha256") != interface or receipt(output, "publication") != interface
+            or hashlib.sha256(logic.read_bytes()).hexdigest() != interface):
+        raise RuntimeError(f"JVM library {name} differs from the checked fold publication")
+    logic.unlink()
+    with ZipFile(jar) as archive:
+        fields = properties(archive.read(JVM_LIBRARY_RECEIPT))
+    symbols = sorted(value for key, value in fields.items() if re.fullmatch(r"export\.\d+\.symbol", key))
+    if [symbol.split("$overload", 1)[0] for symbol in symbols] != sorted(f"algebra.{entry}" for entry in entries):
+        raise RuntimeError(f"unexpected JVM entries for {name}: {symbols}")
+    return {"sha256": digest, "entries": symbols}, elapsed
+
+
+def execute_fold(compiler, launcher, project, inputs, environment, libraries, seconds):
+    target = "customer.foldChoices"
+    links, seconds["compile"] = run(compiler, ["--main", target, "--link-input", "Fold.link", *inputs],
+                                    project, isolated_home(environment, project / "compile"))
+    digest = receipt(links, "sha256")
+    shutil.rmtree(project / "client")
+    (project / "Formalization.lymlib").unlink()
+    for name in ("AdditionOnly", "Both"):
+        missing = name == "AdditionOnly"
+        rejection = ["missing JVM implementation for 'algebra.NatMultiplication'"] if missing else None
+        jar = project / f"{name}.jar"
+        _, seconds["missingValue" if missing else "link"] = run(compiler, [
+            "link-jvm", "Fold.link", digest, "--jvm-library", str(jar), libraries[name]["sha256"], "--jar", "Fold.jar",
+        ], project, isolated_home(environment, project / f"link-{name}"), rejection=rejection)
+        if missing and (project / "Fold.jar").exists():
+            raise RuntimeError("linking with only one dictionary produced an executable")
+        jar.unlink()
+    output, seconds["launch"] = run(launcher, ["Fold.jar"], project, isolated_home(environment, project / "run"))
+    expected = "result: (5, 6)"
+    if [line for line in output if line.startswith("result: ")] != [expected]:
+        raise RuntimeError("unexpected fold result\n" + "\n".join(output))
+    return {"target": target, "libraries": libraries, "linkInputSha256": digest, "result": expected}
+
+
+def check_published_fold_proof(checker, maintenance, compiler, launcher, directory, environment):
     fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
     project = directory / "formalization"
     provider = project / "provider"
@@ -496,6 +540,11 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
         "publish", "--output", str(library), *provider_inputs,
     ], project, environment)
     digest = receipt(published, "sha256")
+    libraries, jvm_times = {}, {}
+    entries = ["monoidFold", "NatAddition"]
+    for name, selections in (("AdditionOnly", entries), ("Both", [*entries, "NatMultiplication"])):
+        libraries[name], jvm_times[f"publish{name}"] = publish_fold_library(
+            compiler, project, provider_inputs, environment, digest, name, selections)
     shutil.rmtree(provider)
 
     inputs = ["--source-root", str(consumer), "--library", str(library), digest, str(client)]
@@ -537,14 +586,17 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
         state = isolated_home(environment, project / f"{label}-state")
         _, rejection_times[label] = run(checker, ["check", *inputs], project, state,
                                         rejection=(f"{client.name}:{line}:", diagnostic))
+    client.write_text(original, encoding="utf-8")
+    jvm = execute_fold(compiler, launcher, project, inputs, environment, libraries, jvm_times)
     print(f"Installed checker verified published fold and generic tactics in "
-          f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
+          f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay, "
+          f"{sum(jvm_times.values()):.2f}s JVM checks")
     return {
         "interfaceSha256": digest, "providerReplay": proof, "replay": replay, "selectedFoldResults": choices,
-        "abstractRightUnit": dictionary, "everyRightUnit": abstraction, "groupedAppend": grouped, **trust,
+        "abstractRightUnit": dictionary, "everyRightUnit": abstraction, "groupedAppend": grouped, "jvm": jvm, **trust,
         "seconds": {"providerReplay": proof_time, "publish": publish_time, "check": check_time, "replay": replay_time,
                     "selectedFoldResults": choices_time, "abstractRightUnit": dictionary_time,
-                    "everyRightUnit": abstraction_time, "groupedAppend": grouped_time, **rejection_times},
+                    "everyRightUnit": abstraction_time, "groupedAppend": grouped_time, **rejection_times, **jvm_times},
     }
 
 
@@ -747,7 +799,7 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         report["installedLymStdlib"] = extension
         report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected,
                                      "replayedIdentity": identity, "overloadedEntries": picks}
-        report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, directory, environment)
+        report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, compiler, launcher, directory, environment)
         report["nestedTree"] = check_nested_tree(checker, maintenance, directory, environment)
         report["finiteSets"] = check_finite_sets(checker, compiler, launcher, directory, environment)
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
