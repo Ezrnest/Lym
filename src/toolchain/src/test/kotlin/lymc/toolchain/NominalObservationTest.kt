@@ -465,6 +465,10 @@ class NominalObservationTest {
             }
             public fun install<A: Type>(c: Container<A>, next: Storage<A>): Unit #nothrow #terminating
                 #ensures { c.contents == Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot())) } = c.switchTo(next)
+            public class Window<A: Type>(val owner: Container<A>)
+            public fun observe<A: Type>(w: Window<A>): Unit #nothrow #terminating
+                #reads {w.owner.contents} #modifies {}
+                #ensures { w.owner.contents == old(w.owner.contents) } = w.owner.touch()
             public fun again<A: Type>(n: Size,src: MutableArray<A,n>,spare: MutableArray<A,n>): Container<A> #nothrow #terminating
                 #ensures { result.contents == Image<A>(n,old(src.snapshot())) } = pack<A>(n,src,spare)
             public class Tracker(var value: Nat)
@@ -506,6 +510,13 @@ class NominalObservationTest {
             assertEquals(emptySet(), install.owner.replayDependencies(install.name).axioms)
             val again = checked.selectExport("use.again")
             assertEquals(emptySet(), again.owner.replayDependencies(again.name).axioms)
+            val observation = checked.selectExport("use.observe")
+            observation.owner.replay(observation.name)
+            client.writeText(use.replace("w.owner.contents == old(w.owner.contents)",
+                "w.owner.contents == Image<A>(capacityOf<A>(old(w.owner.store)),old(other<A>(w.owner.store).snapshot()))"))
+            assertContains(assertFailsWith<LogicDiagnostic> {
+                compiler.check(listOf(client), listOf(clientRoot))
+            }.message.orEmpty(), "#ensures")
             for (bad in listOf(use.replace("items<A>(next)", "other<A>(next)"),
                 use.replace("pack<A>(n,src,spare)", "pack<A>(n,spare,src)"),
                 use.replace("#reads {c.contents}", "#reads {c.store}"),

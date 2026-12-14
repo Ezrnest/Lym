@@ -462,7 +462,7 @@ internal class ReachedHeap(
     fun facts(readBack: List<LymTerm>): ExitObservationProofs = if (readBack.isEmpty()) atPositions
         else ExitObservationProofs(kernel, scope, inherited + readBack, includeLocalProofs = true)
 
-    fun inheritedProof(goal: LymTerm): LymTerm? = if (inherited.isEmpty()) null else packages.prove(goal)
+    fun inheritedProof(goal: LymTerm): LymTerm? = if (inherited.isEmpty()) null else packages.findProof(goal)
 }
 
 /** A predicate over its bound arguments, saved observations and observations at the supplied heap. */
@@ -497,19 +497,26 @@ internal class HeapStatePredicate(
 
     fun prove(reached: ReachedHeap): Proof {
         val goal = atHeap(reached.world, reached.universe, reached.state)
+        // A callee opens its postcondition at the returned positions. If
+        // a field selects the next position, first use that same telescope.
+        // Rewriting the field through its frame can lose this witness.
+        val selected = reached.changes.isNotEmpty() && observations.any { it is HeapObservationValue.Selected }
+        val returned = selected && reached.changes.last() is CompletedProjectionChange.Framed
+        fun direct(): LymTerm? = try {
+            proveAtPositions(reached, goal, rewrite = false)
+        } catch (failure: CoreKernelException) {
+            if (failure.missingDeclaration != null) throw failure
+            null
+        }
+        if (returned) direct()?.let { return Proof(goal, it) }
         val evidence = try {
             proveAtPositions(reached, goal)
         } catch (failure: CoreKernelException) {
-            // An incoming contract may already provide the packaged observation.
-            val inherited = try { reached.inheritedProof(goal) } catch (_: CoreKernelException) { null }
-            // A local proof about the exact exit image can use a position
-            // brought into scope by a callee. Rewriting the selecting field
-            // can discard that witness. Try the unmodified telescope too.
-            val direct = if (inherited == null && reached.changes.isNotEmpty() &&
-                observations.any { it is HeapObservationValue.Selected }) {
-                try { proveAtPositions(reached, goal, rewrite = false) } catch (_: CoreKernelException) { null }
-            } else null
-            inherited ?: direct ?: throw failure
+            if (failure.missingDeclaration != null) throw failure
+            // A local proof can also refer to the unmodified exit image
+            // after a write. Only then try comparing whole existential packages.
+            if (selected && !returned) direct()?.let { return Proof(goal, it) }
+            reached.inheritedProof(goal) ?: throw failure
         }
         return Proof(goal, evidence)
     }
