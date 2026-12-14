@@ -190,6 +190,8 @@ class NominalObservationTest {
                     this.backing = next
                 }
             }
+            public fun pack<A: Type>(n: Size,src: MutableArray<A,n>,spare: MutableArray<A,n>): Container<A> #nothrow #terminating
+                #ensures { result.contents == Image<A>(n,old(src.snapshot())) } = Container<A>(Storage.store<A>(n,src,spare))
         """.trimIndent()
         val snapshot = root.resolve("implementation.snapshot")
         val header = root.resolve("image.lymi")
@@ -197,6 +199,13 @@ class NominalObservationTest {
             provider.writeText(program)
             val replay = session.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), snapshot)
             val abi = session.publishInterface(listOf(provider), listOf(providerRoot), header)
+            for (bad in listOf(
+                program.replace("Storage.store<A>(n,src,spare)", "Storage.store<A>(n,spare,src)"),
+                program.replace("result.contents", "old(result.contents)"),
+            )) {
+                provider.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(provider), listOf(providerRoot)) }
+            }
             provider.writeText(program.replace("Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot()))",
                 "old(this.contents)").replace("#reads {}", "#reads {items<A>(next)}"))
             assertContains(assertFailsWith<LogicDiagnostic> {
@@ -217,6 +226,8 @@ class NominalObservationTest {
                 #ensures { c.contents == old(c.contents) } = c.touch()
             public fun install<A: Type>(c: Container<A>, next: Storage<A>): Unit #nothrow #terminating
                 #ensures { c.contents == Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot())) } = c.switchTo(next)
+            public fun again<A: Type>(n: Size,src: MutableArray<A,n>,spare: MutableArray<A,n>): Container<A> #nothrow #terminating
+                #ensures { result.contents == Image<A>(n,old(src.snapshot())) } = pack<A>(n,src,spare)
             public class Tracker(var value: Nat)
             public fun holder<A: Type>(c: Container<A>,t: Tracker,visit: (fun(x: Container<A>,history: Tracker): Unit #throws Exception
                 #reads {x.contents,history.value} #modifies {history.value}
@@ -254,7 +265,10 @@ class NominalObservationTest {
             val checked = compiler.check(listOf(client), listOf(clientRoot))
             val install = checked.selectExport("use.install")
             assertEquals(emptySet(), install.owner.replayDependencies(install.name).axioms)
+            val again = checked.selectExport("use.again")
+            assertEquals(emptySet(), again.owner.replayDependencies(again.name).axioms)
             for (bad in listOf(use.replace("items<A>(next)", "other<A>(next)"),
+                use.replace("pack<A>(n,src,spare)", "pack<A>(n,spare,src)"),
                 use.replace("#reads {c.contents}", "#reads {c.store}"),
                 use.replace("#modifies {history.value}", "#modifies {history.value,x.contents}"),
                 use.replace("Nat.Succ(Nat.Succ(old(t.value)))", "Nat.Succ(old(t.value))"))) {

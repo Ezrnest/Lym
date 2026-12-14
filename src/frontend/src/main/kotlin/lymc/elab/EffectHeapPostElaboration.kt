@@ -123,7 +123,7 @@ internal fun planDeclarationHeapObservations(
             val (parent, value) = origin
             val field = terms.observationProjection(receiverType(value, scope), member)
             if (field != null) return origin.project(field.field.projection, field.apply(value))
-            if (parent !is SirHeapReceiver.Parameter) return null
+            if (parent is SirHeapReceiver.Observed) return null
             val key = parent to member.name
             val identity = potentials[key]?.field ?: properties[key]?.direct?.field ?: return null
             val slot = slots[SirHeapObservation(time, parent, SirHeapProjection.Field(identity))] ?: return null
@@ -147,7 +147,7 @@ internal fun planDeclarationHeapObservations(
         }
     }
 
-    // First bind observations on arguments. A selected object may then depend
+    // First bind observations on arguments and the normal result. A selected object may then depend
     // on one of those values, including the length of an array inside a record.
     fun collect(candidate: HeapObservationSyntax, shadowed: Set<String>, phase: SirHeapPhase) {
         val member = candidate.member()
@@ -158,8 +158,8 @@ internal fun planDeclarationHeapObservations(
                 val property = terms.nominalObservation(direct.context, receiverType(reference, direct), member.name)
                 if (property != null) {
                     if (property.snapshots.isNotEmpty() &&
-                        (declaration == null || exitBinding == null || receiver !is SirHeapReceiver.Parameter)) {
-                        throw LogicDiagnostic(member.span, "snapshot property '${member.name}' needs a parameter in an exit contract")
+                        (declaration == null || exitBinding == null || receiver is SirHeapReceiver.Observed)) {
+                        throw LogicDiagnostic(member.span, "snapshot property '${member.name}' needs a parameter or result in an exit contract")
                     }
                     properties[key] = property
                     for (input in property.inputs) if (input.getter == null) inputs[receiver to input.field] = input.type
@@ -206,6 +206,7 @@ internal fun planDeclarationHeapObservations(
         for ((receiver, array) in arrays) observe(receiver, SirHeapProjection.IndexedContents, array.arrayType)
         if (direct !== source) for ((key, property) in properties) {
             for (image in property.snapshots) for (phase in phases) {
+                if (key.first == SirHeapReceiver.Result && phase == SirHeapPhase.ENTRY) continue
                 val path = selected(key.first, property, image, phase)
                 val root = direct.valueAt(source.bindings.size + path.path.index)
                 val type = image.type.weaken(direct.bindings.size - source.bindings.size, 1).instantiateArguments(listOf(root))

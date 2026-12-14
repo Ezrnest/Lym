@@ -107,7 +107,7 @@ internal fun checkHeapPostcondition(
         val input = observation.receiver
         val domain = if (input is SirHeapReceiver.Observed) {
             val path = input.path
-            if (path.index >= slot || claim.observations[path.index].receiver !is SirHeapReceiver.Parameter ||
+            if (path.index >= slot || claim.observations[path.index].receiver is SirHeapReceiver.Observed ||
                 observation.phase == SirHeapPhase.ENTRY && claim.observations[path.index].phase != SirHeapPhase.ENTRY) {
                 throw CoreKernelException("heap selection needs an earlier, direct observation")
             }

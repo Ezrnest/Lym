@@ -10,6 +10,7 @@ import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.succ
 import lymc.core.weaken
+import lymc.core.withoutInnerBinders
 import lymc.sir.EffectCallPacketArguments
 import lymc.sir.EffectEntryPath
 import lymc.sir.SirHeapPhase
@@ -239,6 +240,10 @@ internal fun reachedHeapPost(
                 val place = returned.shape.map { it.weaken(1) }.at(actual)
                 val reader = heapObservationReader(kernel, scope.extend("result", returned.type), world.weaken(1), rank,
                     actual, place, observation.projection, layouts)
+                // The selected allocation is resolved from the actual returned field.
+                // Its storage type is available outside the result binder when
+                // the field type depends only on the input telescope.
+                reader.type.withoutInnerBinders(1)?.let { inputs[slot] = it }
                 HeapPostObservation.Result(returned.type, reader)
             }
         }

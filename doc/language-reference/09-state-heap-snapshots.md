@@ -129,7 +129,9 @@ public class Box<A: Type>(private var data: MutableArray<A,3>) {
 
 使用含入口数组快照的过程保证时，要能在调用处定位本次选中的数组。若缺少位置证据，仍可验证独立于该保证的部分正确性。例如先保存长度，调用后将长度设为保存值加一，可以从这次赋值推出正常出口的长度。不能直接借用被调方的后件或终止保证。独立的访问范围证明仍然有效。[位置缺失时的正反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
 
-目前含这种快照的属性可用于参数的出口契约和读写范围。入口判定与类不变式仍需直接字段输入。方法体内的局部证明可先取得实际数组，再显式绑定该数组的快照。
+含这种快照的属性可用于参数的出口契约和读写范围，也可用于正常返回对象的后件。例如 `#ensures { result.contents == old(src.snapshot()) }` 同时要求返回对象的字段选中了一个确实存在的数组，并保证其出口内容与输入数组的入口快照相同。客户接着更新这个对象时，可用选中的数组位置证明更新后的内容。不能写 `old(result.contents)`。见[依赖存储的跨库检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)和[更新后返回对象的执行测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)。
+
+入口判定与类不变式仍需直接字段输入。方法体内的局部证明可先取得实际数组，再显式绑定该数组的快照。
 
 ### 私有存储的公开观察
 

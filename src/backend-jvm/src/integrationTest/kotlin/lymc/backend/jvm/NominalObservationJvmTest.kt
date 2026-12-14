@@ -136,9 +136,11 @@ class NominalObservationJvmTest {
                     this.data.setIndexed(i,v)
                 }
             }
+            public fun pack<A: Type>(src: MutableArray<A,3>,spare: MutableArray<A,3>): Box<A> #nothrow #terminating
+                #ensures { result.contents == old(src.snapshot()) } = Box<A>(src,spare)
         """.trimIndent())
         val jar = root.resolve("box.jar")
-        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, jar, listOf("cells.Box.put")) {
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, jar, listOf("cells.Box.put", "cells.pack")) {
             assertTrue(it.trustedAxioms.isEmpty())
         }
         Files.delete(provider)
@@ -160,6 +162,12 @@ class NominalObservationJvmTest {
             public fun relay<A: Type>(p: Box<A>,i: Index<3>,v: A): Unit #nothrow #terminating
                 #reads {p.contents} #modifies {p.contents}
                 #ensures { p.contents == old(p.contents).updatedIndexed(i,v) } = p.put(i,v)
+            public fun refresh<A: Type>(src: MutableArray<A,3>,spare: MutableArray<A,3>,i: Index<3>,v: A): Box<A> #nothrow #terminating
+                #ensures { result.contents == old(src.snapshot()).updatedIndexed(i,v) } {
+                val c = pack<A>(src,spare)
+                relay<A>(c,i,v)
+                return c
+            }
             public fun invoke(p: Box<Nat>, i: Index<3>,v: Nat,
                 f: (fun(b: Box<Nat>,j: Index<3>,x: Nat): Unit #nothrow #terminating
                       #reads {b.contents} #modifies {b.contents})): Unit
@@ -172,8 +180,7 @@ class NominalObservationJvmTest {
                 val a = makeMutableArray<Nat>(3,2)
                 val b = makeMutableArray<Nat>(3,7)
                 val i = Index<3>(1,True.intro)
-                val c = Box<Nat>(a,b)
-                relay<Nat>(c,i,9)
+                val c = refresh<Nat>(a,b,i,9)
                 val before = a.getIndexed(i)
                 indirect(c,i,11)
                 val oldSpare = b.getIndexed(i)
@@ -185,6 +192,8 @@ class NominalObservationJvmTest {
             client.writeText(source)
             val checked = compiler.check(listOf(client), listOf(clientRoot))
             for (bad in listOf(source.replace("p.contents == old(p.contents)", "p.other == old(p.other)"),
+                source.replace("pack<A>(src,spare)", "pack<A>(spare,src)"),
+                source.replace("old(src.snapshot()).updatedIndexed(i,v)", "old(src.snapshot())"),
                 source.replace("#modifies {b.contents}", "#modifies {b.other}"))) {
                 client.writeText(bad)
                 assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
