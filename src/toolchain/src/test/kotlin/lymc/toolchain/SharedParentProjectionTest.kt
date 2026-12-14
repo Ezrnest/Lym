@@ -73,6 +73,7 @@ class SharedParentProjectionTest {
             val mismatch = assertFailsWith<LogicDiagnostic> { check(disputed) }
             assertContains(mismatch.message.orEmpty(), "Ring.semiring.parent.op")
             assertContains(mismatch.message.orEmpty(), "Ring.additive.base.op")
+            assertContains(mismatch.message.orEmpty(), "algebra.Inverses")
             assertEquals(disputed.lines().size, mismatch.span.start.line)
             assertEquals(disputed.lines().last().indexOf("inverseLaws") + 1, mismatch.span.start.column)
 

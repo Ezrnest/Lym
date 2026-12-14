@@ -56,10 +56,10 @@ internal class RecordFieldConflict(
                         if (!queries.isTypeDefEq(context, fieldType, queries.infer(context, b)) ||
                             !queries.isDefEq(context, fieldType, a, b)) {
                             val member = shared.fieldNames[slot]
-                            return@run "type mismatch: shared record conflict between $path.$member and $other.$member"
+                            return@run "type mismatch: shared record conflict between $path.$member and $other.$member in ${indexed.name}"
                         }
                     }
-                    return@run "type mismatch: $path and $other must be definitionally equal"
+                    return@run "type mismatch: $path and $other must be definitionally equal in ${indexed.name}"
                 }
                 null
             }
