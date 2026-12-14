@@ -209,6 +209,26 @@ public fun apply(f: Wrap, x: Nat, y: Nat): Box<x> #nothrow
 
 回调的后续前提可以引用先前绑定的证据，例如在 `Wrap` 的前提后再写 `#requires static { stable: valid == valid }`。返回类型只能引用声明返回类型时已在作用域内的名字，不能依赖后面绑定的证明。证据在运行时擦除。[跨模块传证与依赖结果](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectGroupContractTest.kt) · [运行时示例](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
+### 程序回调的运行判定
+
+在 `.lym` 中，程序回调可以用 `#requires` 声明可执行的前提。判定器在定义类型时选定，与失败构造一起保存在公开签名中。调用方按书写顺序建立证据。能用已有证明的条件不再运行判定器。判定失败立即抛出对应异常，后续条件和回调体都不执行。
+
+```lym
+public class Failed(var code: Nat): RuntimeException("guard")
+public type Guarded = fun(x: Nat, y: Nat): Nat #nothrow
+    #requires { first: x == 0 } else throw Failed(41)
+    #requires { second: y == 0 } else throw Failed(y)
+
+public fun run(f: Guarded, x: Nat, y: Nat): Nat #nothrow =
+    try { f(x,y) } catch { case caught: Failed => caught.code }
+
+public fun known(f: Guarded): Nat #nothrow = f(0,0)
+```
+
+这里 `#nothrow` 约束进入回调体后的行为。若两个实参都是 17，`run` 返回 41。若只有第二个实参为 17，则返回 17。`known` 的两份证明都能静态取得。把带运行判定的回调值转换为另一个也保留运行判定的视图时，要求执行相同的判定序列，失败构造和载荷也要匹配。使用者仍可显式写 lambda 描述额外处理。
+
+目前运行判定的操作数可用本组普通形参、受检投影和字面量。读取当前可变字段的判定可以放在显式包装里。回调形参的调用失败若需要向外传播，仍受[异常上界](08-effects-purity-termination.md#回调签名与异常上界)和链接证明能力限制。 [判定与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [错误句柄反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
+
 ### 程序回调的正常后件
 
 在 `#nothrow` 程序回调类型中，可以写入逐次调用的值后件。下面的 `twice` 允许 `f` 写入计数器，只对正常返回的值作出承诺。

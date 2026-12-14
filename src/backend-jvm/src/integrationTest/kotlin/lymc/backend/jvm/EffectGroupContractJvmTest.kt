@@ -37,6 +37,44 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals("[17, 2]", runtime.display(17)) }
     }
 
+    @Test fun publishedCallbackGuardsRunInOrderBeforeBodyEntry() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("guards").createDirectories().resolve("Library.lym")
+        provider.writeText("""
+            package guards
+            import lym.core.*
+            public class Failed(var code: Nat): RuntimeException("guard")
+            public type Guarded = fun(x: Nat, y: Nat): Nat #nothrow
+                #requires { first: x == 0 } else throw Failed(41)
+                #requires { second: y == 0 } else throw Failed(y)
+            public fun run(f: Guarded, x: Nat, y: Nat): Nat #nothrow =
+                try { f(x,y) } catch { case caught: Failed => caught.code }
+            public fun known(f: Guarded): Nat #nothrow = f(0,0)
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("guards.jar"),
+            listOf("guards.run", "guards.known"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        client.writeText("""
+            package use
+            import lym.core.*
+            import guards.*
+            public class Count(var calls: Nat)
+            public fun entry(n: Nat): List<Nat> #nothrow {
+                val count = Count(0)
+                val f: Guarded = { x, y -> { count.calls = Nat.Succ(count.calls); count.calls } }
+                return [run(f,n,n), run(f,0,n), count.calls, run(f,0,0), known(f), count.calls]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[41, 17, 0, 1, 2, 2]", runtime.display(17)) }
+    }
+
     @Test fun publishedIndexBoundUsesTheSelectedSlotOfTheSameArray() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("slots").createDirectories().resolve("Library.lym")

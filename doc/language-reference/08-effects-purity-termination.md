@@ -214,7 +214,7 @@ public fun entry(): List<Nat> {
 | 省略异常声明，或只列出 `RuntimeException` 及其子类 | 当前仍要求实际绑定的函数具备无异常证明。直接绑定具名程序函数时同样要求 `#nothrow`。 |
 | `#throws` 额外列出业务异常 | 可绑定 lambda、具名顶层程序函数和符合要求的部分应用。异常类型须可见，目标上界须覆盖所绑定函数的公开异常范围。 |
 
-目标回调类型可以声明[静态前提](10-contracts.md#程序回调的静态前提)。直接绑定时，目标签名提供的证据须足以为每组合法实参建立实现的前提。需要额外运行判定时，用[显式包装](10-contracts.md#直接绑定与显式包装)承担判定和失败，失败须符合包装函数的异常上界。调用时，按目标签名的前提名传证。
+目标回调类型可以声明[静态前提](10-contracts.md#程序回调的静态前提)和[可执行前提](10-contracts.md#程序回调的运行判定)。直接绑定时，目标签名提供的证据须足以为每组合法实参建立实现的前提。需要额外运行判定时，用[显式包装](10-contracts.md#直接绑定与显式包装)承担判定和失败，失败须符合包装函数的异常上界。调用时，按目标签名的前提名传证。
 
 例如，`fun identity(x: Nat): Nat #nothrow = x` 可以绑定给 `val f: fun(Nat): Nat = identity`。去掉 `identity` 的 `#nothrow` 后，这个绑定就会被拒绝。反过来，实际绑定的函数没有异常逸出，也不会给调用它的函数自动加上公开的 `#nothrow` 保证。跨模块调用按已发布的签名检查。 [跨模块检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallbackExceptionBoundTest.kt) · [JVM 执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackExceptionBoundJvmTest.kt)
 

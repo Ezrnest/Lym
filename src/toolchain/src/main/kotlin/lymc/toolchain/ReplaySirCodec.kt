@@ -202,19 +202,33 @@ private enum class EffectTag {
 private fun ReplayWriter.runtimeGuard(guard: RuntimeGuardSite) {
     name(guard.callee)
     writeInt(guard.requirementIndex)
-    optional(guard.target as? RuntimeGuardCallee.Effect) { call ->
-        values(call.instance.typeArguments, ::term)
-        universes(call.instance.universeArguments)
-        writeBoolean(call.instance.packsValueIndices)
+    // Keep the original absent/present bytes for pure and named calls.
+    when (val target = guard.target) {
+        is RuntimeGuardCallee.Pure -> writeByte(0)
+        is RuntimeGuardCallee.Effect -> {
+            writeByte(1)
+            values(target.instance.typeArguments, ::term)
+            universes(target.instance.universeArguments)
+            writeBoolean(target.instance.packsValueIndices)
+        }
+        is RuntimeGuardCallee.Callback -> {
+            writeByte(2)
+            writeInt(target.handle.index)
+        }
     }
 }
 
 private fun ReplayReader.runtimeGuard(): RuntimeGuardSite {
     val callee = name()
     val requirementIndex = index()
-    val target = optional {
-        RuntimeGuardCallee.Effect(EffectCallInstance(callee, values(::term), universes(), flag()))
-    } ?: RuntimeGuardCallee.Pure(callee)
+    val target = when (readUnsignedByte()) {
+        0 -> RuntimeGuardCallee.Pure(callee)
+        1 -> RuntimeGuardCallee.Effect(EffectCallInstance(callee, values(::term), universes(), flag()))
+        2 -> RuntimeGuardCallee.Callback(SirValue.Local(index())).also {
+            format(it.name == callee, "inconsistent callback guard target")
+        }
+        else -> throw IOException("invalid module replay guard target")
+    }
     return RuntimeGuardSite(target, requirementIndex)
 }
 

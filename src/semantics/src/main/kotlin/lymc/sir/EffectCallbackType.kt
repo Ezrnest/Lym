@@ -38,7 +38,10 @@ object EffectCallbackType {
     private fun LymTerm.boundsLayer(): List<LymTerm>? =
         callbackApplication(CallbackBounds.family, 2)?.takeIf { it.first.isEmpty() }?.second
 
-    private fun LymTerm.withoutBounds(): LymTerm = boundsLayer()?.first() ?: this
+    private fun LymTerm.withoutBounds(): LymTerm {
+        var index = boundsLayer()?.first() ?: this
+        while (true) index = CallbackGuards.split(index)?.first ?: return index
+    }
 
     fun exceptionBound(index: LymTerm): LymTerm {
         var current = index.withoutBounds()
@@ -47,7 +50,8 @@ object EffectCallbackType {
 
     fun hasPosts(index: LymTerm): Boolean = index.withoutBounds().contractLayer() != null
 
-    fun hasContract(index: LymTerm): Boolean = index.contractLayer() != null || index.boundsLayer() != null
+    fun hasContract(index: LymTerm): Boolean =
+        index.contractLayer() != null || index.boundsLayer() != null || CallbackGuards.split(index) != null
 
     val packet = LName("lym.core.Sigma")
     internal val publicError = LymTerm.Const(CorePrelude.NOTHING)
@@ -159,16 +163,19 @@ object EffectCallbackType {
                 add(actual)
                 tail = suffix
             }
-            // The kernel checks each proof against its instantiated premise. Only
-            // the data operands are compared with the erased invocation in SIR.
+            // Retain the checked witnesses for matching guarded calls. SIR
+            // contains only the data prefix of this list.
+            val proofs = ArrayDeque<LymTerm>(requirements.size)
             for (refinement in refinements(requirements, this).asReversed()) {
-                val (data, predicate, prior) = operands(tail, refinement.constructor, 4)
+                val (data, predicate, prior, witness) = operands(tail, refinement.constructor, 4)
+                proofs.addFirst(witness)
                 if (data != refinement.data || predicate != refinement.predicate) {
                     reject("callback packet changes a static precondition")
                 }
                 tail = prior
             }
             if (tail != unit) reject("callback packet needs a canonical end")
+            addAll(proofs)
         }
 
         companion object {
@@ -319,7 +326,9 @@ object EffectCallbackType {
         val argumentUniverse: CoreLevel get() = layout.rank
         val payloadUniverse: CoreLevel get() = argumentUniverse.max(resultUniverse)
         val parameterTypes: List<LymTerm> get() = layout.parameterTypes
-        val requirements: List<EffectRequirement> get() = layout.requirements
+        val workerRequirements: List<EffectRequirement> get() = layout.requirements
+        val requirements: List<EffectRequirement> = CallbackGuards.open(errorType.boundsLayer()?.first() ?: errorType,
+            layout.parameterTypes, layout.requirements)
         val independentResult: LymTerm? get() = resultFamily.body.withoutInnerBinders(1)
 
         fun handleType(): LymTerm =
@@ -359,6 +368,11 @@ object EffectCallbackType {
             source: Shape, types: CoreTypeQueries, scope: CoreContext, accessor: (LName) -> LName,
         ): LymTerm.Lam? {
             if (source.parameterTypes.size != parameterTypes.size) return null
+            // A view whose caller may execute both sets of checks must retain
+            // the published order, checker instances and failure payloads.
+            val offeredChecks = source.requirements.mapNotNull { it.runtime }
+            val requestedChecks = requirements.mapNotNull { it.runtime }
+            if (offeredChecks.isNotEmpty() && requestedChecks.isNotEmpty() && offeredChecks != requestedChecks) return null
             val actualBound = exceptionBound(source.errorType)
             if (actualBound != publicError && !types.isTypeDefEq(scope, actualBound, exceptionBound(errorType))) return null
             val local = scope.extend("arguments", argumentType)

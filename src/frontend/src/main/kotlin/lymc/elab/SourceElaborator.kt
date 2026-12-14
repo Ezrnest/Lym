@@ -386,7 +386,7 @@ class SourceElaborator(
             knowsNominalClass = knowsNominalClass, effectNominalMember = effectNominalMember,
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
-            nominalArraySlot = nominalArraySlot,
+            nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
             virtualMembers = virtualMembers,
             exceptionClass = exceptionClass,
@@ -404,7 +404,7 @@ class SourceElaborator(
                 val parameters = terms.bind(LogicScope(), declaration.typeParams, declaration.params)
                 prepareEffectSource(declaration, qualified(declaration), terms, parameters,
                     terms.typeTerm(declaration.returnType, parameters), kernel, exceptionClass, nominalField) { clause, prefix ->
-                    runtimeRequirementFailure(clause, prefix, terms, kernel, nominalAllocation, exceptionClass)
+                    runtimeRequirementFailure(clause, prefix, terms, kernel.typeQueries(), nominalAllocation, exceptionClass)
                 }
             }
         }
@@ -501,7 +501,7 @@ class SourceElaborator(
                 primary, lookup, goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass, defaultDecisions, provisional,
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
-                nominalField = nominalField, nominalArraySlot = nominalArraySlot, linkedEntry = { linkedEntry(it, kernel) },
+                nominalField = nominalField, nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
                 virtualMembers = virtualMembers,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
@@ -783,7 +783,7 @@ class SourceElaborator(
                         val prepared = prepareEffectSource(worker, workerName, terms, parameters, returnType, kernel,
                             exceptionClass, nominalField, inheritedVirtualArguments, virtual = workerName != qualified(declaration),
                             checksInheritedVirtualEntry = checksInheritedVirtualEntry) { clause, prefix ->
-                            runtimeRequirementFailure(clause, prefix, terms, kernel, nominalAllocation, exceptionClass)
+                            runtimeRequirementFailure(clause, prefix, terms, kernel.typeQueries(), nominalAllocation, exceptionClass)
                         }
                         val peers = if (symbols.any { it.name == workerName && it.member == null }) {
                             mapOf(workerName to prepared.signature)

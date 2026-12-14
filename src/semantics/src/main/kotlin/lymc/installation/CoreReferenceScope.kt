@@ -8,6 +8,7 @@ import lymc.core.LymTerm
 import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
 import lymc.core.termDependencies
+import lymc.sir.CallbackGuards
 
 internal data class CheckedParentViewChain(val source: LName, val target: LName, val receiver: LymTerm)
 
@@ -80,6 +81,19 @@ internal fun checkScopedCoreReferences(
             continue
         }
         val call = if (recursor != null || eliminators.isNotEmpty()) (term as? LymTerm.App)?.constantApplication() else null
+        // The public callable records this exact application of an authorized
+        // default, just as a checked decision elimination does. Check every
+        // authored operand and the failure type under normal visibility.
+        if (call?.first?.name == CallbackGuards.decision && call.second.size == 4) {
+            val (proposition, applied, count, failure) = call.second
+            val subject = applied.constantApplication()
+            val selected = subject?.first?.name?.let(decisions::get)
+            if (subject != null && selected?.authorizes(proposition, subject.second, visibleAuthority) == true) {
+                checkName(call.first.name)
+                for (operand in listOf(proposition, count, failure) + subject.second) pending.addLast(operand to allowSupport)
+                continue
+            }
+        }
         if (recursor != null && call?.first?.name == recursor.recursorName && call.second.size >= recursor.fixedArgumentCount) {
             val arguments = call.second
             val subject = arguments[recursor.targetArgumentOffset].constantApplication()

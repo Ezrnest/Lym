@@ -1,6 +1,7 @@
 package lym.program.computation
 
 import lym.core.Unit
+import lym.logic.Decidable
 import lym.core.Bool
 import lym.core.Result
 import lym.core.Nat
@@ -45,6 +46,14 @@ public inductive class CallbackMember<owner: String, key: String, rest: Prop>: P
 public inductive class CallbackOffset<I: Type, value: I>: Prop {}
 public inductive class CallbackLiteral<value: Nat>: Prop {}
 public inductive class CallbackRange<lower: Prop, upper: Prop>: Prop {}
+
+// Caller checks are indexed by the executable decision and the signed
+// failure payload. The worker itself receives only the resulting proof.
+public inductive class CallbackCheck<E: Type, P: Prop>: Type {}
+public inductive class CallbackDecision<P: Prop, check: Decidable<P>, erased: Nat, failure: Prop>: Prop {}
+public inductive class CallbackFailure<F: Type, args: Prop>: Prop {}
+public inductive class CallbackArgument<A: Type u, value: A, rest: Prop>: Prop {}
+public inductive class CallbackText<value: String, rest: Prop>: Prop {}
 
 // Inspect exactly the same reply as the runtime continuation. No handler is
 // run by the predicate and no evidence is asserted about the other exit.

@@ -969,6 +969,8 @@ internal fun checkEffectProgramCorrespondence(
     val runtimeGuardEliminations = IdentityHashMap<LymTerm, CheckedRuntimeGuardReferences>()
     val staticCallApplications = IdentityHashMap<LymTerm, List<LymTerm>>()
     val failureViewReferences = linkedSetOf<LName>()
+    val hasRuntimeChecks = runtimeGuardTargets.isNotEmpty() ||
+        effectTerminators(sir.blocks).any { it is SirEffectTerminator.Decide && it.runtimeGuard != null }
     var runtimeGuardOrigins: Map<LymTerm, LymTerm> = emptyMap()
     val staticCallOrigins = IdentityHashMap<LymTerm, LymTerm>()
     fun specializedOrigins(original: LymTerm, specialized: LymTerm): Map<LymTerm, LymTerm> {
@@ -1172,7 +1174,7 @@ internal fun checkEffectProgramCorrespondence(
             val observationEntrance = observedCall?.takeUnless { it.consumed }
             if (guardEntrance != null || observationEntrance != null) {
                 when (val end = block.end) {
-                    is SirEffectTerminator.Evaluate, is SirEffectTerminator.Invocation -> Unit
+                    is SirEffectTerminator.Evaluate, is SirEffectTerminator.Invocation, is SirEffectTerminator.InvokeCallback -> Unit
                     // A lexical handler may isolate the body's exception from guard failures.
                     // It may not evaluate anything between the evidence and its invocation.
                     is SirEffectTerminator.Handle -> if (guardEntrance == null || end.state != null ||
@@ -1964,7 +1966,7 @@ internal fun checkEffectProgramCorrespondence(
                         }
                         recordStaticCallOrigins(auxiliary.iteration, iteration)
                         val origins = runtimeGuardOrigins
-                        runtimeGuardOrigins = if (runtimeGuardTargets.isEmpty()) emptyMap()
+                        runtimeGuardOrigins = if (!hasRuntimeChecks) emptyMap()
                             else specializedOrigins(auxiliary.iteration, iteration)
                         try {
                             val loop = LoopIteration(iterationScope.size, types.map { it.weaken(added) },
@@ -2282,7 +2284,19 @@ internal fun checkEffectProgramCorrespondence(
                                 checkArm(cases[trueCase], end.whenTrue, positive, proposition)
                                 checkArm(cases[falseCase], end.whenFalse, negative, LymTerm.Pi(proposition, CorePrelude.falseType()))
                             } else {
-                                val target = runtimeGuardTargets[checkNotNull(marked)] ?: reject("runtime guard has no visible checked callee")
+                                val callee = guard.target
+                                val target = if (callee is RuntimeGuardCallee.Callback) {
+                                    val handle = localOperand(callee.handle)
+                                        ?: reject("runtime guard needs its actual callback handle")
+                                    val view = EffectCallbackType.shape(kernel.whnf(scope, kernel.infer(scope, handle)))
+                                        ?: reject("runtime guard needs a checked callback signature")
+                                    val requirement = view.requirements.getOrNull(guard.requirementIndex)
+                                        ?: reject("runtime guard has no matching callback premise")
+                                    val runtime = requirement.runtime
+                                        ?: reject("runtime guard needs a signed callback decision")
+                                    RuntimeGuardTarget(callee, view.parameterTypes.size + guard.requirementIndex, 0,
+                                        view.parameterTypes.size + view.requirements.size, requirement.proposition, runtime)
+                                } else runtimeGuardTargets[checkNotNull(marked)] ?: reject("runtime guard has no visible checked callee")
                                 if (guardEntrance != null && (guardEntrance.target.callee != target.callee ||
                                         target.proofPosition <= guardEntrance.proofPosition)) {
                                     reject("runtime guards must check the same call's preconditions in declaration order")
@@ -2933,7 +2947,13 @@ internal fun checkEffectProgramCorrespondence(
                     val call = candidate[4]
                     val invocation = operands(call, shape.invocationHead(workUniverse), 7)
                     val packet = invocation.last()
-                    val arguments = shape.checkedInvocationArguments(invocation, system(scopeSize), error(scopeSize), handle, ::operands, ::reject)
+                    val packetArguments = shape.checkedInvocationArguments(invocation, system(scopeSize), error(scopeSize), handle,
+                        ::operands, ::reject)
+                    val arguments = packetArguments.take(shape.parameterTypes.size)
+                    if (guardEntrance != null) {
+                        noteGuardedCall(end, RuntimeGuardCallee.Callback(end.handle), packetArguments, end.arguments)
+                        if (guardEntrance.matchedCall?.site !== end) reject("runtime guard needs its checked callback invocation")
+                    }
                     if (end.arguments.size != arguments.size) reject("callback invocation changes the authored argument count")
                     for ((source, actual) in end.arguments.zip(arguments)) checkReturnValue(source, actual, "callback invocation changes an argument")
                     val domains = shape.parameterTypes.mapIndexed { slot, type ->

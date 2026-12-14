@@ -79,7 +79,7 @@ internal fun elaboratePureProgram(
         declaration.typeParams.size until parameters.bindings.size, terms, kernel.typeQueries(),
         { scope, receiver, member -> resolveNominalField(kernel, scope, receiver, member, nominalField) }, SirHeapPhase.ENTRY)
     val entry = plan.closeEntryRequirements(terms.bindRequirements(entryDeclaration, plan.scope, runtimeFailure = { clause, prefix ->
-        runtimeRequirementFailure(clause, prefix, terms, kernel, nominalAllocation, exceptionClass)
+        runtimeRequirementFailure(clause, prefix, terms, kernel.typeQueries(), nominalAllocation, exceptionClass)
     }, entryObservationCount = plan.observations.size), kernel)
     val bound = entry.requirements
     val observedFields = entry.observations.map { observation ->
@@ -221,7 +221,7 @@ internal fun runtimeRequirementFailure(
     requirement: Requires,
     prefix: LogicScope,
     terms: LogicTerms,
-    kernel: LymKernel,
+    kernel: lymc.core.CoreTypeQueries,
     nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand?,
     exceptionClass: (LName) -> ExceptionAncestry?,
 ): RuntimeRequirementFailure {

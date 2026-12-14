@@ -27,13 +27,14 @@ internal fun checkRuntimeRequirements(
     findAccessor: (LName) -> RecordFieldBinding? = { null },
     checkDecisionReference: (LName, LymTerm, List<LymTerm>) -> Unit = { _, _, _ -> },
     observationCount: Int = 0,
+    prefix: CoreContext = CoreContext.empty,
 ) {
     if (signature.requirements.none { it.runtime != null }) return
     val parameterCount = signature.explicitParameterCount + observationCount
     if (domains.size != parameterCount + signature.requirements.size) {
         throw CoreKernelException("runtime preconditions of '$name' differ from its checked telescope")
     }
-    var scope = domains.take(parameterCount).fold(CoreContext.empty) { prefix, type -> prefix.extend(null, type) }
+    var scope = domains.take(parameterCount).fold(prefix) { context, type -> context.extend(null, type) }
     for (ordinal in signature.requirements.indices) {
         val requirement = checkNotNull(signature.requirementAt(ordinal, observationCount, domains::get))
         val index = requirement.precedingBinders
@@ -69,7 +70,7 @@ internal fun checkRuntimeRequirements(
             }
             val head = runtime.decisionHead
             if (head.firstUniverseParameterOutside(universeParameters) != null || runtime.decisionStaticArguments.any {
-                    it.maxLooseBVarIndex >= index || it.firstUniverseParameterOutside(universeParameters) != null
+                    it.maxLooseBVarIndex >= prefix.size + index || it.firstUniverseParameterOutside(universeParameters) != null
                 }) invalid("uses a decision instance outside the authored telescope")
             val actuals = runtime.decisionStaticArguments + runtime.decisionArguments.map { operand ->
                 when (operand) {

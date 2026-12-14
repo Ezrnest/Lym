@@ -2782,7 +2782,7 @@ class InstallationTransaction internal constructor(
 
     private fun checkRuntimeBindings(
         name: LName, signature: CallableSignature, domains: List<LymTerm>, exported: Boolean, universeParameters: List<Int> = emptyList(),
-        observationCount: Int = 0,
+        observationCount: Int = 0, prefix: CoreContext = CoreContext.empty,
     ) {
         fun checkRequirementReference(reference: LName) {
             if (exported) checkPublicReferences(name, LymTerm.Const(reference))
@@ -2807,7 +2807,7 @@ class InstallationTransaction internal constructor(
             if (exported) checkPublicReferences(name, LymTerm.Const(target))
             val decision = findDecision(target)?.takeIf(::decisionVisible)
             if (decision?.authorizes(proposition, arguments, ::decisionNameVisible) != true) checkReference(target)
-        }, observationCount = observationCount)
+        }, observationCount = observationCount, prefix = prefix)
     }
 
     /** Publish the named effect worker only after its installed Core and source operation graph agree. */
@@ -3168,8 +3168,9 @@ class InstallationTransaction internal constructor(
                 }
                 first
             }
-        val runtimeGuardTargets = terminators.filterIsInstance<SirEffectTerminator.Decide>().mapNotNull { site ->
-            val guard = site.runtimeGuard ?: return@mapNotNull null
+        val guardedCalls = terminators.filterIsInstance<SirEffectTerminator.Decide>().filter { it.runtimeGuard != null }
+        val runtimeGuardTargets = guardedCalls.mapNotNull { site ->
+            val guard = checkNotNull(site.runtimeGuard)
             fun unavailable(): Nothing = throw CoreKernelException("runtime guard needs its checked call to '${guard.callee}'")
             fun target(signature: CallableSignature, universes: List<Int>, observationCount: Int = 0,
                        domainAt: (Int) -> LymTerm): RuntimeGuardTarget {
@@ -3181,6 +3182,9 @@ class InstallationTransaction internal constructor(
                     signature.explicitParameterCount + observationCount + signature.requirements.size, requirement.proposition, runtime, universes)
             }
             val target = when (val called = guard.target) {
+                // A local handle is only available in the invocation's own
+                // context. Correspondence opens its checked signature there.
+                is RuntimeGuardCallee.Callback -> return@mapNotNull null
                 is RuntimeGuardCallee.Pure -> {
                     checkReference(called.name)
                     val pure = purePrograms[called.name] ?: unavailable()
@@ -3222,11 +3226,15 @@ class InstallationTransaction internal constructor(
             site to target
         }.toMap()
         val runtimeAllocations = java.util.IdentityHashMap<SirEffectTerminator.AllocateObject, NominalAllocationOperand>()
-        for ((site, target) in runtimeGuardTargets) {
+        for (site in guardedCalls) {
             val failure = site.whenFalse.blocks
             val allocation = failure.getOrNull(failure.size - 2)?.end as? SirEffectTerminator.AllocateObject
                 ?: throw CoreKernelException("runtime guard needs its signed failure allocation")
-            val layout = findRuntimeFailure(LName(target.runtime.failure.owner))
+            val owner = when (checkNotNull(site.runtimeGuard).target) {
+                is RuntimeGuardCallee.Callback -> allocation.owner
+                else -> LName(runtimeGuardTargets.getValue(site).runtime.failure.owner)
+            }
+            val layout = findRuntimeFailure(owner)
                 ?: throw CoreKernelException("runtime guard needs its signed failure class")
             runtimeAllocations[allocation] = layout
         }
@@ -3681,7 +3689,7 @@ class InstallationTransaction internal constructor(
                 .mapValues { (_, callee) -> if (callee.returnedMeasuredField == null) callee.returnedClosureDepth else 1 })
         val checksFailureViews = lexicalCarriers.isNotEmpty() ||
             coreException != null && terminators.any { it is SirEffectTerminator.Raise }
-        val body = if (runtimeGuardTargets.isEmpty() && !checksFailureViews && inheritedDomains.isEmpty() && staticWorkers.isEmpty()) {
+        val body = if (guardedCalls.isEmpty() && !checksFailureViews && inheritedDomains.isEmpty() && staticWorkers.isEmpty()) {
             installDefinition(definition, exported && virtualMember == null, exportEquation = false, checkedCompilerReferences = compilerReferences,
                 checkedCallPacketTypes = checkedCallPacketTypes)
             checkBody()
@@ -3982,6 +3990,13 @@ class InstallationTransaction internal constructor(
             checkRuntimeBindings(sourceName, source.callSignature,
                 source.arguments.typeParameters.map { it.type } + source.arguments.workerDomains, exported, sir.universeParameters,
                 observationCount = source.arguments.entryObservations.size)
+        }
+        for ((position, shape) in source.arguments.callbackParameters) {
+            if (shape.requirements.none { it.runtime != null }) continue
+            val prefix = (source.arguments.typeParameters.map { it.type } + source.arguments.parameterTypes.take(position))
+                .fold(CoreContext.empty) { context, type -> context.extend(null, type) }
+            val inputs = EffectArgumentTelescope(shape.parameterTypes, shape.requirements)
+            checkRuntimeBindings(sourceName, inputs.callSignature, inputs.workerDomains, exported, sir.universeParameters, prefix = prefix)
         }
         // The call can use checked proof points only while this worker's equation is in the caller's conversion scope.
         val staticLeaf = if (noThrow && memberOwner == null && constructorOwner == null && group == null &&

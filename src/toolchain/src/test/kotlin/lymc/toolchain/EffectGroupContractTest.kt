@@ -167,7 +167,10 @@ class EffectGroupContractTest {
             rejected(source.replace(" #requires static { z: n == 0 }", "").replace("zero = z, ", ""),
                 "missing static evidence for precondition 'zero'")
             rejected(source.replace("zero = z", "other = z"), "unknown precondition 'other'")
-            rejected(source.replace("static { zero: y == 0 }", "{ y == 0 }"), "static precondition")
+            rejected(source.replace("static { zero: y == 0 }", "{ y == 0 }"), "unknown precondition 'zero'")
+            file.writeText(source.replace("static { zero: y == 0 }", "{ zero: y == 0 }"))
+            val supplied = session.check(listOf(file), listOf(root)).selectExport("premises.entry")
+            assertEquals(emptySet(), supplied.owner.linkedEffectNormalExitsOf(supplied.name).axioms)
         }
     }
 

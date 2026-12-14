@@ -28,6 +28,7 @@ import lymc.signature.preludeName
 import lymc.signature.proofPlanName
 import lymc.sir.EffectCallSignature
 import lymc.sir.CallbackBounds
+import lymc.sir.CallbackGuards
 import lymc.sir.CallbackHeapContract
 import lymc.sir.EffectCallbackType
 import lymc.sir.SirHeapPhase
@@ -263,6 +264,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
+    CallbackGuards.family, CallbackGuards.decision, CallbackGuards.failure, CallbackGuards.argument, CallbackGuards.text,
     CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.member,
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
@@ -331,6 +333,7 @@ internal class LogicTerms(
     private val purePostcondition: (LName) -> LName? = { null },
     private val referenceIdentity: (CoreContext, LymTerm, LymTerm) -> ReferenceIdentity? = { _, _, _ -> null },
     private val nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
+    private val nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand? = { _, _ -> null },
     private val nominalArraySlot: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand? = { _, _, _ -> null },
     private val linkedEntry: (LName) -> LName? = { null },
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
@@ -1830,6 +1833,7 @@ internal class LogicTerms(
         clauses: List<Requires>, parameters: LogicScope, parameterCount: Int, ghost: Boolean,
         runtimeFailure: ((Requires, LogicScope) -> RuntimeRequirementFailure)? = null,
         entryObservationCount: Int = 0,
+        recordDecision: ((LogicScope, LymTerm, LymTerm, RuntimeRequirement) -> Unit)? = null,
     ): BoundCallRequirements {
         val firstObservation = parameters.bindings.size - entryObservationCount
         val observations = firstObservation until parameters.bindings.size
@@ -1852,7 +1856,7 @@ internal class LogicTerms(
             val premise = proposition(clause.expr, scope)
             kernel.checkTerm(scope.context, premise, prop())
             val runtime = failure?.let {
-                bindRuntimeRequirement(clause, scope, premise, firstValueParameter, observations, it)
+                bindRuntimeRequirement(clause, scope, premise, firstValueParameter, observations, it, recordDecision)
             }
             val checked = ScopedCallRequirement(CallRequirement(proofName, isStatic, runtime), premise, scope.bindings.size)
             scope = scope.extend(proofName, premise).withFact(bound(0))
@@ -1864,6 +1868,7 @@ internal class LogicTerms(
     private fun bindRuntimeRequirement(
         clause: Requires, scope: LogicScope, premise: LymTerm, firstValueParameter: Int, observations: IntRange,
         failure: (Requires, LogicScope) -> RuntimeRequirementFailure,
+        recordDecision: ((LogicScope, LymTerm, LymTerm, RuntimeRequirement) -> Unit)?,
     ): RuntimeRequirement {
         val decision = defaultDecision(premise, decisionType(premise), scope, clause.expr.span)
         val call = decision.call
@@ -1899,7 +1904,9 @@ internal class LogicTerms(
             }
         }
         return RuntimeRequirement(call.callee.name.value, operands, failureBinding,
-            decisionUniverses = call.callee.levels, decisionStaticArguments = call.arguments.take(decision.genericCount))
+            decisionUniverses = call.callee.levels, decisionStaticArguments = call.arguments.take(decision.genericCount)).also {
+            recordDecision?.invoke(scope, premise, call.term(), it)
+        }
     }
 
     /** Each domain is open over the authored arguments, entry observations, and preceding proofs. */
@@ -2310,11 +2317,14 @@ internal class LogicTerms(
         }
         val resultRank = rank(authored.context, result, ast.result.span)
 
-        ast.requirements.firstOrNull { !it.isStatic }?.let {
-            throw LogicDiagnostic(it.span, "a callback type needs a static precondition (#requires static)")
-        }
-        val entry = bindRequirements(ast.requirements, authored, parameters.size, ghost = false)
-        val requirements = entry.clauses.map { EffectRequirement(it.declaration, it.proposition) }
+        val guards = mutableListOf<LymTerm>()
+        val entry = bindRequirements(ast.requirements, authored, parameters.size, ghost = false,
+            runtimeFailure = { clause, prefix ->
+                runtimeRequirementFailure(clause, prefix, this, kernel, nominalAllocation, exceptionClass)
+            }, recordDecision = { prefix, premise, applied, runtime ->
+                guards += callbackGuard(kernel, scope.bindings.size, prefix, premise, applied, runtime)
+            })
+        val requirements = entry.clauses.map { EffectRequirement(it.declaration.name, it.proposition) }
 
         val bound = if (ast.noThrow) LymTerm.Const(CorePrelude.NOTHING) else {
             val errors = declaredExceptions(ast.throwsTypes, authored, exceptionClass).filter {
@@ -2330,7 +2340,7 @@ internal class LogicTerms(
         val reply = outcome?.packet(result, resultRank) ?: result
         val returned = result.weaken(requirements.size)
         val packetScope = entry.scope.extend("result", reply.weaken(requirements.size))
-        val contract = clauses.foldRight(bound) { clause, rest ->
+        val posts = clauses.foldRight(bound) { clause, rest ->
             val exception = if (clause !is ExceptionalEnsures) null else {
                 checkNotNull(outcome).errors.fold(EffectCallbackType.runtimeError) { prior, name ->
                     joinFailureCarriers(prior, LymTerm.Const(name), { exceptionLineage(it.name) }, clause.span)
@@ -2359,6 +2369,9 @@ internal class LogicTerms(
                     field, item.phase, plan.domain(item).weaken(index), tail)
             }
             CallbackHeapContract.withPost(rest, packetScope.pi(observed, scope.bindings.size))
+        }
+        val contract = guards.foldRight(posts) { guard, rest ->
+            LymTerm.App(LymTerm.App(LymTerm.Const(CallbackGuards.family), rest), guard)
         }
         val terminating = FunModifier.TERMINATING in ast.modifiers
         val index = if (!ast.hasAccessBound && !terminating) contract else {

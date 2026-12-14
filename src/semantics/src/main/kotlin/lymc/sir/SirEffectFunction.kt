@@ -913,6 +913,10 @@ sealed interface RuntimeGuardCallee {
 
     data class Pure(override val name: LName) : RuntimeGuardCallee
 
+    data class Callback(val handle: SirValue.Local) : RuntimeGuardCallee {
+        override val name: LName get() = LName("callback")
+    }
+
     data class Effect(val instance: EffectCallInstance) : RuntimeGuardCallee {
         override val name: LName get() = instance.target
     }

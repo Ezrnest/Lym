@@ -165,6 +165,8 @@ class EffectCallReplayTest {
                 #requires { Lt(start.toNat, middle.toNat) }
                 #requires { Lt(middle.toNat, upper.toNat) } = middle
             public fun ordered(start: Size, middle: Size, upper: Size): Size = keepOrdered(start, middle, upper)
+            public type Guarded = fun(n: Nat): Nat #nothrow #requires { n == 0 }
+            public fun choose(f: Guarded, g: Guarded, n: Nat): Nat #throws Exception = f(n)
         """)
         val declared = provider.functionNames()
         val archive = root.resolve("guards.lymlib")
@@ -194,6 +196,17 @@ class EffectCallReplayTest {
                 session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(wrong, ArtifactIdentity.content(bytes).hex)))
                 return assertFailsWith<LogicInputError> { session.checkLibraryFor(name.value) }
             }
+
+            val wrongHandle = replayAltered(declared("guards.choose"), "wrong-handle.lymlib") { blocks ->
+                blocks.map { block ->
+                    val decision = block.end as? SirEffectTerminator.Decide ?: return@map block
+                    val guard = assertNotNull(decision.runtimeGuard)
+                    val callback = assertIs<RuntimeGuardCallee.Callback>(guard.target)
+                    val wrong = callback.copy(handle = SirValue.Local(callback.handle.index + 1))
+                    block.copy(end = decision.copy(runtimeGuard = guard.copy(target = wrong)))
+                }
+            }
+            assertContains(wrongHandle.message.orEmpty(), "runtime guard needs its checked callback invocation")
 
             val selectedGuards = mutableListOf<List<LymTerm>>()
             val wrongInstance = replayAltered(name, "wrong-instance.lymlib") { blocks ->

@@ -14,10 +14,68 @@ import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
 import lymc.sir.EffectLiteralWorkerCandidate
+import lymc.sir.SirEffectFunction
+import lymc.sir.SirEffectTerminator
+import lymc.sir.effectTerminators
 import org.junit.jupiter.api.io.TempDir
 
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
+
+    @Test fun executableCallbackChecksFollowThePublicHandleAndReplay() {
+        val file = root.resolve("guarded").createDirectories().resolve("Library.lym")
+        val source = """
+            package guarded
+            import lym.core.*
+            public class Failed(var code: Nat): RuntimeException("guard")
+            public type Guarded = fun(x: Nat, y: Nat): Nat #nothrow
+                #requires { first: x == 0 } else throw Failed(41)
+                #requires { second: y == 0 } else throw Failed(y)
+            public fun run(f: Guarded, x: Nat, y: Nat): Nat #nothrow =
+                try { f(x,y) } catch { case caught: Failed => caught.code }
+            public fun known(f: Guarded): Nat #nothrow = f(0,0)
+            public fun use(n: Nat): Nat #nothrow = run({ x, y -> x }, n, n)
+            public fun select(f: Guarded, g: Guarded, n: Nat): Nat #throws Exception = f(n,n)
+            public fun guarded(x: Nat, y: Nat): Nat #nothrow #requires static { x == 0 } #requires static { y == 0 } = x
+            public fun forward(): Guarded #nothrow = guarded
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val snapshot = root.resolve("guards.snapshot")
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            Files.delete(file)
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use {
+                val library = it.checkLibraryFor("guarded.use")
+                val entry = library.selectExport("guarded.use")
+                assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+                val run = assertNotNull(library.effectExecutionEntry("guarded.run"))
+                val known = assertNotNull(library.effectExecutionEntry("guarded.known"))
+                fun decisions(sir: SirEffectFunction) = effectTerminators(sir.blocks)
+                    .filterIsInstance<SirEffectTerminator.Decide>().mapNotNull { it.runtimeGuard?.requirementIndex }.toList()
+                assertEquals(listOf(0, 1), decisions(run.sir))
+                assertEquals(emptyList(), decisions(known.sir))
+            }
+            val adapt = source + """
+                |
+                |public type Changed = fun(x: Nat, y: Nat): Nat #nothrow
+                |    #requires { first: x == 0 } else throw Failed(41)
+                |    #requires { second: y == 0 } else throw Failed(y)
+                |public fun adapt(f: Guarded): Changed #nothrow = f
+            """.trimMargin()
+            file.writeText(adapt)
+            session.check(listOf(file), listOf(root)).selectExport("guarded.adapt")
+            for (bad in listOf(
+                adapt.replaceFirst("Failed(41)", "Failed(42)"),
+                adapt.replaceFirst("first: x == 0", "first: y == 0").replaceFirst("second: y == 0", "second: x == 0"),
+                source.replace("f(0,0)", "f(0,1)"),
+                source.replace("#requires static { y == 0 }", "#requires static { y == 1 }"),
+                source.replace("#requires { second:", "#requires static { second:").replace(" else throw Failed(y)", ""),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
 
     @Test fun indexedAccessRetainsTheActualArrayAndHalfOpenEndpoints() {
         val file = root.resolve("slices").createDirectories().resolve("Library.lym")

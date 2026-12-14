@@ -2985,8 +2985,10 @@ internal fun elaborateEffectBody(
                     reply().value()
                 }
             }
+            val callee = if (invocation is EffectInvocation.Callback) RuntimeGuardCallee.Callback(invocation.handle)
+                else RuntimeGuardCallee.Effect(instance)
             val value = terms.withinCall {
-                terms.establishCallRequirements(RuntimeGuardCallee.Effect(instance), requirements.map { it.callRequirement },
+                terms.establishCallRequirements(callee, requirements.map { it.callRequirement },
                     requirements.map { it.proposition }, publicArguments, call, { scope },
                     guard = guardEvaluation, observations = observations) { established ->
                     val workerArguments = if (!checkVirtualEntry) established else {
@@ -3314,7 +3316,9 @@ internal fun elaborateEffectBody(
                 TypeAst.Hole(expression.span), emptyList(), body, expression.span, Visibility.PRIVATE, noThrow = true)
             // These parameters and the dependent reply came from the already elaborated outer telescope.
             val lifted = prepareEffectSource(function, worker, childTerms, parameters, result, kernel, exceptionClass, nominalField,
-                inheritedArguments = shape.takeIf { it.requirements.isNotEmpty() }?.callArguments(),
+                inheritedArguments = shape.takeIf { it.workerRequirements.isNotEmpty() }?.let {
+                    EffectArgumentTelescope(it.parameterTypes, it.workerRequirements)
+                },
                 inheritedUniverses = prepared.universeParameters + terms.usedUniverses())
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
