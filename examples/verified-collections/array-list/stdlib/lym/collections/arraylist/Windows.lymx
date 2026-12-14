@@ -1,0 +1,62 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.math.nat.order.*
+import lym.math.nat.plus
+import lym.math.nat.minus
+import lym.collections.array.*
+
+// Absolute positions, independent of which view object produced them.
+public ghost fun inWindow(start: Size,end: Size,j: Size): Prop #transparent =
+    And<natLe(start.toNat,j.toNat),Lt<j.toNat,end.toNat>>
+
+public theorem windowIndex(start: Size,end: Size,i: Size,n: Size,
+    ordered: natLe(start.toNat,end.toNat),length: n == end - start,bound: Lt<i.toNat,n.toNat>):
+    inWindow(start,end,start+i) by proof {
+    @have(index, Lt<i.toNat,(end - start).toNat>) { @rewriteBack(length) @exact(bound) }
+    @have(room, natLe(plus(start.toNat,minus(end.toNat,start.toNat)),end.toNat)) {
+        @rewrite(natAddMinusCancelLeft(start.toNat,end.toNat,ordered))
+        @exact(natLeReflexive(end.toNat))
+    }
+    @exact(And(natLePlusPrefix(start.toNat,i.toNat),
+        appendRoom(start.toNat,minus(end.toNat,start.toNat),end.toNat,i.toNat,index,room)))
+}
+
+internal theorem checkedWindow(start: Size,end: Size,i: Size,n: Size,pass: sizeLess(i,n) == true):
+    natLe(start.toNat,end.toNat) -> n == end - start -> inWindow(start,end,start+i) by proof {
+    @intro(ordered) @intro(length)
+    @exact(windowIndex(start,end,i,n,ordered,length,natLeBoolTrue(Nat.Succ(i.toNat),n.toNat,pass)))
+}
+
+public theorem separateWindows(first: Size,end: Size,next: Size,last: Size,i: Size,j: Size,
+    ordered: natLe(end.toNat,next.toNat),left: inWindow(first,end,i),right: inWindow(next,last,j)):
+    Not<i.toNat == j.toNat> by proof {
+    @destruct(left,And(low,high))
+    @destruct(right,And(start,stop))
+    @exact(separate(i.toNat,j.toNat,natLeTransitive(Nat.Succ(i.toNat),end.toNat,j.toNat,high,
+        natLeTransitive(end.toNat,next.toNat,j.toNat,ordered,start))))
+}
+
+// A slot outside this write is unchanged, even when the elements alias.
+public ghost fun preservesOther<A: Type>(before: Size -> Option<A>,after: Size -> Option<A>,i: Size): Prop #transparent =
+    (j: Size) -> Not<i.toNat == j.toNat> -> after(j) == before(j)
+
+internal theorem writeOthers<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,x: A):
+    (inside: Lt<i.toNat,n.toNat>) -> preservesOther<A>({ j: Size -> liveElement(xs,length,j) },
+        { j: Size -> liveElement(xs.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),length,j) },i) by proof {
+    @intro(inside) @intro(j) @intro(other)
+    when (ltDecision(j.toNat,length.toNat)) {
+        case Decidable.isTrue(live) => {
+            @rewrite(liveCell(xs.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),length,j,live))
+            @rewrite(liveCell(xs,length,j,live))
+            @exact(otherAtSize(xs,i,Option.some<A>(x),j.toNat)(inside)(other))
+        }
+        case Decidable.isFalse(outside) => {
+            @rewrite(outsideCell(xs.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),length,j,outside))
+            @rewrite(outsideCell(xs,length,j,outside))
+            @exact(refl)
+        }
+    }
+}

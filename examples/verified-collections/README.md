@@ -52,6 +52,8 @@ python3 tools/check_collections.py array-list
 
 `view` 保证返回的窗口引用原列表并保留两个端点。`length()` 成功时证明两端有序、末端不超过当前列表长度。访问权限沿只读的 `owner` 选择当前列表及入口数组。`get` 保持内容，`set` 给出对 `start + i` 的单点更新。客户 `overlap` 为任意元素类型证明从 `[0,3)` 的下标 2 写入后，在 `[2,5)` 的下标 0 成功读取就会得到该值。[声称下标 3 也被改写](../../tests/installed-toolchain/collections/array-list/RejectedWindow.lym)会被拒绝。
 
+[区间定理](array-list/stdlib/lym/collections/arraylist/Windows.lymx)把成功访问的相对下标换算成半开区间内的绝对位置。若一个区间的末端不大于另一个区间的起点，两侧的位置必不相同。`set` 还保证其他位置的 `at` 不变。客户 `adjacent` 据此证明向 `[0,2)` 写入后，`[2,5)` 的每个槽仍保存原值。[把重叠位置当成未改写的位置](../../tests/installed-toolchain/collections/array-list/RejectedAdjacent.lym)会失败。槽值相等只保证所存引用的身份，不保证元素对象的字段没有变化。
+
 `get`、`set`、`removeAt` 的入口前提要求 `i < length`，`insert` 允许 `i == length`。判定使用已求值的接收者和当前逻辑长度，先于方法体中的重入检查。客户用有预留空间的空类型列表、未占用槽位和别名缩短后的过期下标检验这些界限。
 
 客户依次运行基础更新、四种原地转换、跨类型映射与折叠、筛选与短路、共享视图、引用元素、重入、长度组合和下标边界。转换失败时，处理器收到原异常，已提交的替换和回调写入保持可见。稳定插入排序按相邻逆序对交换，比较器抛错时不会留下半次交换。最坏比较与交换次数均为二次量级。

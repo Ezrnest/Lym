@@ -354,6 +354,19 @@ private fun overlap<A: Type>(xs: ArrayList<A>,x: A): A #terminating
     return actual
 }
 
+private fun adjacent<A: Type>(xs: ArrayList<A>,i: Size,j: Size,x: A): Unit #terminating
+    #ensures { inWindow(2,5,2+j) -> xs.at(2+j) == old(xs.at)(2+j) } {
+    val left = ArrayView<A>(xs,0,2)
+    ghost val before = xs.at
+    left.set(i,x)
+    ghost val after = xs.at
+    val kept = check { preservesOther<A>(before,after,0+i) } by proof { @assumption() }
+    check { inWindow(0,2,0+i) -> inWindow(2,5,2+j) -> after(2+j) == before(2+j) } by proof {
+        @intro(inside) @intro(right)
+        @exact(kept(2+j)(separateWindows(0,2,2,5,0+i,2+j,natLeReflexive(2),inside,right)))
+    }
+}
+
 private fun windows(): List<List<Nat>> #nothrow = try {
     val xs = withCapacity<Nat>(5)
     xs.add(10)

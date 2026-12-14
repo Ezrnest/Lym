@@ -1,0 +1,11 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun overlappingSlots<A: Type>(xs: ArrayList<A>,x: A): Unit #terminating
+    #ensures { xs.at(2) == old(xs.at)(2) } {
+    val left = ArrayView<A>(xs,0,3)
+    left.set(2,x)
+}
+
+public fun main(): Unit = Unit.unit
