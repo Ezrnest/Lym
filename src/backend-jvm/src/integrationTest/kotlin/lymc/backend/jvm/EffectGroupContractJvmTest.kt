@@ -5,7 +5,9 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import lymc.erasure.lowerEffectToMir
 import lymc.toolchain.CompilationSession
@@ -14,6 +16,55 @@ import org.junit.jupiter.api.io.TempDir
 
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun directAndBoundCallsUseTheSameCompositeArgumentAcrossTheLibraryBoundary() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("worker").createDirectories().resolve("Pass.lym")
+        provider.writeText("""
+            package worker
+            public fun pass<A: Type>(item: A): A #terminating #nothrow #ensures { result == item } = item
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("worker.jar"),
+            listOf("worker.pass"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Use.lym")
+        val source = """
+            package use
+            import lym.core.*
+            import worker.*
+            public fun forward<B: Type>(value: B): Option<B> #terminating #nothrow
+                #ensures { result == Option.some<B>(value) } = pass<Option<B>>(Option.some<B>(value))
+            public fun bind<B: Type>(value: B): Option<B> #nothrow #ensures {result == Option.some<B>(value)} {
+                val handler: fun(item: Option<B>): Option<B> #nothrow #ensures { result == item } = pass<Option<B>>
+                return handler(Option.some<B>(value))
+            }
+            public fun entry(): Nat #nothrow {
+                val a = forward<Nat>(37)
+                val b = bind<Bool>(true)
+                return when (a) {
+                    case Option.none => 0
+                    case Option.some(n) => when (b) {
+                        case Option.none => 1
+                        case Option.some(flag) => if (flag) n else 2
+                    }
+                }
+            }
+        """.trimIndent()
+        client.writeText(source)
+        val compilation = CompilationSession(listOf(logic)).use { session ->
+            val compiled = session.check(listOf(client), listOf(clientRoot))
+            client.writeText(source.replace("pass<Option<B>>(Option.some<B>(value))", "pass<Option<B>>(Option.none<B>)"))
+            val failure = assertFailsWith<IllegalArgumentException> { session.check(listOf(client), listOf(clientRoot)) }
+            assertContains(failure.message.orEmpty(), "could not establish #ensures")
+            compiled
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("use.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("37", it.display()) }
+    }
 
     @Test fun callbackNonescapeProtectsAnOperandOrACaptureWithoutChangingRuntimeArguments() {
         val providerRoot = root.resolve("provider")

@@ -3229,12 +3229,10 @@ class InstallationTransaction internal constructor(
                 }
                 checkScopedReferences(actual, null, publicOnly = false, check = ::checkReference)
                 val domain = staticParameters[position].type
-                if (authored.universeParameters.isEmpty() && domain == type(0)) {
-                    if (actual.maxLooseBVarIndex >= 0) {
-                        if (sir.arguments.typeParameterOf(actual) == null) {
-                            throw CoreKernelException("call to '${instance.target}' needs a closed type or a caller type parameter")
-                        }
-                    } else if (!kernel.isEffectStaticDataType(callerPrefix, actual)) {
+                // Composite static arguments may mention the same erased prefix as a
+                // directly forwarded binder. Check their sort in that exact scope.
+                if (authored.universeParameters.isEmpty() && domain == type(0) && sir.arguments.typeParameterOf(actual) == null) {
+                    if (!kernel.isEffectStaticDataType(callerPrefix, actual)) {
                         throw CoreKernelException("call to '${instance.target}' needs type arguments in Type 0")
                     }
                 } else {
@@ -4276,7 +4274,9 @@ class InstallationTransaction internal constructor(
         val sir = linkedWorkers.sir
         val body = linkedWorkers.body
         val observesHeap = body.proofPoints.hasHeapProof || heapClaims.isNotEmpty() ||
-            valueClaims.isNotEmpty() && body.calls.callbackInvocations.isNotEmpty() ||
+            // The same completed run must carry the actual callee's postcondition
+            // for a direct, bound or callback invocation, even for value-only goals.
+            valueClaims.isNotEmpty() && (body.calls.directSites.any() || body.calls.callbackInvocations.isNotEmpty()) ||
             body.calls.callbackInvocations.values.any { site ->
                 site.parameter?.let { body.arguments.callbackParameters[it]?.bounds?.terminating } == true
             }

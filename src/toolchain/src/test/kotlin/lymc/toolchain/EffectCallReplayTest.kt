@@ -210,6 +210,13 @@ class EffectCallReplayTest {
                 val flag = keep<Bool>(true, flagIndex, limit)
                 return keep<B>(value, valueIndex, limit)
             }
+            public fun pass<A: Type>(item: A): A #terminating #nothrow #ensures { result == item } = item
+            public fun forward<B: Type>(value: B): Option<B> #terminating #nothrow
+                #ensures { result == Option.some<B>(value) } = pass<Option<B>>(Option.some<B>(value))
+            public fun bind<B: Type>(value: B): Option<B> #nothrow #ensures {result == Option.some<B>(value)} {
+                val handler: fun(item: Option<B>): Option<B> #nothrow #ensures { result == item } = pass<Option<B>>
+                return handler(Option.some<B>(value))
+            }
             public fun keepOrdered(start: Size, middle: Size, upper: Size): Size #nothrow
                 #requires { Lt(start.toNat, middle.toNat) }
                 #requires { Lt(middle.toNat, upper.toNat) } = middle
@@ -245,6 +252,30 @@ class EffectCallReplayTest {
                 session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(wrong, ArtifactIdentity.content(bytes).hex)))
                 return assertFailsWith<LogicInputError> { session.checkLibraryFor(name.value) }
             }
+
+            val direct = declared("guards.forward")
+            val bindingName = declared("guards.bind")
+            assertNotNull(installed.effectProgramOf(direct))
+            assertNotNull(installed.effectProgramOf(bindingName))
+            val wrongType = replayAltered(direct, "wrong-classifier.lymlib") { blocks ->
+                blocks.map { block ->
+                    val call = block.end as? SirEffectTerminator.Invoke ?: return@map block
+                    val selected = assertIs<LymTerm.App>(call.typeArguments.single())
+                    assertEquals(bound(0), selected.argument)
+                    block.copy(end = SirEffectTerminator.Invoke(call.target, call.arguments, call.next,
+                        typeArguments = listOf(LymTerm.Sort(level(0)))))
+                }
+            }
+            assertContains(wrongType.message.orEmpty(), "type arguments in Type 0")
+            val wrongCapture = replayAltered(bindingName, "wrong-element.lymlib") { blocks ->
+                blocks.map { block ->
+                    val binding = block.end as? SirEffectTerminator.BindFunction ?: return@map block
+                    // The generated forwarder takes B. Its body instantiates pass at Option<B>.
+                    assertEquals(listOf(bound(0)), binding.instance.typeArguments)
+                    block.copy(end = binding.copy(instance = binding.instance.copy(typeArguments = listOf(CorePrelude.boolType()))))
+                }
+            }
+            assertContains(wrongCapture.message.orEmpty(), "changes the SIR type")
 
             val wrongHandle = replayAltered(declared("guards.choose"), "wrong-handle.lymlib") { blocks ->
                 blocks.map { block ->

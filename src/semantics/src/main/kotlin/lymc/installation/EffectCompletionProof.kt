@@ -425,14 +425,18 @@ private fun linkedCompletionGoal(
     val factories = body.factorySlots.keys.toList()
     val requirements = LinkedWorkerRequirements(targets, factories, loops = body.proofPoints.accessibleLoops,
         callbacks = body.callbackSlots.keys.toList(), callbackAdapters = body.callbackAdapterSlots.keys.toList())
-    val boundTargets = if (heapLayouts == null) emptySet() else body.calls.directSites
+    // Only request callee observations when this proof actually consumes
+    // them. E.g. an open receiver needs field admission for termination,
+    // with its value post proved separately outside this run law.
+    val observingCalls = heapPosts != null || valuePosts.isNotEmpty() || body.proofPoints.hasHeapProof
+    val boundTargets = if (heapLayouts == null || !observingCalls) emptySet() else body.calls.directSites
         .filterIsInstance<SirEffectTerminator.InvokeBound>().mapNotNull { invocation ->
             val method = body.calls.boundSignatures.getValue(invocation.target)
             if (method.allocationSlot != null) return@mapNotNull null
             val callee = linkedWorkers.callee(invocation.target)
             method.signature.instance.takeIf { callee.virtualMethod == null && callee.sourceInterface.contract.hasRunLaw(runProof) }
         }.toSet()
-    val posts = if (heapLayouts == null) emptyMap() else buildMap {
+    val posts = if (heapLayouts == null || !observingCalls) emptyMap() else buildMap {
         val sourceClaims = mutableMapOf<LName, List<SirHeapPost>>()
         for (target in (targets + boundTargets).distinct()) {
             val source = linkedWorkers.callee(target.target).sourceInterface
@@ -462,7 +466,6 @@ private fun linkedCompletionGoal(
         it.phase == SirHeapPhase.EXIT && it.projection is SirHeapProjection.Field
     }
     val needsFrames = heapPosts?.first?.any { it.value.observesField() } == true
-    val observingCalls = heapPosts != null || valuePosts.isNotEmpty() || body.proofPoints.hasHeapProof
     val frameAccess = if (!observingCalls) emptySet() else targets.filterTo(linkedSetOf()) { target ->
         val callee = linkedWorkers.callee(target.target)
         if (!needsFrames && posts[target]?.claims?.any { it.observesField() } != true) return@filterTo false
