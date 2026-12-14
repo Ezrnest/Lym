@@ -7,6 +7,28 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class CoreNormalizationBudgetTest {
+    @Test fun symbolicComparisonChargesItsOwnFrameAndEveryEnclosingQuery() {
+        val queries = LymKernel.create().typeQueries()
+        val u = universeParam(0)
+        val v = universeParam(1)
+        val guarded = CoreLevel.IMax(u, v)
+        val maximum = CoreLevel.Max(u, v)
+        val parent = queries.normalizationBudget(1000, 1000)
+        val child = parent.child(1000, 3)
+        assertFailsWith<CoreKernelException> { child.run { child.levelLeq(guarded, maximum) } }
+        assertTrue(child.exhausted)
+        assertEquals(997, parent.remainingSteps)
+        assertTrue(parent.levelLeq(guarded, maximum))
+        assertFalse(parent.levelLeq(maximum, guarded))
+        val narrow = queries.normalizationBudget(1000, 1)
+        val wide = narrow.child(1000, 1000)
+        assertFailsWith<CoreKernelException> { wide.levelLeq(u.succ(), v.succ()) }
+        assertTrue(narrow.exhausted)
+        assertFalse(wide.exhausted)
+        assertTrue(guarded.leq(maximum))
+        assertFalse(maximum.leq(guarded))
+    }
+
     @Test fun separateQueriesShareStepsWithoutLimitingTheNextOrdinaryQuery() {
         val queries = LymKernel.create().typeQueries()
         val budget = queries.normalizationBudget(100, 4)

@@ -151,6 +151,20 @@ def check_simplification(checker, inputs, issuer, environment, record):
     record("simplification", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_levels(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if len(traces) != 4 or any(t["tactic"] != "reverseWith" or t["result"] != "closed" or
+                              [e["operation"] for e in t["events"]] != ["exact"] for t in traces):
+        raise RuntimeError(f"unexpected universe-aware applications: {traces}")
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("conditional", "Sort max(v,u)", "Sort imax(v,u)", ["different universe"]),
+        ("higher", "swap<Bool>", "swap<Type>", ["different universe"]),
+        ("other-head", "related(y, x)", "similar(y, x)", ["different relation declarations"]),
+        ("wrong-order", "related(y, x)", "related(x, y)", ["type mismatch"]),
+    ])
+    record("levels", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_indexed(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     if len(traces) != 5 or any(t["tactic"] != "byIndex" or t["result"] != "closed" for t in traces):

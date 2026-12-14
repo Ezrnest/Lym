@@ -4,6 +4,7 @@ import lymc.core.CheckedCoreImplementation
 import lymc.core.CoreConstructorView
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
+import lymc.core.CoreLevel
 import lymc.core.CoreLiteral
 import lymc.core.CoreNormalizationBudget
 import lymc.core.CorePrelude
@@ -25,6 +26,10 @@ internal val proofRuleMatchName = LName("lym.proof.plan.ProofRuleMatch")
 internal val proofApplicationName = LName("lym.proof.plan.ProofApplication")
 internal val proofPreviewName = LName("lym.proof.plan.ProofPreview")
 internal val proofBinderName = LName("lym.proof.plan.ProofBinder")
+internal val proofHeadName = LName("lym.proof.plan.ProofHead")
+internal val proofLevelName = LName("lym.proof.plan.ProofLevel")
+internal val proofLevelViewName = LName("lym.proof.plan.ProofLevelView")
+internal val proofLevelOrderName = LName("lym.proof.plan.ProofLevelOrder")
 private val proofActionName = LName("lym.proof.plan.ProofAction")
 private val proofRuleGroupName = LName("lym.proof.plan.ProofRuleGroup")
 private val proofBranchName = LName("lym.proof.plan.ProofBranch")
@@ -53,17 +58,26 @@ internal sealed interface SourceTermQuery {
     data class Natural(val value: BigInteger?) : SourceTermQuery
 }
 
+/** Term and universe queries share the scope of one execution step. */
+internal interface SourceTermOperations {
+    fun requireGoal()
+    fun queryTerm(query: SourceTermQuery): LymTerm
+    fun sameTerm(left: Int, right: Int): LymTerm
+    fun sameHeadForm(left: Int, right: Int): LymTerm
+    fun openBinder(index: Int): LymTerm
+    fun closeBinder(variable: Int, body: Int): LymTerm
+    fun inspectHead(index: Int): LymTerm
+    fun sameDeclaration(left: Int, right: Int): LymTerm
+    fun inspectLevel(index: Int): LymTerm
+    fun compareLevels(left: Int, right: Int): LymTerm
+}
+
 internal class SourceStepInput(
     val goal: LymTerm,
     val preview: (SourcePlanAction.Apply, Boolean) -> LymTerm,
     val matchLocals: (SourceTypePattern) -> LymTerm,
     val matchRules: (List<Int>) -> LymTerm,
-    val queryTerm: (SourceTermQuery) -> LymTerm,
-    val sameTerm: (Int, Int) -> LymTerm,
-    val sameHeadForm: (Int, Int) -> LymTerm,
-    val openBinder: (Int) -> LymTerm,
-    val closeBinder: (Int, Int) -> LymTerm,
-    val requireGoal: () -> Unit,
+    val terms: SourceTermOperations,
 )
 
 internal sealed interface SourceRuleEvidence {
@@ -183,6 +197,8 @@ internal class SourceProofPlan(
     // Alternatives and nested tactics share these counters, including after a rollback.
     var nextReference = 0
         private set
+    var nextLevel = 0
+        private set
     private var nextDeferred = 0
     private var nextGroup = 0
     private var nextBranch = 0
@@ -220,6 +236,7 @@ internal class SourceProofPlan(
     }
 
     private val referenceConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofReferenceName, "slot") }
+    private val levelConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofLevelName, "slot") }
     private val groupConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofRuleGroupName, "checked") }
     private val branchConstructor by lazy(LazyThreadSafetyMode.NONE) { handleConstructor(proofBranchName, "saved") }
 
@@ -242,6 +259,13 @@ internal class SourceProofPlan(
         val index = nextReference++
         return index to token(referenceConstructor, index)
     }
+
+    fun allocateLevel(): LymTerm {
+        if (nextLevel == Int.MAX_VALUE) throw CoreKernelException("source tactic level limit exhausted")
+        return token(levelConstructor, nextLevel++)
+    }
+
+    fun levelLeq(left: CoreLevel, right: CoreLevel) = active.generation.levelLeq(left, right)
 
     fun defer(): Pair<Int, LymTerm> {
         if (nextDeferred == Int.MAX_VALUE) throw CoreKernelException("source tactic deferred plan limit exhausted")
@@ -311,13 +335,14 @@ internal class SourceProofPlan(
         plan: SourcePlan.Stepping, implementation: CheckedCoreImplementation?, enter: () -> SourceStepInput,
     ): SourceTacticStep = generate(implementation) {
         val input = enter()
+        val terms = input.terms
         queries.checkTerm(CoreContext.empty, input.goal, LymTerm.Const(proofGoalName))
         var decision = variant(proofStepName, LymTerm.App(LymTerm.App(plan.next, plan.state), input.goal))
         while (true) {
             chargeOutput(1)
             val (answer, type) = when (decision.name) {
                 proofStepName.child("preview"), proofStepName.child("previewWithDependencies") -> {
-                    input.requireGoal()
+                    terms.requireGoal()
                     val detailed = decision.name == proofStepName.child("previewWithDependencies")
                     val rule = decision.fields[decision.fields.lastIndex - 1]
                     chargeTree(rule, ::chargeOutput)
@@ -326,31 +351,49 @@ internal class SourceProofPlan(
                     input.preview(action, detailed) to queryType(optionName, if (detailed) proofPreviewName else proofApplicationName)
                 }
                 proofStepName.child("matchLocals") -> {
-                    input.requireGoal()
+                    terms.requireGoal()
                     val pattern = typePattern(decision.fields[decision.fields.lastIndex - 1])
                     input.matchLocals(pattern) to queryType(listName, proofLocalMatchName)
                 }
                 proofStepName.child("matchRules") -> {
-                    input.requireGoal()
+                    terms.requireGoal()
                     val groups = list(decision.fields[decision.fields.lastIndex - 1], ::groupIndex)
                     input.matchRules(groups) to queryType(listName, proofRuleMatchName)
                 }
                 proofStepName.child("queryTerm") -> {
                     val request = termQuery(decision.fields[decision.fields.lastIndex - 1])
-                    input.queryTerm(request) to queryType(optionName, proofReferenceName)
+                    terms.queryTerm(request) to queryType(optionName, proofReferenceName)
                 }
                 proofStepName.child("sameTerm"), proofStepName.child("sameHeadForm") -> {
                     val (left, right) = decision.fields.takeLast(3)
-                    val compare = if (decision.name == proofStepName.child("sameTerm")) input.sameTerm else input.sameHeadForm
-                    compare(referenceIndex(left), referenceIndex(right)) to CorePrelude.boolType()
+                    val a = referenceIndex(left)
+                    val b = referenceIndex(right)
+                    val same = if (decision.name == proofStepName.child("sameTerm")) terms.sameTerm(a, b) else terms.sameHeadForm(a, b)
+                    same to CorePrelude.boolType()
+                }
+                proofStepName.child("inspectHead") -> {
+                    val slot = referenceIndex(decision.fields[decision.fields.lastIndex - 1])
+                    terms.inspectHead(slot) to LymTerm.Const(proofHeadName)
+                }
+                proofStepName.child("sameDeclaration") -> {
+                    val (left, right) = decision.fields.takeLast(3)
+                    terms.sameDeclaration(referenceIndex(left), referenceIndex(right)) to queryType(optionName, CorePrelude.BOOL)
+                }
+                proofStepName.child("inspectLevel") -> {
+                    val slot = levelIndex(decision.fields[decision.fields.lastIndex - 1])
+                    terms.inspectLevel(slot) to LymTerm.Const(proofLevelViewName)
+                }
+                proofStepName.child("compareLevels") -> {
+                    val (left, right) = decision.fields.takeLast(3)
+                    terms.compareLevels(levelIndex(left), levelIndex(right)) to LymTerm.Const(proofLevelOrderName)
                 }
                 proofStepName.child("openBinder") -> {
                     val slot = referenceIndex(decision.fields[decision.fields.lastIndex - 1])
-                    input.openBinder(slot) to queryType(optionName, proofBinderName)
+                    terms.openBinder(slot) to queryType(optionName, proofBinderName)
                 }
                 proofStepName.child("closeBinder") -> {
                     val (variable, body) = decision.fields.takeLast(3)
-                    input.closeBinder(referenceIndex(variable), referenceIndex(body)) to queryType(optionName, proofReferenceName)
+                    terms.closeBinder(referenceIndex(variable), referenceIndex(body)) to queryType(optionName, proofReferenceName)
                 }
                 else -> break
             }
@@ -361,7 +404,7 @@ internal class SourceProofPlan(
             decision = variant(proofStepName, LymTerm.App(decision.fields.last(), answer))
         }
         decision.fields.forEach { chargeTree(it, ::chargeOutput) }
-        if (decision.name != proofStepName.child("fail")) input.requireGoal()
+        if (decision.name != proofStepName.child("fail")) terms.requireGoal()
         when (decision.name) {
             proofStepName.child("save") -> {
                 if (nextBranch == Int.MAX_VALUE) throw CoreKernelException("source tactic branch limit exhausted")
@@ -545,6 +588,8 @@ internal class SourceProofPlan(
     private fun references(first: LymTerm): List<Int> = list(first, ::referenceIndex)
 
     private fun referenceIndex(term: LymTerm): Int = naturalIndex(variant(proofReferenceName, term).fields.single())
+
+    private fun levelIndex(term: LymTerm): Int = naturalIndex(variant(proofLevelName, term).fields.single())
 
     private fun groupIndex(term: LymTerm): Int = naturalIndex(variant(proofRuleGroupName, term).fields.single())
 

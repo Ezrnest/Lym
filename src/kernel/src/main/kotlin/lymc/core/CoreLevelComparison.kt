@@ -9,10 +9,12 @@ internal fun equivalentLevels(left: List<CoreLevel>, right: List<CoreLevel>): Bo
     return true
 }
 
-internal fun compareLevels(left: CoreLevel, right: CoreLevel, equality: Boolean): Boolean {
+internal fun compareLevels(left: CoreLevel, right: CoreLevel, equality: Boolean, visit: (() -> Unit)? = null): Boolean {
+    visit?.invoke()
     var lhs = left
     var rhs = right
     while (lhs is CoreLevel.Succ && rhs is CoreLevel.Succ && lhs !== rhs) {
+        visit?.invoke()
         lhs = lhs.level
         rhs = rhs.level
     }
@@ -24,7 +26,7 @@ internal fun compareLevels(left: CoreLevel, right: CoreLevel, equality: Boolean)
         rhs.isAlwaysZero -> false
         lhs is CoreLevel.Param && rhs is CoreLevel.Param -> lhs.id == rhs.id
         lhs is CoreLevel.Fixed && rhs is CoreLevel.Param || lhs is CoreLevel.Param && rhs is CoreLevel.Fixed -> false
-        else -> LevelComparison(lhs, rhs, equality).compare()
+        else -> LevelComparison(lhs, rhs, equality, visit).compare()
     }
 }
 
@@ -32,7 +34,9 @@ internal fun compareLevels(left: CoreLevel, right: CoreLevel, equality: Boolean)
  * Split only on signs that matter to an imax. With those signs fixed, each expression is
  * a maximum of a constant and independent terms parameter + offset.
  */
-private class LevelComparison(private val left: CoreLevel, private val right: CoreLevel, private val equality: Boolean) {
+private class LevelComparison(
+    private val left: CoreLevel, private val right: CoreLevel, private val equality: Boolean, private val visit: (() -> Unit)?,
+) {
     private val positive = mutableMapOf<Int, Boolean>()
     private val zeroRequirements = IdentityHashMap<CoreLevel, Set<Int>?>()
     private var remainingWork = 250_000
@@ -62,6 +66,7 @@ private class LevelComparison(private val left: CoreLevel, private val right: Co
     }
 
     private fun spend() {
+        visit?.invoke()
         if (remainingWork-- <= 0) throw CoreResourceException("universe comparison exceeded its work limit")
     }
 

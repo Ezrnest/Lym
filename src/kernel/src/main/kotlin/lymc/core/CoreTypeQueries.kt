@@ -67,6 +67,11 @@ class CoreNormalizationBudget internal constructor(
     fun child(maxTransformNodes: Int, maxSteps: Int): CoreNormalizationBudget =
         CoreNormalizationBudget(kernel, maxTransformNodes, maxSteps, this)
 
+    /** Charge even sign splits in a symbolic comparison to the optional query's allowance. */
+    fun levelLeq(left: CoreLevel, right: CoreLevel): Boolean = normalizationQuery {
+        whileActive { compareLevels(left, right, equality = false) { kernel.chargeSpeculativeNormalization(1) } }
+    }
+
     fun charge(work: Int) = normalizationQuery {
         require(work >= 0)
         if (running) kernel.chargeSpeculativeNormalization(work)

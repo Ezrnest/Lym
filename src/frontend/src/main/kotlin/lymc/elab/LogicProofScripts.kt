@@ -621,8 +621,7 @@ internal class LogicProofScripts(
                         groups[it.groupPosition - 1].members[it.memberPosition - 1].value
                     })
                     projection.ruleMatches(matches)
-                }, queryTerm = projection::queryTerm, sameTerm = projection::sameTerm, sameHeadForm = projection::sameHeadForm,
-                    openBinder = projection::openBinder, closeBinder = projection::closeBinder, requireGoal = projection::requireGoal)
+                }, terms = projection)
             }
             when (step) {
                 is SourceTacticStep.Save -> {

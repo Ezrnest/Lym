@@ -230,6 +230,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | [`matchLocals`、`preview`、`previewWithDependencies`](#查找证据与预览规则) | 在本步查询局部证据或预览规则应用，还可读取待补项目之间的依赖。 |
 | [`matchRules`](#按目标查询规则组) | 从本次调用传入的组中选择候选，取得本步可用的定理引用、原位置和预览。 |
 | [`queryTerm`、`sameTerm`、`sameHeadForm`](#当前目标中的项) | 在本步的局部绑定下构造项、查询类型和比较定义相等。 |
+| [`inspectHead`、`sameDeclaration`、`inspectLevel`、`compareLevels`](#符号层级与声明身份) | 读取实际的头声明、层级和实参，分别比较声明身份与层级顺序。 |
 | [`openBinder`、`closeBinder`](#在绑定器内构造项) | 在查询中引入新变量，核对构造的体，并把函数带回外层。 |
 | [`runPlan`](#子计划和多目标组合) | 在当前目标上运行子计划，成功和普通失败分别进入指定状态。 |
 | [`runPlanWithResult`](#子计划和多目标组合) | 在当前目标上运行子计划，按成功、普通失败或耗尽的子额度选择下一状态。 |
@@ -267,6 +268,32 @@ public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, 
     @applyLaw(A, m, "rightUnit", x)
 }
 ```
+
+### 符号层级与声明身份
+
+`ProofStep.inspectHead(term, resume)` 查看原项的应用头，不展开定义。传给 `resume` 的 `ProofHead` 有四种情况。
+
+| 结果 | 含义 |
+| --- | --- |
+| `declaration(displayName, symbol, levels, arguments)` | 可见的常量。`symbol` 是已经代入实际层级的声明引用，`arguments` 按原顺序列出全部项实参，包括类型实参。显示名只供说明。 |
+| `sort(level)` | 直接读取 `Sort` 的层级。比如 `Type u` 对应 `u + 1`。 |
+| `other` | 可见的其他项，例如局部变量。 |
+| `hidden` | 整个项中含客户不可见的声明或被遮住的绑定。此时不返回任何子项。 |
+
+`ProofStep.sameDeclaration(left, right, resume)` 比较两个可见常量头的声明身份，忽略层级和项实参。两者来自同一声明时返回 `some(true)`，不同声明即使可展开成相同定义，也返回 `some(false)`。任一项隐藏或没有常量头时返回 `none`。
+
+`ProofStep.inspectLevel(level, resume)` 读取一层 `ProofLevelView`，可能是 `fixed(n)`、`parameter`、`successor(base)`、`maximum(left, right)` 或 `imax(left, right)`。策略可以继续查询子层级，不能从参数名或整数构造层级引用。`ProofStep.compareLevels(left, right, resume)` 按所有层级赋值比较。两个方向的 ≤ 都成立时返回 `equal`，只有从左到右或从右到左成立时分别返回 `atMost` 和 `atLeast`，两个方向都不恒成立时返回 `incomparable`。例如 `u` 与 `max(u,v)` 得到 `atMost`，即使它们在某些赋值下相等。
+
+[客户](../../tests/installed-toolchain/levels/client/Relation.lymx)把以 `B` 为示例载体的定理交给[独立策略](../../tests/installed-toolchain/levels/inspect/Reverse.lymx)。策略先核对假设和目标使用同一关系，再确认 `max(v,u)` 与 `max(u,v)` 相等。它从 `swap<B>` 中取出保留层级的 `symbol`，用假设里的 `A`、`x`、`y` 和证据 `h` 重新应用声明。
+
+```lym source=../../tests/installed-toolchain/levels/client/Relation.lymx
+public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related(x, y)):
+    related(y, x) by proof {
+    @reverseWith(swap<B>, h)
+}
+```
+
+层级引用与项引用一样受当前步骤和绑定器作用域限制。层级比较扣除生成额度，包括判断 `imax` 时对参数是否为零的分类。查询结果不能直接充当证明。
 
 ### 在绑定器内构造项
 

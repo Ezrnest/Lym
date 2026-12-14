@@ -43,6 +43,34 @@ public inductive class ProofTermQuery: Type {
     case natural(value: Nat): ProofTermQuery
 }
 
+// Level handles belong to the same step and binder scope as the inspected term.
+public inductive class ProofLevel: Type {
+    private case slot(position: Nat): ProofLevel
+}
+
+public inductive class ProofLevelView: Type {
+    case fixed(value: Nat): ProofLevelView
+    case parameter: ProofLevelView
+    case successor(base: ProofLevel): ProofLevelView
+    case maximum(left: ProofLevel, right: ProofLevel): ProofLevelView
+    case imax(left: ProofLevel, right: ProofLevel): ProofLevelView
+}
+
+// Each inequality is decided for all assignments of the caller's level parameters.
+public inductive class ProofLevelOrder: Type {
+    case equal: ProofLevelOrder
+    case atMost: ProofLevelOrder
+    case atLeast: ProofLevelOrder
+    case incomparable: ProofLevelOrder
+}
+
+public inductive class ProofHead: Type {
+    case hidden: ProofHead
+    case other: ProofHead
+    case sort(level: ProofLevel): ProofHead
+    case declaration(displayName: String, symbol: ProofRef, levels: List<ProofLevel>, arguments: List<ProofRef>): ProofHead
+}
+
 // Opening a binder extends only the current term query, not the proof's actual goal.
 public inductive class ProofBinder: Type {
     case pi(domain: ProofRef, variable: ProofRef, codomain: ProofRef): ProofBinder
@@ -164,6 +192,10 @@ public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case restore(branch: ProofBranch, next: State): ProofStep<State, Plan>
     case openBinder(term: ProofRef, resume: Option<ProofBinder> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case closeBinder(variable: ProofRef, body: ProofRef, resume: Option<ProofRef> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case inspectHead(term: ProofRef, resume: ProofHead -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case sameDeclaration(left: ProofRef, right: ProofRef, resume: Option<Bool> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case inspectLevel(level: ProofLevel, resume: ProofLevelView -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case compareLevels(left: ProofLevel, right: ProofLevel, resume: ProofLevelOrder -> ProofStep<State, Plan>): ProofStep<State, Plan>
 }
 
 public inductive class ProofPlan: Type 1 {
