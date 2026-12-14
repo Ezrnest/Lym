@@ -369,6 +369,38 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun aReadOnlyReceiverFrameOpensAtEachGenericCall() {
+        val provider = root.resolve("cells").createDirectories().resolve("Box.lym")
+        val source = """
+            package cells
+            import lym.core.*
+            public class Box<A: Type>(private var stored: A, private var n: Size) {
+                public ghost val length: Size = this.n
+                public fun size(): Size #nothrow #noescape(this) #terminating
+                    #reads {this} #modifies {} #ensures { result == old(this.length) } = this.n
+                public fun merge(other: Box<A>): Unit
+                    #ensures { this.length == old(this.length) + old(other.length) } {
+                    val x = this.n
+                    val y = other.size()
+                    this.n = x + y
+                }
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            provider.writeText(source)
+            val snapshot = root.resolve("box.snapshot")
+            val digest = compiler.writeLocalBuildSnapshot(listOf(provider), listOf(root), snapshot)
+            provider.writeText(source.replace("= this.n\n    public fun merge", "{ this.n = this.n; return this.n }\n    public fun merge"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(provider), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "#modifies")
+            Files.delete(provider)
+            compiler.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(snapshot, digest)))
+            val checked = compiler.checkLibraryFor("cells.Box")
+            val entry = checked.selectExport("cells.Box.merge")
+            assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+        }
+    }
+
     @Test fun aGenericClientUsesOnlyTheTimeOfObservationPromisedByTheGetter() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")

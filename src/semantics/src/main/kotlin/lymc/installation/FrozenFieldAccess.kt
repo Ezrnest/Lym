@@ -81,7 +81,7 @@ internal val fieldAccessReferences = setOf(
     linkedWorkerHandleAccess, linkedWorkerHandleAccessWithPost,
     selectedAccessWorker, linkedSmallerWorkerAccess, linkedMeasuredWorkerAccess,
     workerHandleAccess, workerContinueAfterCleanupIndexedAccess, linkedWorkerContinueAfterCleanupIndexedAccess,
-) + linkedCallAccessReferences + callSiteAccessReferences + frozenSlotAccessReferences + frozenReceiverAccessReferences +
+) + linkedCallAccessReferences + callSiteAccessReferences +
     linkedHeapFrameReferences + readOnlyHeapReferences
 
 /** Use the checked read-only classification to preserve any fact about the reached heap. */

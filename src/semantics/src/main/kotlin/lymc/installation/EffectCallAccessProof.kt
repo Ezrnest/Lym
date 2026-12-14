@@ -32,7 +32,7 @@ internal val callSiteAccessReferences = setOf(
     linkedWorkerDataAccessFrom,
     includeFrozenPlace, extendFrozenPlace, emptyFrozenPlaces, heap, placeAddress,
     nominalFieldHolds, nominalFieldView, conjunction, conjunction.child("intro"), truth.name, trueIntro.name, falseProposition.name,
-)
+) + frozenSlotAccessReferences + frozenReceiverAccessReferences
 
 /** A caller requests the callee's published access policy for this registered handle. */
 internal fun linkedInvocationAccessType(

@@ -37,7 +37,7 @@ internal val linkedHeapFrameReferences = setOf(outsideAddress, observedFieldAtEx
 
 internal val completionFrameReferences = setOf(outsideAddress, addressObject, frameExitPost, frameCompletion, frameExit, openNominalFrame,
     nominalFieldHoldsAt, readNominalField, nominalFieldPlace, placeAddress.child("whole"), placeAddress.child("slot")) +
-    callSiteAccessReferences + frozenSlotAccessReferences + addressSeparationReferences
+    callSiteAccessReferences + addressSeparationReferences
 
 /** A checked access law can frame the actual value at a field of an allocation it cannot write. */
 internal class InvocationNominalFrame(
