@@ -307,6 +307,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 | `groups` | 10,509 与 13,986 | 1,320、2、1,270 | 2.05 秒 | 468 MiB |
 | `measured` | 10,982 与 16,633 | 886、1、858 | 1.64 秒 | 469 MiB |
 
+[带度量的三成员组](../../../tests/installed-toolchain/worker-evidence/peers/nested/Peers.lym)中，`caller(n)` 与 `phase(n,seed)` 都在后继分支调用另一成员。`idle` 同组登记。两个调用点分别改成传入原始自然数会被拒绝。步骤附件少交一份或借用不同签名成员的终止步骤也会被拒绝。[重放回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)另查三个实际参与递归的成员，在移走源码后确认每个成员的结论都以本组全部工作体的选择为条件，且已消除较小调用的完成性假设。
+
+`--profile --case peers` 一次运行用时 15.88 秒。[客户](../../../tests/installed-toolchain/worker-evidence/peers/used/Peers.lymx)的证明与实现附件为 10,963 和 23,582 字节。首查、复查、恢复用时为 1,192、2、1,104 毫秒，分别定型 1、0、0 条客户声明。独立完整复核 1.91 秒，峰值 RSS 468 MiB，无不透明依赖或公理。
+
+[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)以 `7` 初始化对象字段，两个成员分别返回自然数和原对象。在实际调用后读取该对象，输入 `0` 到 `4` 时，结果和最终字段依次为 `(7,7)`、`(9,8)`、`(10,9)`、`(12,11)`、`(13,12)`。交换度量与初值两个同类型参数时，中间表示核验拒绝执行。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

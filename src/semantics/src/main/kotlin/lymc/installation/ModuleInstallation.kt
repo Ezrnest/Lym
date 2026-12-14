@@ -155,7 +155,8 @@ class EffectPostconditionException internal constructor(
 ) :
     RuntimeException(message, cause)
 
-/** Local proof terms. Replay must independently check their types and scope, including a private completion for heap proofs. */
+/** Local proof terms. Replay must independently check their types and scope, including a private completion for heap proofs.
+ * With measured peer calls, termination carries the member step. The group proof is always reconstructed. */
 class EffectProofs(
     val normalExits: EffectNormalProof?, val dataAccess: LymTerm?, postconditions: List<LymTerm>, val purity: LymTerm? = null,
     val publicObservation: EffectObservationProof? = null, val termination: LymTerm? = null,
@@ -249,7 +250,14 @@ private class PreparedEffectGroup(
     val escaping: Set<LName>,
     val normalClaims: Set<LName>,
     val arguments: Map<LName, EffectArgumentTelescope>,
+    val measuredPeers: PendingMeasuredPeers?,
 )
+
+/** Local to the atomic recursive declaration. No member can be published before the induction closes. */
+private class PendingMeasuredPeers {
+    val workers = mutableListOf<CheckedLinkedWorkers>()
+    val references = measuredGroupReferences.toMutableSet()
+}
 
 internal sealed interface EffectCallBinding {
     val name: LName
@@ -3088,10 +3096,17 @@ class InstallationTransaction internal constructor(
                 throw CoreKernelException("a measured recursive group needs a measure and termination contract on every member")
             }
             val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet())
-            return candidates.map { member ->
+            val proofs = candidates.map { member ->
                 installEffectProgram(member.sir, member.definition, member.exported, member.noThrow, access = member.access,
                     postconditions = member.postconditions, supplied = member.supplied, loopWorkers = member.loopWorkers,
                     preparedGroup = group, terminating = member.terminating)
+            }
+            val pending = group.measuredPeers ?: return proofs
+            return try {
+                certifyMeasuredPeers(pending, candidates, proofs)
+            } catch (failure: CoreKernelException) {
+                throw CoreKernelException("group at '${candidates.first().sir.name}' could not establish #terminating: ${failure.message}")
+                    .also { it.initCause(failure) }
             }
         } catch (failure: Throwable) {
             open = false
@@ -3158,8 +3173,34 @@ class InstallationTransaction internal constructor(
                 pending.addAll(callers[name].orEmpty())
             }
         }
+        val joint = functions.first().measure != null && callers.any { (target, sources) -> sources.any { it != target } }
         return PreparedEffectGroup(CheckedEffectGroup(workers.keys.toList()), workers, escaping, normalClaims,
-            workers.mapValues { (_, worker) -> checkedCallbackArguments(kernel, worker.arguments) })
+            workers.mapValues { (_, worker) -> checkedCallbackArguments(kernel, worker.arguments) },
+            if (joint) PendingMeasuredPeers() else null)
+    }
+
+    private fun certifyMeasuredPeers(
+        pending: PendingMeasuredPeers, candidates: List<RecursiveEffectWorker>, proofs: List<EffectProofs>,
+    ): List<EffectProofs> = submit {
+        check(pending.workers.map { it.sir.name } == candidates.map { it.sir.name })
+        val references = pending.references
+        val admissions = NominalCompletionAdmissions(kernel, ::findNominalClass, false, references::add)
+        val group = MeasuredGroupCompletion(kernel, pending.workers, effectArgumentAccessor(references), admissions)
+        fun install(name: LName, goal: EffectCompletionGoal, supplied: LymTerm? = null): LymTerm {
+            val certificate = installEffectCertificate(name, goal.context, goal.proposition, references, supplied, prove = goal.prove)
+            references.add(name)
+            return certificate.proof
+        }
+        val steps = group.members.mapIndexed { i, member ->
+            install(member.stepName, group.step(member), candidates[i].supplied?.termination)
+        }
+        install(group.inductionName, group.induction())
+        group.members.mapIndexed { i, member ->
+            install(member.name.child("\$termination"), group.completion(member))
+            val saved = proofs[i]
+            EffectProofs(saved.normalExits, saved.dataAccess, saved.postconditions, saved.purity, saved.publicObservation,
+                steps[i], saved.completionPoints, saved.literalWorkers)
+        }
     }
 
     private fun installEffectProgram(
@@ -4037,7 +4078,17 @@ class InstallationTransaction internal constructor(
         val jointValueClaims = if (terminating && observationName == null) postconditions.mapIndexedNotNull { index, claim ->
             (claim as? SirValuePost)?.let { IndexedValue(index, it) }
         } else emptyList()
-        val completion = if (needsCompletion) certifyCompletion(kernel, linkedWorkers, certificateReferences,
+        val pending = group?.measuredPeers
+        if (pending != null) {
+            if (body.proofPoints.hasHeapProof || jointHeapClaims.isNotEmpty() || parameterAdmissions.completionAdmissions().isNotEmpty() ||
+                supplied?.completionPoints?.isNotEmpty() == true) {
+                throw CoreKernelException("measured member '${sir.name}' needs a group proof for its heap or virtual obligations")
+            }
+            pending.workers.add(linkedWorkers)
+            pending.references.addAll(certificateReferences)
+            pending.references.add(sir.name)
+        }
+        val completion = if (needsCompletion && pending == null) certifyCompletion(kernel, linkedWorkers, certificateReferences,
             supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, boundedAccess, jointValueClaims) else null
         val termination = completion?.termination
         val dataAccess = accessPolicy?.let {
@@ -4194,7 +4245,7 @@ class InstallationTransaction internal constructor(
             partialLoops = body.partialLoops.map { it.first }, hasPartialDeployment = hasPartialDeployment,
             recursiveGroup = group?.identity, hasRecursiveDeployment = hasRecursiveDeployment,
             virtualMethod = virtualMember?.second, publicObservation = observationName, typeSlots = body.typeSlots,
-            constructorOwner = constructorOwner, termination = termination?.name,
+            constructorOwner = constructorOwner, termination = if (pending == null) termination?.name else sir.name.child("\$termination"),
             valuePostTheorems = valuePosts.map { it.certificate.name }, heapPostTheorems = heapPosts,
             indexedOperation = indexedOperation, staticLeaf = staticLeaf, publicNominalAdmissions = publicAdmissions,
             returnedClosure = returned?.first, measuredFieldNormal = measuredField?.first,

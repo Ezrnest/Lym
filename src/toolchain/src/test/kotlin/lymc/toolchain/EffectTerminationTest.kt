@@ -298,6 +298,74 @@ class EffectTerminationTest {
         assertContains(failure.message.orEmpty(), "needs evidence that its actual measure decreases")
     }
 
+    @Test fun measuredGroupClosesEveryCallPremiseAtTheActualSelectedWorkers() {
+        val source = root.resolve("joint").createDirectories().resolve("Proof.lym")
+        val authored = """
+            package joint
+            import lym.core.*
+            import lym.math.nat.order.*
+
+            mutual {
+                public fun first(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => 0
+                    case Succ(k) => {
+                        check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                        val a = third(k)
+                        val b = first(k)
+                        second(k, Nat.Succ(a))
+                        second(k, b)
+                    }
+                }
+                public fun second(n: Nat, seed: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => seed
+                    case Succ(k) => {
+                        check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                        third(k)
+                    }
+                }
+                public fun third(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => 1
+                    case Succ(k) => {
+                        check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                        first(k)
+                    }
+                }
+            }
+        """.trimIndent()
+        source.writeText(authored)
+        val snapshot = root.resolve("peers.lymlib")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
+        Files.delete(source)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { session ->
+            val checked = session.checkLibraryFor("joint.first")
+            val members = listOf("first", "second", "third").map { checked.declarationName("joint.$it") }
+            val owner = checked.selectExport("joint.first").owner
+            fun dependencies(name: LName): Set<LName> {
+                val certificate = assertNotNull(owner.localDeclarationEvidence(name))
+                assertTrue(certificate.localProofAvailable)
+                assertTrue(certificate.trustedAxioms.isEmpty())
+                return termDependencies(certificate.type, null)
+            }
+            val below = LName("lym.program.semantics.callable.LinkedWorkerBelow")
+            assertContains(dependencies(members.first().child("\$groupBelow")), below)
+            for (name in members) {
+                owner.replay(name)
+                assertTrue(assertNotNull(owner.effectInterfaceOf(name)).terminating)
+                assertContains(dependencies(name.child("\$terminationStep")), below)
+                val final = dependencies(name.child("\$termination"))
+                assertFalse(below in final)
+                assertContains(final, LName("lym.program.semantics.HasCompletion"))
+                assertContains(final, LName("lym.program.semantics.callable.SelectedWorkerFrom"))
+                assertTrue(final.containsAll(members))
+            }
+        }
+        source.writeText(authored.replace("second(k, b)", "second(b, k)"))
+        val failure = assertFailsWith<IllegalArgumentException> {
+            CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        }
+        assertContains(failure.message.orEmpty(), "needs evidence that its actual measure decreases")
+    }
+
     @Test fun discardedSourceDoesNotConsumeHeapSnapshotIdentities() {
         val source = root.resolve("points").createDirectories().resolve("Keep.lym")
         val authored = """

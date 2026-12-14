@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import lymc.artifact.ArtifactIdentity
 import lymc.cli.check.runMaintenance
@@ -454,6 +455,25 @@ class ProofAuditTest {
         val wrong = EffectProofs(proofs.normalExits, proofs.dataAccess, proofs.postconditions,
             termination = LymTerm.Const(LName("lym.core.Nat")), completionPoints = proofs.completionPoints)
         assertContains(fixture.check(selected.copy(steps = listOf(step.copy(effectProofs = wrong)))), "#terminating")
+    }
+
+    @Test fun workerEvidenceRebuildsSimultaneousDescentForDistinctPackets() {
+        val fixture = WorkerFixture("peers", "Peers.lym", "Peers.lymx", "decreasing")
+        val selected = fixture.selected
+        val (caller, phase, idle) = selected.steps
+        val first = checkNotNull(caller.effectProofs)
+        val second = checkNotNull(phase.effectProofs)
+        selected.steps.forEach { assertNotNull(it.effectProofs?.termination) }
+        fixture.rejectSource(fixture.original.replace("phase(m, 17)", "phase(n, 17)"), "actual measure decreases")
+        fixture.rejectSource(fixture.original.replace("caller(k)", "caller(n)"), "actual measure decreases")
+        fixture.verifyInIsolation()
+        fun changed(term: LymTerm?): String {
+            val saved = EffectProofs(second.normalExits, second.dataAccess, second.postconditions, termination = term)
+            return fixture.check(selected.copy(steps = listOf(caller, phase.copy(effectProofs = saved), idle)))
+        }
+        assertContains(assertFailsWith<LogicInputError> { changed(null) }.message.orEmpty(),
+            "invalid recursive effect group member at step 2")
+        assertContains(changed(first.termination), "#terminating")
     }
 
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {

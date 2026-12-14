@@ -287,6 +287,12 @@ CASES = {
     ], provider_rejections=[
         ("secondEdge", "Succ(caller(k))", "Succ(caller(n))", ["actual measure decreases"]),
     ]),
+    "peers": implementation_case("peers", "nested/Peers.lym", "used/Peers.lymx", "used.decreasing", [
+        ("wrongPreparation", "entry(m).prepare)(base)", "entry(m).prepare)(Nat.Succ(base))", ["type mismatch"]),
+    ], provider_rejections=[
+        ("wrongPacket", "phase(m, 17)", "phase(n, 17)", ["actual measure decreases"]),
+        ("backEdge", "Succ(caller(k))", "Succ(caller(n))", ["actual measure decreases"]),
+    ]),
     "subgroup": subgroup_case,
     "category": category_case,
     "recursion": recursion_case,

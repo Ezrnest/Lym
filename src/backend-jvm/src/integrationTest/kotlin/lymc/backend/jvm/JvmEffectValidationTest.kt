@@ -2722,6 +2722,82 @@ class JvmEffectValidationTest {
         }
     }
 
+    @Test fun measuredPeersReturnTheSameObjectAtTheActualSmallerCalls() {
+        val source = root.resolve("measuredpeers").createDirectories().resolve("Example.lym")
+        source.writeText("""
+            package measuredpeers
+            import lym.core.*
+            import lym.math.nat.order.*
+
+            public class Cell(var visits: Nat)
+
+            mutual {
+                public fun count(c: Cell, n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => c.visits
+                    case Succ(k) => {
+                        check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                        val seen = visit(k, c, c.visits)
+                        Nat.Succ(seen.visits)
+                    }
+                }
+                private fun visit(n: Nat, c: Cell, seed: Nat): Cell #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => {
+                        c.visits = Nat.Succ(seed)
+                        c
+                    }
+                    case Succ(k) => {
+                        check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                        c.visits = Nat.Succ(seed)
+                        val later = count(c, k)
+                        c.visits = Nat.Succ(later)
+                        c
+                    }
+                }
+            }
+
+            public fun entry(n: Nat): Pair<Nat, Nat> {
+                val c = Cell(7)
+                val result = count(c, n)
+                return (result, c.visits)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("measuredpeers.entry"))
+        val mir = lowerEffectToMir(entry)
+        val checked = CheckedEffectMir.verifyErasure(entry, mir)
+        val names = FixtureFunctions(source)
+        val count = mir.functions.single { it.name == names["measuredpeers.count"] }
+        val visit = mir.functions.single { it.name == names["measuredpeers.visit"] }
+        fun call(worker: MirFunction) = worker.blocks.flatMap { it.instructions }
+            .filterIsInstance<MirEffectInstruction.Call>().single()
+        val edge = call(count)
+        assertSame(visit, mir.functions[edge.function])
+        assertSame(count, mir.functions[call(visit).function])
+        assertEquals(3, edge.arguments.size)
+        assertEquals(2, call(visit).arguments.size)
+        val swapped = MirEffectInstruction.Call(edge.target, edge.function, edge.arguments.reversed(),
+            edge.exceptional, edge.publicException)
+        val changedBlocks = count.blocks.map { block ->
+            if (edge !in block.instructions) block else MirEffectBlock(block.id, block.parameters,
+                block.instructions.map { if (it === edge) swapped else it }, block.terminator)
+        }
+        val changed = MirFunction(count.name, count.parameterTypes, count.returnType, changedBlocks, count.exceptionType,
+            mayEscape = count.mayEscape, publicExceptionType = count.publicExceptionType)
+        val wrong = MirProgram(mir.functions.map { if (it === count) changed else it }, mir.layouts)
+        assertContains(assertFailsWith<IllegalArgumentException> { CheckedEffectMir.verifyErasure(entry, wrong) }
+            .message.orEmpty(), "changed direct call argument 1")
+
+        val jar = root.resolve("measured-peers.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            assertEquals("(7, 7)", executable.display(0))
+            assertEquals("(9, 8)", executable.display(1))
+            assertEquals("(10, 9)", executable.display(2))
+            assertEquals("(12, 11)", executable.display(3))
+            assertEquals("(13, 12)", executable.display(4))
+        }
+    }
+
     @Test fun anUnmeasuredLoopCallsItsRecursivePeerAndResumesWithTheUpdatedLocals() {
         val source = root.resolve("jointloop/Entry.lym")
         source.parent.createDirectories()
