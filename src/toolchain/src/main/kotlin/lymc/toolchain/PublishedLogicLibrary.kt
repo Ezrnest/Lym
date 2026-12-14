@@ -152,11 +152,16 @@ internal class PublishedLogicLibrary private constructor(
     }
 }
 
+internal enum class PublicationKind { ARCHIVE, INTERFACE, PROOF, WORKER }
+
 internal class LogicLibraryCapture(
-    private val inputs: List<Path>, val publicOnly: Boolean = false, val project: ProjectPublication? = null,
-    val collectWorkers: Boolean = false,
+    private val inputs: List<Path>, private val kind: PublicationKind, val project: ProjectPublication? = null,
 ) {
+    val publicOnly get() = kind != PublicationKind.ARCHIVE
+    val collectWorkers get() = kind == PublicationKind.WORKER
+    val checksEvidence get() = kind == PublicationKind.PROOF || collectWorkers
     val requiresSteps get() = !publicOnly || collectWorkers
+    var verifiedPrelude: CheckedModuleSnapshot? = null
     val workers = mutableMapOf<String, List<ModuleReplayStep>>()
     val bootstrap = linkedMapOf<String, ArtifactIdentity>()
     private val modules = linkedMapOf<String, PublishedLogicModule>()

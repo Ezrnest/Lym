@@ -808,6 +808,20 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 两个透明函数在完全归约后都返回原参数。第一条规则仍可把写出的 `keep(n)` 换为 `other(n)`，对第二条规则只靠归约整个目标得到的同项替换不计入化简，也不会引入 `laws.last` 依赖。显式单步改写仍可使用这种转换。
 
+### 签发和预检共用基础模块
+
+安装版 `--case rewrite --case simplification --profile --jobs 2`。两次均含六份成功导出的普通定理附件，各附件的发布身份、摘要和字节数逐一相同。前次为 `cd7dae15b` 的已有记录。随后把完整 Prelude 检查放在源文件检查阶段，并让同次导出的预检复用该模块。两次整组墙钟分别为 40.86、37.39 秒。下表取三次成功导出，阶段耗时为毫秒，全进程为秒。
+
+| 导出目标 | 源文件检查 | 接口预检 | 导出全进程 |
+| --- | --- | --- | --- |
+| 原客户 `client.reduced` | 1027 → 1712 | 1096 → 29 | 2.33 → 1.92 |
+| 新提供方 `laws.first` | 890 → 1484 | 1051 → 19 | 2.10 → 1.66 |
+| 新客户 `client.reduced` | 919 → 1498 | 1013 → 22 | 2.10 → 1.69 |
+
+原客户预检线程分配量从 828 MiB 降到 11 MiB，源文件检查线程分配量从 341 MiB 增到 897 MiB。导出进程的峰值常驻内存分别为 493、487 MiB。数据来自同机各一次运行，不能单独用预检阶段的变化估计整次签发的收益。
+
+`--case separateDeployment --case relocation --case series --profile --jobs 3` 另用 27.01 秒，覆盖三层独立发布、换目录签发及私有定理补证。三个工作体的预检耗时分别为 42、45、60 毫秒。[脚本](../../../tools/proof_attachments.py)从分阶段日志逐次核对，签发进程先安装再复用，独立复核进程自行安装。
+
 ### 透明方程和普通函数重载
 
 [提供方](../../../tests/installed-toolchain/library-changes/operators/Image.lymx)公开透明的 `image(n: Nat) = n` 和定理 `self(n): n == n`。[客户](../../../tests/installed-toolchain/library-changes/client/Image.lymx)的 `untouched` 没有提及 `image`，`sameCall` 只需两边是同一个调用，`evaluates` 需展开方程才能用 `self(n)` 证明 `image(n) == n`。

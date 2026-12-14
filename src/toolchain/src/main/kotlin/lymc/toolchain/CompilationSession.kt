@@ -441,10 +441,22 @@ class CompilationSession internal constructor(
         return AuditPublication(contents, libraries.values.distinct().filter { it.fileIdentity.hex in used }, module)
     }
 
+    /** The immutable checked Prelude is the only module shared with the issuing request. */
+    private fun LogicLibraryCapture.checkPublishedInputs(
+        records: List<PublishedLogicLibrary>, target: LName,
+    ): CheckedCompilation = forProofAudit(records, timings).use { session ->
+        verifiedPrelude?.let { prelude ->
+            check(prelude.bundledPrelude == PreludeOrigin.SOURCE && prelude.importProviders.isEmpty() &&
+                prelude.library == null && prelude.module.trustedAxioms.isEmpty())
+            session.snapshot = Snapshot(modules = mapOf(prelude.module.name to prelude))
+        }
+        session.checkLibraryFor(target.value)
+    }
+
     @Synchronized internal fun exportProof(
         target: String, files: List<Path>, roots: List<Path>, output: Path, module: String? = null,
         expectedPublication: String? = null, support: Boolean = false,
-    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}) { capture, destination, checked ->
+    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}, kind = PublicationKind.PROOF) { capture, destination, checked ->
         val selected = if (support) {
             if (expectedPublication == null) throw LogicInputError("--support requires --publication SHA256")
             if (target.isBlank()) throw LogicInputError("expected an exact theorem identity for --support")
@@ -461,14 +473,18 @@ class CompilationSession internal constructor(
             throw LogicInputError("publication mismatch for '${attachment.target}': expected $expectedPublication, got $publication")
         }
         val bytes = attachment.encode()
-        timings.measurePhase("proof-preflight") { checkProofExport(bytes, destination, selected.name, support) }
+        timings.measurePhase("proof-preflight") {
+            val decoded = ProofAttachment.decode(bytes, destination)
+            val imported = capture.checkPublishedInputs(decoded.interfaces.auditLibraries(destination), selected.name)
+            decoded.checkForExport(imported, selected.name, support)
+        }
         val digest = capture.writeBytes(destination, bytes)
         ProofExportReceipt(attachment.target, publication, digest)
     }
 
     @Synchronized internal fun exportWorker(
         target: String, files: List<Path>, roots: List<Path>, output: Path, module: String?, expectedPublication: String,
-    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}, collectWorkers = true) { capture, destination, checked ->
+    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}, kind = PublicationKind.WORKER) { capture, destination, checked ->
         val selected = checked.selectExport(target)
         val contents = capture.contents()
         val surface = contents.modules[selected.owner.name]?.surface
@@ -485,16 +501,18 @@ class CompilationSession internal constructor(
         val bytes = encode(selected.name, selected.owner)
         // A local helper or hidden layout may be available only in the issuer's source environment.
         // Commit the output only if the serialized selection is sufficient on the public interface.
-        val records = published.interfaces.auditLibraries(destination)
-        val imported = forProofAudit(records, null).use { it.checkLibraryFor(selected.name.value) }
-        WorkerVerification(imported::workerPublication, records) { name ->
-            if (name == selected.name) WorkerAttachment.decode(bytes, destination)
-            else {
-                val owner = checked.sourceWorkerOwner(name)
-                if (owner == null || owner.name !in capture.workers) workers[name]
-                else WorkerAttachment.decode(encode(name, owner), destination)
-            }
-        }.verify(selected.name)
+        timings.measurePhase("worker-preflight") {
+            val records = published.interfaces.auditLibraries(destination)
+            val imported = capture.checkPublishedInputs(records, selected.name)
+            WorkerVerification(imported::workerPublication, records) { name ->
+                if (name == selected.name) WorkerAttachment.decode(bytes, destination)
+                else {
+                    val owner = checked.sourceWorkerOwner(name)
+                    if (owner == null || owner.name !in capture.workers) workers[name]
+                    else WorkerAttachment.decode(encode(name, owner), destination)
+                }
+            }.verify(selected.name)
+        }
         val digest = capture.writeBytes(destination, bytes)
         ProofExportReceipt(selected.name, publication.hex, digest)
     }
@@ -563,7 +581,7 @@ class CompilationSession internal constructor(
     private fun <T> publishLibraryInterface(
         files: List<Path>, roots: List<Path>, output: Path, module: String?, checkpoint: () -> Unit,
         standardLibrarySources: StandardLibrarySources? = null, project: ProjectPlan? = null,
-        collectWorkers: Boolean = false,
+        kind: PublicationKind = PublicationKind.INTERFACE,
         finish: (LogicLibraryCapture, Path, CheckedCompilation) -> T,
     ): T {
         val destination = publicationDestination(output)
@@ -582,7 +600,7 @@ class CompilationSession internal constructor(
         val sources = project?.sources ?: files
         val inputs = (project?.packages?.values?.flatten() ?: files).map { it.toRealPath() } + libraryInputPaths + workerPaths +
             project?.projectDependencies?.keys.orEmpty() + listOfNotNull(standardLibrary?.jvmFile)
-        val capture = LogicLibraryCapture(inputs, publicOnly = true, project = projectPublication, collectWorkers = collectWorkers)
+        val capture = LogicLibraryCapture(inputs, kind, projectPublication)
         capture.checkOutput(destination)
         val name = module ?: projectPublication?.packages?.first() ?: standardLibrarySources?.let { "LymStdlib" }
         return compile(sources, project?.roots ?: roots, checkpoint, observations = null, publication = capture, requestedModule = name,
@@ -602,7 +620,7 @@ class CompilationSession internal constructor(
         files: List<Path>, roots: List<Path>, output: Path, checkpoint: () -> Unit = {},
     ): String {
         val destination = publicationDestination(output)
-        val capture = LogicLibraryCapture(files.map { it.toRealPath() } + libraryInputPaths)
+        val capture = LogicLibraryCapture(files.map { it.toRealPath() } + libraryInputPaths, PublicationKind.ARCHIVE)
         capture.checkOutput(destination)
         return compile(files, roots, checkpoint, observations = null, publication = capture) {
             checkpoint()
@@ -684,7 +702,7 @@ class CompilationSession internal constructor(
                 val bootstrapOrigin = when {
                     observations?.acceptsCheckedPrelude == true -> PreludeOrigin.PUBLICATION
                     bundledPrelude == null || observations != null -> null
-                    prelude || requiresSteps -> PreludeOrigin.SOURCE
+                    prelude || requiresSteps || publication?.checksEvidence == true -> PreludeOrigin.SOURCE
                     else -> bundledPrelude
                 }
                 val driver = ModuleChecker(sources, observations, previous, checkpoint, artifacts, libraries, publication, sourceLookup,
@@ -696,6 +714,9 @@ class CompilationSession internal constructor(
                 check(!closed) { "compilation session is closed" }
                 val result = driver.result(requested, nativeTargets, includePreludeInventory = prelude)
                 val checked = driver.snapshot()
+                if (publication?.checksEvidence == true) {
+                    publication.verifiedPrelude = checked[bootstrap]?.takeIf { it.bundledPrelude == PreludeOrigin.SOURCE }
+                }
                 val next = when {
                     reuse -> Snapshot(sources.snapshot(), checked)
                     requiresSteps -> Snapshot(snapshot.sources,

@@ -131,6 +131,20 @@ def names(values):
     return f"[{', '.join(sorted(values))}]"
 
 
+def check_prelude_work(process):
+    """Each installed issuer checks the Prelude once. The receiver checks its own copy."""
+    action = process["action"]
+    if process["exitCode"] or action not in {"export-proof", "export-worker", "verify-proof"}:
+        return
+    visits = [p["phase"] for p in process["phases"] if p["phase"].endswith(("/prelude-install", "/prelude-reuse"))]
+    expected = ["source-check/prelude-install"]
+    if action.startswith("export-"):
+        kind = action.removeprefix("export-")
+        expected.append(f"publication/{kind}-preflight/source-check/prelude-reuse")
+    if visits != expected:
+        raise RuntimeError(f"unexpected Prelude checks in {action}: {visits}")
+
+
 class ProofAudit:
     def __init__(self, checker, record, receiver, *, profile=False):
         self.checker, self.maintenance = checker, maintenance_tool(checker)
@@ -150,6 +164,7 @@ class ProofAudit:
         metrics = {} if self.profile else None
         lines, self.elapsed[stage] = run(tool, arguments, directory, environment, rejection, metrics=metrics)
         if self.profile:
+            check_prelude_work(metrics)
             self.processes[stage] = metrics
         return lines
 

@@ -1,6 +1,5 @@
 package lymc.toolchain
 
-import java.nio.file.Path
 import lymc.artifact.ArtifactIdentity
 import lymc.core.CoreKernelException
 import lymc.core.CorePositivityException
@@ -77,17 +76,14 @@ private fun ProofAttachment.verify(owner: CheckedModule, expectedPublication: St
     }
 }
 
-/** Reopen the serialized selection without the issuer's local equations before replacing any file. */
-internal fun checkProofExport(bytes: ByteArray, destination: Path, expected: LName, support: Boolean) {
-    val proof = ProofAttachment.decode(bytes, destination)
-    if (proof.target != expected) throw LogicInputError("expected the original declaration '$expected'")
-    val records = proof.interfaces.auditLibraries(destination)
-    val checked = CompilationSession.forProofAudit(records, null).use { it.checkLibraryFor(expected.value) }
-    val owner = checked.proofOwner(expected)
+/** Check the serialized selection without the issuer's local equations before replacing any file. */
+internal fun ProofAttachment.checkForExport(checked: CheckedCompilation, expected: LName, support: Boolean) {
+    if (target != expected) throw LogicInputError("expected the original declaration '$expected'")
+    val owner = if (support) checked.proofOwner(expected) else checked.selectExport(expected.value).owner
     if (support != (expected !in owner.exports)) throw LogicInputError("wrong proof visibility for '$expected'")
     val publication = checked.libraryPublicationOf(owner) ?: throw LogicInputError("missing publication for '$expected'")
     try {
-        proof.verify(owner, publication)
+        verify(owner, publication)
     } catch (failure: CoreKernelException) {
         throw LogicInputError("cannot export '$expected' against the published interface: ${failure.message}")
     }

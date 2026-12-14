@@ -1525,6 +1525,12 @@ class ProofAuditTest {
         val original = publish("laws", sources, library)
         val pinned = inputs + listOf("--publication", original)
         val usable = export("laws.stable", pinned)
+        val log = maintain(listOf("export-proof", "laws.stable", "--timings", "--output",
+            usable.file.toString()) + pinned)
+        val preflight = log.substringAfter("timing proof-preflight started").substringBefore("timing proof-preflight finished")
+        assertContains(preflight, "timing prelude-reuse finished")
+        assertFalse("timing prelude-install" in preflight)
+        assertEquals(usable.digest, ArtifactIdentity.file(usable.file).hex)
         assertContains(verify(usable), "opaqueDefinitions=[laws.keep")
         for (name in listOf("laws.first", "laws.indirect")) {
             val failure = maintain(listOf("export-proof", name, "--output", usable.file.toString()) + pinned, 1)
