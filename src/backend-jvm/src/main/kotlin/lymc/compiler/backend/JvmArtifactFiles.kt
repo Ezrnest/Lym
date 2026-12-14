@@ -6,6 +6,9 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.security.DigestOutputStream
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
@@ -35,10 +38,10 @@ private fun jvmCompilerMetadata(): String = buildString {
     appendLine("runtime=org.jetbrains.kotlin:kotlin-stdlib:$kotlinJvmCompilerVersion")
 }
 
-internal fun jvmEntryMetadata(requiresLymRuntime: Boolean, linkedLibraryCount: Int): String = buildString {
+internal fun jvmEntryMetadata(hasNativeResources: Boolean, linkedLibraryCount: Int): String = buildString {
     appendLine("mainClass=$JVM_ENTRY_CLASS")
     append(jvmCompilerMetadata())
-    if (requiresLymRuntime) appendLine("runtime.lym=lym-runtime")
+    if (hasNativeResources || linkedLibraryCount != 0) appendLine("runtime.lym=lym-runtime")
     appendLine("$JVM_LINKED_LIBRARY_COUNT=$linkedLibraryCount")
     appendLine("resource.0=$LYM_LICENSE_PATH")
 }
@@ -53,27 +56,29 @@ fun writeJvmClassDirectory(output: Path, files: Map<String, ByteArray>) = publis
 }
 
 /** Replace the previous executable after the new archive is complete. */
-internal fun <T> writeJvmJar(output: Path, files: Map<String, ByteArray>, inspect: (Path) -> T): T =
+internal fun writeJvmJar(output: Path, files: Map<String, ByteArray>): String =
     stageOutput(output) { temporary, destination ->
         require(JVM_METADATA_FILE in files) { "missing Lym executable metadata" }
         if (Files.exists(destination, NOFOLLOW_LINKS) && !isExecutableJar(destination)) {
             throw FileAlreadyExistsException(destination.toString(), null, "output already exists and is not a Lym executable JAR")
         }
         val manifest = files[KOTLIN_EXECUTABLE_MANIFEST] ?: jvmManifest(commandLine = true)
-        writeJvmArchive(temporary, mapOf(KOTLIN_EXECUTABLE_MANIFEST to manifest) + files)
-        val result = inspect(temporary)
+        val digest = writeJvmArchive(temporary, mapOf(KOTLIN_EXECUTABLE_MANIFEST to manifest) + files)
         Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        result
+        digest
     }
 
-internal fun writeJvmArchive(path: Path, entries: Map<String, ByteArray>) {
-    JarOutputStream(Files.newOutputStream(path)).use { jar ->
+/** Hash the complete archive, including the central directory written by close(). */
+internal fun writeJvmArchive(path: Path, entries: Map<String, ByteArray>): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    JarOutputStream(DigestOutputStream(Files.newOutputStream(path), digest).buffered()).use { jar ->
         for ((name, contents) in entries) {
             jar.putNextEntry(JarEntry(name).also { it.time = 0L })
             jar.write(contents)
             jar.closeEntry()
         }
     }
+    return HexFormat.of().formatHex(digest.digest())
 }
 
 private fun isExecutableJar(path: Path): Boolean {

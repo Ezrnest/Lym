@@ -59,8 +59,11 @@ class JvmProgram internal constructor(
     val externals: List<JvmMethodSignature> = java.util.List.copyOf(ordinaryExternals.mapNotNull { it.valueSignature() })
     internal val effectExternals: Map<String, JvmPhysicalMethodSignature> = java.util.Map.copyOf(this.slots.values
         .filterIsInstance<JvmFunctionSlot.EffectImport>().associate { it.symbol to it.signature })
-    internal val externalSignatures: List<JvmPhysicalMethodSignature>
-        get() = ordinaryExternals + effectExternals.values
+    internal val externalSignatures: List<JvmPhysicalMethodSignature> =
+        if (effectExternals.isEmpty()) ordinaryExternals else buildList {
+            addAll(ordinaryExternals)
+            addAll(effectExternals.values)
+        }
 
     val entry: JvmFunction get() = localAt(checkNotNull(roots.firstOrNull()) { "JVM program has no callable entry" })
 

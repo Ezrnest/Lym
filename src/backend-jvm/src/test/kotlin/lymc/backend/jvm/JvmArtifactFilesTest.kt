@@ -1,6 +1,5 @@
 package lymc.backend.jvm
 
-import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -27,20 +26,22 @@ class JvmArtifactFilesTest {
         val original = mapOf(JVM_METADATA_FILE to metadata, entry to byteArrayOf(1))
         val replacement = original + (entry to byteArrayOf(2))
         assertContains(assertFailsWith<FileAlreadyExistsException> {
-            writeJvmJar(source, original, ArtifactIdentity::file)
+            writeJvmJar(source, original)
         }.message.orEmpty(), "is not a Lym executable JAR")
         assertContentEquals(sourceBytes, Files.readAllBytes(source))
 
         val executable = directory.resolve("Main.jar")
-        writeJvmJar(executable, original, ArtifactIdentity::file)
+        writeJvmJar(executable, original)
         val originalBytes = Files.readAllBytes(executable)
-        assertFailsWith<IOException> {
-            writeJvmJar(executable, replacement) { throw IOException("inspection failed") }
+        // Fail after writing the valid entries but before publishing the replacement.
+        val oversizedName = "x".repeat(65_536)
+        assertFailsWith<IllegalArgumentException> {
+            writeJvmJar(executable, replacement + (oversizedName to byteArrayOf()))
         }
         assertContentEquals(originalBytes, Files.readAllBytes(executable))
 
-        val digest = writeJvmJar(executable, replacement, ArtifactIdentity::file)
-        assertEquals(ArtifactIdentity.file(executable), digest)
+        val digest = writeJvmJar(executable, replacement)
+        assertEquals(ArtifactIdentity.file(executable).hex, digest)
         JarFile(executable.toFile()).use { archive ->
             assertContentEquals(replacement.getValue(entry), archive.getInputStream(archive.getJarEntry(entry)).use { it.readBytes() })
         }

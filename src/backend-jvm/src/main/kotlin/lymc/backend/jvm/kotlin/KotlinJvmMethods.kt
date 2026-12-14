@@ -44,15 +44,23 @@ internal fun renderKotlinLibrary(
     val owners = checked.target.staticWorkers().map { it.second.method.className }.distinct().toList()
     if (owners.isEmpty()) return emptyMap()
     val shared = if (owners.size > 1) LocalCarriers(owners.first()) else null
+    val convertsSize = checked.target.requiresSizeConversion(nominalAbi)
+    val namesByOwner = mutableMapOf<String, MutableMap<JvmStaticMethod, String>>()
+    for ((method, name) in exportedNames) namesByOwner.getOrPut(method.className) { mutableMapOf() }[method] = name
     return buildMap {
         for ((index, owner) in owners.withIndex().reversed()) {
-            val names = exportedNames.filterKeys { it.className == owner }
             put("LymLibrary$index.kt", renderKotlin(checked, valueAbi, sharesCapacityError = true,
-                nominalAbi = nominalAbi, groupedEntries = groupedEntries, exportedNames = names,
-                packageOwner = owner, shared = shared))
+                nominalAbi = nominalAbi, groupedEntries = groupedEntries, exportedNames = namesByOwner[owner].orEmpty(),
+                packageOwner = owner, shared = shared, convertsSize = convertsSize))
         }
     }
 }
+
+private fun JvmProgram.requiresSizeConversion(nominalAbi: JvmNominalAbi?): Boolean =
+    functions.any(JvmFunction::requiresSizeConversion) || layouts.withIndex().any { (slot, layout) ->
+        nominalAbi?.className(slot) == null &&
+            (layout.parentConstructor as? JvmParentConstructor.Local)?.arguments.orEmpty().any(JvmValue::requiresSizeConversion)
+    }
 
 internal fun renderKotlin(
     checked: CheckedJvmExecutable,
@@ -65,6 +73,7 @@ internal fun renderKotlin(
     groupedEntries: List<JvmGroupedEntry> = emptyList(),
     exportedNames: Map<JvmStaticMethod, String> = emptyMap(),
     packageOwner: String? = null, shared: LocalCarriers? = null,
+    convertsSize: Boolean = checked.target.requiresSizeConversion(nominalAbi),
 ): String = buildString {
     require(commandLine == null || commandLine.entry === checked) { "JVM result encoding belongs to another entry" }
     val target = checked.target
@@ -73,11 +82,6 @@ internal fun renderKotlin(
     val className = owner.substringAfterLast('.')
     val pkg = owner.substringBeforeLast('.', "")
     if (pkg.isNotEmpty()) appendLine("package " + qualifiedName(pkg))
-    val convertsSize = target.functions.any(JvmFunction::requiresSizeConversion) ||
-        target.layouts.withIndex().any { (slot, layout) ->
-            nominalAbi?.className(slot) == null &&
-                (layout.parentConstructor as? JvmParentConstructor.Local)?.arguments.orEmpty().any(JvmValue::requiresSizeConversion)
-        }
     if (sharesCapacityError && (convertsSize || commandLine != null || target.roots.any(checked::isOrdinaryWorker))) {
         appendLine("import lymc.runtime.LymExecutionError as ExecutionCapacityError")
     }
