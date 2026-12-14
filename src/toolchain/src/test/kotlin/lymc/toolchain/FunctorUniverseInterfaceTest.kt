@@ -18,41 +18,7 @@ class FunctorUniverseInterfaceTest {
     @Test fun importedComponentsKeepFourIndependentUniverseArguments() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("category").createDirectories().resolve("Types.lymx")
-        // Only the fields needed to distinguish the universes of a functor and a transformation.
-        provider.writeText("""
-            package category
-            import lym.core.*
-            universe uC, vC, uD, vD
-
-            public inductive class Category(
-                obj: Type uC,
-                hom: (obj, obj) -> Type vC,
-                id: (x: obj) -> hom(x, x),
-                compose: (x: obj, y: obj, z: obj, hom(y, z), hom(x, y)) -> hom(x, z)
-            ): Type max(uC + 1, vC + 1)
-
-            public inductive class Functor<C: Category.{uC, vC}, D: Category.{uD, vD}>(
-                onObj: C.obj -> D.obj,
-                onHom: (x: C.obj, y: C.obj, C.hom(x, y)) -> D.hom(onObj(x), onObj(y)),
-                preservesId: (x: C.obj) -> onHom(x, x, C.id(x)) == D.id(onObj(x))
-            ): Type max(max(uC, vC), max(uD, vD))
-
-            public inductive class NatTrans<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
-                component: (x: C.obj) -> D.hom(F.onObj(x), G.onObj(x)),
-                natural: (x: C.obj, y: C.obj, f: C.hom(x, y)) ->
-                    D.compose(F.onObj(x), F.onObj(y), G.onObj(y), component(y), F.onHom(x, y, f)) ==
-                    D.compose(F.onObj(x), G.onObj(x), G.onObj(y), G.onHom(x, y, f), component(x))
-            ): Type max(uC, vD)
-
-            public ghost fun componentAt<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
-                t: NatTrans<C, D, F, G>, x: C.obj): D.hom(F.onObj(x), G.onObj(x)) #transparent =
-                    t.component(x)
-
-            public ghost fun identityAt(C: Category.{max(uC, vC), 0}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
-            public ghost fun wideObjects(C: Category.{max(uC, vC), uC}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
-            public ghost fun wideArrows(C: Category.{uC, max(uC, vC)}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
-            public ghost fun guardedArrows(C: Category.{uC, imax(vC, uC)}, x: C.obj): C.hom(x, x) = C.id(x)
-        """.trimIndent())
+        provider.writeText(checkNotNull(javaClass.getResource("/category/Category.lymx")).readText())
         val archive = root.resolve("category.lymi")
         val input = CompilationSession().use { publisher ->
             val published = publisher.publishInterface(listOf(provider), listOf(providerRoot), archive)
@@ -146,6 +112,39 @@ class FunctorUniverseInterfaceTest {
             conflict("w + 1 + 1, w + 1", "wideArrows")
             // With w = 0, imax(v, w) is zero even when v is positive.
             conflict("w, w + 1", "guardedArrows")
+
+            fun rejectCall(declaration: String) {
+                val invalid = "package client\nimport category.*\npublic ghost fun $declaration"
+                val failure = rejectSource(invalid, "type mismatch")
+                assertEquals(3, failure.span.start.line)
+            }
+            // The middle endpoints have identical universes but are distinct terms.
+            rejectCall("bad(C: Category.{0, 3}, D: Category.{2, 1}, X: Category.{2, 1}, E: Category.{1, 0}, " +
+                "F: Functor<C, D>, G: Functor<X, E>): Functor<C, E> = composeFunctor<C, D, E>(G, F)")
+            rejectCall("bad(C: Category.{0, 3}, D: Category.{2, 1}, E: Category.{1, 0}, " +
+                "F: Functor<C, D>, G: Functor<D, E>): Functor<C, E> = composeFunctor.{0, 3, 2, 0, 1, 0}<C, D, E>(G, F)")
+            rejectCall("bad(C: Category.{0, 3}, D: Category.{2, 1}, F: Functor<C, D>, G: Functor<C, D>, " +
+                "a: NatTrans<C, D, F, G>): NatTrans<C, D, F, G> = composeTrans<C, D, F, G, G>(a, a)")
+            rejectCall("bad(C: Category.{0, 3}, D: Category.{2, 1}, F: Functor<C, D>, G: Functor<C, D>, " +
+                "a: NatTrans<C, D, F, G>): NatTrans<C, D, F, G> = NatTrans<C, D, F, G>(a.component)")
+
+            val category = checkNotNull(javaClass.getResource("/client/FunctorCategory.lymx")).readText()
+            client.writeText(category)
+            val laws = session.check(listOf(client), listOf(clientRoot)).modules.single()
+            val constructive = listOf(
+                "compositeLevels", "preservesIdentity", "preservesComposition", "functorLeftId", "functorRightId",
+                "functorAssoc", "identityComponent", "compositeComponent", "componentExt",
+            )
+            val extensional = listOf("transExt", "transLeftId", "transRightId", "transAssoc")
+            val funExt = LName("lym.logic.extensionality.function.funExt")
+            for (name in constructive + extensional) {
+                val theorem = LName("client.$name")
+                laws.replay(theorem)
+                assertEquals(if (name in extensional) setOf(funExt) else emptySet(), laws.axiomsOf(theorem), name)
+            }
+            assertEquals(setOf(funExt), laws.axiomsOf(LName("client.functorCategory")))
+            val missing = rejectSource(category.replace("import $funExt", ""), "funExt")
+            assertEquals(category.lineSequence().indexOfFirst { "funExt<" in it } + 1, missing.span.start.line)
         }
     }
 

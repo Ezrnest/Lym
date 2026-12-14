@@ -24,7 +24,7 @@
 
 **已有实现。** [内核比较](../../../src/kernel/src/main/kotlin/lymc/core/CoreLevelComparison.kt)处理已定型的 `succ`、`max`、`imax`。只有界不足以决定比较时，才区分相关变量为零和为正的情形。`imax(u,v+1) = max(u,v+1)` 对所有赋值成立，`imax(u,v) = max(u,v)` 在 `u=1,v=0` 时不成立。有限赋值用于[交叉回归](../../../src/kernel/src/test/kotlin/lymc/core/CoreLevelComparisonTest.kt)，判定依据见[内核规范](../../kernel-rule-spec.md)。[前端推断](../../../src/frontend/src/main/kotlin/lymc/elab/TelescopeInference.kt)目前主要匹配表达式形状，支持显式层级实参。
 
-**四层级跨包回归。** [FunctorUniverseInterfaceTest](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt) 发布两端范畴的数据、函子的对象与态射映射及保持恒等的证明、自然变换的分量及自然性证明。移走提供方源码后，客户通过别名调用 `componentAt`，由变换的实际类型取得四个层级，用 `refl` 对照显式调用并重放。按 `(uC,vC,uD,vD)` 依次取 `(0,0,0,0)`、`(0,0,1,1)` 和 `(0,3,2,1)`。最后一组的函子位于 `Type 3`，固定两函子后的自然变换位于 `Type 1`。改小目标范畴的态射层级或压低返回类型的上界均应失败。完整的范畴律和函子复合另按[函子范畴](acceptance.md#范畴函子与自然变换)验收。
+**四层级跨包回归。** [FunctorUniverseInterfaceTest](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt) 发布[范畴、函子与自然变换](../../../src/toolchain/src/test/resources/category/Category.lymx)。移走提供方源码后，客户通过别名调用 `componentAt`，由变换的实际类型取得四个层级，用 `refl` 对照显式调用并重放。按 `(uC,vC,uD,vD)` 依次取 `(0,0,0,0)`、`(0,0,1,1)` 和 `(0,3,2,1)`。最后一组的函子位于 `Type 3`，固定两函子后的自然变换位于 `Type 1`。改小目标范畴的态射层级或压低返回类型的上界均应失败。
 
 **最大值已知时的推断。** 同一归纳族的层级实参要求相等。`identityAt` 只给出 `max(?u,?v) = 2`，显式写 `.{1, 2}` 可以核验，省略时须拒绝猜测。`wideObjects` 用范畴的对象层级给出该等式、用态射层级给出 `?u = 1`，`wideArrows` 交换两个约束的位置。两种顺序都应推出 `?v = 2`。如果已知的 `?u` 本身为二，`?v` 仍不唯一。
 
@@ -33,6 +33,20 @@
 [推断回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)覆盖不同约束之间的传播及候选失败后的回滚。[源码回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)核对较宽的预期结果不会覆盖刚性族实例。仍需改进多处约束的来源诊断，处理需要分情况推导的层级条件。无法确定实参时要求显式层级。内核始终接收完整层级实参。
 
 验收比较显式调用和可推断调用所得的核心实例。覆盖零层级、端点异层、参数次序变化、跨包别名、下行累积和超出族层级的字段。检查资源耗尽须单独诊断。
+
+## 函子复合与函子范畴
+
+[提供方](../../../src/toolchain/src/test/resources/category/Category.lymx)把左右单位律和结合律放在 `Category` 的证明字段中。`composeFunctor(G, F)` 依次用 `F` 和 `G` 各自的规律证明保持恒等与复合。自然变换的恒等分量取目标范畴的恒等态射。复合的自然性由 `pasteSquares` 沿公共边拼接两个交换方块得到。
+
+[客户](../../../src/toolchain/src/test/resources/client/FunctorCategory.lymx)只导入发布接口，检查以下等式并重放证明。
+
+| 目标 | 证明和显式公理依赖 |
+| --- | --- |
+| 函子复合、单位律和结合律 | 三个范畴的六个层级可以从函子推断。客户与显式调用对照，检查复合函子的保恒等、保复合字段。对函子按构造器消去后，两条单位律都由 `refl` 闭合。结合律可直接用 `refl`。均无公理依赖 |
+| 自然变换的分量方程 | `identityComponent`、`compositeComponent` 通过公开方程归约，用 `refl` 核对恒等和逐分量复合。分量函数已相等时，`componentExt` 利用自然性证明的无关性得到变换相等。均无公理依赖 |
+| 函子范畴的左右单位律和结合律 | 逐分量应用目标范畴的规律。`transExt` 显式使用 [`funExt`](../../stdlib/logic-axioms.md) 将逐点等式提升为分量函数等式。三条规律及构造出的 `functorCategory` 只依赖该公理 |
+
+同层级的两个抽象范畴不一定相同。复合时换掉中间范畴、写错其中一个层级、使用首尾不接的自然变换或省略自然性证明，均须拒绝。两条结合律的[安装版复核记录](acceptance.md#范畴函子与自然变换)分别核对外部定理和实际公理。
 
 ## 互归纳与嵌套归纳
 

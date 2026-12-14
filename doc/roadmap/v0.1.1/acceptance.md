@@ -215,6 +215,15 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 定义恒等函子、函子复合并证明相应规律。以函子为对象、自然变换为态射构造函子范畴。客户依据公开方程核对恒等和逐分量复合，证明范畴律。若从逐点等式得到函数等式时使用 [`funExt`](../../stdlib/logic-axioms.md)，须显式导入并计入该证明的依赖。端点不匹配、缺失自然性证明、层级被强行固定或未经证明的搬运都应拒绝。 [函子范畴参照](https://leanprover-community.github.io/mathlib4_docs/Mathlib/CategoryTheory/Functor/Category.html)
 
+**安装版独立复核记录。** 用 `0f124ea` 的检查器发布[提供方](../../../src/toolchain/src/test/resources/category/Category.lymx)，导出三条提供方证明，移走源码。用同一发布物检查[客户](../../../src/toolchain/src/test/resources/client/FunctorCategory.lymx)并导出两条结合律。移走生成目录及完整库后，按[独立复核流程](../../../tools/README.md#独立复核普通定理)在新进程中先检查客户证明，再用 `--with-proof` 逐一指定表中相应的提供方附件并要求 `--complete`。
+
+| 客户目标 | 只给客户附件时的未复核定理 | 补齐后的实际公理 |
+| --- | --- | --- |
+| `client.functorAssoc` | 经 `category.composeFunctor` 引用 `category.compositeId`、`category.compositeCompose` | 无 |
+| `client.transAssoc` | 经 `category.composeTrans` 引用 `category.pasteSquares` | 经 `client.transExt` 引用 `lym.logic.extensionality.function.funExt` |
+
+两条证明补齐后均通过，`opaque` 和 `opaqueDefinitions` 均为空。两者的包公理都含 `funExt`，只有后者的实际公理含这一项。复核 `client.transAssoc` 时还检查了同模块的 `componentExt`、`transExt` 及所需的私有引理。层级推断、单位律、分量方程和拒绝例见[函子复合与函子范畴](dependent-types.md#函子复合与函子范畴)。
+
 ## 用户自定义启发式求解器
 
 在三组数学项目之外，独立验收一个纯 Lym 搜索策略。两个包各发布一组规则，第三方策略按客户当前目标查询候选，自行评分、选择分支并生成证明。用安装版客户从发布物调用。 [策略接口与预算设计](proof-automation.md#4-由用户策略调度有预算的搜索)

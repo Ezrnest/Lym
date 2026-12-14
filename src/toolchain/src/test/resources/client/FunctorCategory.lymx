@@ -1,0 +1,104 @@
+package client
+
+import category.*
+import lym.core.*
+import lym.logic.extensionality.function.funExt
+
+universe uC, vC, uD, vD, uE, vE, uB, vB
+
+public theorem compositeLevels<C: Category.{0, 3}, D: Category.{2, 1}, E: Category.{1, 0}>(
+    G: Functor<D, E>, F: Functor<C, D>):
+    composeFunctor(G, F) == composeFunctor.{0, 3, 2, 1, 1, 0}<C, D, E>(G, F) by proof { @exact(refl) }
+
+public theorem preservesIdentity<C: Category.{uC, vC}, D: Category.{uD, vD}, E: Category.{uE, vE}>(
+    G: Functor<D, E>, F: Functor<C, D>, x: C.obj):
+    composeFunctor(G, F).onHom(x, x, C.id(x)) == E.id(G.onObj(F.onObj(x))) by proof {
+    @exact(composeFunctor(G, F).preservesId(x))
+}
+
+public theorem preservesComposition<C: Category.{uC, vC}, D: Category.{uD, vD}, E: Category.{uE, vE}>(
+    G: Functor<D, E>, F: Functor<C, D>, x: C.obj, y: C.obj, z: C.obj, g: C.hom(y, z), f: C.hom(x, y)):
+    composeFunctor(G, F).onHom(x, z, C.compose(x, y, z, g, f)) ==
+    E.compose(G.onObj(F.onObj(x)), G.onObj(F.onObj(y)), G.onObj(F.onObj(z)),
+        G.onHom(F.onObj(y), F.onObj(z), F.onHom(y, z, g)),
+        G.onHom(F.onObj(x), F.onObj(y), F.onHom(x, y, f))) by proof {
+    @exact(composeFunctor(G, F).preservesCompose(x, y, z, g, f))
+}
+
+public theorem functorLeftId<C: Category.{uC, vC}, D: Category.{uD, vD}>(F: Functor<C, D>):
+    composeFunctor(identityFunctor(D), F) == F by proof {
+    when (F) { case Functor(_, _, _, _) => @exact(refl) }
+}
+
+public theorem functorRightId<C: Category.{uC, vC}, D: Category.{uD, vD}>(F: Functor<C, D>):
+    composeFunctor(F, identityFunctor(C)) == F by proof {
+    when (F) { case Functor(_, _, _, _) => @exact(refl) }
+}
+
+public theorem functorAssoc<B: Category.{uB, vB}, C: Category.{uC, vC}, D: Category.{uD, vD}, E: Category.{uE, vE}>(
+    H: Functor<D, E>, G: Functor<C, D>, F: Functor<B, C>):
+    composeFunctor(H, composeFunctor(G, F)) == composeFunctor(composeFunctor(H, G), F) by proof { @exact(refl) }
+
+public theorem identityComponent<C: Category.{uC, vC}, D: Category.{uD, vD}>(F: Functor<C, D>, x: C.obj):
+    componentAt(identityTrans(F), x) == D.id(F.onObj(x)) by proof { @exact(refl) }
+
+public theorem compositeComponent<C: Category.{uC, vC}, D: Category.{uD, vD},
+    F: Functor<C, D>, G: Functor<C, D>, H: Functor<C, D>>(
+    b: NatTrans<C, D, G, H>, a: NatTrans<C, D, F, G>, x: C.obj):
+    componentAt(composeTrans(b, a), x) ==
+    D.compose(F.onObj(x), G.onObj(x), H.onObj(x), b.component(x), a.component(x)) by proof { @exact(refl) }
+
+private theorem sameComponents<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
+    c: (x: C.obj) -> D.hom(F.onObj(x), G.onObj(x)), d: (x: C.obj) -> D.hom(F.onObj(x), G.onObj(x)),
+    same: c == d, cn: Natural<C, D, F, G, c>, dn: Natural<C, D, F, G, d>):
+    NatTrans<C, D, F, G>(c, cn) == NatTrans<C, D, F, G>(d, dn) by proof {
+    when (same) { case Eq.refl(at) => { @intro(cn) @intro(dn) @exact(refl) } }
+}
+
+public theorem componentExt<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
+    a: NatTrans<C, D, F, G>, b: NatTrans<C, D, F, G>):
+    a.component == b.component -> a == b by proof {
+    when (a) { case NatTrans(c, cn) => {
+        when (b) { case NatTrans(d, dn) => {
+            @intro(same)
+            @exact(sameComponents<C, D, F, G>(c, d, same, cn, dn))
+        } }
+    } }
+}
+
+public theorem transExt<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
+    a: NatTrans<C, D, F, G>, b: NatTrans<C, D, F, G>, pointwise: (x: C.obj) -> a.component(x) == b.component(x)):
+    a == b by proof {
+    @exact(componentExt(a, b)(funExt<C.obj, { x: C.obj -> D.hom(F.onObj(x), G.onObj(x)) }>(
+        a.component, b.component, pointwise)))
+}
+
+public theorem transLeftId<C: Category.{uC, vC}, D: Category.{uD, vD}>(
+    F: Functor<C, D>, G: Functor<C, D>, a: NatTrans<C, D, F, G>):
+    composeTrans(identityTrans(G), a) == a by proof {
+    @exact(transExt(composeTrans(identityTrans(G), a), a,
+        { x -> D.leftId(F.onObj(x), G.onObj(x), a.component(x)) }))
+}
+
+public theorem transRightId<C: Category.{uC, vC}, D: Category.{uD, vD}>(
+    F: Functor<C, D>, G: Functor<C, D>, a: NatTrans<C, D, F, G>):
+    composeTrans(a, identityTrans(F)) == a by proof {
+    @exact(transExt(composeTrans(a, identityTrans(F)), a,
+        { x -> D.rightId(F.onObj(x), G.onObj(x), a.component(x)) }))
+}
+
+public theorem transAssoc<C: Category.{uC, vC}, D: Category.{uD, vD}>(
+    F: Functor<C, D>, G: Functor<C, D>, H: Functor<C, D>, K: Functor<C, D>,
+    c: NatTrans<C, D, H, K>, b: NatTrans<C, D, G, H>, a: NatTrans<C, D, F, G>):
+    composeTrans(c, composeTrans(b, a)) == composeTrans(composeTrans(c, b), a) by proof {
+    @exact(transExt(composeTrans(c, composeTrans(b, a)), composeTrans(composeTrans(c, b), a),
+        { x -> D.assoc(F.onObj(x), G.onObj(x), H.onObj(x), K.onObj(x),
+            c.component(x), b.component(x), a.component(x)) }))
+}
+
+public ghost fun functorCategory(C: Category.{uC, vC}, D: Category.{uD, vD}):
+    Category.{max(max(uC, vC), max(uD, vD)), max(uC, vD)} #transparent =
+    Category.{max(max(uC, vC), max(uD, vD)), max(uC, vD)}(
+        Functor<C, D>, { F, G -> NatTrans<C, D, F, G> },
+        { F -> identityTrans(F) }, { F, G, H, b, a -> composeTrans(b, a) },
+        transLeftId<C, D>, transRightId<C, D>, transAssoc<C, D>)
