@@ -2377,13 +2377,14 @@ class LymKernel private constructor(
         }
     }
 
-    private val declaredParameterSorts = mutableMapOf<Pair<LName, Int>, ParameterSort>()
+    private val declaredParameterSorts = mutableMapOf<LName, MutableList<ParameterSort?>>()
 
     /** A domain known to be in Prop in the instantiated telescope stays in Prop after term substitution. */
     private fun declaredProofParameter(head: LymTerm, index: Int): Boolean {
         val constant = head as? LymTerm.Const ?: return false
         if (provisionalDeclarations.isNotEmpty()) return false
-        val sort = declaredParameterSorts.getOrPut(constant.name to index) {
+        val telescope = declaredParameterSorts.getOrPut(constant.name) { mutableListOf() }
+        val sort = telescope.getOrNull(index) ?: run {
             val declaration = environment.lookup(constant.name) ?: return false
             var scope = CoreContext.empty
             var type = declaration.type
@@ -2394,7 +2395,10 @@ class LymKernel private constructor(
             }
             val binder = type as? LymTerm.Pi ?: return false
             val inferred = whnfCore(inferCore(scope, binder.domain)) as? LymTerm.Sort ?: return false
-            ParameterSort(declaration.universeParameters, inferred.level)
+            val entry = ParameterSort(declaration.universeParameters, inferred.level)
+            while (telescope.size <= index) telescope.add(null)
+            telescope[index] = entry
+            entry
         }
         return sort.isProofAt(constant.levels)
     }

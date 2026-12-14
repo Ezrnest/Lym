@@ -152,11 +152,19 @@ internal class ClosureConversion(
     }
 
     private fun sameClosure(left: LymTerm, leftEnv: Environment?, right: LymTerm, rightEnv: Environment?): Boolean {
-        if (leftEnv !== rightEnv && left.maxLooseBVarIndex >= 0) {
-            // A subterm may use just the current binder even when its siblings read
-            // outer actuals. Only unassigned binders at the same level denote the same variable.
-            if (left.maxLooseBVarIndex != 0 || leftEnv !is Binding || rightEnv !is Binding ||
-                leftEnv.value != null || rightEnv.value != null || leftEnv.level != rightEnv.level) return false
+        if (left === right && leftEnv === rightEnv) return true
+        if (left.maxLooseBVarIndex != right.maxLooseBVarIndex) return false
+        // The subterm can use only this prefix of the two environments. Under a
+        // chain of binders, siblings can depend on different outer actuals even
+        // when all variables of the subterm are bound at the same levels.
+        var first = leftEnv
+        var second = rightEnv
+        var index = left.maxLooseBVarIndex
+        while (first !== second && index-- >= 0) {
+            if (first !is Binding || second !is Binding || first.value != null || second.value != null ||
+                first.level != second.level) return false
+            first = first.parent
+            second = second.parent
         }
         return left.sameStructure(right)
     }

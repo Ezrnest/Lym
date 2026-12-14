@@ -110,6 +110,24 @@ class ClosureConversionTest {
     }
 
     @Test
+    fun aSharedBodyCanUseAWholeLocalTelescopeButNotItsOuterActual() {
+        val head = LymTerm.Const(LName("F"))
+        var shared: LymTerm = head.app(bound(2)).app(bound(0))
+        repeat(1000) { shared = head.app(shared) }
+        fun underThree(sibling: LymTerm, body: LymTerm): LymTerm =
+            LymTerm.Pi(domain, LymTerm.Lam(domain, LymTerm.Lam(domain, head.app(sibling).app(body))))
+        val conversion = ClosureConversion({ null }, { null }, { _, _ -> false }, 48, { error("projection") }) {}
+        fun compare(left: LymTerm, right: LymTerm, actual: LymTerm = domain) =
+            conversion.equal(underThree(domain, left), underThree(bound(3), right), listOf(actual), 0, 1)
+        assertTrue(compare(shared, shared))
+        assertFalse(compare(shared, shared, head))
+        assertFalse(compare(bound(3), bound(3)))
+        assertFalse(compare(bound(2), bound(0)))
+        val nested = LymTerm.Lam(domain, bound(1))
+        assertFalse(equal(LymTerm.Let(domain, head, nested), LymTerm.Let(domain, domain, nested)))
+    }
+
+    @Test
     fun aSharedReductionIsReusedEvenWhenItsResultIsAtomic() {
         val pair = LymTerm.Const(LName("pair"))
         val value = LymTerm.Const(LName("value"))
