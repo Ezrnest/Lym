@@ -1,5 +1,6 @@
 """Cross-package structure and universe examples, checked with installed tools and pinned proof inputs."""
 
+import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -57,6 +58,89 @@ public fun bad<A: Type u, H: A -> Prop>(
         audit.reject("missingExt", image, [mapped], f"unverified external theorems: [{ext}]")
         audit.verify("completeEvidence", image, [mapped, ext], verified=[mapped, ext])
         audit.verify("reversed", image, [ext, mapped], verified=[mapped, ext])
+
+
+def context_case(checker, record, *, profile=False):
+    """The same application and theorem with different import scopes."""
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+        with audit.issue() as issuer:
+            issuer.publish("algebra", ALGEBRA, ["algebra/Ring.lymx"])
+            shutil.rmtree(issuer.directory / "provider")
+            issuer.publish("coefficients", STRUCTURES, ["coefficients/Scalars.lymx"], "coefficients",
+                           dependencies=issuer.libraries)
+            shutil.rmtree(issuer.directory / "provider")
+            inputs = issuer.sources(STRUCTURES, "client", ["client/Context.lymx"], issuer.libraries)
+            source = Path(inputs[-1])
+            original = source.read_text()
+            trials = {}
+
+            def with_imports(imports):
+                return original.replace("universe u", imports + "\n\nuniverse u") if imports else original
+
+            def observe(stage, text, reject=None):
+                source.write_text(text)
+                lines = audit.run(stage, checker, ["check", "--json", "--context-trace", *inputs],
+                                  issuer.directory, issuer.environment, rejection=reject)
+                report = json.loads("\n".join(lines))
+                if report["passed"] != (reject is None) or "tacticTrace" in report or "dependencyReads" in report:
+                    raise RuntimeError(f"unexpected context report at {stage}")
+                traces = report["contextTrace"]
+                for trace in traces:
+                    trace["span"].pop("sourcePath")
+                    if trace["kind"] != "argument" or len(trace["scopes"]) != 1:
+                        raise RuntimeError(f"wrong search scope at {stage}: {trace}")
+                roots = [trace for trace in traces if not trace["via"]]
+                if len(roots) != 1 or roots[0] != traces[-1] or "algebra.Monoid" not in roots[0]["target"]:
+                    raise RuntimeError(f"expected a single monoid lookup at {stage}: {traces}")
+                counts = {key: sum(trace["scopes"][0][key] for trace in traces)
+                          for key in ("bindings", "parentEdges", "rules", "attempts", "candidates")}
+                trials[stage] = {"contextTrace": traces, "counts": counts}
+                return roots[0], counts
+
+            first = "import algebra.Ring.semiring"
+            chain = first + "\nimport algebra.Semiring.parent"
+            # Every premise has one visible binding. Count those inspections separately from
+            # parent traversals, registered rules, attempted builders and unmerged candidates.
+            extra = "import coefficients.*"
+            cases = [
+                ("narrow", "", (5, 0, 12, 4, 6)),
+                ("firstRole", first, (4, 3, 8, 3, 5)),
+                ("ringName", "import algebra.Ring", (4, 6, 8, 3, 5)),
+                ("twoRoles", chain, (1, 2, 0, 0, 1)),
+                ("all", "import algebra.*\nimport coefficients.*", (1, 3, 0, 0, 1)),
+                ("inactive", extra, (5, 0, 12, 4, 6)),
+            ]
+            for stage, imports, expected in cases:
+                root, counts = observe(stage, with_imports(imports))
+                if tuple(counts.values()) != expected:
+                    raise RuntimeError(f"wrong search work at {stage}: {counts}")
+                if stage in ("twoRoles", "all"):
+                    if root["result"] != "parent" or root["choices"] != ["root.semiring.parent"]:
+                        raise RuntimeError(f"did not use the inherited monoid at {stage}: {root}")
+                else:
+                    left = "algebra.ringSemiring(root)" if stage in ("narrow", "inactive") else "root.semiring"
+                    choice = f"algebra.semiringAddition({left}) = algebra.groupAddition(algebra.ringGroup(root))"
+                    if root["result"] != "instance" or root["choices"] != [choice]:
+                        raise RuntimeError(f"did not merge the two additions at {stage}: {root}")
+                if stage != "narrow":  # Export below measures the unchanged customer.
+                    issuer.profile_client(inputs, stage + ".")
+                audit.record(stage, searches=trials.copy())
+
+            # Merely importing the alternative above changes nothing. Registering it supplies
+            # a genuinely different operation at the same rank as the two equal additions.
+            active = with_imports(extra).replace("instance groupAddition)", "instance groupAddition, instance product)")
+            conflict, _ = observe("active", active, ["ambiguous lexical context", "coefficients.product"])
+            baseline = trials["inactive"]["contextTrace"][-1]
+            if (conflict["result"] != "ambiguous" or conflict["scopes"][0]["candidates"] != 3
+                    or conflict["choices"] != [*baseline["choices"], "coefficients.product(root)"]):
+                raise RuntimeError(f"wrong conflicting dictionaries: {conflict}")
+            again, _ = observe("restored", original)
+            if trials["narrow"] != trials["restored"]:
+                raise RuntimeError(f"context search changed after removing the alternative: {again}")
+            audit.record("restored", searches=trials.copy())
+            issuer.export("client.inferredAddition", inputs)
+        audit.verify("completeEvidence", "client.inferredAddition")
 
 
 def category_case(checker, record, *, profile=False):

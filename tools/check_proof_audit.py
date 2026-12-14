@@ -12,7 +12,7 @@ from threading import Lock
 
 from proof_attachments import ProofAudit
 from check_installed_toolchain import check_rejections
-from check_structure_proofs import category_case, subgroup_case
+from check_structure_proofs import category_case, context_case, subgroup_case
 from check_tactic_traces import (check_grid, check_grouped, check_indexed, check_levels, check_polynomial, check_retry,
                                  check_schedule, check_search, check_simplification)
 
@@ -363,6 +363,7 @@ CASES = {
         ("badHelper", "plusZeroRight(n)", "refl", ["type mismatch"]),
     ], shared=["nested.removeZero"]),
     "subgroup": subgroup_case,
+    "contexts": context_case,
     "category": category_case,
     "recursion": recursion_case,
     "levels": example("binary", ["binary/Relation.lymx"],

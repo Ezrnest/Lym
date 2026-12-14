@@ -80,11 +80,11 @@ def measure(command, cwd, environment, timeout, report):
     return subprocess.CompletedProcess(command, process.returncode, output, log)
 
 
-def check_client(audit, inputs, directory, environment):
+def check_client(audit, inputs, directory, environment, prefix=""):
     """Check cold, repeat unchanged in memory, then restore in a different process."""
-    first = audit.run("session", audit.maintenance, ["check-session", *inputs], directory, environment)
+    first = audit.run(prefix + "session", audit.maintenance, ["check-session", *inputs], directory, environment)
     reports = json.loads("\n".join(first))
-    restored = audit.run("restore", audit.checker, ["check", "--work", "--json", *inputs], directory, environment)
+    restored = audit.run(prefix + "restore", audit.checker, ["check", "--work", "--json", *inputs], directory, environment)
     reports["restore"] = json.loads("\n".join(restored))
     identity = ("packages", "kernelRules", "trustSummary", "trustedInterfacePublications")
     source_modules = {package["module"] for package in reports["first"]["packages"]}
@@ -102,8 +102,9 @@ def check_client(audit, inputs, directory, environment):
                     or mode != "first" and (work["elaborationAttempts"] or work["generatedContractConditions"])):
                 raise RuntimeError(f"unexpected {mode} work in {name}: {work}")
     sources = [Path(arg) for arg in inputs if arg.endswith((".lym", ".lymx"))]
-    audit.record("clientWork", clientWork={
+    work = {
         "sources": len(sources), "sourceBytes": sum(path.stat().st_size for path in sources),
         "sourcesSha256": [hashlib.sha256(path.read_bytes()).hexdigest() for path in sources],
         "reports": reports,
-    })
+    }
+    audit.record(prefix + "clientWork", **{prefix + "clientWork": work})

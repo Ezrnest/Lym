@@ -1,0 +1,19 @@
+package client
+
+import coefficients.Scalars
+import algebra.withUnit
+import algebra.ringSemiring
+import algebra.ringGroup
+import algebra.semiringAddition
+import algebra.groupAddition
+
+universe u
+
+public fun inferred<A: Type u>(r: Scalars<A>, x: A): A #transparent =
+    withContext(root = r, instance ringSemiring, instance ringGroup,
+        instance semiringAddition, instance groupAddition) { withUnit(x) }
+
+public theorem inferredAddition<A: Type u>(r: Scalars<A>, x: A):
+    inferred(r, x) == withUnit(semiringAddition(ringSemiring(r)), x) by proof {
+    @exact(refl)
+}

@@ -54,14 +54,18 @@ class Issuer:
         self.audit.record(stage, **(fields if stage == "publish" else {stage: fields}))
         return inputs, identity
 
+    def profile_client(self, inputs, prefix=""):
+        # A profile must neither consume nor prime the issuer's cache or another variant.
+        if self.audit.profile:
+            with tempfile.TemporaryDirectory(prefix="lym-session-") as directory:
+                check_client(self.audit, inputs, self.directory, isolated_environment(Path(directory)), prefix)
+
     def export(self, name, inputs, publication=None, *, support=False):
         if name in self.audit.files or support and not publication:
             raise ValueError(f"duplicate or unpinned support export for {name}")
         if self.audit.profile and not publication:
             if self.client_inputs is None:
-                # The profile must neither consume nor prime the issuer's cache.
-                with tempfile.TemporaryDirectory(prefix="lym-session-") as directory:
-                    check_client(self.audit, inputs, self.directory, isolated_environment(Path(directory)))
+                self.profile_client(inputs)
                 self.client_inputs = list(inputs)
             elif inputs != self.client_inputs:
                 raise ValueError(f"unmeasured customer inputs for {name}")
