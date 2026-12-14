@@ -46,6 +46,8 @@ internal sealed interface SourceTypePattern {
 internal sealed interface SourceTermQuery {
     data object Target : SourceTermQuery
     data class TypeOf(val term: Int) : SourceTermQuery
+    data class FunctionOf(val application: Int) : SourceTermQuery
+    data class ArgumentOf(val application: Int) : SourceTermQuery
     data class Project(val receiver: Int, val field: String) : SourceTermQuery
     data class Apply(val function: Int, val arguments: List<Int>) : SourceTermQuery
 }
@@ -301,6 +303,8 @@ internal class SourceProofPlan(
 
     fun chargeGeneration(work: Int) = generationWork { active.generation.charge(work) }
 
+    fun chargeInspection(term: LymTerm) = chargeTree(term, ::chargeGeneration)
+
     fun step(
         plan: SourcePlan.Stepping, implementation: CheckedCoreImplementation?, enter: () -> SourceStepInput,
     ): SourceTacticStep = generate(implementation) {
@@ -406,6 +410,8 @@ internal class SourceProofPlan(
         return when (request.name) {
             proofTermQueryName.child("target") -> SourceTermQuery.Target
             proofTermQueryName.child("typeOf") -> SourceTermQuery.TypeOf(referenceIndex(request.fields.single()))
+            proofTermQueryName.child("functionOf") -> SourceTermQuery.FunctionOf(referenceIndex(request.fields.single()))
+            proofTermQueryName.child("argumentOf") -> SourceTermQuery.ArgumentOf(referenceIndex(request.fields.single()))
             proofTermQueryName.child("project") -> {
                 val (receiver, field) = request.fields
                 val literal = evaluation.whnf(CoreContext.empty, field) as? LymTerm.Literal

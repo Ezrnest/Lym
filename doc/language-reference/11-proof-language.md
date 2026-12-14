@@ -245,6 +245,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | --- | --- |
 | `target` | 当前目标的命题或所需类型 |
 | `typeOf(ref)` | 引用项在当前上下文中的类型 |
+| `functionOf(app)`、`argumentOf(app)` | 将可见的核心应用 `f(a)(b)` 拆成函数 `f(a)` 和最后一个实参 `b`。不展开定义，也不丢弃类型参数。非应用、含不可见声明或已被遮住的外层绑定时返回 `none` |
 | `project(receiver, field)` | 从实际记录读取客户可见的字段，保留依赖于接收者的类型。字段不存在或不可见时返回 `none` |
 | `apply(function, arguments)` | 依次显式应用各个引用的项，允许部分应用。应用不成立时返回 `none`，不自动插入转换或字典 |
 
@@ -298,6 +299,8 @@ public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, 
 `ProofGoal.branch()` 报告当前分支的构造器视图。`ProofLocal.origin()` 区分普通绑定和归纳假设。归纳假设记录原构造器及递归字段从 1 起算的位置，该字段在本步可引用时附有本步引用。策略可以据此选择关联的归纳假设。构造器的可见性遵循项视图规则。 [列表归纳策略](../../examples/proof-tactics/listindex/Main.lym)
 
 `ProofAction.cases(ref)` 和 `ProofAction.induction(ref)` 用当前作用域中的受检项打开构造器目标。分支按消去器顺序排列，字段、索引细化及随后依赖参数按实际分支上下文实例化。有矛盾证书的不可达分支直接闭合。`induction` 另外使对应的归纳假设可供局部查询及 `assumption` 使用。每个分支关闭后，策略调度器把受检的证明组装到同一个消去器应用中。
+
+[索引归纳策略](../../tests/installed-toolchain/indexed/induction/Index.lymx)用 `typeOf(field)` 取得递归字段的实际类型，再用 `argumentOf` 读取末尾索引。它约定各递归字段有共同的末尾索引，步骤定理先接收这个索引，再按构造器顺序接收各字段与相应的归纳假设。[等高树客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)中的 `@byIndex(tree, join<A>) { @exact(refl) }` 使用叶子证明和两份子树假设证明镜像的对合律。
 
 这两个生成动作使用单族的普通消去器。需要多个动机的互归纳，或需要容器内部子项假设的嵌套归纳，使用手写 `@induct` 和伴随动机所需的假设标注。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
 

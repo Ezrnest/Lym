@@ -181,6 +181,68 @@ class OpenTermTacticTest {
         }
     }
 
+    @Test fun splitApplicationsUseTheContextOfTheQueriedTermAndDoNotUnfoldIt() {
+        val client = root.resolve("client").createDirectories().resolve("Application.lymx")
+        val text = """
+            package client
+            import lym.core.*
+            import lym.proof.plan.*
+            universe u
+            private fun need(q: ProofTermQuery, next: ProofRef -> ProofStep<Unit, ProofPlan>): ProofStep<Unit, ProofPlan> =
+                ProofStep.queryTerm<Unit, ProofPlan>(q, { found -> when (found) {
+                    case Option.some(part) => next(part)
+                    case Option.none => ProofStep.fail<Unit, ProofPlan>("no visible application")
+                } })
+            private fun finish(x: ProofRef, value: ProofRef): ProofStep<Unit, ProofPlan> =
+                ProofStep.closeBinder<Unit, ProofPlan>(x, value, { result -> when (result) {
+                    case Option.some(fn) => ProofStep.perform<Unit, ProofPlan>(ProofAction.exact(fn), unit)
+                    case Option.none => ProofStep.fail<Unit, ProofPlan>("invalid abstraction")
+                } })
+            @tactic private fun rebuild(p: ProofRef, f: ProofRef): ProofPlan =
+                proofStepping(unit, { _: Unit -> { _: ProofGoal -> need(ProofTermQuery.target, { target ->
+                    ProofStep.openBinder<Unit, ProofPlan>(target, { binder -> when (binder) {
+                        case Option.some(ProofBinder.pi(_, x, body)) =>
+                            need(ProofTermQuery.functionOf(body), { head -> need(ProofTermQuery.argumentOf(body), { arg ->
+                                ProofStep.sameTerm<Unit, ProofPlan>(head, p, { same -> if (same)
+                                    need(ProofTermQuery.apply(f, [arg]), { value -> finish(x, value) })
+                                else ProofStep.fail<Unit, ProofPlan>("different predicate") })
+                            }) })
+                        case _ => ProofStep.fail<Unit, ProofPlan>("expected binder")
+                    } })
+                }) } })
+            public theorem apply<A: Type u>(P: A -> Prop, Q: A -> Prop, f: (y: A) -> P(y)):
+                (x: A) -> P(x) by proof { @rebuild(P, f) }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            fun check(program: String) {
+                client.writeText(program)
+                session.check(listOf(client), listOf(root))
+            }
+            fun reject(program: String, message: String) {
+                val error = assertFailsWith<LogicDiagnostic> { check(program) }
+                assertContains(error.message.orEmpty(), message)
+            }
+            check(text)
+            reject(text.replace("@rebuild(P, f)", "@rebuild(Q, f)"), "different predicate")
+            reject(text.replace("functionOf(body)", "functionOf(p)"), "no visible application")
+            reject(text.replace("argumentOf(body)", "argumentOf(x)"), "no visible application")
+            val shadow = """
+                @tactic private fun inspect(h: ProofRef): ProofPlan =
+                    proofStepping(unit, { _: Unit -> { _: ProofGoal -> need(ProofTermQuery.typeOf(h), { t ->
+                        need(ProofTermQuery.argumentOf(t), { _ ->
+                            ProofStep.perform<Unit, ProofPlan>(ProofAction.refl, unit)
+                        })
+                    }) } })
+                public theorem shadow<A: Type u>(P: A -> Prop, x: A, h: P(x)):
+                    (y: A) -> y == y by proof { @intro(y) @inspect(h) }
+            """.trimIndent()
+            check("$text\n$shadow")
+            val hidden = shadow.replace("(y: A) -> y == y", "(x: A) -> x == x").replace("@intro(y)", "@intro(x)")
+            reject("$text\n$hidden", "no visible application")
+            reject("$text\n" + hidden.replace("argumentOf(t)", "functionOf(t)"), "no visible application")
+        }
+    }
+
     @Test fun computedHandlesExpireBeforeTheNextStepEvenWhenTheTypeStillFits() {
         val client = root.resolve("client").createDirectories().resolve("Expired.lymx")
         client.writeText("""

@@ -198,6 +198,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 本次 [独立复核](../../../tools/check_proof_audit.py) 用 `--jobs 3` 导出十份附件，整组墙钟 18.84 秒。移走源码、库和策略实现后，先只复核 28,296 字节的 `customer.groupedAppend` 附件，用时 1.61 秒，唯一未复核依赖为 `algebra.monoidFoldAppend`。补入匹配附件后两条定理通过 `--complete`，用时 1.66 秒。两次的不透明定义、包公理、实际公理和申报公理清单均为空。计时来自单次运行。
 
+### 索引归纳与多条递归假设
+
+先单独发布 [Lym 归纳策略](../../../tests/installed-toolchain/indexed/induction/Index.lymx)，再独立发布[等高二叉树](../../../tests/installed-toolchain/indexed/balanced/Tree.lymx)。[客户](../../../tests/installed-toolchain/indexed/client/Mirror.lymx)用显式消去器、手写 `@induct` 和 `@byIndex` 三种方法证明镜像两次得到原树。策略从递归字段的实际类型取得高度，按构造器顺序传入左子树、左侧假设、右子树、右侧假设。高度固定为零时，消去器的矛盾证据关闭不可能的分叉，不需要步骤定理。
+
+对自然数归纳的后继分支也调用同一策略，检查外层假设没有混入步骤实参。另给一个依赖于树的后续参数时，两份假设各自量化相应的子树参数。`dependentJoin` 先分别实例化两份假设，再应用步骤定理。错用普通步骤、交换左右证据和叶子分支缺证据均失败。[向量回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedTacticTest.kt)用同一策略读取长度，直接应用客户传入的步骤函数，错误的后继索引被拒绝。
+
+移走完整发布物、源码和生成缓存后，三种方法的证明附件分别为 19,251、19,741、19,690 字节。各自只缺 `balanced.join`。嵌套调用和后续参数泛化的客户也只需这份 16,978 字节的证明。固定高度为零的附件可单独完整复核。八组安装版审计共二十九份附件，`--jobs 3` 一次运行用时 59.96 秒。这里记录的是单族归纳，外层嵌套调用没有使用多动机消去器。
+
 ### 局部规则组与条件简化
 
 [客户](../../../tests/installed-toolchain/simplification/client/Simplify.lymx)分别导入三个独立发布的包。[策略](../../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)在调用时选择规则组。[第一组](../../../tests/installed-toolchain/simplification/guard/Fixed.lymx)把 `apply(f,x)` 化为 `x`，前提为 `f(x) == x`。当 `f = box<A>(flag)` 时，[第二组](../../../tests/installed-toolchain/simplification/boxes/Rules.lymx)用对布尔参数的分类证明这个前提。两条计算方程已发布，但未知的 `flag` 阻止直接归约。外层任意函数 `g` 下的改写还需要等式消去。

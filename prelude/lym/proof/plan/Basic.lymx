@@ -36,6 +36,8 @@ public inductive class ProofTerm: Type {
 public inductive class ProofTermQuery: Type {
     case target: ProofTermQuery
     case typeOf(term: ProofRef): ProofTermQuery
+    case functionOf(application: ProofRef): ProofTermQuery
+    case argumentOf(application: ProofRef): ProofTermQuery
     case project(receiver: ProofRef, field: String): ProofTermQuery
     case apply(function: ProofRef, arguments: List<ProofRef>): ProofTermQuery
 }

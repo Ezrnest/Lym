@@ -200,6 +200,22 @@ class ProofAuditTest {
         }
     }
 
+    @Test fun indexedEliminationSurvivesRemovalOfTheStrategyAndTheOriginalPackages() {
+        val issuer = IndependentLibraries(tests.resolve("installed-toolchain/indexed"))
+        issuer.issue("induction/Index.lymx")
+        val join = checkNotNull(issuer.issue("balanced/Tree.lymx", "balanced.join"))
+        val proofs = issuer.customers("client/Mirror.lymx", "generated", "handwritten", "explicit", "nested", "generalized", "fixed")
+        issuer.remove()
+        for (proof in proofs.dropLast(1)) {
+            assertNoTacticImplementations(proof)
+            checkDependency(proof, join)
+        }
+        val leaf = proofs.last()
+        assertNoTacticImplementations(leaf)
+        assertReport(verify(leaf, complete = true), "", leaf.target)
+        assertContains(verify(leaf, join, expected = 1), "unrelated proof")
+    }
+
     @Test fun conditionalSimplificationReplaysBothTheRewriteAndItsPremise() {
         val issuer = IndependentLibraries(tests.resolve("installed-toolchain/simplification"))
         issuer.issue("strategy/Simplify.lymx")

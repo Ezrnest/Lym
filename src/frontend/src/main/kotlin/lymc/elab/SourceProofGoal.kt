@@ -11,7 +11,9 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.level
+import lymc.core.outerBinders
 import lymc.core.payloadWords
+import lymc.core.termDependencies
 import lymc.core.weaken
 import lymc.elab.proof.LocalTypeCandidate
 import lymc.elab.proof.LocalTypeMatch
@@ -113,12 +115,26 @@ internal class SourceProofGoal(
             null
         }
 
+        /** Inspect one application as written. Do not expose hidden fields or locals from an inferred type. */
+        private fun visibleApplication(index: Int): LymTerm.App? {
+            val term = resolve(index) as? LymTerm.App ?: return null
+            evaluator.chargeInspection(term)
+            if (termDependencies(term, null).any { it !in visibleNames }) return null
+            for (slot in term.outerBinders()) {
+                val position = termContext.size - 1 - slot
+                if (position < scope.context.size && position !in references) return null
+            }
+            return term
+        }
+
         fun queryTerm(query: SourceTermQuery): LymTerm {
             charge(1)
             val context = termContext
             val term = when (query) {
                 SourceTermQuery.Target -> return option(proofReferenceName, reference(goal.goal.proposition))
                 is SourceTermQuery.TypeOf -> queries.infer(context, resolve(query.term))
+                is SourceTermQuery.FunctionOf -> visibleApplication(query.application)?.function
+                is SourceTermQuery.ArgumentOf -> visibleApplication(query.application)?.argument
                 is SourceTermQuery.Project -> {
                     val receiver = resolve(query.receiver)
                     val owner = queries.whnf(context, queries.infer(context, receiver))

@@ -1,4 +1,4 @@
-"""Observe installed search plans independently of the final proof dependency audit."""
+"""Observe installed tactic executions independently of the final proof dependency audit."""
 
 import json
 from contextlib import contextmanager
@@ -143,16 +143,41 @@ def check_simplification(checker, inputs, issuer, environment, record):
     rewrites = [[r for e in t["events"] if e["operation"] == "rewrite" for r in e["rules"]] for t in traces]
     if rewrites[:3] != [["guard.fixed"], ["guard.fixed"], ["boxes.remove", "guard.fixed"]]:
         raise RuntimeError(f"incorrect simplification order: {rewrites}")
+    missing = ["guard.fixed", "no evidence for"]
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("disabled", "@simplify(fixed, unpack, true)", "@simplify(fixed, unpack, false)", missing),
+        ("unrelated", "point: f(x) == x", "point: f(x) == f(x)", missing),
+    ])
+    record("simplification", searchSeconds=elapsed, tacticTrace=traces)
+
+
+def check_indexed(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if len(traces) != 5 or any(t["tactic"] != "byIndex" or t["result"] != "closed" for t in traces):
+        raise RuntimeError(f"unexpected indexed tactic traces: {traces}")
+    for i, parent in enumerate([None, "lym.core.Nat.Zero", "lym.core.Nat.Succ", None, None]):
+        events = [(e["operation"], e["branch"]) for e in traces[i]["events"]]
+        expected = [("induct", parent)]
+        if i < 4:  # At height zero the fork is impossible.
+            expected.append(("exact", "balanced.Tree.fork"))
+        if events != expected:
+            raise RuntimeError(f"incorrect induction branches: {events}")
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("swapped", "k, left, first, right, second", "k, left, second, right, first", ["type mismatch"]),
+        ("generalized", "tree, dependentJoin<A>", "tree, join<A>", ["type mismatch"]),
+        ("base", "{ @exact(refl) }", "{ @assumption() }", ["base plan did not close"]),
+    ])
+    record("indexed", searchSeconds=elapsed, tacticTrace=traces)
+
+
+def check_rejections(checker, inputs, issuer, environment, elapsed, changes):
     client = Path(inputs[-1])
     original = client.read_text()
     try:
-        for label, good, bad in [
-            ("disabled", "@simplify(fixed, unpack, true)", "@simplify(fixed, unpack, false)"),
-            ("unrelated", "point: f(x) == x", "point: f(x) == f(x)"),
-        ]:
+        for label, good, bad, reasons in changes:
+            if good not in original:
+                raise RuntimeError(f"missing rejection case {label} in {client.name}")
             client.write_text(original.replace(good, bad, 1))
-            _, elapsed[label] = run(checker, ["check", *inputs], issuer, environment,
-                                    rejection=["guard.fixed", "no evidence for"])
+            _, elapsed[label] = run(checker, ["check", *inputs], issuer, environment, rejection=reasons)
     finally:
         client.write_text(original)
-    record("simplification", searchSeconds=elapsed, tacticTrace=traces)

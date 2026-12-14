@@ -11,13 +11,14 @@ from pathlib import Path
 from threading import Lock
 
 from check_installed_toolchain import maintenance_tool, receipt, run
-from check_heuristic_search import check_retry, check_schedule, check_search, check_simplification
+from check_heuristic_search import check_indexed, check_retry, check_schedule, check_search, check_simplification
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
 FORMALIZATION = TESTS / "installed-toolchain/formalization"
 HEURISTIC = TESTS / "installed-toolchain/heuristic"
 SIMPLIFICATION = TESTS / "installed-toolchain/simplification"
+INDEXED = TESTS / "installed-toolchain/indexed"
 PACKAGES = TESTS / "fixtures/language/packages"
 
 
@@ -186,6 +187,13 @@ def main():
     save()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         tasks = [
+            pool.submit(check_case, checker, reporter("indexed"), "balanced", ["balanced/Tree.lymx"],
+                        "client/Mirror.lymx", "balanced.join", "client.generated",
+                        controls=(("fixed", "client.fixed"),),
+                        variants=(("manual", "client.handwritten"), ("explicit", "client.explicit"),
+                                  ("nested", "client.nested"), ("generalized", "client.generalized")),
+                        provider_root=INDEXED, client_root=INDEXED, inspect_client=check_indexed,
+                        independent=(("induction", "induction/Index.lymx"),)),
             pool.submit(check_case, checker, reporter("publishedFoldProof"), "formalization",
                         ["algebra/Monoid.lymx", "strategies/Apply.lymx"], "customer/Fold.lymx", "algebra.monoidFoldAppend",
                         "customer.explicitUniverse", variants=(("group", "customer.groupedAppend"),),

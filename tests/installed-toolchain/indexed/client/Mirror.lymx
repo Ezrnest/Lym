@@ -1,0 +1,56 @@
+package client
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import balanced.*
+import induction.byIndex
+
+universe u
+
+public theorem generated<A: Type u, n: Nat>(tree: Tree<A, n>): mirror(mirror(tree)) == tree by proof {
+    @byIndex(tree, join<A>) { @exact(refl) }
+}
+
+public theorem handwritten<A: Type u, n: Nat>(tree: Tree<A, n>): mirror(mirror(tree)) == tree by proof {
+    @induct(tree) {
+        case Tree.leaf(x) => @exact(refl)
+        case Tree.fork(k, left, right) with first, second => @exact(join<A>(k, left, first, right, second))
+    }
+}
+
+public theorem explicit<A: Type u, n: Nat>(tree: Tree<A, n>): mirror(mirror(tree)) == tree by proof {
+    @exact(Tree.rec.{u, 0}(A, { k: Nat, t: Tree<A, k> -> mirror(mirror(t)) == t },
+        { x: A -> eqRefl(Tree.leaf<A>(x)) }, join<A>, n, tree))
+}
+
+public theorem nested<A: Type 1>(m: Nat): (n: Nat) -> (tree: Tree<A, n>) -> mirror(mirror(tree)) == tree by proof {
+    @induct(m) {
+        case Zero => {
+            @intro(n)
+            @intro(tree)
+            @byIndex(tree, join<A>) { @exact(refl) }
+        }
+        case Succ(k) with outer => {
+            @intro(n)
+            @intro(tree)
+            @byIndex(tree, join<A>) { @exact(refl) }
+        }
+    }
+}
+
+private theorem dependentJoin<A: Type u>(k: Nat,
+    left: Tree<A, k>, first: (h: left == left) -> mirror(mirror(left)) == left,
+    right: Tree<A, k>, second: (h: right == right) -> mirror(mirror(right)) == right):
+    mirror(mirror(Tree.fork<A, k>(left, right))) == Tree.fork<A, k>(left, right) by proof {
+    @exact(join<A>(k, left, first(eqRefl(left)), right, second(eqRefl(right))))
+}
+
+public theorem generalized<A: Type u, n: Nat>(tree: Tree<A, n>, h: tree == tree):
+    mirror(mirror(tree)) == tree by proof {
+    @byIndex(tree, dependentJoin<A>) { @exact(refl) }
+}
+
+public theorem fixed<A: Type 1>(tree: Tree<A, Zero>): mirror(mirror(tree)) == tree by proof {
+    @byIndex(tree, join<A>) { @exact(refl) }
+}
