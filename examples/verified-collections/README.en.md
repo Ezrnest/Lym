@@ -26,6 +26,8 @@ The measurements cover finite inputs. The host probes use JVM entry points with 
 
 ## ArrayList
 
+The [growth and accounting proof](array-list/stdlib/lym/collections/arraylist/Growth.lymx) uses the same `expandedCapacity` calculation as `reserve`. For any `n` successful appends from empty, `appendCosts` proves at most `2n` moves and `4n` initialized slots when growth moves each live item once and initializes each new slot once. Explicit reservations are outside this bound. The theorem covers the recurrence. The probe checks the actual loop on finite inputs. Changing the policy to increment capacity by one breaks the growth proof.
+
 [Implementation](array-list/stdlib/lym/collections/arraylist/ArrayList.lym) · [Client](array-list-client/src/app/Main.lym) · [Expected results](../../tests/installed-toolchain/collections/array-list/Expected.json)
 
 Create a list with `empty<A>()` or `withCapacity<A>(n)`. A record packages the capacity with a mutable array indexed by that capacity. Growth copies the live prefix before replacing the record. A live slot holds `some`, so a valid `none` element is distinct from an empty slot. Deletion and clearing release unused references. Self-append reads only the original prefix.

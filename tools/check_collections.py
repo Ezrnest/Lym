@@ -103,6 +103,32 @@ def alternative(name, body):
     return body.replace(original, revision)
 
 
+def sources(root):
+    return sorted(p for p in (root / "stdlib").rglob("*") if p.suffix in {".lym", ".lymx"})
+
+
+def reject_linear_growth(compiler, directory, environment):
+    # The change still meets the minimum capacity. It breaks the arithmetic
+    # law used to bound the number of moves over all appends.
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        publisher = Path(work)
+        source = shutil.copytree(EXAMPLES / "array-list", publisher / "source")
+        growth, = source.glob("stdlib/**/Growth.lymx")
+        body = growth.read_text(encoding="utf-8")
+        if body.count("val doubled = capacity + capacity") != 2:
+            raise RuntimeError("growth rule and its local proof changed")
+        growth.write_text(body.replace("val doubled = capacity + capacity", "val doubled = capacity + 1"),
+                          encoding="utf-8")
+        interface, jar = publisher / "bad.lymlib", publisher / "bad.jar"
+        _, elapsed = run(compiler, [
+            "publish-jvm", "--stdlib-source", str(source), "--interface", str(interface), "--jar", str(jar),
+            *map(str, sources(source)),
+        ], publisher, isolated_home(environment, publisher / "state"), rejection=["Growth.lymx", "type mismatch"])
+        if interface.exists() or jar.exists():
+            raise RuntimeError("invalid growth rule left a public artifact")
+        print(f"array-list rejected linear growth in {elapsed:.2f}s", flush=True)
+
+
 def publish(name, compiler, directory, environment, release, version, variant):
     with tempfile.TemporaryDirectory(dir=directory) as work:
         publisher = Path(work)
@@ -121,7 +147,7 @@ def publish(name, compiler, directory, environment, release, version, variant):
                 body = body.replace("val n = other.size()", "val n = other.count")
             provider.write_text(body.replace(law, "#ensures { result == result }"), encoding="utf-8")
         descriptor, identity, elapsed = publish_extension(
-            compiler, publisher, source, release, provider, version, isolated_home(environment, publisher / "state"),
+            compiler, publisher, source, release, sources(source), version, isolated_home(environment, publisher / "state"),
         )
     print(f"{name} {variant} published in {elapsed:.2f}s (interface {identity})", flush=True)
     return descriptor, identity
@@ -240,6 +266,8 @@ def check_collection(name, compiler, launcher, directory):
     releases = home / "extensions/LymStdlib"
     releases.mkdir(parents=True)
     check_representation(name, compiler, launcher, next((EXAMPLES / name).glob("stdlib/**/*.lym")), directory, env)
+    if name == "array-list":
+        reject_linear_growth(compiler, directory, env)
     release = releases / version
     descriptor, identity = publish(name, compiler, directory, env, release, version, "original")
     client = shutil.copytree(EXAMPLES / f"{name}-client", directory / "consumer")

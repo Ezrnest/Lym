@@ -1,0 +1,137 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.logic.And
+import lym.math.nat.*
+import lym.math.nat.order.*
+
+private fun chooseCapacity(minimum: Size, doubled: Size, fits: Bool): Size #transparent = when (fits) {
+    case true => doubled
+    case false => minimum
+}
+
+private type Maximum(a: Nat, b: Nat, m: Nat) =
+    And<natLe(a,m), And<natLe(b,m), (u: Nat) -> natLe(a,u) -> natLe(b,u) -> natLe(m,u)>>
+
+private theorem choiceLaw(minimum: Size, doubled: Size, fits: Bool):
+    sizeLessEqual(minimum,doubled) == fits ->
+        Maximum(minimum.toNat,doubled.toNat,chooseCapacity(minimum,doubled,fits).toNat) by proof {
+    when (fits) {
+        case true => {
+            @intro(accepted)
+            @exact(And(natLeBoolTrue(minimum.toNat,doubled.toNat,accepted),
+                And(natLeReflexive(doubled.toNat),{ upper, small, large -> large })))
+        }
+        case false => {
+            @intro(rejected)
+            @exact(And(natLeReflexive(minimum.toNat),And(natLeBoolFalse(minimum.toNat,doubled.toNat,rejected),
+                { upper, small, large -> small })))
+        }
+    }
+}
+
+// This calculation is also the runtime target of reserve.
+internal fun expandedCapacity(capacity: Size, minimum: Size): Size #transparent
+    #ensures { natLe(minimum.toNat,result.toNat) } by proof {
+        @exact({
+            val doubled = capacity + capacity
+            val fits = sizeLessEqual(minimum,doubled)
+            choiceLaw(minimum,doubled,fits,eqRefl(fits)).left
+        })
+    }
+= {
+    val doubled = capacity + capacity
+    chooseCapacity(minimum,doubled,minimum <= doubled)
+}
+
+private theorem expansion(capacity: Nat, need: Nat):
+    Maximum(need,plus(capacity,capacity),expandedCapacity(Size(capacity),Size(need)).toNat) by proof {
+    @exact({
+        val doubled = Size(plus(capacity,capacity))
+        val fits = sizeLessEqual(Size(need),doubled)
+        choiceLaw(Size(need),doubled,fits,eqRefl(fits))
+    })
+}
+
+private theorem doubleLe(n: Nat, m: Nat, ordered: natLe(n,m)): natLe(plus(n,n),plus(m,m)) by proof {
+    @exact(natLeTransitive(plus(n,n),plus(m,n),plus(m,m),
+        natLeAddRight(n,m,n,ordered),natLeAddLeft(m,n,m,ordered)))
+}
+
+// The trace starts with an empty store and counts successful single appends.
+// Moves count previously live items. Slots count new entries initialized on growth.
+private inductive class Work(capacity: Nat, moves: Nat, slots: Nat): Type
+
+private ghost fun append(n: Nat, w: Work, fits: Bool): Work #transparent = when (fits) {
+    case true => w
+    case false => {
+        val next = expandedCapacity(Size(w.capacity),Size(Succ(n))).toNat
+        Work(next,plus(w.moves,n),plus(w.slots,next))
+    }
+}
+
+private ghost fun work(n: Nat): Work #transparent = when (n) {
+    case Zero => Work(0,0,0)
+    case Succ(k) => {
+        val w = work(k)
+        append(k,w,natLeBool(Succ(k),w.capacity))
+    }
+}
+
+// n <= capacity <= 2n, moved <= capacity, initialized <= 2 * capacity.
+private type Account(n: Nat, w: Work) =
+    And<natLe(n,w.capacity),And<natLe(w.capacity,plus(n,n)),
+        And<natLe(w.moves,w.capacity),natLe(w.slots,plus(w.capacity,w.capacity))>>>
+
+private theorem accountStep(n: Nat, w: Work, prior: Account(n,w), room: Bool):
+    natLeBool(Succ(n),w.capacity) == room -> Account(Succ(n),append(n,w,room)) by proof {
+    when (room) {
+        case true => {
+            @intro(fits)
+            @exact(And(natLeBoolTrue(Succ(n),w.capacity,fits),
+                And(natLeTransitive(w.capacity,plus(n,n),plus(Succ(n),Succ(n)),prior.right.left,
+                    doubleLe(n,Succ(n),natLeStep(n,n,natLeReflexive(n)))),prior.right.right)))
+        }
+        case false => {
+            @intro(full)
+            @exact({
+                val next = expandedCapacity(Size(w.capacity),Size(Succ(n))).toNat
+                val twice = plus(w.capacity,w.capacity)
+                val target = expansion(w.capacity,Succ(n))
+                val bigger = target.right.left
+                val fits = target.left
+                val small = natLeBoolFalse(Succ(n),w.capacity,full)
+                val cap = target.right.right(plus(Succ(n),Succ(n)),natLePlusPrefix(Succ(n),Succ(n)),
+                    doubleLe(w.capacity,Succ(n),small))
+                val oldMoves = natLeAddRight(w.moves,w.capacity,n,prior.right.right.left)
+                val prefix = natLeAddLeft(w.capacity,n,w.capacity,prior.left)
+                val moves = natLeTransitive(plus(w.moves,n),twice,next,
+                    natLeTransitive(plus(w.moves,n),plus(w.capacity,n),twice,oldMoves,prefix),bigger)
+                val oldSlots = natLeTransitive(w.slots,twice,next,prior.right.right.right,bigger)
+                And(fits,And(cap,And(moves,natLeAddRight(w.slots,next,next,oldSlots))))
+            })
+        }
+    }
+}
+
+private theorem accounted(n: Nat): Account(n,work(n)) by proof {
+    @induct(n) {
+        case Zero => @exact(And(leZero(0),And(leZero(0),And(leZero(0),leZero(0)))))
+        case Succ(k) with ih =>
+            @exact(accountStep(k,work(k),ih,natLeBool(Succ(k),work(k).capacity),eqRefl(natLeBool(Succ(k),work(k).capacity))))
+    }
+}
+
+private theorem appendCosts(n: Nat):
+    And<natLe(work(n).moves,plus(n,n)), natLe(work(n).slots,plus(plus(n,n),plus(n,n)))> by proof {
+    @exact({
+        val w = work(n)
+        val facts = accounted(n)
+        val bounded = facts.right.left
+        val twice = plus(n,n)
+        And(natLeTransitive(w.moves,w.capacity,twice,facts.right.right.left,bounded),
+            natLeTransitive(w.slots,plus(w.capacity,w.capacity),plus(twice,twice),
+                facts.right.right.right,doubleLe(w.capacity,twice,bounded)))
+    })
+}

@@ -257,11 +257,11 @@ def exported_functions(jvm, spelling, count):
     return symbols
 
 
-def publish_extension(compiler, publisher, release_source, publication, provider, version, environment):
+def publish_extension(compiler, publisher, release_source, publication, sources, version, environment):
     publication.mkdir()
     published, elapsed = run(compiler, [
         "publish-jvm", "--stdlib-source", str(release_source), "--interface", str(publication / "LymStdlib.lymlib"),
-        "--jar", str(publication / "LymStdlib.jar"), str(provider),
+        "--jar", str(publication / "LymStdlib.jar"), *map(str, sources),
     ], publisher, environment)
     logical_digest = receipt(published, "interface-sha256")
     executable_digest = receipt(published, "sha256")
@@ -298,7 +298,7 @@ def check_installed_extension(checker, compiler, launcher, directory, toolchain_
 
     publication = directory / "published-extension"
     descriptor, module_interface, publish_time = publish_extension(
-        compiler, publisher, source_release, publication, provider, EXTENSION_VERSION, publisher_environment,
+        compiler, publisher, source_release, publication, [provider], EXTENSION_VERSION, publisher_environment,
     )
     logical_digest = descriptor["interface.sha256"]
     selected, = exported_functions(publication / descriptor["jvm"], "lym.acceptance.selected", 1)
@@ -306,7 +306,7 @@ def check_installed_extension(checker, compiler, launcher, directory, toolchain_
     provider.write_text(EXTENSION_PROVIDER + "public fun extra(): Nat #total = 7\n"
                         "public fun selected(n: Nat): Nat #total = n\n", encoding="utf-8")
     alternate_descriptor, alternate_interface, alternate_time = publish_extension(
-        compiler, publisher, source_release, alternate, provider, EXTENSION_VERSION, publisher_environment,
+        compiler, publisher, source_release, alternate, [provider], EXTENSION_VERSION, publisher_environment,
     )
     if alternate_interface == module_interface:
         raise RuntimeError("alternate extension did not produce a different public interface")
