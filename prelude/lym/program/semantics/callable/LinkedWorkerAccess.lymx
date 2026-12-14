@@ -13,7 +13,9 @@ import lym.math.nat.order.natLe
 import lym.math.nat.plus
 import lym.math.nat.plusSuccRight
 import lym.math.nat.plusZeroRight
-import lym.math.nat.recursion.natStrongRec
+import lym.logic.wellfounded.AccessibilityTree
+import lym.logic.wellfounded.wellFoundedRec
+import lym.math.nat.recursion.natAccessibility
 import lym.program.computation.*
 import lym.program.heap.ObjectFieldKey
 import lym.program.heap.nominalFieldView
@@ -21,7 +23,7 @@ import lym.program.identity.Fn
 import lym.program.linking.*
 import lym.program.semantics.*
 
-universe h
+universe h,r
 
 // A source call fixes its dependent signature and expected computation before it sees the deployed table.
 public inductive class SelectedWorkerAt<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
@@ -431,13 +433,40 @@ public theorem linkedWorkerInvokeAccess<S: Type,E: Type,table: List<PublishedCod
     })
 }
 
-public type LinkedSmallerWorkerAccess(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
-    callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
+public type LinkedPriorWorkerAccess(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
+    callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,R: Type r,order: (R, R) -> Prop,measure: A -> R,
     reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,parent: A) =
-    (y: A, Lt<measure(y),measure(parent)>) ->
+    (y: A, order(measure(y),measure(parent))) ->
         LinkedWorkerDataAccessFrom<S,E,B(y),table,base,reads(y),writes(y),Computation.invoke<S,E,A,B>(callee,y),pre(y)>
 
 // Every smaller worker preserves its own footprint on all finite prefixes from an admitted entry.
+public theorem linkedWellFoundedWorkerAccess<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h>(
+    callee: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>,
+    R: Type r,order: (R, R) -> Prop,measure: A -> R,
+    reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,
+    selected: SelectedWorkerFrom<S,E,table,A,B,callee,worker,base>,
+    each: (x: A, LinkedPriorWorkerAccess(S,E,table,A,B,callee,base,R,order,measure,reads,writes,pre,x)) ->
+        LinkedWorkerDataAccessFrom<S,E,B(x),table,base,reads(x),writes(x),worker(x),pre(x)>,initial: A,
+    accessible: AccessibilityTree<R,order,measure(initial)>):
+    LinkedWorkerDataAccessFrom<S,E,B(initial),table,base,reads(initial),writes(initial),worker(initial),pre(initial)> by proof {
+    @exact({
+        val claim = { n: R -> (x: A) -> measure(x) == n ->
+            LinkedWorkerDataAccessFrom<S,E,B(x),table,base,reads(x),writes(x),worker(x),pre(x)> }
+        wellFoundedRec<R,order,claim>(measure(initial),accessible,{ n,previous -> { x,size ->
+            each(x,{ y,less -> {
+                val smaller = transport({ bound: R -> order(measure(y),bound) },measure(x),n,size,less)
+                val law = previous(measure(y),smaller)(y,eqRefl(measure(y)))
+                linkedWorkerInvokeAccess<S,E,table,base,A,B,callee,worker,y,reads(y),writes(y),pre(y)>(selected,law)
+            } })
+        } })(initial,eqRefl(measure(initial)))
+    })
+}
+
+public type LinkedSmallerWorkerAccess(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
+    callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
+    reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,parent: A) =
+    LinkedPriorWorkerAccess(S,E,table,A,B,callee,base,Nat,Lt,measure,reads,writes,pre,parent)
+
 public theorem linkedMeasuredWorkerAccess<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h>(
     callee: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>,measure: A -> Nat,
     reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,
@@ -445,17 +474,8 @@ public theorem linkedMeasuredWorkerAccess<S: Type,E: Type,table: List<PublishedC
     each: (x: A, LinkedSmallerWorkerAccess(S,E,table,A,B,callee,base,measure,reads,writes,pre,x)) ->
         LinkedWorkerDataAccessFrom<S,E,B(x),table,base,reads(x),writes(x),worker(x),pre(x)>,initial: A):
     LinkedWorkerDataAccessFrom<S,E,B(initial),table,base,reads(initial),writes(initial),worker(initial),pre(initial)> by proof {
-    @exact({
-        val claim = { n: Nat -> (x: A) -> measure(x) == n ->
-            LinkedWorkerDataAccessFrom<S,E,B(x),table,base,reads(x),writes(x),worker(x),pre(x)> }
-        natStrongRec<claim>({ n,previous -> { x,size ->
-            each(x,{ y,less -> {
-                val smaller = transport({ bound: Nat -> Lt<measure(y),bound> },measure(x),n,size,less)
-                val law = previous(measure(y),smaller)(y,eqRefl(measure(y)))
-                linkedWorkerInvokeAccess<S,E,table,base,A,B,callee,worker,y,reads(y),writes(y),pre(y)>(selected,law)
-            } })
-        } },measure(initial))(initial,eqRefl(measure(initial)))
-    })
+    @exact(linkedWellFoundedWorkerAccess<S,E,table,A,B>(callee,worker,base,Nat,Lt,measure,reads,writes,pre,selected,
+        each,initial,natAccessibility(measure(initial))))
 }
 
 private theorem linkedBindReturned<S: Type,E: Type,R: Type h,entry: LinkedComputation.{h}<S,E,R>,X: Type h,
