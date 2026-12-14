@@ -152,6 +152,7 @@ class NominalObservationJvmTest {
                 public ghost val next: Nat = Nat.Succ(this.calls)
                 public ghost val current: Nat = calls
                 public ghost val combined: Pair<Nat,Nat> = (calls,tag)
+                public ghost fun matches(n: Nat): Prop = this.calls == n
                 public fun tick(): Nat #nothrow #ensures { this.current == old(this.next) }
                     #ensures { result == this.current } {
                     this.calls = Nat.Succ(this.calls)
@@ -168,7 +169,7 @@ class NominalObservationJvmTest {
             val shape = ClassNode()
             ClassReader(bytes).accept(shape, ClassReader.SKIP_CODE)
             assertEquals(2, shape.fields.count { it.access and Opcodes.ACC_STATIC == 0 })
-            assertEquals(emptyList(), shape.methods.map { it.name }.filter { it in setOf("next", "current", "combined") })
+            assertEquals(emptyList(), shape.methods.map { it.name }.filter { it in setOf("next", "current", "combined", "matches") })
         }
         val clientRoot = root.resolve("client")
         val client = clientRoot.resolve("use").createDirectories().resolve("Main.lym")
@@ -176,7 +177,7 @@ class NominalObservationJvmTest {
             package use
             import lym.core.*
             import cells.*
-            public fun advance(c: Counter): Nat #nothrow #ensures { result == c.current }
+            public fun advance(c: Counter): Nat #nothrow #ensures { c.matches(result) }
                 #ensures { c.current == Nat.Succ(old(c.next)) } {
                 val alias = c
                 alias.tick()

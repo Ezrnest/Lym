@@ -306,6 +306,69 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun logicalMethodsApplyArgumentsAtTheSelectedHeapWithoutRunningCode() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")
+        val source = """
+            package cells
+            import lym.core.*
+            public class Box<A: Type>(private var stored: A) {
+                public ghost fun displayed(mark: Nat, other: A): Pair<Pair<A,A>,Nat> = ((this.stored,other),mark)
+                public ghost fun has(a: A): Prop = this.stored == a
+                private ghost fun hidden(flag: Bool): A = this.stored
+                public fun show(n: Nat, a: A): Pair<Pair<A,A>,Nat> #nothrow
+                    #ensures { result == old(this.displayed(n,a)) } = ((this.stored,a),n)
+                public fun put(a: A): Unit #nothrow #terminating #ensures { this.has(a) } { this.stored = a }
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("box.snapshot")
+        val header = root.resolve("box.lymlib")
+        val inputs = CompilationSession().use { compiler ->
+            for (bad in listOf(
+                source.replace("((this.stored,other),mark)", "((other,this.stored),mark)"),
+                source.replace("= this.stored == a", "= this.has(a)"),
+                source.replace("= this.stored == a", "= this.put(a) == Unit.unit"),
+            )) {
+                provider.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(provider), listOf(providerRoot)) }
+            }
+            provider.writeText(source)
+            val abi = compiler.publishInterface(listOf(provider), listOf(providerRoot), header)
+            val digest = compiler.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), snapshot)
+            listOf(LogicLibraryInput.localSnapshot(snapshot, digest), LogicLibraryInput(header, abi.sha256))
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
+        val use = """
+            package use
+            import lym.core.*
+            import cells.Box
+            public fun set(box: Box<Nat>, n: Nat): Unit #nothrow #ensures { box.has(n) } {
+                val alias = box
+                alias.put(n)
+                check { box.has(n) }
+            }
+            public fun read(box: Box<Nat>, mark: Nat): Pair<Pair<Nat,Nat>,Nat> #nothrow
+                #ensures { result == old(box.displayed(mark,0)) } = box.show(mark,0)
+        """.trimIndent()
+        for (input in inputs) CompilationSession(listOf(input)).use { compiler ->
+            client.writeText(use)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            val proof = checked.selectExport("use.read")
+            assertEquals(emptySet(), proof.owner.replayDependencies(proof.name).axioms)
+            for (bad in listOf(
+                use.replace("box.displayed(mark,0)", "box.displayed(0,mark)"),
+                use.replace("old(box.displayed(mark,0))", "box.displayed(mark,0)"),
+                use.replace("box.has(n)", "box.hidden(true) == n"),
+                use.replace("box.show(mark,0)", "box.displayed(mark,0)"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+        }
+    }
+
     @Test fun aGenericClientUsesOnlyTheTimeOfObservationPromisedByTheGetter() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")

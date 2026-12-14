@@ -1074,8 +1074,10 @@ class Parser private constructor(
                         members += ClassLaw(law)
                     } else {
                         val modifiers = parseFunModifiers(inClass = true)
-                        if (checkKeyword("fun")) members += parseClassMethod(memberStart, visibility, memberVisibility, modality, modifiers, intrinsic)
-                        else if (!checkSymbol("}")) parseUnsupportedFormalMember(name, memberStart)
+                        if (checkKeyword("fun")) {
+                            val method = parseClassMethod(memberStart, visibility, memberVisibility, modality, modifiers, intrinsic)
+                            members += if (method.declaration.isGhost) observationFunction(method) else method
+                        } else if (!checkSymbol("}")) parseUnsupportedFormalMember(name, memberStart)
                         else diagnostics.error("expected a class member", current().span)
                     }
                 }
@@ -1096,7 +1098,9 @@ class Parser private constructor(
             val visibility = parseVisibility(allowProtected = true)
             val modifiers = parseFunModifiers(inClass = true)
             if (checkKeyword("fun")) {
-                members += parseClassMethod(memberStart, ownerVisibility, visibility, modality, modifiers)
+                val method = parseClassMethod(memberStart, ownerVisibility, visibility, modality, modifiers)
+                if (method.declaration.isGhost) diagnostics.error("logical observations cannot be mutually recursive", method.span)
+                members += method
             } else {
                 diagnostics.error("class mutual block requires a checked method", current().span)
                 advance()
@@ -1105,6 +1109,26 @@ class Parser private constructor(
         val span = SourceSpan(start, expectSymbol("}").span.end)
         if (members.size < 2) diagnostics.error("class mutual block requires at least two methods", span)
         return members.map { it.copy(declaration = it.declaration.copy(mutualGroup = span)) }
+    }
+
+    /** Parameterized observations are function-valued properties of one heap version. */
+    private fun observationFunction(method: ClassMethod): ClassMember {
+        val function = method.declaration
+        val body = function.body
+        if (body == null || function.modifiers.any { it != FunModifier.GHOST && it != FunModifier.TOTAL } || function.typeParams.isNotEmpty() ||
+            function.parameterGroupSizes.isNotEmpty() || function.params.isEmpty() || function.params.any { it.isContext } ||
+            function.contracts.isNotEmpty() || function.reads != null || function.modifies != null ||
+            function.hasDecreaseClause || function.throwsTypes != null || function.noThrow || function.tacticAnnotation != null ||
+            function.noEscape.isNotEmpty() || function.coercionRoles.isNotEmpty() || function.decisionFor != null ||
+            function.intrinsic != null || method.isOpen || method.isOverride || method.isAbstract) {
+            diagnostics.error("a ghost method needs one nonempty parameter list and an ordinary logical definition", method.span)
+            return method
+        }
+        val type = function.params.foldRight(function.returnType) { param, result ->
+            TypeAst.Pi(param.name, param.type, result, function.span, param.isGhost)
+        }
+        val field = Param(method.name, type, isGhost = true, method.span, fieldVisibility = method.declaredVisibility)
+        return ClassFieldInitializer(ClassField(field, mutable = false), Expr.Lambda(function.params, body, method.span))
     }
 
     private fun parseClassMethod(start: SourceLocation, ownerVisibility: Visibility, visibility: Visibility?,
@@ -1121,8 +1145,8 @@ class Parser private constructor(
         receiverUniverse?.takeUnless { isOpen && !isOverride && !method.isPure }?.let {
             diagnostics.error("#receiverUniverse belongs to an open stateful slot declaration", it.span)
         }
-        if (method.extensionMemberName != null || modifiers.operatorSpec != null || method.isGhost) {
-            diagnostics.error("class methods use their class receiver and cannot be operator or ghost functions", method.span)
+        if (method.extensionMemberName != null || modifiers.operatorSpec != null) {
+            diagnostics.error("class methods use their class receiver and cannot be operator functions", method.span)
         }
         if (isAbstract) {
             if (modality != ClassModality.ABSTRACT) diagnostics.error("abstract method requires an abstract class", method.span)

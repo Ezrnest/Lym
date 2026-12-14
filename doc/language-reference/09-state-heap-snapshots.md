@@ -90,7 +90,19 @@ public fun advance(c: Counter): Nat #nothrow
 }
 ```
 
-`old(c.next)` 选择本次应用的入口堆。局部 `ghost val before` 固定绑定点的值。将检查改为 `c.current == before` 就无法通过。可在定义中使用普通逻辑表达式、类型参数和直接存储字段。属性体内的 `calls` 和 `this.calls` 指同一个字段。属性没有运行字段，不能赋值或用作运行结果。参数化的计算可以先写成普通的 `ghost fun`，显式传入字段值。
+`old(c.next)` 选择本次应用的入口堆。局部 `ghost val before` 固定绑定点的值。将检查改为 `c.current == before` 就无法通过。可在定义中使用普通逻辑表达式、类型参数和直接存储字段。属性体内的 `calls` 和 `this.calls` 指同一个字段。属性没有运行字段，不能赋值或用作运行结果。
+类体中的 `ghost fun` 可以给观察传入参数。以下定义在同一个堆版本上取出 `stored`，再应用普通逻辑参数。
+
+```lym
+public class Box<A: Type>(private var stored: A) {
+    public ghost fun has(a: A): Prop = this.stored == a
+    public fun put(a: A): Unit #nothrow #ensures { this.has(a) } {
+        this.stored = a
+    }
+}
+```
+
+`old(box.has(a))` 观察入口，`box.has(a)` 在正常后件中观察出口。定义按函数值属性检查，支持一组非空位置参数和类的类型参数。它没有运行方法，也不能执行写入、递归观察或使用动态派发。若只需无参观察，直接声明 `ghost val`。
 
 当前支持无继承的封闭类，定义须在给定字段值时独立成立。引用不保存为字段的构造实参、递归引用属性本身、执行带效果的程序或在定义中使用 `old` 都会被拒绝。私有属性仅在所属类内可见。[堆版本、可见性与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt) · [独立客户和 JVM 布局](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
 

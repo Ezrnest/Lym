@@ -2210,8 +2210,24 @@ internal class LogicTerms(
         return CorePrelude.eqRefl(equality.carrier, equality.left, equality.level)
     }
 
+    private fun applyObservedMember(
+        callee: HeapObservationSyntax, args: List<LogicArgument>, scope: LogicScope, span: SourceSpan, labels: List<String?>,
+        using: List<RequireArgument> = emptyList(),
+    ): LymTerm? {
+        val observations = scope.heapObservation ?: return null
+        if (callee.member() == null) return null
+        val value = observations.resolve(callee, scope, null) ?: return null
+        if (kernel.whnf(scope.context, kernel.infer(scope.context, value)) !is LymTerm.Pi) return null
+        rejectNamedArguments(labels, span)
+        if (using.isNotEmpty()) throw LogicDiagnostic(span, "logical observations take ordinary arguments")
+        return withinCall { applyChecked(kernel, scope.context, value, args) }
+    }
+
     private fun typeApplication(ast: TypeAst.App, scope: LogicScope, expected: LymTerm?): LymTerm {
         val args = ast.args.map { sourceType(it, scope) }
+        if (ast.isValueApplication && ast.universeArgs == null && scope.heapObservation != null) {
+            applyObservedMember(HeapObservationSyntax.TypeArgument(ast.callee), args, scope, ast.span, ast.argumentNames)?.let { return it }
+        }
         // A named call solves its levels, type arguments, and first value argument group together.
         val genericPrefix = (ast.callee as? TypeAst.App)?.takeIf { ast.isValueApplication && !it.isValueApplication }
         val head = genericPrefix?.callee ?: ast.callee
@@ -2671,6 +2687,9 @@ internal class LogicTerms(
         val target = logicName(base)
         val generics = applied?.args.orEmpty().map { sourceType(it, scope) }
         if (base is Expr.Field && !qualifiedField(target, scope, base.span)) {
+            if (valueCall && applied == null && scope.heapObservation != null) {
+                applyObservedMember(HeapObservationSyntax.Expression(base), args, scope, span, labels, using)?.let { return it }
+            }
             if (valueCall && base.name == "ensures") {
                 val owner = logicName(base.target)?.let { lexicalCallHead(it, scope, base.target.span) }
                 if (owner != null && !owner.shadowed && owner.candidates.isNotEmpty()) {
