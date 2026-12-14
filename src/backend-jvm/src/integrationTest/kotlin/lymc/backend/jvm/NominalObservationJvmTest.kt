@@ -24,6 +24,82 @@ import org.junit.jupiter.api.io.TempDir
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun nonWritingArrayVisitsPreserveContentsThroughTheSecondException() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")
+        val source = """
+            package cells
+            import lym.core.*
+            import lym.collections.array.*
+            public class Box(var data: MutableArray<Nat,3>) {
+                public ghost val contents: Array<Nat,3> = this.data.snapshot()
+            }
+            public class Counter(var n: Nat)
+            public fun observe(c: Box,t: Counter,issue: RuntimeException,
+                visit: (fun(x: Box,h: Counter,e: RuntimeException,stop: Bool): Unit #throws RuntimeException #terminating
+                    #reads {x.contents,h.n} #modifies {h.n}
+                    #ensures { h.n == Nat.Succ(old(h.n)) }
+                    #ensures throws { if (stop) ((error == e) ∧ (h.n == Nat.Succ(old(h.n)))) else False })): RuntimeException #nothrow #terminating
+                #ensures { c.contents == old(c.contents) }
+                #ensures { t.n == Nat.Succ(Nat.Succ(old(t.n))) }
+                #ensures { result == issue } =
+                try { visit(c,t,issue,false); visit(c,t,issue,true); issue } catch { case caught: RuntimeException => caught }
+        """.trimIndent()
+        provider.writeText(source)
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("observe.jar"), listOf("cells.observe")) {
+            assertTrue(it.trustedAxioms.isEmpty())
+        }
+        CompilationSession().use { verifier ->
+            for (bad in listOf(
+                source.replace("#modifies {h.n}", "#modifies {h.n,x.contents}"),
+                source.replace("visit(c,t,issue,false)", "visit(c,t,issue,true)"),
+                source.replace("Nat.Succ(Nat.Succ(old(t.n)))", "Nat.Succ(old(t.n))"),
+            )) {
+                provider.writeText(bad)
+                assertFailsWith<LogicDiagnostic> { verifier.check(listOf(provider), listOf(providerRoot)) }
+            }
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Visit.lym")
+        val program = """
+            package use
+            import cells.*
+            import lym.core.*
+            import lym.collections.array.*
+            public fun record(x: Box,h: Counter,e: RuntimeException,stop: Bool): Unit #throws RuntimeException #terminating
+                #reads {x.contents,h.n} #modifies {h.n}
+                #ensures { h.n == Nat.Succ(old(h.n)) }
+                #ensures throws { if (stop) ((error == e) ∧ (h.n == Nat.Succ(old(h.n)))) else False } {
+                val value = x.data.getIndexed(Index<3>(1,True.intro))
+                h.n = Nat.Succ(h.n)
+                if (stop) { throw e }
+            }
+            public fun entry(): Pair<List<Nat>,Bool> #nothrow {
+                val a = makeMutableArray<Nat>(3,9)
+                val c = Box(a)
+                val t = Counter(0)
+                val failure = RuntimeException("stop")
+                val caught = observe(c,t,failure,record)
+                return ([t.n,a.getIndexed(Index<3>(1,True.intro))],sameRef(caught,failure))
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(program)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            client.writeText(program.replace("h.n = Nat.Succ(h.n)", "x.data.setIndexed(Index<3>(1,True.intro),value); h.n = Nat.Succ(h.n)"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertTrue(failure.message.orEmpty().contains("access") || failure.message.orEmpty().contains("permission"),
+                failure.message)
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("([2, 9], true)", it.display()) }
+    }
+
     @Test fun publicSnapshotsConsumeNoStorageAndStillSelectTheRightArrayAtInvocation() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")

@@ -473,7 +473,7 @@ private fun linkedCompletionGoal(
     val frameAccess = if (!observingCalls) emptySet() else targets.filterTo(linkedSetOf()) { target ->
         val callee = linkedWorkers.callee(target.target)
         if (!needsFrames && posts[target]?.claims?.any { it.readsExit() } != true) return@filterTo false
-        callee.callbackPolicies.isEmpty() && callee.accessPolicy?.let { it.contract.modifies != null && it.prefixes.isEmpty() } == true
+        callee.callbackPolicies.isEmpty() && callee.accessPolicy?.contract?.modifies != null
     }
     val calls = LinkedWorkerCalls.prepare(body.context, linkedWorkers, requirements, accessor, factoryCompletion = factoryLaws,
         directAccess = frameAccess) { scope, reference, _ ->
@@ -494,7 +494,7 @@ private fun linkedCompletionGoal(
             if (index !in invoked) continue
             if (runProof == RunProof.Completion && shape.bounds?.terminating != true) continue
             val frame = callbackPolicies[index]?.takeIf {
-                (needsFrames || observingCalls && shape.observesHeap) && it.contract.modifies != null && it.prefixes.isEmpty()
+                (needsFrames || observingCalls && shape.observesHeap) && it.contract.modifies != null
             }?.let { policy ->
                 CallbackAccess(prepared, linkedWorkers, calls, index, policy).also {
                     prepared = prepared.extend("callbackAccess", it.law)
@@ -1140,6 +1140,27 @@ private data class CompletionState(
 ) {
     val hasVirtualReceipts get() = !virtual.isEmpty
 
+    /** Bind evidence whose term or type depends on the reply in the
+     * selection motive. Keep unrelated facts outside to avoid copying
+     * the heap into each arm. */
+    fun branchFacts(kernel: LymKernel, scope: CoreContext, subject: LymTerm?): List<LymTerm> {
+        val held = listOfNotNull(reentry?.prior, reentry?.readiness, reentry?.returned?.evidence)
+        if (subject == null) return held
+        fun mentions(term: LymTerm): Boolean = when (subject) {
+            is LymTerm.BVar -> term.usesOuterBinder(subject.index)
+            else -> term.abstractOccurrences(subject) != null
+        }
+        return held + facts.filter { mentions(it) || mentions(kernel.observationFactType(scope, it)) }
+    }
+
+    /** The same proof may justify a framed read, a frozen assertion
+     * and a local fact. Substitute its new binder at all three uses. */
+    fun inBranch(specialize: (LymTerm) -> LymTerm, original: List<LymTerm>, evidence: List<LymTerm>): CompletionState {
+        if (original.isEmpty()) return map(specialize)
+        val proofs = original.zip(evidence).toMap()
+        return map { term -> proofs[term] ?: specialize(term) }
+    }
+
     fun map(transform: (LymTerm) -> LymTerm): CompletionState =
         mapWithObjects(objects.map { it.map(transform) }, transform)
 
@@ -1677,36 +1698,15 @@ private class EffectCompletionProof(
             }
             is EffectProofStep.Handle -> compose(CompletionEdge.Handle, result, step.first, step.handler)
             is EffectProofStep.Elimination -> {
-                val reentry = before.reentry
-                val held = listOfNotNull(reentry?.prior, reentry?.readiness, reentry?.returned?.evidence)
-                // A proof about a reply must be specialized with its constructor.
-                // Keep unrelated facts outside the motive to avoid copying the heap.
                 val subject = (step as? EffectProofStep.Selection)?.takeUnless { it.observesSubject }?.subject
-                fun mentions(term: LymTerm): Boolean = when (subject) {
-                    null -> false
-                    is LymTerm.BVar -> term.usesOuterBinder(subject.index)
-                    else -> term.abstractOccurrences(subject) != null
-                }
-                val affected = if (subject == null) emptyList() else before.facts.indices.filter { index ->
-                    val fact = before.facts[index]
-                    mentions(fact) || mentions(kernel.observationFactType(scope, fact))
-                }
-                val available = held + affected.map(before.facts::get)
+                val available = before.branchFacts(kernel, scope, subject)
                 proveObservedSelection(kernel, scope, code, step, { selected ->
                     machine.apply(machine.runProof.proposition, listOf(result, selected, before.value, post))
                 }, available) { inner, specialize, arm, evidence ->
                     val actual = machine.map(specialize)
                     val reply = specialize(result)
-                    val reached = before.map(specialize)
-                    val retained = reached.reentry?.let { active ->
-                        val known = evidence.iterator()
-                        active.copy(prior = known.next(), readiness = active.readiness?.let { known.next() },
-                            returned = active.returned?.copy(evidence = known.next()))
-                    }
-                    val facts = if (affected.isEmpty()) reached.facts else reached.facts.toMutableList().apply {
-                        affected.forEachIndexed { index, slot -> this[slot] = evidence[held.size + index] }
-                    }
-                    proveAt(inner, actual, reply, arm, reached.copy(reentry = retained, facts = facts),
+                    val reached = before.inBranch(specialize, available, evidence)
+                    proveAt(inner, actual, reply, arm, reached,
                         target.map(specialize), saveAtEntry = true)
                 } ?: reject("cannot establish completion for the selected computation")
             }
@@ -2780,10 +2780,8 @@ private class EffectCompletionProof(
         }
         val observation = entered?.second
         val framed = laws.frame?.let { frame ->
-            val terms = frame.policy.boundary.at(machine.levels.first(), machine.parameters.first(),
-                actual.values, emptyList(), actual.generics)
             addInvocationFrames(scope, machine, result, program, before, target, growth,
-                frame.invocation.apply(scope, actual), terms, completed, observation, actual, law?.posts)
+                frame.invocation.apply(scope, actual), frame.policy, emptyMap(), completed, observation, actual, law?.posts)
         }
         return composeInvocationAtExit(scope, machine, result, program, before, target, completed, observation, framed = framed)
     }
@@ -2849,18 +2847,16 @@ private class EffectCompletionProof(
         access: LymTerm, completed: LymTerm, observation: ObservedCallExit?,
     ): FramedCallCompletion? {
         val reference = call.reference
-        val universe = reference.universe
         val arguments = checked.arguments
         val policy = checkNotNull(call.callee.accessPolicy)
         val levels = call.callee.sourceInterface.universeParameters.zip(reference.instance.universeArguments).toMap()
-        val terms = policy.boundary.at(universe, reference.system, arguments.values, emptyList(), arguments.generics, levels)
         return addInvocationFrames(scope, machine, result, program, before, target, growth,
-            arguments.workerOperands.fold(access, LymTerm::App), terms, completed, observation, arguments, callPosts[reference.instance])
+            arguments.workerOperands.fold(access, LymTerm::App), policy, levels, completed, observation, arguments, callPosts[reference.instance])
     }
 
     private fun addInvocationFrames(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm, before: CompletionState,
-        target: RequiredCompletion, growth: LymTerm, access: LymTerm, terms: AccessBoundaryTerms,
+        target: RequiredCompletion, growth: LymTerm, access: LymTerm, policy: CheckedAccessPolicy, levels: Map<Int, CoreLevel>,
         completed: LymTerm, observation: ObservedCallExit?, arguments: EffectCallPacketArguments, posts: CompletionCallPosts?,
     ): FramedCallCompletion? {
         val universe = machine.levels.first()
@@ -2883,19 +2879,24 @@ private class EffectCompletionProof(
                     input.projection, posts.layouts))
             }
         }
+        if (readers.isEmpty() && policy.prefixes.isEmpty()) return null
+        val frame = policy.frameAt(kernel, scope, system, universe, entryHeap, before.value, arguments, levels, before.objects,
+            before.projectionChanges, { known }, access, growth) ?: return null
+        // A later call can need the same qualifier even when the current
+        // result claim mentions only the separately updated object.
+        readers.addAll(frame.selectors)
         val fields = readers.distinctBy { it.root.reference to it.root.path }.mapNotNull { reader ->
             val actual = knownPosition(scope, before, reader.place) ?: return@mapNotNull null
-            frameNominalRead(kernel, scope, system, universe, entryHeap, terms.writes, reader, actual, before.facts,
+            frameNominalRead(kernel, scope, system, universe, entryHeap, frame.terms.writes, reader, actual, before.facts,
                 before.projectionChanges, before.objects)
         }
         if (fields.isEmpty()) return null
-        val safe = listOf(before.value, growth, LymTerm.Const(truth.child("intro"))).fold(access, LymTerm::App)
         val parameters = listOf(system, machine.errorType, result, checkNotNull(machine.linked).table)
         var proof = completed
         var predicate = observation?.predicate ?: CompletionDemand.Finish.post(machine, result)
-        for (frame in fields) {
-            proof = frame.extendProof(machine.runProof, rank, parameters, program, before.value, terms, safe, predicate, proof)
-            predicate = frame.extendPost(rank, parameters, predicate)
+        for (field in fields) {
+            proof = field.extendProof(machine.runProof, rank, parameters, program, before.value, frame.terms, frame.checked, predicate, proof)
+            predicate = field.extendPost(rank, parameters, predicate)
         }
         return FramedCallCompletion(proof, predicate, fields)
     }
@@ -3235,9 +3236,10 @@ private class EffectCompletionProof(
         val family = LymTerm.Lam(outcomeType, proposition.abstractOccurrences(outcome)
             ?: reject("signed call postcondition changes its checked outcome"))
         val selected = dispatch.copy(appliedArgument = EffectSelectionArgument(evidence, family))
-        return proveCheckedEffectSelection(kernel, scope, code, selected, { goal }) { inner, specialize, arm ->
+        val available = state.branchFacts(kernel, scope, outcome)
+        return proveObservedSelection(kernel, scope, code, selected, { goal }, available) { inner, specialize, arm, proofs ->
             val actual = machine.map(specialize)
-            val reached = state.map(specialize)
+            val reached = state.inBranch(specialize, available, proofs)
             fun resume(at: CoreContext, entered: CompletionState): LymTerm {
                 val added = at.size - inner.size
                 return proveAt(at, actual.map { it.weaken(added) }, specialize(continuation.output).weaken(added), arm.weaken(added),

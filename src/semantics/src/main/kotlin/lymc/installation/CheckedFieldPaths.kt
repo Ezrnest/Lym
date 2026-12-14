@@ -24,6 +24,11 @@ internal data class CheckedFieldPath(
         val values = typeArguments + arguments
         return field.mapTerms { it.instantiateLevels(levels).instantiateArguments(values) }
     }
+
+    fun receiverAt(
+        typeArguments: List<LymTerm>, arguments: List<LymTerm>, levels: Map<Int, CoreLevel>, frozen: (Int) -> LymTerm,
+    ): LymTerm = projectedReceiver?.instantiateLevels(levels)?.instantiateArguments(typeArguments + arguments)
+        ?: if (receiverSlot < arguments.size) arguments[receiverSlot] else frozen(receiverSlot - arguments.size)
 }
 
 internal data class CheckedFieldPrefix(val valueSlot: Int, val path: CheckedFieldPath)

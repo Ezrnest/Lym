@@ -11,8 +11,11 @@ import lymc.core.bound
 import lymc.core.succ
 import lymc.core.type
 import lymc.core.weaken
+import lymc.sir.EffectCallPacketArguments
 import lymc.sir.EffectCore
 
+private val nominalFieldHolds = LName("lym.program.semantics.nominalFieldHolds")
+private val nominalFieldHoldsAt = LName("lym.program.semantics.nominalFieldHoldsAt")
 private val frameModule = LName("lym.program.semantics.callable")
 private val outsideAddress = frameModule.child("outsideAddress")
 private val outsideReceiver = frameModule.child("outsideReceiver")
@@ -33,8 +36,46 @@ internal val linkedHeapFrameReferences = setOf(outsideAddress, observedFieldAtEx
     exitType, exitType.child("ok"), exitType.child("failed"))
 
 internal val completionFrameReferences = setOf(outsideAddress, outsideReceiver, addressObject, frameExitPost, frameCompletion, frameExit,
-    LName("lym.program.semantics.partHolds"), LName("lym.program.semantics.nominalFieldPlace"),
+    nominalFieldHolds, nominalFieldHoldsAt, LName("lym.program.semantics.partHolds"), LName("lym.program.semantics.nominalFieldPlace"),
     placeAddress.child("whole"), placeAddress.child("slot")) + callSiteAccessReferences + addressSeparationReferences
+
+/** Instantiate the same frozen access predicate used by the standalone
+ * access proof. Here we have the actual entry heap, so derive each
+ * qualifier from its position instead of assuming an entry fact. */
+internal class FrameAccess(
+    val terms: AccessBoundaryTerms, val selectors: List<HeapObservationReader>, val checked: LymTerm,
+)
+
+internal fun CheckedAccessPolicy.frameAt(
+    kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm, state: LymTerm,
+    arguments: EffectCallPacketArguments, levels: Map<Int, CoreLevel>, objects: List<CompletionObject>,
+    changes: List<CompletedProjectionChange>, facts: () -> ExitObservationProofs, law: LymTerm, growth: LymTerm,
+): FrameAccess? {
+    val selectors = mutableListOf<HeapObservationReader>()
+    val frozen = mutableListOf<LymTerm>()
+    val types = mutableListOf<LymTerm>()
+    val proofs = mutableListOf<LymTerm>()
+    for ((_, path) in prefixes) {
+        val operand = path.at(arguments.generics, arguments.values, levels)
+        val receiver = path.receiverAt(arguments.generics, arguments.values, levels, frozen::get)
+        val address = LymTerm.App(operand.addressAccessor, receiver)
+        val place = CompletionFieldPlace(operand.type, address, operand.key)
+        val actual = place.find(kernel, scope, objects) ?: return null
+        val field = CompletionField(world, rank, operand.type, address, operand.key, actual.descriptor, actual.borrowed?.member)
+        val projection = field.projection()
+        selectors.add(HeapObservationReader(actual.place, projection))
+        val known = projection.afterWrites(kernel, scope, rank, heap, actual, changes, facts)
+        val value = known?.value ?: projection.read(rank, heap, actual.position)
+        val same = known?.proof ?: CorePrelude.eqRefl(operand.type, value, rank.succ())
+        val inputs = listOf(world, heap, address, field.view, operand.key)
+        types.add(applyConstant(nominalFieldHolds, listOf(rank), inputs + value))
+        proofs.add(applyConstant(nominalFieldHoldsAt, listOf(rank), inputs + listOf(field.at(heap, actual), value, same)))
+        frozen.add(value)
+    }
+    val terms = boundary.at(rank, world, arguments.values, frozen, arguments.generics, levels)
+    val ready = OrderedProofBundle(types + LymTerm.Const(truth)).introduce(proofs + LymTerm.Const(truth.child("intro")))
+    return FrameAccess(terms, selectors, (frozen + listOf(state, growth, ready)).fold(law, LymTerm::App))
+}
 
 /** A checked access law frames a typed observation of an allocation it cannot write. */
 internal class InvocationNominalFrame(

@@ -369,6 +369,8 @@ public fun retry(c: Count, issue: RuntimeException, f: fun(stop: Bool): Nat #thr
 
 第一次调用的异常后件归约到 `False`，因此到达处理器的异常只能来自第二次调用。第二次可以正常返回，也可以在写入后抛出 `issue`。两种情况下都能证明计数增加两次。若第一次也传 `true`，处理器可能只看到一次写入。
 
+回调可以读取一个对象的数组内容并改写另一对象的计数。若 `#reads {x.contents,h.n}`、`#modifies {h.n}` 且两者的分配可以区分，调用方可用实际读写上界证明 `x.contents` 在返回和抛出时都保持。每次调用先在当前堆确定数组，再根据该次调用的保证推导下一次的入口。允许改写数组后，先前的结论需要单独的后件。将原值写回同一槽位也需要写权限。[第二次抛出、原异常和独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt) · [带存储记录的读范围](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
+
 签名允许多种异常时，`error` 按共同异常上界使用。运行时保留实际异常对象。这里验证的是调用方就地处理异常的情形，未处理异常的传播还须符合所在程序的出口证明要求。 [错用异常和漏写反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立客户核对异常身份](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
 ### 程序回调的读写和终止保证

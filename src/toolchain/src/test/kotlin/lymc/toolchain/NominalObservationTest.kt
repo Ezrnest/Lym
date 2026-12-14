@@ -217,6 +217,25 @@ class NominalObservationTest {
                 #ensures { c.contents == old(c.contents) } = c.touch()
             public fun install<A: Type>(c: Container<A>, next: Storage<A>): Unit #nothrow #terminating
                 #ensures { c.contents == Image<A>(capacityOf<A>(next),old(items<A>(next).snapshot())) } = c.switchTo(next)
+            public class Tracker(var value: Nat)
+            public fun holder<A: Type>(c: Container<A>,t: Tracker,visit: (fun(x: Container<A>,history: Tracker): Unit #throws Exception
+                #reads {x.contents,history.value} #modifies {history.value}
+                #ensures { history.value == Nat.Succ(old(history.value)) }
+                #ensures throws { history.value == Nat.Succ(old(history.value)) })): Unit #throws Exception
+                #ensures { t.value == Nat.Succ(Nat.Succ(old(t.value))) }
+                #ensures throws { c.contents == old(c.contents) }
+                #ensures { c.contents == old(c.contents) } {
+                visit(c,t)
+                visit(c,t)
+            }
+            public fun hold<A: Type>(c: Container<A>,fail: Bool): Unit #terminating
+                #ensures { c.contents == old(c.contents) }
+                #ensures throws { c.contents == old(c.contents) } {
+                val first = makeMutableArray<Nat>(1,2)
+                if (fail) { throw RuntimeException("stop") }
+                c.touch()
+                val second = makeMutableArray<Nat>(2,3)
+            }
         """.trimIndent()
         for (input in listOf(implementation, surface)) CompilationSession(listOf(input)).use { compiler ->
             // The public image is usable without importing the backing module.
@@ -236,7 +255,9 @@ class NominalObservationTest {
             val install = checked.selectExport("use.install")
             assertEquals(emptySet(), install.owner.replayDependencies(install.name).axioms)
             for (bad in listOf(use.replace("items<A>(next)", "other<A>(next)"),
-                use.replace("#reads {c.contents}", "#reads {c.store}"))) {
+                use.replace("#reads {c.contents}", "#reads {c.store}"),
+                use.replace("#modifies {history.value}", "#modifies {history.value,x.contents}"),
+                use.replace("Nat.Succ(Nat.Succ(old(t.value)))", "Nat.Succ(old(t.value))"))) {
                 client.writeText(bad)
                 assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
             }

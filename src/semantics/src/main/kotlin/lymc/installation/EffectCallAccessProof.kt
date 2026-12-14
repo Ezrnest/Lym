@@ -8,8 +8,6 @@ import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.bound
-import lymc.core.instantiateArguments
-import lymc.core.instantiateLevels
 import lymc.core.prop
 import lymc.core.weaken
 import lymc.sir.EffectBoundMethod
@@ -221,9 +219,7 @@ internal fun instantiateCallAccess(
     val observed = ArrayList<ObservedFieldValue>(access.prefixes.size)
     for (prefix in access.prefixes) {
         val field = prefix.path.at(typeArguments, data, levels)
-        val slot = prefix.path.receiverSlot
-        val objectValue = prefix.path.projectedReceiver?.instantiateLevels(levels)?.instantiateArguments(typeArguments + data)
-            ?: if (slot < data.size) data[slot] else observed[slot - data.size].value
+        val objectValue = prefix.path.receiverAt(typeArguments, data, levels) { observed[it].value }
         val receiver = LymTerm.App(field.addressAccessor, objectValue)
         val fact = heapFacts.observeField(kernel, context, field.type, receiver, field.key)
             ?: reject("cannot establish the current value of qualifier '${field.field.owner}.${field.field.spelling}'")
