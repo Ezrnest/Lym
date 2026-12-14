@@ -1504,13 +1504,14 @@ class InstallationTransaction internal constructor(
             fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess) =
                 checkedAccessPolicy(kernel, parameters, access,
                     typeParameters = source.arguments.typeParameters,
-                    indexedAt = ::findIndexedObject,
+                    indexedAt = ::findIndexedObject, recordAccessor = observationLayouts.recordAccessor,
                     receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = false) },
                     resolve = { context, field, type ->
                         observationLayouts.field(context, field, type)
                             ?: throw CoreKernelException("no public location '${field.owner}.${field.spelling}' in contract '$name'")
                     })
             val accessPolicy = source.access?.takeIf { it.reads != null || it.modifies != null }?.let { accessPolicyFor(parameterTypes, it) }
+            val callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor)
             val fieldPostconditions = source.postconditions.filterIsInstance<SirFieldPost>().map { claim ->
                 checkedFieldPostcondition(source.arguments, source.returnType, claim, ::publicField)
             }
@@ -1536,7 +1537,7 @@ class InstallationTransaction internal constructor(
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
                 returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,
                 virtualAccessAdmissions = signature.virtualAccessAdmissions,
-                callbackPolicies = if (accessPolicy == null) emptyMap() else source.callbackAccessPolicies(::accessPolicyFor))
+                callbackPolicies = if (accessPolicy == null) emptyMap() else callbackPolicies)
             localNames.add(name)
         }
         if (constructors.isNotEmpty()) throw CoreKernelException("public interface omits a nominal constructor signature")
@@ -2654,10 +2655,19 @@ class InstallationTransaction internal constructor(
     private fun checkPublicEffectInterface(name: LName, source: CheckedEffectInterface) {
         checkPublicReferences(name, source.type)
         val access = source.access
+        for ((position, shape) in source.arguments.callbackParameters) {
+            val bound = shape.bounds?.access((0 until position).reversed().map(::bound)) ?: continue
+            for (path in bound.reads.orEmpty() + bound.modifies.orEmpty()) {
+                for (member in path.root.projections) checkPublicReferences(name, LymTerm.Const(member), component = "contract")
+            }
+        }
         fun publicObservation(field: NominalFieldName) =
             publicName(field.owner) && findNominalClass(field.owner)?.publicProjectionFields?.contains(field) == true
-        val fields = (access?.reads.orEmpty() + access?.modifies.orEmpty())
-            .flatMap { it.fields }.filterNot(::publicObservation).toMutableSet()
+        val paths = access?.reads.orEmpty() + access?.modifies.orEmpty()
+        for (path in paths) for (member in path.root.projections) {
+            checkPublicReferences(name, LymTerm.Const(member), component = "contract")
+        }
+        val fields = paths.flatMap { it.fields }.filterNot(::publicObservation).toMutableSet()
         for (claim in source.postconditions) when (claim) {
             is SirValuePost -> checkPublicReferences(name, claim.proposition, component = "contract")
             is SirFieldPost -> fields.add(claim.field.field)
@@ -3114,6 +3124,9 @@ class InstallationTransaction internal constructor(
             checkReferences(it)
         }
         val boundedAccess = access?.takeIf { it.reads != null || it.modifies != null }
+        for (path in boundedAccess?.reads.orEmpty() + boundedAccess?.modifies.orEmpty()) {
+            path.root.projections.forEach(::checkReference)
+        }
         val reads = boundedAccess?.reads
         if (reads != null && sir.arguments.entryObservations.isNotEmpty()) {
             val observedSlots = sir.arguments.requirements.asSequence().flatMap { it.runtime?.decisionArguments.orEmpty().asSequence() }
@@ -3960,7 +3973,7 @@ class InstallationTransaction internal constructor(
         fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess): CheckedAccessPolicy {
             val owner = memberOwner.takeUnless { exported }
             return checkedAccessPolicy(kernel, parameters, access, workUniverse = body.workUniverse,
-                typeParameters = sir.arguments.typeParameters, indexedAt = ::findIndexedObject,
+                typeParameters = sir.arguments.typeParameters, indexedAt = ::findIndexedObject, recordAccessor = ::findRecordAccessor,
                 receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = true) }) { context, identity, type ->
                 findObservedField(context, identity, type, owner) ?: throw CoreKernelException(
                     "no checked field '${identity.owner}.${identity.spelling}' in field contract")
@@ -3980,11 +3993,10 @@ class InstallationTransaction internal constructor(
         val jointValueClaims = if (terminating && observationName == null) postconditions.mapIndexedNotNull { index, claim ->
             (claim as? SirValuePost)?.let { IndexedValue(index, it) }
         } else emptyList()
-        val callbackPolicies = if (accessPolicy != null || postconditions.any { it is SirHeapPost }) {
-            source.callbackAccessPolicies(::accessPolicyFor)
-        } else emptyMap()
+        // Validate the declared bounds even when this body only passes the callback through.
+        val callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor)
         val completion = if (needsCompletion) certifyCompletion(kernel, linkedWorkers, certificateReferences,
-            supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, boundedAccess,
+            supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, source.contract,
             jointValueClaims, callbackPolicies) else null
         val termination = completion?.termination
         val dataAccess = accessPolicy?.let {
@@ -4059,7 +4071,7 @@ class InstallationTransaction internal constructor(
                         val certificate = if (completion != null) {
                             projectHeapPost(sir, index, checkNotNull(completion))
                         } else {
-                            certifyHeapPost(kernel, linkedWorkers, index, claim, certificateReferences, saved, callbackPolicies)
+                            certifyHeapPost(kernel, linkedWorkers, index, claim, certificateReferences, saved, source.contract, callbackPolicies)
                         }
                         heapPosts.add(certificate.name)
                         certificate.proof
@@ -4262,7 +4274,7 @@ class InstallationTransaction internal constructor(
 
     private fun certifyHeapPost(
         proofKernel: LymKernel, linkedWorkers: CheckedLinkedWorkers, index: Int, claim: SirHeapPost,
-        compilerReferences: Set<LName>, supplied: LymTerm?, callbackPolicies: Map<Int, CheckedAccessPolicy>,
+        compilerReferences: Set<LName>, supplied: LymTerm?, contract: CallableContract, callbackPolicies: Map<Int, CheckedAccessPolicy>,
     ): EffectCertificate {
         val sir = linkedWorkers.sir
         checkReferences(claim.proposition)
@@ -4276,7 +4288,7 @@ class InstallationTransaction internal constructor(
         val goal = effectCompletionGoal(proofKernel, linkedWorkers, effectArgumentAccessor(references), supplied, admissions,
             recordCalledPost = heapPostReferenceRecorder(references),
             heapPosts = listOf(IndexedValue(index, claim)) to layouts, includeReturnedPosition = claim.observesResult,
-            runProof = RunProof.Exit, callbackPolicies = callbackPolicies)
+            runProof = RunProof.Exit, ownContract = contract, callbackPolicies = callbackPolicies)
         return installEffectCertificate(name, goal.context, goal.proposition, references, supplied,
             sir.universeParameters, goal.prove)
     }
@@ -4288,7 +4300,7 @@ class InstallationTransaction internal constructor(
     private fun certifyCompletion(
         proofKernel: LymKernel, linkedWorkers: CheckedLinkedWorkers,
         compilerReferences: Set<LName>, supplied: EffectProofs?, heapClaims: List<IndexedValue<SirHeapPost>>,
-        virtualAdmissions: List<CheckedNominalAdmission>, publishesTermination: Boolean, access: SirDeclaredAccess?,
+        virtualAdmissions: List<CheckedNominalAdmission>, publishesTermination: Boolean, contract: CallableContract,
         valueClaims: List<IndexedValue<SirValuePost>>, callbackPolicies: Map<Int, CheckedAccessPolicy>,
     ): EffectCompletionCertificates = try {
         val sir = linkedWorkers.sir
@@ -4340,7 +4352,7 @@ class InstallationTransaction internal constructor(
             recordCalledPost = heapPostReferenceRecorder(references),
             heapPosts = heapClaims.takeIf { it.isNotEmpty() }?.let { it to checkNotNull(layouts) },
             heapLayouts = layouts, savePoint = savePoint, includeReturnedPosition = heapClaims.isNotEmpty(),
-            virtualAdmissions = virtualAdmissions, access = access, valuePosts = valueClaims, callbackPolicies = callbackPolicies)
+            virtualAdmissions = virtualAdmissions, ownContract = contract, valuePosts = valueClaims, callbackPolicies = callbackPolicies)
         if (saved != null && hasHeapProof) {
             val root = closeEffectCertificate(goal.context, goal.prove(), LymTerm::Lam)
             if (!kernel.typeQueries().hasSameStructure(root, saved)) {
@@ -4647,7 +4659,7 @@ class InstallationTransaction internal constructor(
                 linkedWorkers.callees.values.flatMap { listOfNotNull(it.accessPolicy) + it.callbackPolicies.values } +
                 virtual.values.map { it.policy }
             for (known in policies) {
-                for (address in known.rootAddresses) references.addAll(termDependencies(address, null))
+                for (address in known.addressTerms) references.addAll(termDependencies(address, null))
                 for (field in known.fields.values) {
                     references.addAll(termDependencies(field.addressAccessor, field.key))
                     references.addAll(termDependencies(field.type, null))
@@ -4722,7 +4734,7 @@ class InstallationTransaction internal constructor(
     ): CheckedFieldPostcondition {
         val place = claim.field
         val paths = CheckedFieldPaths(kernel, arguments.parameterTypes, arguments.typeParameters, resolve)
-        val path = paths.resolve(place.parameter, listOf(place.field))
+        val path = paths.resolve(SirHeapReceiver.Parameter(place.parameter), listOf(place.field))
         if (claim.kind == SirFieldPostKind.RESULT && !kernel.isTypeDefEq(paths.scope, path.field.type, result)) {
             throw CoreKernelException("postcondition field type differs from the checked return type")
         }
@@ -4951,7 +4963,7 @@ class InstallationTransaction internal constructor(
         val access = policy?.contract
         val places = (access?.reads.orEmpty() + access?.modifies.orEmpty()).distinct()
         val parameter = places.firstOrNull()?.parameter
-        if (!normal || places.any { it.parameter != parameter || it.selector != null || it.fields.size != 1 }) {
+        if (!normal || places.any { it.parameter != parameter || it.root.projections.isNotEmpty() || it.selector != null || it.fields.size != 1 }) {
             throw CoreKernelException("public higher-universe worker '${sir.name}' needs a checked nonthrowing observation with no requests or direct fields on one receiver")
         }
         val operands = places.map { place ->

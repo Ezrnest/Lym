@@ -15,6 +15,7 @@ import lymc.core.level
 import lymc.core.weaken
 import lymc.signature.NominalFieldName
 import lymc.sir.NominalFieldOperand
+import lymc.sir.RecordFieldBinding
 import lymc.sir.SirAccessBound
 import lymc.sir.SirAccessPath
 import lymc.sir.SirAccessSelector
@@ -153,7 +154,7 @@ internal class CheckedAccessPolicy(
     prefixes: List<CheckedFieldPrefix>,
     private val observations: () -> List<ObservedFieldValue>,
     private val rangeBounds: List<Pair<LymTerm, LymTerm>>,
-    val rootAddresses: List<LymTerm>,
+    val addressTerms: List<LymTerm>,
 ) {
     val fields: Map<Pair<NominalFieldName, LymTerm>, NominalFieldOperand> = java.util.Map.copyOf(fields)
     val prefixes: List<CheckedFieldPrefix> = java.util.List.copyOf(prefixes)
@@ -201,7 +202,9 @@ private sealed interface AccessProjection {
     data object Receiver : AccessProjection
 }
 
-private data class AccessPlace(val receiverSlot: Int, val address: LymTerm, val projection: AccessProjection)
+private data class AccessPlace(
+    val receiverSlot: Int, val address: LymTerm, val projection: AccessProjection, val projectedReceiver: LymTerm?,
+)
 
 internal fun checkedAccessPolicy(
     kernel: LymKernel, parameterTypes: List<LymTerm>, access: SirDeclaredAccess,
@@ -209,6 +212,7 @@ internal fun checkedAccessPolicy(
     typeParameters: List<CoreBinding> = emptyList(),
     indexedAt: (CoreContext, LymTerm) -> lymc.sir.IndexedObjectOperand? = { _, _ -> null },
     receiverAddressAt: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
+    recordAccessor: (LName) -> RecordFieldBinding? = { null },
     resolve: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand,
 ): CheckedAccessPolicy {
     val rank = listOf(workUniverse)
@@ -247,22 +251,25 @@ internal fun checkedAccessPolicy(
     }
 
     fun place(path: SirAccessPath): AccessPlace {
+        val parameter = paths.parameterType(path.parameter)
+            ?: throw CoreKernelException("access contract needs an authored receiver position")
+        val projected = if (path.root.projections.isEmpty()) null else
+            path.root.select(kernel, scope, bound(parameterTypes.lastIndex - path.parameter), recordAccessor)
         if (path.fields.isEmpty()) {
-            val type = paths.parameterType(path.parameter)
-                ?: throw CoreKernelException("access contract needs an authored receiver position")
+            val type = projected?.let { kernel.whnf(scope, kernel.infer(scope, it)) } ?: parameter
             val indexed = indexedAt(scope, type)
             if (indexed != null) {
                 // A root denotes the receiver, including its whole body and every slot.
                 val projection = path.selector?.let { AccessProjection.Indexed(arraySelection(it, indexed.arrayType)) }
-                return AccessPlace(path.parameter, indexed.addressAccessor, projection ?: AccessProjection.Receiver)
+                return AccessPlace(path.parameter, indexed.addressAccessor, projection ?: AccessProjection.Receiver, projected)
             }
             val address = receiverAddressAt(scope, type)?.takeIf { path.selector == null }
                 ?: throw CoreKernelException("root contract place needs a checked receiver or indexed object")
-            return AccessPlace(path.parameter, address, AccessProjection.Receiver)
+            return AccessPlace(path.parameter, address, AccessProjection.Receiver, projected)
         }
-        val checked = paths.resolve(path.parameter, path.fields)
+        val checked = paths.resolve(path.root, path.fields, projected)
         return AccessPlace(checked.receiverSlot, checked.field.addressAccessor,
-            AccessProjection.Field(checked.field.key, path.selector?.let { arraySelection(it, checked.field.type) }))
+            AccessProjection.Field(checked.field.key, path.selector?.let { arraySelection(it, checked.field.type) }), checked.projectedReceiver)
     }
 
     val readPlaces = access.reads?.map(::place)
@@ -276,7 +283,8 @@ internal fun checkedAccessPolicy(
         val addressType = applyConstant(placeAddress, emptyList(), listOf(world))
         if (places == null) return LymTerm.Lam(addressType, truth)
         return places.foldRight(LymTerm.Lam(addressType, LymTerm.Const(CorePrelude.FALSE_PROP)) as LymTerm) { place, rest ->
-            val receiver = LymTerm.App(place.address.weaken(added), inputAt(place.receiverSlot))
+            val value = place.projectedReceiver?.weaken(added) ?: inputAt(place.receiverSlot)
+            val receiver = LymTerm.App(place.address.weaken(added), value)
             val projection = place.projection
             val base = when (projection) {
                 is AccessProjection.Field -> applyConstant(nominalFieldPlace, emptyList(), listOf(world, receiver, projection.key.weaken(added)))
@@ -300,7 +308,8 @@ internal fun checkedAccessPolicy(
         return prefixes.map { (slot, path) ->
             val field = path.field.mapTerms { it.instantiateLevels(levels).weaken(added) }
             val view = applyConstant(nominalFieldView, targetRank, listOf(field.type, field.key))
-            val receiver = LymTerm.App(field.addressAccessor, inputAt(path.receiverSlot))
+            val value = path.projectedReceiver?.instantiateLevels(levels)?.weaken(added) ?: inputAt(path.receiverSlot)
+            val receiver = LymTerm.App(field.addressAccessor, value)
             val saved = inputAt(slot)
             val fact = applyConstant(nominalFieldHolds, targetRank,
                 listOf(world.weaken(1), bound(0), receiver.weaken(1), view.weaken(1), field.key.weaken(1), saved.weaken(1)))
@@ -335,9 +344,14 @@ internal fun checkedAccessPolicy(
                 }
             }
         }.distinct()
-    val rootAddresses = (readPlaces.orEmpty() + writePlaces.orEmpty()).filter { it.projection !is AccessProjection.Field }
-        .map { it.address }.distinct()
-    return CheckedAccessPolicy(access, boundary, paths.fields, prefixes, ::witnesses, rangeBounds, rootAddresses)
+    val addressTerms = buildSet {
+        for (place in readPlaces.orEmpty() + writePlaces.orEmpty()) {
+            if (place.projection !is AccessProjection.Field) add(place.address)
+            place.projectedReceiver?.let(::add)
+        }
+        for (prefix in prefixes) prefix.path.projectedReceiver?.let(::add)
+    }
+    return CheckedAccessPolicy(access, boundary, paths.fields, prefixes, ::witnesses, rangeBounds, addressTerms.toList())
 }
 
 internal fun fieldAccessGoal(

@@ -11,10 +11,13 @@ import lymc.core.instantiateLevels
 import lymc.core.weaken
 import lymc.signature.NominalFieldName
 import lymc.sir.NominalFieldOperand
+import lymc.sir.SirHeapReceiver
 import lymc.sir.nominalTypeHead
 
 /** A terminal field whose receiver is an authored argument or the value of a checked prefix. */
-internal data class CheckedFieldPath(val receiverSlot: Int, val field: NominalFieldOperand) {
+internal data class CheckedFieldPath(
+    val receiverSlot: Int, val field: NominalFieldOperand, val projectedReceiver: LymTerm? = null,
+) {
     fun at(
         typeArguments: List<LymTerm>, arguments: List<LymTerm>, levels: Map<Int, CoreLevel>,
     ): NominalFieldOperand {
@@ -35,17 +38,17 @@ internal class CheckedFieldPaths(
     }) { context, type -> context.extend(null, type) }
     private val domains = parameterTypes.mapIndexed { position, type -> type.weaken(parameterTypes.size - position) }
     private val checkedFields = linkedMapOf<Pair<NominalFieldName, LymTerm>, NominalFieldOperand>()
-    private val checkedPrefixes = linkedMapOf<Pair<Int, List<NominalFieldName>>, CheckedFieldPrefix>()
+    private val checkedPrefixes = linkedMapOf<Pair<SirHeapReceiver.Parameter, List<NominalFieldName>>, CheckedFieldPrefix>()
 
     val fields: Map<Pair<NominalFieldName, LymTerm>, NominalFieldOperand> get() = checkedFields
     val prefixes: List<CheckedFieldPrefix> get() = checkedPrefixes.values.toList()
 
     fun parameterType(position: Int): LymTerm? = domains.getOrNull(position)?.let { kernel.whnf(scope, it) }
 
-    fun resolve(parameter: Int, path: List<NominalFieldName>): CheckedFieldPath {
-        var type = domains.getOrNull(parameter)
+    fun resolve(root: SirHeapReceiver.Parameter, path: List<NominalFieldName>, projected: LymTerm? = null): CheckedFieldPath {
+        var type = projected?.let { kernel.infer(scope, it) } ?: domains.getOrNull(root.index)
             ?: throw CoreKernelException("field contract must start at an authored parameter")
-        var receiverSlot = parameter
+        var receiverSlot = root.index
         for ((index, identity) in path.withIndex()) {
             val field = checkedFields.getOrPut(identity to type) {
                 if (nominalTypeHead(kernel.whnf(scope, type))?.name != identity.owner) {
@@ -53,9 +56,10 @@ internal class CheckedFieldPaths(
                 }
                 resolveField(scope, identity, type)
             }
-            if (index == path.lastIndex) return CheckedFieldPath(receiverSlot, field)
-            val prefix = checkedPrefixes.getOrPut(parameter to path.subList(0, index + 1)) {
-                CheckedFieldPrefix(domains.size + checkedPrefixes.size, CheckedFieldPath(receiverSlot, field))
+            val checked = CheckedFieldPath(receiverSlot, field, if (index == 0) projected else null)
+            if (index == path.lastIndex) return checked
+            val prefix = checkedPrefixes.getOrPut(root to path.subList(0, index + 1)) {
+                CheckedFieldPrefix(domains.size + checkedPrefixes.size, checked)
             }
             receiverSlot = prefix.valueSlot
             type = field.type

@@ -29,7 +29,6 @@ import lymc.sir.EffectLoopOperands
 import lymc.sir.EffectRegionResult
 import lymc.sir.EffectValuePacket
 import lymc.sir.EffectValueRefinement
-import lymc.sir.SirDeclaredAccess
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirHeapAssertionProof
@@ -316,23 +315,23 @@ internal fun effectCompletionGoal(
     heapLayouts: HeapObservationLayouts? = heapPosts?.second, savePoint: SaveCompletionPoint? = null,
     includeReturnedPosition: Boolean = false, runProof: RunProof = RunProof.Completion,
     virtualAdmissions: List<CheckedNominalAdmission> = emptyList(),
-    access: SirDeclaredAccess? = null,
+    ownContract: CallableContract,
     valuePosts: List<IndexedValue<SirValuePost>> = emptyList(),
     callbackPolicies: Map<Int, CheckedAccessPolicy> = emptyMap(),
 ): EffectCompletionGoal {
     val body = linkedWorkers.body
     val sir = linkedWorkers.sir
     val rank = body.workUniverse
-    val inputs = admissions.parameters(body.arguments, heapPosts?.first.orEmpty().map { it.value })
+    val inputs = admissions.parameters(body.arguments, ownContract)
     val ownObjects = CompletionObjectSignature(inputs, admissions.layoutOf(sir.returnType),
-        admissions.openParameters(body.arguments, access))
+        admissions.openParameters(body.arguments, ownContract.access))
     val callObjects = buildMap {
         fun admit(target: LName, arguments: EffectArgumentTelescope, result: LymTerm, contract: CallableContract) {
             if (contract.hasRunLaw(runProof)) {
                 val claims = contract.postconditions.filterIsInstance<SirHeapPost>()
                 val observesResult = claims.any(SirHeapPost::observesResult)
                 val resultLayout = if (contract.guarantees.terminating || observesResult) admissions.layoutOf(result) else null
-                val objects = CompletionObjectSignature(admissions.parameters(arguments, claims), resultLayout,
+                val objects = CompletionObjectSignature(admissions.parameters(arguments, contract), resultLayout,
                     admissions.openParameters(arguments, contract.access))
                 if (objects.hasPositions) put(target, objects)
             }

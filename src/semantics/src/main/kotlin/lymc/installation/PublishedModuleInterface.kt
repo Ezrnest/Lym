@@ -96,6 +96,7 @@ class ModuleInterfaceProjection internal constructor(
                 it.predecessor?.let { predecessor -> yield(predecessor) }
             }
             for (path in contract.access?.reads.orEmpty() + contract.access?.modifies.orEmpty()) {
+                yieldAll(path.root.projections)
                 yieldAll(path.fields.asSequence().map { it.owner })
             }
             for (observation in contract.entryObservations) {

@@ -60,7 +60,7 @@ internal class HeapObservationLayouts(
     private val resolveField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
     val indexed: (CoreContext, LymTerm) -> IndexedObjectOperand?,
     private val recordReference: ((LName) -> Unit)? = null,
-    private val recordAccessor: (LName) -> RecordFieldBinding? = { null },
+    val recordAccessor: (LName) -> RecordFieldBinding? = { null },
 ) {
     fun select(kernel: LymKernel, scope: CoreContext, parameter: SirHeapReceiver.Parameter, argument: LymTerm): LymTerm =
         parameter.select(kernel, scope, argument) { name -> recordAccessor(name)?.also { recordReference?.invoke(it.accessor) } }

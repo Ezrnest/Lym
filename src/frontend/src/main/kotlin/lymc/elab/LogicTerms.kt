@@ -266,7 +266,8 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
     EffectCallbackType.certified, CallbackGuards.input, CallbackGuards.family, CallbackGuards.decision, CallbackGuards.failure, CallbackGuards.argument, CallbackGuards.text,
-    CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.protection, CallbackBounds.member,
+    CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.protection,
+    CallbackBounds.projection, CallbackBounds.member,
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
     preludeName("lym.program.semantics.contractArgument"),
@@ -2469,7 +2470,7 @@ internal class LogicTerms(
         val index = if (!ast.hasAccessBound && !terminating && ast.noEscape.isEmpty()) contract else {
             fun location(place: Expr, write: Boolean, tail: LymTerm): LymTerm {
                 val paths = declaredAccessPaths(place, if (write) "modifies" else "reads", authored, authored.bindings.indices,
-                    kernel, nominalField, nominalArraySlot, nominalObservation)
+                    kernel, nominalField, nominalArraySlot, nominalObservation, ::observationProjection)
                 return paths.foldRight(tail) { path, rest ->
                     val receiver = authored.valueAt(path.parameter)
                     val domain = kernel.infer(authored.context, receiver)

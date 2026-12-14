@@ -23,6 +23,7 @@ internal fun declaredAccessPaths(
     nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
     nominalArraySlot: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand?,
     nominalObservation: (CoreContext, LymTerm, String) -> NominalObservationOperand?,
+    project: (LymTerm, HeapObservationSyntax.Member) -> ResolvedProjection?,
 ): List<SirAccessPath> {
     fun declaredParameter(receiver: Expr.Name): Pair<Int, LymTerm> {
         fun notParameter(): Nothing =
@@ -71,12 +72,25 @@ internal fun declaredAccessPaths(
         }
         return SirAccessSelector.Index(position)
     }
+    // Only immutable data projections are stable before the first heap read.
+    val projections = mutableListOf<LName>()
+    var subject = reference
+    while (segments.isNotEmpty()) {
+        val member = checkNotNull(HeapObservationSyntax.Expression(segments.last()).member())
+        val field = project(kernel.whnf(context, receiverType), member) ?: break
+        projections.add(field.field.projection)
+        subject = field.apply(subject)
+        receiverType = kernel.infer(context, subject)
+        segments.removeAt(segments.lastIndex)
+    }
+    fun path(fields: List<NominalFieldName>, selector: SirAccessSelector? = null) =
+        SirAccessPath(parameter, fields, selector, projections)
     if (segments.isEmpty()) {
-        if (indexed == null) return listOf(SirAccessPath(parameter, emptyList()))
+        if (indexed == null) return listOf(path(emptyList()))
         val selection = indexed
         val slot = nominalArraySlot(context, null, receiverType)
             ?: throw LogicDiagnostic(selection.span, "#$keyword root slot needs a checked indexed object")
-        return listOf(SirAccessPath(parameter, emptyList(), checkedSelector(selection.index, slot.indexType)))
+        return listOf(path(emptyList(), checkedSelector(selection.index, slot.indexType)))
     }
     val fields = mutableListOf<NominalFieldName>()
     for (segment in segments.asReversed()) {
@@ -89,7 +103,7 @@ internal fun declaredAccessPaths(
         val indexType = if (observation != null) {
             val inputs = observation.inputs.filter { it.getter == null }
             if (inputs.isEmpty()) throw LogicDiagnostic(segment.span, "logical property '${segment.name}' has no mutable locations")
-            if (last && indexed == null) return inputs.map { SirAccessPath(parameter, fields + it.field) }
+            if (last && indexed == null) return inputs.map { path(fields + it.field) }
             val direct = inputs.singleOrNull()?.takeIf { observation.inputs.size == 1 && observation.body == bound(0) }
                 ?: throw LogicDiagnostic(segment.span, "#$keyword needs a direct mutable projection to select a nested location")
             fields += direct.field
@@ -105,8 +119,8 @@ internal fun declaredAccessPaths(
         }
         if (last && indexed != null) {
             if (indexType == null) throw LogicDiagnostic(indexed.span, "#$keyword slot needs a checked array field")
-            return listOf(SirAccessPath(parameter, fields, checkedSelector(indexed.index, indexType)))
+            return listOf(path(fields, checkedSelector(indexed.index, indexType)))
         }
     }
-    return listOf(SirAccessPath(parameter, fields))
+    return listOf(path(fields))
 }

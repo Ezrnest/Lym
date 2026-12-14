@@ -44,17 +44,17 @@ sealed interface SirAccessSelector {
 }
 
 /** A field or indexed object rooted in an authored parameter and frozen at function entry. */
-class SirAccessPath(val parameter: Int, fields: List<NominalFieldName>, val selector: SirAccessSelector? = null) {
+class SirAccessPath(
+    parameter: Int, fields: List<NominalFieldName>, val selector: SirAccessSelector? = null, projections: List<LName> = emptyList(),
+) {
+    val root = SirHeapReceiver.Parameter(parameter, projections)
+    val parameter: Int get() = root.index
     val fields: List<NominalFieldName> = java.util.List.copyOf(fields)
 
-    init {
-        require(parameter >= 0) { "an access path needs an authored parameter" }
-    }
-
     override fun equals(other: Any?): Boolean =
-        other is SirAccessPath && parameter == other.parameter && fields == other.fields && selector == other.selector
+        other is SirAccessPath && root == other.root && fields == other.fields && selector == other.selector
 
-    override fun hashCode(): Int = 31 * (31 * parameter + fields.hashCode()) + (selector?.hashCode() ?: 0)
+    override fun hashCode(): Int = 31 * (31 * root.hashCode() + fields.hashCode()) + (selector?.hashCode() ?: 0)
 }
 
 class SirDeclaredAccess(reads: List<SirAccessPath>?, modifies: List<SirAccessPath>?, noEscape: List<Int> = emptyList()) {

@@ -31,6 +31,86 @@ import org.junit.jupiter.api.io.TempDir
 class EffectAccessTest {
     @TempDir lateinit var root: Path
 
+    @Test fun theSamePositionsAreAvailableToAllPartialExitProofs() {
+        val source = """
+            package api
+            import lym.core.*
+            public class Cell(var n: Nat)
+            public inductive class Box(left: Cell,right: Cell)
+            public fun set(box: Box,x: Nat): Unit #nothrow #reads {box.right.n} #modifies {box.left.n}
+                #ensures { box.left.n == x } #ensures { box.right.n == old(box.right.n) }
+                #requires static { apart: sameRef(box.left,box.right) == false } {
+                box.left.n = x
+            }
+        """.trimIndent()
+        val provider = file("provider/api/Write.lym", source)
+        CompilationSession().use { session ->
+            fun checkSource() = session.check(listOf(provider), listOf(root.resolve("provider")))
+            val entry = checkSource().selectExport("api.set")
+            val dependencies = entry.owner.replayDependencies(entry.name)
+            assertTrue(dependencies.axioms.isEmpty())
+            for (index in 0..1) assertTrue(entry.name.child("\$heapPost\$$index") in dependencies.certificates)
+            provider.writeText(source.replace("#requires static { apart: sameRef(box.left,box.right) == false }", ""))
+            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "#ensures")
+        }
+    }
+
+    @Test fun projectedPermissionsSurviveCallbackBindingAndIndependentImport() {
+        val providerRoot = root.resolve("provider")
+        val provider = file("provider/api/Apply.lym", """
+            package api
+            import lym.core.*
+            public class Cell(var n: Nat)
+            public inductive class PairOf(left: Cell,right: Cell)
+            public fun apply(box: PairOf,x: Nat,action: (fun(p: PairOf,n: Nat): Unit #terminating #nothrow #reads {p.left.n,p.right.n} #modifies {p.left.n})): Unit
+                #terminating #nothrow #reads {box.left.n,box.right.n} #modifies {box.left.n} { action(box,x) }
+        """.trimIndent())
+        val api = root.resolve("api.lymi")
+        val issued = CompilationSession().use { it.publishInterface(listOf(provider), listOf(providerRoot), api) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val source = """
+            package client
+            import api.*
+            public fun set(box: PairOf,x: Nat): Unit #terminating #nothrow #reads {} #modifies {box.left.n} { box.left.n = x }
+            public fun use(box: PairOf,x: Nat): Unit #terminating #nothrow #reads {box.left.n,box.right.n} #modifies {box.left.n} { apply(box,x,set) }
+        """.trimIndent()
+        val client = file("client/client/Use.lym", source)
+        CompilationSession(listOf(LogicLibraryInput(api, issued.sha256))).use { session ->
+            fun checkSource() = session.check(listOf(client), listOf(clientRoot))
+            assertNotNull(checkSource().effectExecutionEntry("client.use"))
+            for (bad in listOf(
+                source.replace("box.left.n} { box.left.n", "box.right.n} { box.right.n"),
+                source.replace("box.left.n} { apply", "box.right.n} { apply"),
+            )) {
+                client.writeText(bad)
+                assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "#modifies")
+            }
+        }
+    }
+
+    @Test fun recordSelectionIsPartOfEveryFrozenQualifier() {
+        val source = """
+            package api
+            import lym.core.*
+            public class Cell(var n: Nat)
+            public class Owner(var ref: Cell)
+            public inductive class Box(left: Owner,right: Owner)
+            public fun set(box: Box,x: Nat): Unit #nothrow #reads {box.left.ref} #modifies {box.left.ref.n} { box.left.ref.n = x }
+            public fun forward(box: Box,x: Nat): Unit #nothrow #reads {box.left.ref} #modifies {box.left.ref.n} {
+                val current = box.left.ref
+                set(box,x)
+            }
+        """.trimIndent()
+        val provider = file("provider/api/Link.lym", source)
+        CompilationSession().use { session ->
+            fun checkSource() = session.check(listOf(provider), listOf(root.resolve("provider")))
+            assertNotNull(checkSource().effectExecutionEntry("api.forward"))
+            provider.writeText(source.replace("box.left.ref.n} { box.left", "box.right.ref.n} { box.left"))
+            assertContains(assertFailsWith<LogicDiagnostic> { checkSource() }.message.orEmpty(), "#modifies")
+        }
+    }
+
     @Test fun footprintLawsDistinguishAliasesFromRemovingTheOldSlot() {
         val logic = """
             package verify

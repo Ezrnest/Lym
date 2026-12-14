@@ -18,7 +18,7 @@ class CallbackBounds private constructor(
     private val reads: List<Location>?, private val writes: List<Location>?,
     val terminating: Boolean, private val arguments: Int, protected: List<LymTerm>,
 ) {
-    private data class Location(val receiver: LymTerm, val fields: List<NominalFieldName>, val selection: Selection?)
+    private data class Location(val receiver: LymTerm, val projections: List<LName>, val fields: List<NominalFieldName>, val selection: Selection?)
 
     private sealed interface Selection {
         data class Index(val value: LymTerm) : Selection
@@ -53,7 +53,7 @@ class CallbackBounds private constructor(
                 is Selection.Range -> SirAccessSelector.Range(limit(item.lower), limit(item.upper))
                 null -> null
             }
-            SirAccessPath(position(location.receiver), location.fields, selector)
+            SirAccessPath(position(location.receiver), location.fields, selector, location.projections)
         }
         return SirDeclaredAccess(paths(reads), paths(writes), protectedReceivers.map(::position).distinct().sorted())
     }
@@ -71,6 +71,7 @@ class CallbackBounds private constructor(
         val scope = LName("lym.program.computation.CallbackScope")
         val location = LName("lym.program.computation.CallbackLocation")
         val protection = LName("lym.program.computation.CallbackProtected")
+        val projection = LName("lym.program.computation.CallbackProjection")
         val member = LName("lym.program.computation.CallbackMember")
         val offset = LName("lym.program.computation.CallbackOffset")
         val literal = LName("lym.program.computation.CallbackLiteral")
@@ -98,9 +99,12 @@ class CallbackBounds private constructor(
                 is SirAccessSelector.Range -> LymTerm.App(LymTerm.App(LymTerm.Const(range), limit(selector.lower)), limit(selector.upper))
                 null -> end
             }
-            val path = access.fields.foldRight(selection) { field, rest ->
+            val fields = access.fields.foldRight(selection) { field, rest ->
                 listOf(CorePrelude.textLiteral(field.owner.value), CorePrelude.textLiteral(field.spelling), rest)
                     .fold(LymTerm.Const(member) as LymTerm, LymTerm::App)
+            }
+            val path = access.root.projections.foldRight(fields) { field, rest ->
+                LymTerm.App(LymTerm.App(LymTerm.Const(projection), CorePrelude.textLiteral(field.value)), rest)
             }
             return listOf(domain, receiver, flag(write), path, tail)
                 .fold(LymTerm.Const(location, listOf(universe)) as LymTerm, LymTerm::App)
@@ -167,7 +171,13 @@ class CallbackBounds private constructor(
                 val (_, receiver, write, path, tail) = unpack(rest, location, 5)
                 val target = (if (value(write)) writes else reads) ?: reject()
                 val keys = mutableListOf<NominalFieldName>()
+                val projections = mutableListOf<LName>()
                 var cursor = path
+                while (head(cursor) == projection) {
+                    val (name, next) = unpack(cursor, projection, 2)
+                    projections.add(LName(text(name)))
+                    cursor = next
+                }
                 while (head(cursor) == member) {
                     val (owner, key, next) = unpack(cursor, member, 3)
                     keys.add(NominalFieldName(LName(text(owner)), text(key)))
@@ -181,7 +191,7 @@ class CallbackBounds private constructor(
                     }
                     else -> if (cursor == end) null else reject()
                 }
-                target.add(Location(receiver, keys, selection))
+                target.add(Location(receiver, projections, keys, selection))
                 rest = tail
             }
             return CallbackBounds(reads, writes, terminating, domains.size, protected)

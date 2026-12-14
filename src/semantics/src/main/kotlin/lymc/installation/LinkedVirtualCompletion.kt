@@ -68,7 +68,7 @@ internal class VirtualCompletionSpec private constructor(
             if (!call.contract.guarantees.terminating) {
                 throw CoreKernelException("virtual slot '${call.slot}' needs a signed #terminating guarantee")
             }
-            val entries = admissions.parameters(call.arguments)
+            val entries = admissions.parameters(call.arguments, call.contract)
             val family = call.resultFamily(accessor)
             val argumentType = family.domain
             val stateBinder = stateType.weaken(1)

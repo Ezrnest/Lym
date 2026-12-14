@@ -8,6 +8,7 @@ import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.termDependencies
+import lymc.sir.CallableContract
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.RecordFieldBinding
 import lymc.sir.SirDeclaredAccess
@@ -32,22 +33,29 @@ internal class NominalCompletionAdmissions(
         }
     }
 
+    /** The admitted positions belong to the entire callable. A separate
+     * proof for one exit has the same entry telescope as all other exits. */
     fun parameters(
-        arguments: EffectArgumentTelescope, claims: List<SirHeapPost> = emptyList(),
+        arguments: EffectArgumentTelescope, contract: CallableContract,
     ): Map<SirHeapReceiver.Parameter, CheckedNominalClass> = buildMap {
+        val claims = contract.postconditions.filterIsInstance<SirHeapPost>()
+        val access = contract.access
         for ((position, type) in arguments.parameterTypes.withIndex()) {
             val layout = layoutOf(type) ?: continue
             put(SirHeapReceiver.Parameter(position), layout)
         }
-        val paths = claims.flatMap { it.observations }.mapNotNull { it.receiver as? SirHeapReceiver.Parameter }
-            .filter { it.projections.isNotEmpty() }.distinct()
+        val observed = claims.flatMap { it.observations }.mapNotNull { it.receiver as? SirHeapReceiver.Parameter }
+        val roots = (access?.reads.orEmpty() + access?.modifies.orEmpty()).map { it.root }
+        val paths = (observed + roots).filter { it.projections.isNotEmpty() }.distinct()
         if (paths.isEmpty()) return@buildMap
         val prefix = arguments.typeParameters.fold(CoreContext.empty) { scope, binder -> scope.extend(binder.nameHint, binder.type) }
         val scope = arguments.parameterTypes.fold(prefix) { current, type -> current.extend(null, type) }
         val values = arguments.parameterTypes.indices.reversed().map(::bound)
         for (path in paths) {
             val type = kernel.whnf(scope, kernel.infer(scope, select(scope, path, values)))
-            put(path, layoutOf(type) ?: throw CoreKernelException("record selection needs a checked reference layout"))
+            val layout = layoutOf(type)
+            if (layout != null) put(path, layout)
+            else if (path in observed) throw CoreKernelException("record selection needs a checked reference layout")
         }
     }
 
@@ -56,7 +64,7 @@ internal class NominalCompletionAdmissions(
         for ((position, type) in arguments.parameterTypes.withIndex()) {
             val layout = nominalTypeHead(type)?.name?.let(findLayout) ?: continue
             if (layout.exportsOpaqueReference || layout.referenceOnly || !layout.constructor.open && !layout.hasVirtualSlots) continue
-            val paths = grants.filter { it.parameter == position }
+            val paths = grants.filter { it.parameter == position && it.root.projections.isEmpty() }
             val fields = layout.storedFields.filter { field ->
                 !field.privateToOwner && paths.any { it.fields.isEmpty() || it.fields.first().spelling == field.spelling }
             }

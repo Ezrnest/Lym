@@ -861,7 +861,7 @@ internal fun elaborateEffectBody(
     fun declaredPlaces(clause: FootprintClause?, keyword: String): List<SirAccessPath>? =
         clause?.places?.flatMap {
             declaredAccessPaths(it, keyword, sourceParameters, typeCount until typeCount + parameterTypes.size,
-                kernel.typeQueries(), nominalField, nominalArraySlot, terms.nominalObservation)
+                kernel.typeQueries(), nominalField, nominalArraySlot, terms.nominalObservation, terms::observationProjection)
         }?.distinct()
 
     val reads = declaredPlaces(declaration.reads, "reads")

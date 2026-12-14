@@ -124,7 +124,7 @@ internal class InvariantReentry private constructor(
         }
         val roots = linkedSetOf<SirValue.Local>()
         for (path in (access.reads ?: return null) + (access.modifies ?: return null)) {
-            if (path.fields.size > 1 || path.selector != null) return null
+            if (path.root.projections.isNotEmpty() || path.fields.size > 1 || path.selector != null) return null
             val root = operands.getOrNull(path.parameter) as? SirValue.Local ?: return null
             if (root == receiver) return null
             roots.add(root)

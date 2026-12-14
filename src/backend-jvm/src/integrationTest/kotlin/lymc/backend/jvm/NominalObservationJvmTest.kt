@@ -34,10 +34,12 @@ class NominalObservationJvmTest {
             public inductive class Box<A: Type>(n: Size, xs: MutableArray<A,n>, ys: MutableArray<A,n>)
             public inductive class Wrap<A: Type>(v: Box<A>)
             public fun write<A: Type>(b: Box<A>, i: Index<b.n>, value: A): Unit #nothrow #terminating
+                #reads {b.xs[i]} #modifies {b.xs[i]}
                 #ensures { b.xs.snapshot() == old(b.xs.snapshot()).updatedIndexed(i,value) } {
                 b.xs.setIndexed(i,value)
             }
             public fun through<A: Type>(w: Wrap<A>, i: Index<w.v.n>, value: A): Unit #nothrow #terminating
+                #reads {w.v.xs[i]} #modifies {w.v.xs[i]}
                 #ensures { w.v.xs.snapshot() == old(w.v.xs.snapshot()).updatedIndexed(i,value) } {
                 write<A>(w.v,i,value)
             }
@@ -56,6 +58,8 @@ class NominalObservationJvmTest {
                 #nothrow #terminating #ensures { x.snapshot() == old(x.snapshot()).updatedIndexed(i,v) } {
                 through<A>(Wrap<A>(Box<A>(n,x,y)),i,v)
             }
+            public fun putOnce(b: Box<Nat>, i: Index<b.n>): Unit
+                #terminating #nothrow #reads {b.xs[i]} #modifies {b.xs[i]} { write<Nat>(b,i,7) }
             public fun entry(): List<Nat> #nothrow {
                 val a = makeMutableArray<Nat>(2,4)
                 val b = makeMutableArray<Nat>(2,9)
@@ -73,6 +77,9 @@ class NominalObservationJvmTest {
             client.writeText(source.replace("Box<A>(n,x,y)", "Box<A>(n,y,x)"))
             val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
             assertTrue("#ensures" in failure.message.orEmpty(), failure.message)
+            client.writeText(source.replace("modifies {b.xs[i]}", "modifies {b.ys[i]}"))
+            val changed = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertTrue("#modifies" in changed.message.orEmpty(), changed.message)
             checked
         }
         val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
