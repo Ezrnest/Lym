@@ -1,0 +1,102 @@
+package audit;
+
+import lym.abi.Pair$IO;
+import lym.collections.arraylist.$Fns;
+import lym.collections.arraylist.ArrayList;
+import lym.core.Option$none;
+import lym.core.Option$some;
+import lym.core.Result$ok;
+import static audit.Meter.*;
+
+public final class Costs {
+    private static Object[] backing(ArrayList xs) {
+        var store = (Pair$IO) xs.f0;
+        var data = (Object[]) store.f1;
+        require(store.f0 == data.length && $Fns.capacity(xs) == data.length, "capacity");
+        return data;
+    }
+
+    private static void slots(ArrayList xs) {
+        Object[] data = backing(xs);
+        int n = $Fns.size$(xs);
+        require(0 <= n && n <= data.length, "length");
+        for (int i = 0; i < n; i++) require(data[i] instanceof Option$some, "empty live slot");
+        for (int i = n; i < data.length; i++) require(data[i] == Option$none.INSTANCE, "retained tail");
+    }
+
+    private static void append(int n) {
+        var xs = $Fns.empty();
+        var data = backing(xs);
+        require(data.length == 0, "empty backing");
+        reset();
+        int copies = 0, expansions = 0, allocated = 0;
+        for (int i = 0; i < n; i++) {
+            $Fns.add(xs, i);
+            var prior = data;
+            data = backing(xs);
+            if (i == prior.length) {
+                require(data != prior && data.length == Math.max(1, 2 * i), "geometric growth");
+                copies += i;
+                allocated += data.length;
+                expansions++;
+                for (int j = 0; j < i; j++) require(data[j] == prior[j], "copied slot identity");
+            } else require(data == prior, "unexpected backing replacement");
+            require($Fns.size$(xs) == i + 1 && ((int) ((Option$some) data[i]).f0) == i, "appended value");
+            require(arrays == expansions && slots == allocated && initialized == allocated, "allocation");
+            require(reads == copies && writes == copies + i + 1 && bulkCopies == 0, "slot work");
+            require(wrappers == i + 1 && listCells == 0, "unexpected representation");
+        }
+        slots(xs);
+        require(copies <= 2 * n && allocated <= 4 * n, "cumulative growth work");
+        System.out.printf("array-list n=%d growth=%d moved=%d allocated=%d reads=%d writes=%d boxes=%d%n",
+                n, expansions, copies, allocated, reads, writes, wrappers);
+    }
+
+    private static void edits(int n) {
+        var xs = $Fns.withCapacity(n + 1);
+        for (int i = 0; i < n; i++) $Fns.add(xs, i);
+        Object[] data = backing(xs);
+        var left = $Fns.view(xs, 0, n);
+        var right = $Fns.view(xs, 1, n);
+        reset();
+        $Fns.set(left, 1, -1);
+        require((int) $Fns.get(right, 0) == -1, "overlap");
+        $Fns.set(xs, 1, 1);
+        $Fns.reserve(xs, n + 1);
+        require(arrays == 0 && reads == 1 && writes == 2 && bulkCopies == 0 && data == backing(xs), "point operations");
+        for (int i : new int[]{0, n / 2, n}) {
+            reset();
+            $Fns.insert(xs, i, -1);
+            require(reads == n - i && writes == n - i + 1 && arrays == 0, "insert");
+            reset();
+            require((int) $Fns.removeAt(xs, i) == -1, "removed value");
+            require(reads == n - i + 1 && writes == n - i + 1 && arrays == 0, "remove");
+            slots(xs);
+        }
+        reset();
+        $Fns.addAll(xs, xs);
+        require(arrays == 1 && reads == 2 * n && writes == 2 * n && bulkCopies == 0, "self append");
+        require(backing(xs) != data && (int) $Fns.get(left, 1) == 1, "view after growth");
+        for (int i = 0; i < 2 * n; i++) require((int) $Fns.get(xs, i) == i % n, "self append order");
+        slots(xs);
+        reset();
+        int[] calls = {0};
+        $Fns.mapInPlace(xs, item -> new Result$ok((int) item + ++calls[0]));
+        require(calls[0] == 2 * n && reads == 2 * n && writes == 2 * n &&
+                arrays == 0 && bulkCopies == 0 && listCells == 0, "in-place traversal");
+        reset();
+        $Fns.snapshot(xs);
+        require(listCells == 2 * n && reads == 2 * n && writes == 0 && arrays == 0, "explicit snapshot");
+        reset();
+        $Fns.clear(xs);
+        require(writes == 2 * n && reads == 0 && arrays == 0, "clear");
+        slots(xs);
+        $Fns.clear(xs);
+        require(writes == 2 * n, "repeated clear");
+    }
+
+    public static void main(String[] args) {
+        for (int n : new int[]{0, 1, 2, 3, 17, 257, 4096, 4097, 65537}) append(n);
+        edits(257);
+    }
+}

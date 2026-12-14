@@ -1,0 +1,127 @@
+package audit;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Random;
+import lym.abi.Pair$OO;
+import lym.collections.treemap.$Fns;
+import lym.core.List$cons;
+import lym.core.List$nil;
+import lym.core.Option$none;
+import lym.core.Option$some;
+import lym.core.Result$ok;
+import static audit.Meter.*;
+
+public final class Costs {
+    private static int comparisons;
+
+    private static void start() {
+        reset();
+        comparisons = 0;
+    }
+
+    private static int heightLimit(int size) {
+        return 2 * (31 - Integer.numberOfLeadingZeros(size + 1));
+    }
+
+    private static void point(int size, int newNodes, int allowedRotations) {
+        int h = heightLimit(size);
+        require(cells == newNodes && rotations <= allowedRotations, "new nodes and rotations");
+        require(comparisons <= 2 * h && (size == 0 || comparisons > 0), "key comparisons");
+        require(visited.size() <= 4 * h + 4 && nodeReads + nodeWrites <= 36 * h + 24, "node work");
+        require(listCells == 0 && arrays == 0 && bulkCopies == 0, "implicit collection copy");
+    }
+
+    private static void walk(int size, int materialized) {
+        require(visited.size() == size && nodeReads <= 12 * size && nodeWrites == 0, "linear walk");
+        require(cells == 0 && listCells == materialized && comparisons == 0 &&
+                arrays == 0 && bulkCopies == 0, "traversal allocation");
+    }
+
+    private static void check(int n, boolean shuffled) {
+        var keys = new ArrayList<Integer>();
+        for (int i = 0; i < n; i++) keys.add(i);
+        if (shuffled) Collections.shuffle(keys, new Random(982_451_653));
+        var tree = $Fns.empty(x -> y -> {
+            comparisons++;
+            return (int) x < (int) y;
+        });
+        int maxInsert = 0, maxLookup = 0, maxRemove = 0, maxCompared = 0;
+        int insertionRotations = 0, deletionRotations = 0, insertBoxes = 0, removeBoxes = 0;
+        int length = 0;
+        for (int key : keys) {
+            start();
+            require($Fns.put(tree, key, key) == Option$none.INSTANCE, "first insert");
+            point(length, 1, 2);
+            insertionRotations += rotations;
+            insertBoxes += wrappers;
+            maxInsert = Math.max(maxInsert, visited.size());
+            require($Fns.size$(tree) == ++length, "count after insert");
+        }
+        for (int key = -1; key <= n; key++) {
+            boolean found = 0 <= key && key < n;
+            start();
+            var value = $Fns.get(tree, key);
+            require(found ? (int) ((Option$some) value).f0 == key : value == Option$none.INSTANCE, "lookup value");
+            point(n, 0, 0);
+            require(nodeWrites == 0 && visited.size() <= heightLimit(n) && comparisons <= 2 * visited.size(),
+                    "lookup path");
+            maxLookup = Math.max(maxLookup, visited.size());
+            maxCompared = Math.max(maxCompared, comparisons);
+            if (found) {
+                start();
+                var prior = $Fns.put(tree, key, ~key);
+                require((int) ((Option$some) prior).f0 == key && $Fns.size$(tree) == n, "replacement");
+                point(n, 0, 0);
+            }
+        }
+        start();
+        int[] next = {0};
+        $Fns.forEach(tree, key -> value -> {
+            require((int) key == next[0] && (int) value == ~next[0], "traversal order");
+            next[0]++;
+            return new Result$ok(kotlin.Unit.INSTANCE);
+        });
+        require(next[0] == n, "traversal count");
+        walk(n, 0);
+        int walkReads = nodeReads;
+        start();
+        var entries = $Fns.snapshot(tree);
+        walk(n, n);
+        for (int i = 0; i < n; i++) {
+            var head = (List$cons) entries;
+            var pair = (Pair$OO) head.f0;
+            require((int) pair.f0 == i && (int) pair.f1 == ~i, "snapshot order");
+            entries = head.f1;
+        }
+        require(entries == List$nil.INSTANCE, "snapshot count");
+        start();
+        require($Fns.remove(tree, -1) == Option$none.INSTANCE, "absent removal");
+        point(n, 0, 0);
+        require(nodeWrites == 0, "absent removal writes");
+        if (shuffled) Collections.shuffle(keys, new Random(1_000_003));
+        for (int key : keys) {
+            start();
+            var prior = $Fns.remove(tree, key);
+            require((int) ((Option$some) prior).f0 == ~key, "removed value");
+            point(length, 0, 3);
+            deletionRotations += rotations;
+            removeBoxes += wrappers;
+            maxRemove = Math.max(maxRemove, visited.size());
+            require($Fns.size$(tree) == --length, "count after removal");
+        }
+        if (n >= 256) require(insertionRotations > 0 && deletionRotations > 0, "missing rotation counters");
+        System.out.printf("tree-map n=%d order=%s maxDistinct(insert,get,remove)=%d,%d,%d " +
+                "maxGetComparisons=%d rotations(insert,remove)=%d,%d forEachLoads=%d " +
+                "nodes=%d boxes(insert,remove)=%d,%d%n",
+                n, shuffled ? "shuffled" : "ascending", maxInsert, maxLookup, maxRemove,
+                maxCompared, insertionRotations, deletionRotations, walkReads, n, insertBoxes, removeBoxes);
+    }
+
+    public static void main(String[] args) {
+        for (int n : new int[]{0, 1, 2, 3, 17, 256, 4096, 16384}) {
+            check(n, false);
+            check(n, true);
+        }
+    }
+}

@@ -15,6 +15,15 @@ The script republishes two variants in different directories. A compatible chang
 
 A second variant weakens the result guarantee of `size()` while preserving every public JVM method descriptor. The list implementation of `addAll` relies on this guarantee, so the variant reads the same counter directly inside the class. The variant must publish successfully and fail to link to the original client. With the project, version, cache, and client sources unchanged, a source check must also reject the client's postcondition. Restoring the compatible version must pass the interface selection and trust checks.
 
+## Execution costs
+
+The script uses the JDK 28 Class-File API to [instrument a temporary copy](../../tests/installed-toolchain/collections/Meter.java). The separate client runs and relinks the original publication. Counts cover executed JVM instructions in the library and its local workers. They exclude the test harness and do not measure physical allocation bytes after JIT optimization. Probe time includes counters and assertions.
+
+- The [list probe](../../tests/installed-toolchain/collections/array-list/Costs.java) starts at capacity zero, excluding the initial empty allocation. It checks slot identities, reads, writes, initializations, backing replacements and `some` allocations at each append. It also checks overlapping views, in-place mapping, edits at three positions, self-append, snapshots, and clearing unused slots. Appending 65,537 items took 18 expansions, moved 131,071 items and initialized 262,143 slots without a second bulk copy.
+- The [tree probe](../../tests/installed-toolchain/collections/tree-map/Costs.java) uses ascending and seeded shuffled keys. Each insertion of a new key allocates one tree node. Replacements, lookups, deletions and walks allocate none. The probe counts distinct nodes read by identity, field loads and stores, comparisons, rotations and `some` allocations separately. With 16,384 keys, the largest lookup touched 26 and 17 distinct nodes, respectively. Both `forEach` walks loaded 98,303 node fields and built no list. Each explicit snapshot allocated 16,384 list cells.
+
+The measurements cover finite inputs. The host probes use JVM entry points with valid arguments. Independent Lym clients still undergo source and contract checking.
+
 ## ArrayList
 
 [Implementation](array-list/stdlib/lym/collections/arraylist/ArrayList.lym) · [Client](array-list-client/src/app/Main.lym) · [Expected results](../../tests/installed-toolchain/collections/array-list/Expected.json)

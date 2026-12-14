@@ -45,6 +45,35 @@ def check_representation(name, compiler, launcher, provider, directory, environm
     print(f"{name} representation checks compiled in {compiled:.2f}s, ran in {executed:.2f}s ({expected})", flush=True)
 
 
+def check_costs(name, library, launcher, directory, environment):
+    """Probe a separate copy. The launcher and relinker use the exact original bytes."""
+    output = directory / "probes"
+    output.mkdir()
+    runtime = launcher.resolve().parent.parent / "lib"
+    classpath = os.pathsep.join(map(str, (output, library, runtime / "*")))
+
+    def jdk(command):
+        home = environment.get("JAVA_HOME")
+        executable = command + (".exe" if os.name == "nt" else "")
+        path = (Path(home) / "bin" / executable) if home else shutil.which(executable)
+        if not path or not Path(path).is_file():
+            raise RuntimeError(f"JDK 28 is required for {command}")
+        return path
+
+    _, compiled = run(jdk("javac"), [
+        "--enable-preview", "--release", "28", "-d", str(output), "-cp", classpath,
+        str(TESTS / "Meter.java"), str(TESTS / name / "Costs.java"),
+    ], directory, environment)
+    args = ["--enable-preview", "-Xmx512m", "-cp", classpath]
+    _, instrumented = run(jdk("java"), args + ["audit.Meter", str(library), str(output)], directory, environment)
+    counts, executed = run(jdk("java"), args + ["audit.Costs"], directory, environment)
+    if not counts or any(not line.startswith(name + " n=") for line in counts):
+        raise RuntimeError(f"unexpected {name} instruction counts {counts}")
+    print(*counts, sep="\n", flush=True)
+    print(f"{name} probe compiled in {compiled:.2f}s, transformed in {instrumented:.2f}s, "
+          f"ran in {executed:.2f}s", flush=True)
+
+
 def alternative(name, body):
     # The source of a private implementation may change while the interface stays fixed.
     if name == "array-list":
@@ -221,6 +250,7 @@ def check_collection(name, compiler, launcher, directory):
     executed = execute(launcher, program, client, consumer, expected)
     print(f"{name} client compiled in {compiled:.2f}s and ran {len(expected)} cases in {executed:.2f}s", flush=True)
 
+    check_costs(name, release / descriptor["jvm"], launcher, directory, env)
     variants = check_replacements(name, compiler, launcher, directory, env, release, descriptor, identity, program, expected)
     check_cache(name, compiler, client, consumer, release, descriptor, identity, variants)
 
