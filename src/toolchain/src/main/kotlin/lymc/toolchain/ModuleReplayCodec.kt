@@ -132,6 +132,15 @@ internal val DeclarationCandidate.replayName: LName get() = when (this) {
     is DeclarationCandidate.EffectProgram -> definition.name
 }
 
+/** Read a bounded graph in place when the caller owns the complete authenticated payload. */
+internal fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
+    val size = readCount(available() - Int.SIZE_BYTES)
+    if (payload == null) return DataInputStream(ByteArray(size).also(::readFully).inputStream())
+    val section = payload.inputStream(payload.size - available(), size)
+    skipNBytes(size.toLong())
+    return DataInputStream(section)
+}
+
 /** Encodes installation inputs, including the untrusted proof terms to recheck. */
 internal object ModuleReplayCodec {
     const val maxBytes = 64 * 1024 * 1024
@@ -184,16 +193,6 @@ internal object ModuleReplayCodec {
             metadata.writeTo(this)
         }
         return bytes.toByteArray()
-    }
-
-    // Bound each graph independently. A bundled record already owns the complete
-    // authenticated payload, so both graphs can be read in place.
-    private fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
-        val size = readCount(available() - Int.SIZE_BYTES)
-        if (payload == null) return DataInputStream(ByteArray(size).also(::readFully).inputStream())
-        val section = payload.inputStream(payload.size - available(), size)
-        skipNBytes(size.toLong())
-        return DataInputStream(section)
     }
 
     fun decodeBundled(input: DataInputStream, payload: ByteArray, origin: PreludeOrigin): List<ModuleReplayStep> {

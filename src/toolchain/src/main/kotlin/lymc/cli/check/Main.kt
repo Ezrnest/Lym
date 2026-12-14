@@ -26,7 +26,7 @@ import lymc.toolchain.measurePhase
 
 val logicUsage: String = """
     lymc check [--work] [--reads] [--json] [--cold] [--timings] [--project DIR | SOURCE...]
-    lymc publish --output FILE [--cold] [--project DIR | SOURCE...]
+    lymc publish --output FILE [--cold] [--timings] [--project DIR | SOURCE...]
     lymc lookup NAME [--project DIR | SOURCE]
     lymc goal LINE COLUMN SOURCE [--project DIR]
       Use --source-root DIR for source inputs and --library FILE SHA256 to select a library.
@@ -108,7 +108,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 arg == "--reads" && action == "check" -> reportReads = true
                 arg == "--json" && action == "check" -> json = true
                 arg == "--cold" && (action == "check" || action == "publish") -> cold = true
-                arg == "--timings" && action == "check" -> timings = CompilationTimings(err)
+                arg == "--timings" && (action == "check" || action == "publish" || replay || exportProof) -> timings = CompilationTimings(err)
                 arg == "--tactic-budget" && !replay -> {
                     tacticLimits = try {
                         readTacticBudget(tail, tacticLimits)
@@ -142,7 +142,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
         if (exportProof) {
             val destination = output ?: run { err.println(usage); return 2 }
             if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
-            val receipt = CompilationSession.forProject(libraries, null, tacticLimits = limits).use { session ->
+            val receipt = CompilationSession.forProject(libraries, null, timings = timings, tacticLimits = limits).use { session ->
                 session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication)
             }
             out.println("exported proof ${receipt.target}")
@@ -152,7 +152,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
         }
         if (action == "publish") {
             val destination = output ?: run { err.println(usage); return 2 }
-            val publication = CompilationSession.forProject(libraries, extension, persist = !cold, tacticLimits = limits).use { session ->
+            val publication = CompilationSession.forProject(libraries, extension, persist = !cold, timings = timings, tacticLimits = limits).use { session ->
                 if (projectPlan == null) session.publishInterface(files, roots, destination, module = module)
                 else session.publishProjectInterface(projectPlan, destination, module = module)
             }
@@ -216,9 +216,14 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             val target = if (sourceLookup) checkNotNull(result.sourceLookup) else result.selectExport(symbol)
             val spelling = target.name.sourceDeclarationSpelling()
             val local = if (target.name in target.owner.exports) null else target.owner.localDeclarationEvidence(target.name)
-            val audit = if (reportDependencies) target.owner.replayDependencies(target.name) else null
+            val audit = if (replay) timings.measurePhase("proof-replay") {
+                if (reportDependencies) target.owner.replayDependencies(target.name)
+                else {
+                    target.owner.replay(target.name)
+                    null
+                }
+            } else null
             if (replay) {
-                if (audit == null) target.owner.replay(target.name)
                 out.println("replayed $spelling")
                 if (audit != null) {
                     out.println("certificates=${audit.certificates.size}")

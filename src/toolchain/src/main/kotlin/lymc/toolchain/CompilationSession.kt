@@ -257,8 +257,8 @@ class CompilationSession internal constructor(
         }
 
         /** No local snapshots, project discovery or execution materials participate in an audit. */
-        internal fun forProofAudit(records: List<PublishedLogicLibrary>): CompilationSession =
-            CompilationSession(replayCache = null, bundledPrelude = PreludeOrigin.SOURCE,
+        internal fun forProofAudit(records: List<PublishedLogicLibrary>, timings: CompilationTimings?): CompilationSession =
+            CompilationSession(replayCache = null, bundledPrelude = PreludeOrigin.SOURCE, timings = timings,
                 sharedSourcePrelude = checkedSourcePrelude.takeIf { expandedToolchain }).apply {
                 selectedLibraries = selectLibraries(records)
             }
@@ -520,7 +520,7 @@ class CompilationSession internal constructor(
             project = project, standardLibrarySources = standardLibrarySources) { compilation ->
             checkpoint()
             check(!closed) { "compilation session is closed" }
-            finish(capture, destination, compilation)
+            timings.measurePhase("publication") { finish(capture, destination, compilation) }
         }
     }
 
@@ -643,7 +643,7 @@ class CompilationSession internal constructor(
                     requireCurrent()
                     moveOutput()
                 } else {
-                    val published = artifacts.publish(::requireCurrent, moveOutput)
+                    val published = timings.measurePhase("cache-publish") { artifacts.publish(::requireCurrent, moveOutput) }
                     result.recordCachePublication(published, artifacts.failures())
                 }
             }

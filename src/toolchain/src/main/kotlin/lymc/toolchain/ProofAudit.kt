@@ -20,23 +20,19 @@ internal data class ProofAuditReport(
 /** Additional proofs may discharge assumptions but never supply or replace the customer's logical environment. */
 internal fun verifyProof(
     target: String, input: ProofInput, additions: List<ProofInput>, complete: Boolean,
+    timings: CompilationTimings?,
 ): ProofAuditReport {
-    val root = ProofAttachment.read(input)
+    val root = timings.measurePhase("proof-read") { ProofAttachment.read(input) }
     if (root.target.value != target) throw LogicInputError("proof is for '${root.target}', expected '$target'")
     val attachments = linkedMapOf(root.target to root)
     for (extra in additions) {
-        val proof = ProofAttachment.read(extra)
+        val proof = timings.measurePhase("proof-read") { ProofAttachment.read(extra, root) }
         if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
-        for ((identity, logic) in proof.interfaces) {
-            if (!logic.contentEquals(root.interfaces[identity])) {
-                throw LogicInputError("mismatched publication ${identity.hex} for '${proof.target}'")
-            }
-        }
     }
-    val records = root.interfaces.map { (identity, logic) ->
-        PublishedLogicLibrary.forProofAudit(input.file, identity, logic)
+    val records = timings.measurePhase("proof-interfaces") {
+        root.interfaces.map { (identity, logic) -> PublishedLogicLibrary.forProofAudit(input.file, identity, logic) }
     }
-    return CompilationSession.forProofAudit(records).use { session ->
+    return CompilationSession.forProofAudit(records, timings).use { session ->
         val checked = session.checkLibraryFor(target)
         val selected = checked.selectExport(target)
         if (selected.name != root.target) throw LogicInputError("expected the original declaration '$target'")
@@ -62,7 +58,7 @@ internal fun verifyProof(
             if (proof.publication.hex != publication || proof.rules != owner.kernelRules.sorted()) {
                 throw LogicInputError("wrong publication or kernel rules for '$name'")
             }
-            val result = owner.verifyTheoremEvidence(name, proof.evidence)
+            val result = timings.measurePhase("proof-evidence") { owner.verifyTheoremEvidence(name, proof.evidence) }
             // Private lemmas have scope only inside this check. They cannot discharge
             // another publication's obligation, even if an attachment reuses a spelling.
             for (theorem in result.verified) {
@@ -73,7 +69,7 @@ internal fun verifyProof(
             reported.putAll(result.reportedAxioms)
             val prefix = paths[name].orEmpty().dropLast(1)
             for ((endpoint, path) in result.dependencyPaths) {
-                paths.getOrPut(endpoint) { prefix + path }
+                if (endpoint !in paths) paths[endpoint] = prefix + path
             }
             for (dependency in result.opaque) {
                 if (dependency !in required) {
