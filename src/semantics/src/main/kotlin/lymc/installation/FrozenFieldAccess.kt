@@ -341,6 +341,7 @@ internal fun checkedAccessPolicy(
 
 internal fun fieldAccessGoal(
     kernel: LymKernel, linkedWorkers: CheckedLinkedWorkers, policy: CheckedAccessPolicy, accessor: (LName) -> LName,
+    callbackPolicies: Map<Int, CheckedAccessPolicy>,
 ): FieldAccessGoal {
     val body = linkedWorkers.body
     val sir = linkedWorkers.sir
@@ -354,8 +355,8 @@ internal fun fieldAccessGoal(
     if (sir.measure != null && body.recursiveSlots.isNotEmpty()) {
         return measuredFieldAccessGoal(kernel, pathContext, linkedWorkers, policy, accessor)
     }
-    val linked = if (body.registeredCalls.isEmpty() && body.factorySlots.isEmpty()) null else
-        LinkedFieldAccess.prepare(pathContext, linkedWorkers, accessor)
+    val linked = if (body.registeredCalls.isEmpty() && body.factorySlots.isEmpty() && callbackPolicies.isEmpty()) null else
+        LinkedFieldAccess.prepare(pathContext, linkedWorkers, accessor, callbackPolicies = callbackPolicies)
     val context = linked?.context ?: pathContext
     val added = context.size - bodyContext.size
     val system = linkedWorkers.systemAt(context)

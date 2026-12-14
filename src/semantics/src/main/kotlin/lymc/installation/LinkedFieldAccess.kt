@@ -37,21 +37,24 @@ internal class RecursiveAccessHypothesis(
     val target: LName, val policy: CheckedAccessPolicy, val slot: Int, val typeSlots: List<Int>,
 )
 
+private class CallbackAccess(val invocation: CallbackInvocation, val policy: CheckedAccessPolicy)
+
 internal class LinkedFieldAccess private constructor(
     val calls: LinkedWorkerCalls,
     val requirements: LinkedWorkerRequirements,
     private val registry: LinkedProofRegistry,
     private val accessor: (LName) -> LName,
     private val qualifierKeys: Set<LymTerm>,
+    val context: CoreContext,
+    private val callbacks: Map<Int, CallbackAccess>,
     private val recursive: RecursiveAccessHypothesis? = null,
 ) {
-    val context = calls.context
     private val rank = registry.rank
 
     fun observesQualifier(key: LymTerm): Boolean = key in qualifierKeys
 
     fun underInduction(hypothesis: RecursiveAccessHypothesis): LinkedFieldAccess =
-        LinkedFieldAccess(calls, requirements, registry, accessor, qualifierKeys, hypothesis)
+        LinkedFieldAccess(calls, requirements, registry, accessor, qualifierKeys, context, callbacks, hypothesis)
 
     fun parametersAt(scope: CoreContext, operands: List<LymTerm>): List<LymTerm> =
         operands.take(3) + listOf(registry.tableAt(scope), registry.baseAt(scope))
@@ -77,7 +80,7 @@ internal class LinkedFieldAccess private constructor(
                 parameters, listOf(reads, writes, heapFacts.required)) { inner, rest, opened ->
                 val depth = inner.size - scope.size
                 proveTail(inner, operands.mapAccessOperands { it.weaken(depth) }, rest, heapFacts.map { it.weaken(depth) },
-                    LinkedFieldAccess(calls, requirements, opened, accessor, qualifierKeys, recursive))
+                    LinkedFieldAccess(calls, requirements, opened, accessor, qualifierKeys, context, callbacks, recursive))
             }
         }
         val reply = bind.reply
@@ -92,7 +95,16 @@ internal class LinkedFieldAccess private constructor(
         val method = bind.invocation as? EffectProofInvocation.Bound
         val selected = method?.let { registry.invocation(scope, system, error, it, FactoryWorkerGuarantee.ACCESS) }
         val invocation = bind.invocation
-        val child = if (invocation is EffectProofInvocation.Recursive) {
+        val child = if (invocation is EffectProofInvocation.Callback) {
+            val access = callbacks[invocation.parameter]
+                ?: throw CoreKernelException("callback invocation needs its actual #reads/#modifies evidence")
+            val actual = access.invocation.actual(scope, invocation, accessor)
+            instantiateCallAccess(kernel, scope, system, LName("callback"), access.policy, actual.values, actual.generics,
+                emptyMap(), registry.universe, heapFacts, reads, writes, facts) { frozen, terms ->
+                val law = frozen.fold(access.invocation.apply(scope, actual), LymTerm::App)
+                accessAtCall(computation, terms, law)
+            }
+        } else if (invocation is EffectProofInvocation.Recursive) {
             val hypothesis = recursive?.takeIf { it.target == invocation.target }
                 ?: throw CoreKernelException("recursive call to '${invocation.target}' needs an access induction premise")
             val descent = invocation.descent
@@ -183,12 +195,12 @@ internal class LinkedFieldAccess private constructor(
     companion object {
         fun prepare(
             initial: CoreContext, linkedWorkers: CheckedLinkedWorkers, accessor: (LName) -> LName,
-            requiresWorkerSelection: Boolean = false,
+            requiresWorkerSelection: Boolean = false, callbackPolicies: Map<Int, CheckedAccessPolicy> = emptyMap(),
         ): LinkedFieldAccess {
             val body = linkedWorkers.body
             val factoryAccess = body.calls.directSites.filterIsInstance<SirEffectTerminator.InvokeBound>().mapTo(linkedSetOf()) { it.target }
             val requirements = LinkedWorkerRequirements(body.registeredCalls.keys.toList(), body.factorySlots.keys.toList(),
-                factoryAccess = factoryAccess, requiresWorkerSelection = requiresWorkerSelection)
+                factoryAccess = factoryAccess, requiresWorkerSelection = requiresWorkerSelection, callbackAccess = callbackPolicies.keys)
             val calls = LinkedWorkerCalls.prepare(initial, linkedWorkers, requirements, accessor) { _, reference, callee ->
                 linkedInvocationAccessType(reference, callee, accessor)
             }
@@ -196,7 +208,21 @@ internal class LinkedFieldAccess private constructor(
             val qualifierKeys = targets.flatMapTo(mutableSetOf()) { target ->
                 linkedWorkers.callees[target]?.accessPolicy?.prefixes.orEmpty().map { it.path.field.key }
             }
-            return LinkedFieldAccess(calls, requirements, calls.registry(), accessor, qualifierKeys)
+            var scope = calls.context
+            val callbacks = callbackPolicies.mapValues { (parameter, policy) ->
+                val invocation = CallbackInvocation(scope, linkedWorkers, parameter)
+                val at = invocation.entered
+                val signature = listOf(invocation.system, invocation.error, invocation.reply, calls.tableAt(at), calls.baseAt(at))
+                val types = invocation.decoded.generics
+                val data = invocation.decoded.values
+                val boundary = policy.boundary
+                val law = boundary.invocationLaw(body.workUniverse, signature, invocation.program, data, types,
+                    boundary.selectorTypesAt(types, data))
+                scope = scope.extend("callbackAccess", invocation.quantify(law))
+                policy.prefixes.mapTo(qualifierKeys) { it.path.field.key }
+                CallbackAccess(invocation, policy)
+            }
+            return LinkedFieldAccess(calls, requirements, calls.registry(), accessor, qualifierKeys, scope, callbacks)
         }
     }
 }

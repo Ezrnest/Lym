@@ -57,6 +57,7 @@ internal class LinkedWorkerRequirements(
     val measuredCalls: Set<EffectCallInstance> = emptySet(),
     val measuredCompletionCalls: Set<EffectCallInstance> = emptySet(),
     val callbackCreationLaws: Boolean = false,
+    val callbackAccess: Set<Int> = emptySet(),
 )
 
 internal sealed interface FactoryWorkerGuarantee {

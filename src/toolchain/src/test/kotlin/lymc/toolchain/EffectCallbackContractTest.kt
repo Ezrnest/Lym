@@ -19,6 +19,61 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun eachInvocationMustFitTheCallersActualReadAndWriteRanges() {
+        val file = root.resolve("access").createDirectories().resolve("Library.lym")
+        val source = """
+            package access
+            import lym.core.*
+            public class Cell(var value: Nat, var other: Nat)
+            public type Change = fun(x: Cell): Nat #nothrow #reads {x.value} #modifies {x.value}
+            public fun both(a: Cell, b: Cell, op: Change): Nat #nothrow
+                #reads {a.value, b.value} #modifies {a.value, b.value} {
+                val n = op(a)
+                return op(b)
+            }
+            public fun again(c: Cell, d: Cell, op: Change): Nat #nothrow #reads {c.value} #modifies {c.value} {
+                val alias = c
+                val n = op(alias)
+                return op(c)
+            }
+            public fun captured(a: Cell, b: Cell, f: fun(x: Nat): Nat #nothrow #terminating
+                #reads {a.value} #modifies {b.value} #ensures { result == x }, n: Nat): Nat
+                #nothrow #terminating #reads {a.value} #modifies {b.value} #ensures { result == n } = f(f(n))
+            public fun inspect(c: Cell, f: fun(): Nat #nothrow #modifies {}): Nat #nothrow #modifies {} = f()
+            public fun forward(c: Cell, op: Change): Nat #nothrow #reads {c.value} #modifies {c.value} =
+                both(c, c, op)
+            public fun unused(c: Cell, f: fun(): Nat #nothrow): Nat #nothrow #reads {} #modifies {} = 0
+            public fun same(n: Nat, f: fun(x: Nat): Nat #nothrow #reads {} #modifies {}
+                #requires static { exact: x == n }): Nat #nothrow #reads {} #modifies {} = f(n)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val snapshot = root.resolve("access.snapshot")
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            Files.delete(file)
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use {
+                val checked = it.checkLibraryFor("access.both").selectExport("access.both")
+                val replay = checked.owner.replayDependencies(checked.name)
+                assertContains(replay.certificates.keys, checked.name.child("\$dataAccess"))
+                assertEquals(emptySet(), replay.axioms)
+            }
+            for (bad in listOf(
+                source.replace("#reads {a.value, b.value}", "#reads {a.value}"),
+                source.replace("#modifies {a.value, b.value}", "#modifies {a.value}"),
+                source.replace("val alias = c", "val alias = d"),
+                source.replace("#reads {a.value} #modifies {b.value} #ensures { result == n }",
+                    "#reads {b.value} #modifies {a.value} #ensures { result == n }"),
+                source.replace("fun(): Nat #nothrow #modifies {}", "fun(): Nat #nothrow"),
+                source.replace("#reads {x.value}", "#reads {x.other}"),
+                source.replace("#modifies {x.value}", "#modifies {x.other}"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#reads/#modifies")
+            }
+        }
+    }
+
     @Test fun repeatedCompletionUsesEachSelectedHandleAndTheReachedHeap() {
         val file = root.resolve("finish").createDirectories().resolve("Library.lym")
         val source = """

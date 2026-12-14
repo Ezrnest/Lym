@@ -25,6 +25,9 @@ private val rank = listOf(level(0))
 
 internal fun checkEffectLinkAccess(image: EffectDispatchImage, body: EffectLinkBody): CheckedLinkedAccess {
     val access = checkNotNull(image.entry.dataAccess)
+    if (access.linked?.callbackAccess?.isNotEmpty() == true) {
+        throw CoreKernelException("standalone access checking for '${image.entry.sir.name}' needs registered callback arguments")
+    }
     if (access.virtualAdmissions.isNotEmpty()) {
         throw CoreKernelException("standalone access checking for '${image.entry.sir.name}' needs its actual virtual receiver receipts")
     }

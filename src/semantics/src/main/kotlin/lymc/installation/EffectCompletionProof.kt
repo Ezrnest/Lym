@@ -872,8 +872,7 @@ private fun linkedCompletionEntryLaw(
 }
 
 private class CallbackHeapLaw(
-    val slot: Int, val first: Int, val parameter: Int, val shape: EffectCallbackType.Shape,
-    val objects: CompletionObjectSignature, val posts: CompletionCallPosts, val type: LymTerm,
+    val invocation: CallbackInvocation, val objects: CompletionObjectSignature, val posts: CompletionCallPosts, val type: LymTerm,
 )
 
 /** Use exactly the invoking worker's type arguments and preceding values. The heap
@@ -884,10 +883,7 @@ private fun callbackHeapLaw(
     accessor: (LName) -> LName, layouts: HeapObservationLayouts, record: (SirHeapPost) -> Unit, runProof: RunProof,
 ): CallbackHeapLaw {
     val body = workers.body
-    val first = body.context.size - body.arguments.workerDomains.size
-    val prefix = (first until first + parameter).map(scope::termAt)
-    val types = body.typeSlots.map(scope::termAt)
-    val shape = checkNotNull(body.arguments.callbackShapeAt(parameter, prefix, types))
+    val callback = CallbackInvocation(scope, workers, parameter)
     val clauses = declaration.contractPosts((0 until parameter).reversed().map(::bound)).map {
         when (it) {
             is SirValuePost -> SirHeapPost(emptyList(), it.proposition)
@@ -903,26 +899,15 @@ private fun callbackHeapLaw(
     val entries = receivers.associateWith { position ->
         admissions.layoutOf(inputs[position]) ?: throw CoreKernelException("callback observation needs a known receiver layout")
     }
-    val domains = shape.parameterTypes + shape.requirements.map { it.proposition }
-    val entered = domains.fold(scope) { at, domain -> at.extend(null, domain) }
-    val operands = domains.indices.reversed().map(::bound)
-    val opened = shape.weaken(domains.size)
-    val packet = opened.pack(operands)
-    val reply = opened.resultAt(packet)
+    val entered = callback.entered
+    val reply = callback.reply
     val returned = if (clauses.any { it.observesResult }) admissions.layoutOf(reply) else null
     val objects = CompletionObjectSignature(entries, returned, emptyMap())
-    val argumentCount = parameter + shape.parameterTypes.size
-    val decoded = EffectCallPacketArguments(body.typeSlots.map(entered::termAt),
-        (first until first + parameter).map(entered::termAt) + operands, 0, argumentCount, argumentCount)
-    val world = workers.systemAt(entered)
-    val error = workers.errorAt(entered)
-    val program = opened.invoke(body.workUniverse, world, error, entered.termAt(first + parameter), packet)
-    val invocation = HeapCompletionInvocation(program, decoded, reply, reply, null)
-    val machine = linkedCompletionMachine(world, error, body.workUniverse,
+    val invocation = HeapCompletionInvocation(callback.program, callback.decoded, reply, reply, null)
+    val machine = linkedCompletionMachine(callback.system, callback.error, body.workUniverse,
         CompletionLink(null, calls.tableAt(entered), calls.baseAt(entered)), runProof)
     val entry = linkedHeapCompletionEntryLaw(kernel, entered, machine, invocation, objects, admissions, accessor, posts)
-    return CallbackHeapLaw(scope.size, first, parameter, shape, objects, posts,
-        domains.foldRight(entry) { domain, tail -> LymTerm.Pi(domain, tail) })
+    return CallbackHeapLaw(callback, objects, posts, callback.quantify(entry))
 }
 
 private fun linkedHeapCompletionLaw(
@@ -2688,17 +2673,11 @@ private class EffectCompletionProof(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm,
         site: EffectProofInvocation.Callback, law: CallbackHeapLaw, before: CompletionState, target: RequiredCompletion,
     ): LymTerm {
-        val handle = law.first + law.parameter
-        if (site.handle != scope.termAt(handle)) reject("callback postcondition needs the actual parameter handle")
-        val prefix = (law.first until handle).map(scope::termAt)
-        val shape = law.shape.weaken(scope.size - law.slot)
-        val data = site.actualArguments
-        val operands = if (shape.requirements.isEmpty()) data else
-            data + shape.unpack(site.argument, checkNotNull(argumentAccessor)).drop(data.size)
-        val known = callPositions(scope, machine, before, "callback", prefix + data, law.objects.entries)
+        val actual = law.invocation.actual(scope, site, checkNotNull(argumentAccessor))
+        val known = callPositions(scope, machine, before, "callback", actual.values, law.objects.entries)
         val readiness = callReadiness(machine, before, known, law.posts)
-        val completed = (operands + listOf(before.value, growthFor(scope, machine, before)) + readiness)
-            .fold(scope.termAt(law.slot), LymTerm::App)
+        val completed = (listOf(before.value, growthFor(scope, machine, before)) + readiness)
+            .fold(law.invocation.apply(scope, actual), LymTerm::App)
         val returned = law.objects.result?.let { callResultPosition(scope, machine, it, result) }
         val observation = observedExit(scope, machine, completed, law.posts, known, returned)
         return composeInvocationAtExit(scope, machine, result, program, before, target, completed, observation)

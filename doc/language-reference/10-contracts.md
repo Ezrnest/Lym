@@ -281,7 +281,9 @@ public fun use(c: Cell): Nat #nothrow =
 
 给 `run` 也加上 `#terminating` 时，外层证明会使用 `op` 在实际句柄、实参与当前堆上的完成保证。这个条件在每次调用时分别实例化。若只保留 `#nothrow` 或后件，调用可能永远不返回，外层不能据此承诺终止。正常返回和异常退出都属于完成。局部创建的回调还要从实际登记的工作体取得证据。[连续调用、异常和局部选择](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
-当前已核验绑定时的对象与字段路径。回调类型中的索引区间和外层程序依靠回调签名建立自身的访问范围仍待接通。
+给 `run` 声明 `#reads {c.value} #modifies {c.value}` 时，`op(c)` 的读写上界恰好满足这两项约束。若再以另一个参数 `d` 调用 `op(d)`，外层也须许可 `d.value`，或证明这些访问已在现有范围内。调用前保存的 `val alias = c` 仍指向同一对象。没有调用的参数无需提供访问证明。
+
+这种证明以实际传入的句柄满足其公开范围为条件。单独检查一个开放入口，没有已登记的回调实参时，无法得到无条件的链接证明。回调类型中的索引区间和带读写范围的函数内部创建回调仍待接通。
 
 ### 部分应用作为程序回调
 

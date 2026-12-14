@@ -95,7 +95,7 @@ internal fun linkedFactoryWorkerAccessType(
         program, data.map { it.weaken(added) }, emptyList(), selectorTypes)
 }
 
-private fun LinkedAccessBoundary.invocationLaw(
+internal fun LinkedAccessBoundary.invocationLaw(
     universe: CoreLevel, parameters: List<LymTerm>, program: LymTerm, arguments: List<LymTerm>, typeArguments: List<LymTerm>,
     selectorTypes: List<LymTerm>, levels: Map<Int, CoreLevel> = emptyMap(),
 ): LymTerm {

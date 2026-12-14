@@ -53,7 +53,7 @@ class EffectGroupContractJvmTest {
             import lym.core.*
             public class Counter(var value: Nat)
             public fun twice(c: Counter, f: fun(x: Nat): Nat #nothrow $completion $footprint
-                #ensures { c.value == Nat.Succ(old(c.value)) } #ensures { result == x }, n: Nat): Nat #nothrow $completion
+                #ensures { c.value == Nat.Succ(old(c.value)) } #ensures { result == x }, n: Nat): Nat #nothrow $completion $footprint
                 #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } #ensures { result == n } = f(f(n))
         """.trimIndent())
         val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"), listOf("cells.twice"))

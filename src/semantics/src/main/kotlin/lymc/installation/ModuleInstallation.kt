@@ -3426,7 +3426,8 @@ class InstallationTransaction internal constructor(
         if (callbackBindings.isNotEmpty() || invokesCallback || adaptsCallback) {
             val observesInvocationResult = postconditions.all { it is SirValuePost || it is SirHeapPost } &&
                 (terminating || !adaptsCallback)
-            if (sir.pure || boundedAccess != null || postconditions.isNotEmpty() && !observesInvocationResult) {
+            val unsupportedAccess = boundedAccess != null && (callbackBindings.isNotEmpty() || adaptsCallback)
+            if (sir.pure || unsupportedAccess || postconditions.isNotEmpty() && !observesInvocationResult) {
                 throw CoreKernelException("program '${sir.name}' needs checked contract composition for callback bindings and calls")
             }
             compilerReferences.addAll(listOf(EffectCore.bind, EffectBoundMethod.factory,
@@ -3818,15 +3819,16 @@ class InstallationTransaction internal constructor(
         val provesTermination = terminating || localFactoryCompletion
         val source = CheckedEffectInterface(kernel, sir, body, noThrow, boundedAccess, postconditions,
             terminating = provesTermination, exceptions = declaredErrors, errorBound = publicErrorBound)
-        val accessPolicy = boundedAccess?.let { access ->
+        fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess): CheckedAccessPolicy {
             val owner = memberOwner.takeUnless { exported }
-            checkedAccessPolicy(kernel, sir.parameterTypes, access, workUniverse = body.workUniverse,
+            return checkedAccessPolicy(kernel, parameters, access, workUniverse = body.workUniverse,
                 typeParameters = sir.arguments.typeParameters, indexedAt = ::findIndexedObject,
                 receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = true) }) { context, identity, type ->
                 findNominalField(identity, type, owner, context = context) ?: throw CoreKernelException(
                     "no checked field '${identity.owner}.${identity.spelling}' in field contract")
             }
         }
+        val accessPolicy = boundedAccess?.let { accessPolicyFor(sir.parameterTypes, it) }
         if (virtualMember != null) checkVirtualInterface(checkNotNull(memberOwner), virtualMember.first, source, accessPolicy, virtualMember.second)
         val needsCompletion = provesTermination || body.proofPoints.hasHeapProof
         if (supplied != null && ((supplied.termination != null) != needsCompletion ||
@@ -3844,7 +3846,14 @@ class InstallationTransaction internal constructor(
             supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, boundedAccess, jointValueClaims) else null
         val termination = completion?.termination
         val dataAccess = accessPolicy?.let {
-            certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess)
+            val invoked = body.calls.callbackInvocations.values.mapNotNullTo(sortedSetOf()) { site -> site.parameter }
+            val callbackPolicies = invoked.associateWith { parameter ->
+                val shape = body.arguments.callbackParameters.getValue(parameter)
+                val contract = shape.bounds?.access((0 until parameter).reversed().map(::bound))
+                    ?: throw CoreKernelException("program '${sir.name}' needs a #reads/#modifies bound for callback argument ${parameter + 1}")
+                accessPolicyFor(sir.parameterTypes.take(parameter) + shape.parameterTypes, contract)
+            }
+            certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess, callbackPolicies)
         }
         // A straight-line implementation may need a local receipt even when its
         // public #throws admits more exits. Keep the public signature unchanged.
@@ -4459,7 +4468,7 @@ class InstallationTransaction internal constructor(
 
     private fun certifyDataAccess(
         proofKernel: LymKernel, linkedWorkers: CheckedLinkedWorkers, policy: CheckedAccessPolicy,
-        compilerReferences: Set<LName>, supplied: LymTerm?,
+        compilerReferences: Set<LName>, supplied: LymTerm?, callbackPolicies: Map<Int, CheckedAccessPolicy>,
     ): EffectAccessCertificate {
         val sir = linkedWorkers.sir
         val name = sir.name.child("\$dataAccess")
@@ -4478,7 +4487,8 @@ class InstallationTransaction internal constructor(
             val virtual = (linkedWorkers.body.calls.virtualCalls.map { it.call } +
                 forwarded.values.flatMap { it.admissions }.map { it.call }).distinct()
                 .associateWith(::checkedVirtualAccess)
-            val policies = listOf(policy) + linkedWorkers.callees.values.mapNotNull { it.accessPolicy } + virtual.values.map { it.policy }
+            val policies = listOf(policy) + callbackPolicies.values +
+                linkedWorkers.callees.values.mapNotNull { it.accessPolicy } + virtual.values.map { it.policy }
             for (known in policies) {
                 for (address in known.rootAddresses) references.addAll(termDependencies(address, null))
                 for (field in known.fields.values) {
@@ -4490,7 +4500,7 @@ class InstallationTransaction internal constructor(
                 }
             }
             val accessor = effectArgumentAccessor(references)
-            val goal = if (virtual.isEmpty()) fieldAccessGoal(proofKernel, linkedWorkers, policy, accessor) else {
+            val goal = if (virtual.isEmpty()) fieldAccessGoal(proofKernel, linkedWorkers, policy, accessor, callbackPolicies) else {
                 references.addAll(virtualFieldAccessReferences)
                 if (forwarded.isNotEmpty()) references.addAll(linkedCallReferences)
                 virtual.values.forEach { it.view?.references?.let(references::addAll) }
