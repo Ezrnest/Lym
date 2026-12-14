@@ -1,14 +1,16 @@
 """Publish each collection, remove the provider, and compile an isolated client."""
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import tempfile
 from pathlib import Path
+from zipfile import ZipFile
 
 from check_installed_toolchain import (
-    EXTENSION_SOURCE_MANIFEST, isolated_home, properties, publish_extension, run,
+    EXTENSION_SOURCE_MANIFEST, JVM_LIBRARY_RECEIPT, isolated_home, properties, publish_extension, run,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +45,165 @@ def check_representation(name, compiler, launcher, provider, directory, environm
     print(f"{name} representation checks compiled in {compiled:.2f}s, ran in {executed:.2f}s ({expected})", flush=True)
 
 
+def alternative(name, body):
+    # The source of a private implementation may change while the interface stays fixed.
+    if name == "array-list":
+        original = """        var i: Size = 0
+        while (i < this.count) {
+            lym.collections.array.set(next.slots,i,lym.collections.array.get(oldStore.slots,i))
+            i = i + 1
+        }"""
+        revision = """        var i: Size = this.count
+        while (i > 0) {
+            i = i - 1
+            lym.collections.array.set(next.slots,i,lym.collections.array.get(oldStore.slots,i))
+        }"""
+    else:
+        original = """        if (before(key,x.key)) { pos = x.left }
+        else {
+            if (before(x.key,key)) { pos = x.right }
+            else { return pos }
+        }"""
+        revision = """        if (before(x.key,key)) { pos = x.right }
+        else {
+            if (before(key,x.key)) { pos = x.left }
+            else { return pos }
+        }"""
+    if body.count(original) != 1:
+        raise RuntimeError(f"{name} private replacement no longer matches the implementation")
+    return body.replace(original, revision)
+
+
+def publish(name, compiler, directory, environment, release, version, variant):
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        publisher = Path(work)
+        source = shutil.copytree(EXAMPLES / name, publisher / "source")
+        provider, = source.glob("stdlib/**/*.lym")
+        body = provider.read_text(encoding="utf-8")
+        if variant == "compatible":
+            provider.write_text(alternative(name, body), encoding="utf-8")
+        elif variant == "weaker":
+            law = "#ensures { result == old(this.length) }"
+            if body.count(law) != 1:
+                raise RuntimeError(f"{name} missing size postcondition")
+            # addAll itself relies on the guarantee. Read the same field
+            # directly inside the class so the mutant is a valid provider.
+            if name == "array-list":
+                body = body.replace("val n = other.size()", "val n = other.count")
+            provider.write_text(body.replace(law, "#ensures { result == result }"), encoding="utf-8")
+        descriptor, identity, elapsed = publish_extension(
+            compiler, publisher, source, release, provider, version, isolated_home(environment, publisher / "state"),
+        )
+    print(f"{name} {variant} published in {elapsed:.2f}s (interface {identity})", flush=True)
+    return descriptor, identity
+
+
+def public_descriptors(jar):
+    with ZipFile(jar) as archive:
+        fields = properties(archive.read(JVM_LIBRARY_RECEIPT))
+    return {value: fields[key.removesuffix("symbol") + "descriptor"]
+            for key, value in fields.items() if key.endswith(".symbol") and key.startswith("export.")}
+
+
+def client_classes(program, library):
+    with ZipFile(program) as archive:
+        included = [path for path in archive.namelist() if path.startswith("META-INF/lym/launch-libraries/")]
+        if len(included) != 1 or archive.read(included[0]) != library.read_bytes():
+            raise RuntimeError(f"linked program does not contain the selected {library}")
+        classes = {path: archive.read(path) for path in archive.namelist() if path.endswith(".class")}
+        if not classes:
+            raise RuntimeError("no client bytecode")
+        return classes
+
+
+def execute(launcher, program, directory, environment, expected):
+    output, elapsed = run(launcher, [str(program)], directory, environment)
+    results = [line.removeprefix("result: ") for line in output if line.startswith("result: ")]
+    if len(results) != 1 or json.loads(results[0]) != expected:
+        raise RuntimeError(f"{program} expected {expected}, got {output}")
+    return elapsed
+
+
+def check_replacements(name, compiler, launcher, directory, environment, release, original, identity, program, expected):
+    # This directory and its home contain only the executable artifacts. Reuse
+    # the very same compiled client for both links, without its source or cache.
+    work = directory / "link"
+    work.mkdir()
+    env = isolated_home(environment, work / "state")
+    old = work / "original.jar"
+    shutil.copyfile(program, old)
+    common = ["link-jvm", str(old), hashlib.sha256(old.read_bytes()).hexdigest()]
+    library = release / original["jvm"]
+    classes = client_classes(old, library)
+    descriptors = public_descriptors(library)
+    if not descriptors:
+        raise RuntimeError("no public JVM descriptors")
+    variants = {}
+    for variant in ["compatible", "weaker"]:
+        location = directory / variant
+        descriptor, current = publish(name, compiler, directory, environment, location, original["version"], variant)
+        revision = location / descriptor["jvm"]
+        if public_descriptors(revision) != descriptors:
+            raise RuntimeError(f"{name} {variant} unexpectedly changed a JVM descriptor")
+        same = variant == "compatible"
+        if (current == identity) != same or (descriptor["interface.sha256"] == original["interface.sha256"]) != same:
+            raise RuntimeError(f"{name} {variant} has an unexpected logical interface identity")
+        args = common + ["--jvm-library", str(revision), descriptor["jvm.sha256"]]
+        if same:
+            if descriptor["jvm.sha256"] == original["jvm.sha256"]:
+                raise RuntimeError("the implementation did not change")
+            # A matching logical identity does not authorize stale JVM bytes.
+            run(compiler, args[:-1] + [original["jvm.sha256"]], work, env,
+                rejection=["JVM library", "SHA-256 does not match"])
+            run(compiler, ["link-jvm", str(old), "0" * 64, *args[len(common):]], work, env,
+                rejection=["JVM link input", "SHA-256 does not match"])
+            linked = work / "relinked.jar"
+            _, elapsed = run(compiler, args + ["--jar", str(linked)], work, env)
+            if classes != client_classes(linked, revision):
+                raise RuntimeError("relinking changed client bytecode")
+            executed = execute(launcher, linked, work, env, expected)
+            print(f"{name} compatible relink in {elapsed:.2f}s, {len(classes)} unchanged classes, "
+                  f"{len(expected)} cases in {executed:.2f}s", flush=True)
+        else:
+            _, elapsed = run(compiler, args, work, env, rejection=["public interface or ABI differs"])
+            print(f"{name} rejected a weaker contract with matching JVM descriptors in {elapsed:.2f}s", flush=True)
+        variants[variant] = location
+    return variants
+
+
+def check_cache(name, compiler, client, consumer, release, original, identity, variants):
+    def check():
+        lines, elapsed = run(compiler, ["check", "--project", str(client), "--json"], client, consumer)
+        report = json.loads("\n".join(lines))
+        selected = [{"module": "LymStdlib", "sha256": original["interface.sha256"], "interfaceSha256": identity}]
+        if (not report["passed"] or report["diagnostics"] or report["trustSummary"]["entries"]
+                or report["trustedInterfacePublications"] != selected):
+            raise RuntimeError(f"unexpected interface selection or trust in {name}")
+        return elapsed
+
+    # Same path, same dependency version, same user home and same client bytes.
+    # Neither a stale result nor a JVM signature can supply the missing guarantee.
+    primed = check()
+    installed = release.with_name("original")
+    release.rename(installed)
+    try:
+        variants["weaker"].rename(release)
+        try:
+            _, rejected = run(compiler, ["check", "--project", str(client)], client, consumer,
+                              rejection=["could not establish #ensures"])
+        finally:
+            release.rename(variants["weaker"])
+        variants["compatible"].rename(release)
+        try:
+            accepted = check()
+        finally:
+            release.rename(variants["compatible"])
+    finally:
+        installed.rename(release)
+    print(f"{name} checked the original in {primed:.2f}s, cached project refused the weaker guarantee in {rejected:.2f}s, "
+          f"rechecked the compatible publication in {accepted:.2f}s", flush=True)
+
+
 def check_collection(name, compiler, launcher, directory):
     home = directory / "toolchain"
     env = {**os.environ, "JAVA_OPTS": f'{os.environ.get("JAVA_OPTS", "")} "-Dlymc.home={home}"'}
@@ -50,25 +211,18 @@ def check_collection(name, compiler, launcher, directory):
     releases = home / "extensions/LymStdlib"
     releases.mkdir(parents=True)
     check_representation(name, compiler, launcher, next((EXAMPLES / name).glob("stdlib/**/*.lym")), directory, env)
-    with tempfile.TemporaryDirectory(dir=directory) as work:
-        publisher = Path(work)
-        source = shutil.copytree(EXAMPLES / name, publisher / "source")
-        provider, = source.glob("stdlib/**/*.lym")
-        descriptor, _, published = publish_extension(
-            compiler, publisher, source, releases / version, provider, version, isolated_home(env, publisher / "state"),
-        )
-    print(f"{name} published in {published:.2f}s (interface {descriptor['interface.sha256']})", flush=True)
-
+    release = releases / version
+    descriptor, identity = publish(name, compiler, directory, env, release, version, "original")
     client = shutil.copytree(EXAMPLES / f"{name}-client", directory / "consumer")
     consumer = isolated_home(env, directory / "client-home")
     program = client / "main.jar"
     _, compiled = run(compiler, ["main", "--project", str(client), "--jar", str(program)], client, consumer)
-    output, executed = run(launcher, [str(program)], client, consumer)
     expected = json.loads((TESTS / name / "Expected.json").read_text(encoding="utf-8"))
-    results = [line.removeprefix("result: ") for line in output if line.startswith("result: ")]
-    if len(results) != 1 or json.loads(results[0]) != expected:
-        raise RuntimeError(f"{name} expected {expected}, got {output}")
+    executed = execute(launcher, program, client, consumer, expected)
     print(f"{name} client compiled in {compiled:.2f}s and ran {len(expected)} cases in {executed:.2f}s", flush=True)
+
+    variants = check_replacements(name, compiler, launcher, directory, env, release, descriptor, identity, program, expected)
+    check_cache(name, compiler, client, consumer, release, descriptor, identity, variants)
 
     # Reuse the same project and cache for violations of visibility and public contracts.
     invalid = TESTS / name

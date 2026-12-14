@@ -9,6 +9,12 @@ Run these commands from the repository root. The script publishes a library in a
 python3 tools/check_collections.py array-list
 ```
 
+## Reusing a compiled client
+
+The script republishes two variants in different directories. A compatible change reverses the order of copying slots during growth or swaps the two comparisons in tree lookup. The public interface must remain byte-identical while the JVM implementation digest changes. In a fresh directory, `link-jvm` relinks the original client with the new implementation. The script compares all client class files byte for byte, checks the embedded library, and runs the same cases. A stale library digest or an incorrect client digest must fail.
+
+A second variant weakens the result guarantee of `size()` while preserving every public JVM method descriptor. The list implementation of `addAll` relies on this guarantee, so the variant reads the same counter directly inside the class. The variant must publish successfully and fail to link to the original client. With the project, version, cache, and client sources unchanged, a source check must also reject the client's postcondition. Restoring the compatible version must pass the interface selection and trust checks.
+
 ## ArrayList
 
 [Implementation](array-list/stdlib/lym/collections/arraylist/ArrayList.lym) · [Client](array-list-client/src/app/Main.lym) · [Expected results](../../tests/installed-toolchain/collections/array-list/Expected.json)

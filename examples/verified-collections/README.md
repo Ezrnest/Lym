@@ -9,6 +9,12 @@
 python3 tools/check_collections.py array-list
 ```
 
+## 复用已编译的客户
+
+脚本在不同目录重新发布两个变体。兼容变体把列表扩容的复制方向改为从后向前，或交换树查找时两次比较的先后次序。脚本要求公开接口逐字节相同，JVM 实现摘要不同。它在只有工件的新目录中调用 `link-jvm`，核对客户类文件的每一个字节和实际装入的库，再执行相同用例。错用旧库摘要和错误的客户摘要都必须失败。
+
+另一变体删弱 `size()` 的返回值保证，所有公开 JVM 方法描述符保持不变。列表的 `addAll` 本身依赖这条保证，因此该变体在类内直接读取同一个计数字段。脚本先要求新版通过独立发布，再验证原客户无法链接。保持项目、版本、缓存和客户源码不变，替换成弱接口后，客户的后件也必须在重新检查时失败。恢复兼容版本后再核对选中的公开接口和信任摘要。
+
 ## ArrayList
 
 [实现](array-list/stdlib/lym/collections/arraylist/ArrayList.lym) · [客户](array-list-client/src/app/Main.lym) · [逐组预期](../../tests/installed-toolchain/collections/array-list/Expected.json)

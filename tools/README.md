@@ -16,6 +16,8 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 
 `./gradlew checkInstalledToolchain` 核对安装库内容和实际入口，属于 `releaseCheck`。它在临时目录重放泛型恒等函数的后件，发布库的薄接口与 JVM JAR，移走提供方源码，再按证明选定客户入口、编译并独立链接。独立运行器核对结果中的 `(7, false)` 和原样传入的字符串列表。
 
+[集合库独立验收](../examples/verified-collections/README.md)使用安装版 `lymc` 和 `lym`。运行 `python3 tools/check_collections.py array-list` 或 `python3 tools/check_collections.py tree-map`，检查移除源码后的链接、私有实现替换、摘要错配、相同 JVM 签名下的契约变化和缓存失效。两项验收在隔离目录里各建一套示例扩展。
+
 扩展加载使用随测试创建的 `0.1.0-fixture`。验收核对版本选择、签发接口、独立客户和配套 JVM 实现，并检查错误版本、接口摘要、JVM 摘要及不匹配的 JVM 归档。LymStdlib 的实际算法和定理由库仓库验收。
 
 `build/reports/installed-toolchain/evidence.json` 保存 Prelude 证据、扩展检查、实际工件摘要和阶段耗时。
