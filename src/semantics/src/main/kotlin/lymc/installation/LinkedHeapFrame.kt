@@ -129,7 +129,11 @@ internal fun frameNominalRead(
             if (kernel.isDefEq(inner, LymTerm.Const(CorePrelude.NAT), observed, other)) return null
             // The allocation directory often decides this before a general
             // search through the caller's equalities and heap observations.
+            // A slot grant introduces an arbitrary index and bounds. Reduce
+            // the enclosing address projection before removing those binders:
+            // addressObject(slot(base, i)) depends on base alone.
             val address = other.withoutInnerBinders(added)
+                ?: kernel.whnf(inner, other).withoutInnerBinders(added)
             val writer = address?.let { here ->
                 objects.firstOrNull { it.address == here }
                     ?: objects.firstOrNull { kernel.isDefEq(scope, LymTerm.Const(CorePrelude.NAT), here, it.address) }

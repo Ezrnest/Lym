@@ -111,6 +111,57 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun genericIntervalWritesPreserveTheOwningObjectButNotTheSelectedSlot() {
+        val file = root.resolve("ranges").createDirectories().resolve("Call.lym")
+        val program = """
+            package ranges
+            import lym.core.*
+            import lym.collections.array.*
+            import lym.math.nat.order.*
+
+            public inductive class Buffers(xs: MutableArray<Nat,3>)
+            public class Box(var data: Buffers,var count: Nat)
+
+            public fun change<n: Size>(xs: MutableArray<Nat,n>,i: Index<n>,x: Nat,end: Nat,b: Box): Unit #nothrow #terminating
+                #requires static { fits: natLe(end,n.toNat) }
+                #requires static { live: Lt<i.value.toNat,end> }
+                #reads {xs[0 ..< end]} #modifies {xs[0 ..< end]}
+                #ensures { xs.snapshot() == old(xs.snapshot()).updatedIndexed(i,x) } {
+                xs.setIndexed(i,x)
+            }
+
+            public fun touch(box: Box,i: Index<3>,x: Nat): Unit #nothrow #terminating
+                #reads {box.data,box.data.xs} #modifies {box.data.xs,box.count}
+                #ensures { box.count == old(box.count) }
+                #ensures { box.data.xs == old(box.data.xs) }
+                #ensures { box.data.xs.snapshot() == old(box.data.xs.snapshot()).updatedIndexed(i,x) } {
+                val xs = box.data.xs
+                val fits = check { natLe(3,3) } by proof { @exact(natLeReflexive(3)) }
+                val live = check { Lt<i.value.toNat,3> } by proof { @exact(i.valid) }
+                change<3>(xs,i,x,3,box) using (fits = fits, live = live)
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("ranges.snapshot")
+        val input = CompilationSession().use { session ->
+            file.writeText(program)
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for (bad in listOf(
+                program.replace("#modifies {xs[0 ..< end]}", "#modifies {xs[0 ..< end],b.count}")
+                    .replace("xs.setIndexed(i,x)", "b.count = x\n    xs.setIndexed(i,x)"),
+                program.replace("old(box.data.xs.snapshot()).updatedIndexed(i,x)", "old(box.data.xs.snapshot())"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "could not establish #ensures")
+            }
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { restored ->
+            restored.checkLibraryFor("ranges.touch").selectExport("ranges.touch")
+        }
+    }
+
     @Test fun directFieldEqualitiesUseTheCalledHeapClaimOrItsFrame() {
         val file = root.resolve("direct").createDirectories().resolve("Call.lym")
         val program = """

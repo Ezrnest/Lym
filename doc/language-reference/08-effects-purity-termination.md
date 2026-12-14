@@ -392,6 +392,8 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 ## 8.8 数组的槽位模型
 
+用字段中的数组调用泛型函数时，即使被调用者的写范围是参数确定的半开区间，也可以由不同分配的证据保留外层对象的字段。这个结论不会保留区间内的旧值。若写范围还包括所有者的计数字段，该字段也需要单独的保持证明。[保持、反例与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
+
 对 `MutableArray<A,n>`，读写范围可指定单个槽位 `a[i]` 或半开区间 `a[lo ..< hi]`。区间包含 `lo`，不含 `hi`，`a[hi ..< hi]` 为空。例如 `exchangeIn` 通过别名调用 `swap`，须证明两个下标都落在公开的读写区间内。 [交换两个槽位](../../examples/program-contracts/quicksort/swap/Swap.lym) · [区间内的调用](../../examples/program-contracts/quicksort/sortrange/Window.lym)
 
 LymStdlib 的 `lym.program.array` 提供 `arraySlotLens`，以 `Index<n>` 选择不可变数组的槽位，并提供读取、更新和写后读取证明。`arraySlotOutsideWriteRangePreserved` 证明写入半开区间内的下标时，区间外的槽位保持原值。 [共同计算的回调证明](../../prelude/lym/program/semantics/IndexedWorker.lymx)
