@@ -1976,9 +1976,12 @@ internal fun checkEffectProgramCorrespondence(
                             if (slots != slots.distinct().sorted()) reject("measured loop needs distinct ordered invariant captures")
                             val captured = mutableListOf<LymTerm>()
                             for (frozen in authored.frozen) {
-                                val value = availableOperand(frozen.local) ?: reject("measured loop invariant captures an unknown local")
+                                val value = lexicalOperand(frozen.local) ?: reject("measured loop invariant captures an unknown local")
                                 val type = frozen.type.instantiateArguments(captured)
                                 kernel.checkTerm(scope, value, type)
+                                if (scopeSize - 1 - value.index in hiddenSlots && !kernel.isProposition(scope, type)) {
+                                    reject("measured loop invariant captures a hidden data value")
+                                }
                                 captured.add(value)
                             }
                             val fixed = authored.frozen.map { it.local.index }.toSet()
@@ -2036,7 +2039,9 @@ internal fun checkEffectProgramCorrespondence(
                         val loop = LoopIteration(step.context.size, types.map { it.weaken(depth) }, back)
                         val action = EffectIterationResult(back.type, loopExit.weaken(depth))
                         val hidden = if (invariant == null) hiddenSlots else hiddenSlots + (step.context.size - 1)
-                        checkRegion(end.iteration.blocks, step.body, bindingsAt(step.context, hidden, evaluated = emptyMap()),
+                        // The measured step extends this lexical scope with fresh state binders.
+                        // Outer values keep their definitions, carried versions have none.
+                        checkRegion(end.iteration.blocks, step.body, bindingsAt(step.context, hidden),
                             RegionCompletion.Ordinary(action), transfers.enterLoop(loop, exitTarget))
                         val after = enterJoin(next, loopExit, types, refinement = refinedExit).checked
                         EffectProofStep.Bind(loopExit.type, first, next, checkedJoin = after,

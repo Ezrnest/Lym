@@ -386,6 +386,8 @@ private class LoopExitEvidence(val conclusion: CheckedLoopExits, val packet: Lym
 
 private enum class LoopTransfer { BACK, EXIT, NATURAL_EXIT }
 
+private enum class CaptureScope { DATA, MEASURED_INVARIANT, WORKER }
+
 private enum class LoopBackProof { INVARIANT, DECREASE }
 
 private enum class CleanupRoute { NORMAL, RETURN, FAILURE, BREAK, CONTINUE }
@@ -792,11 +794,12 @@ internal fun elaborateEffectBody(
     }
     fun accessor(projection: LName) = terms.effectArgumentAccessor(projection, declaration.span)
     val closed = CoreContext.empty
-    fun dataUniverse(type: LymTerm, context: CoreContext): Int? {
+    fun fixedSort(type: LymTerm, context: CoreContext): Int? {
         val sort = kernel.whnf(context, kernel.infer(context, type)) as? LymTerm.Sort
-        val level = sort?.level?.normalize() as? CoreLevel.Fixed
-        return level?.value?.takeIf { it > 0 }?.minus(1)
+        return (sort?.level?.normalize() as? CoreLevel.Fixed)?.value
     }
+    fun dataUniverse(type: LymTerm, context: CoreContext): Int? =
+        fixedSort(type, context)?.takeIf { it > 0 }?.minus(1)
     fun requireClosedDataShape(type: LymTerm, span: SourceSpan) {
         if (type.maxLooseBVarIndex >= 0 || type.maxUniverseParameterId >= 0 || kernel.whnf(closed, type) is LymTerm.Sort) {
             throw LogicDiagnostic(span, "this field program fragment needs a closed data type")
@@ -4247,9 +4250,11 @@ internal fun elaborateEffectBody(
             }
         }
 
-        fun checkedDataCaptures(
-            scope: LogicScope, read: Collection<Int>, retainAmbient: Boolean = false, reject: ((String) -> Nothing)? = null,
+        fun checkedCaptures(
+            scope: LogicScope, read: Collection<Int>, target: CaptureScope = CaptureScope.DATA,
+            reject: ((String) -> Nothing)? = null,
         ): List<SirLoopCapture>? {
+            val retainAmbient = target == CaptureScope.WORKER
             val ambientSlots = if (retainAmbient) (0 until EffectCore.ambientBinders).toList() else emptyList()
             val captures = read.toMutableSet()
             for (slot in scope.bindings.lastIndex downTo EffectCore.ambientBinders) {
@@ -4271,9 +4276,13 @@ internal fun elaborateEffectBody(
                     val earlier = retained.mapIndexed { index, original -> original to bound(retained.lastIndex - index) }.toMap()
                     type.instantiateArguments(List(slot) { earlier[it] ?: unitValue })
                 }
-                if (domain.maxUniverseParameterId >= 0 || dataUniverse(domain, captureScope) != 0 ||
-                    kernel.whnf(captureScope, domain) is LymTerm.Sort) {
-                    return reject?.invoke("a loop capture needs a Type 0 data value")
+                // A measured predicate specializes its fixed inputs in the enclosing scope.
+                // Only its proof, never the fixed inputs, travels with the loop state.
+                val measured = target == CaptureScope.MEASURED_INVARIANT
+                val sort = if (domain.maxUniverseParameterId < 0) fixedSort(domain, captureScope) else null
+                if (!(sort == 1 || measured && sort == 0) || kernel.whnf(captureScope, domain) is LymTerm.Sort) {
+                    return reject?.invoke(if (measured) "a measured invariant needs a Type 0 value or proof"
+                        else "a loop capture needs a Type 0 data value")
                 }
                 captureScope = captureScope.extend(null, domain)
                 SirLoopCapture(SirValue.Local(slot), domain)
@@ -4281,9 +4290,9 @@ internal fun elaborateEffectBody(
         }
 
         fun loopCaptures(
-            scope: LogicScope, read: Collection<Int>, span: SourceSpan, retainAmbient: Boolean = false,
+            scope: LogicScope, read: Collection<Int>, span: SourceSpan, target: CaptureScope = CaptureScope.DATA,
         ): List<SirLoopCapture> =
-            checkNotNull(checkedDataCaptures(scope, read, retainAmbient) { throw LogicDiagnostic(span, it) })
+            checkNotNull(checkedCaptures(scope, read, target) { throw LogicDiagnostic(span, it) })
 
         fun rememberInitializer(name: String, local: CheckedLocal, observe: Boolean = false) {
             val definition = local.definition ?: return
@@ -4310,7 +4319,7 @@ internal fun elaborateEffectBody(
                     val domain = scope.bindings[position].type.weaken(scope.bindings.size - position)
                     kernel.whnf(scope.context, kernel.infer(scope.context, domain)) != prop()
                 }
-                if (checkedDataCaptures(scope, read) == null) return
+                if (checkedCaptures(scope, read) == null) return
                 // A loop packet contains the actual slot. Keep its equality to the initializer
                 // so entry proofs can be transported without replacing a runtime operand.
                 if (observe && dataUniverse(evaluation.result.weaken(1), scope.context) == 0) observeEvaluation(local)
@@ -4351,7 +4360,8 @@ internal fun elaborateEffectBody(
                     clauses.any { it.proposition.usesOuterBinder(carried.bindings.lastIndex - slot) } ||
                         types.any { it.usesOuterBinder(depth - 1 - slot) }
                 }
-                val captures = loopCaptures(scope, reads, clauses.first().span)
+                val target = if (decreases == null) CaptureScope.DATA else CaptureScope.MEASURED_INVARIANT
+                val captures = loopCaptures(scope, reads, clauses.first().span, target)
                 val frozenBinders = captures.mapIndexed { index, capture ->
                     capture.local.index to bound(captures.lastIndex + types.size - index)
                 }.toMap()
@@ -4445,7 +4455,7 @@ internal fun elaborateEffectBody(
                             actionType.usesOuterBinder(depth - 1 - slot) || types.any { it.usesOuterBinder(depth - 1 - slot) }
                     }
                     val captures = loopCaptures(entryScope, reads + refinement?.frozen.orEmpty().map { it.local.index },
-                        iterationBody.span, retainAmbient = true)
+                        iterationBody.span, CaptureScope.WORKER)
                     val captureBinders = captures.mapIndexed { index, capture ->
                         capture.local.index to bound(captures.lastIndex - index)
                     }.toMap()

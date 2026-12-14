@@ -107,6 +107,46 @@ class StableMutableStateTest {
         }
     }
 
+    @Test fun aMeasuredInvariantCanUseErasedEvidenceInAFixedInitializer() {
+        val file = root.resolve("bounds").createDirectories().resolve("Bound.lym")
+        val source = """
+            package bounds
+            import lym.core.*
+            public inductive class Index<k: Nat>(value: Nat, valid: value == k): Type
+            public fun select(n: Nat, k: Nat): Nat #nothrow #requires static (same: n == k) {
+                val i = Index<k>(n,same)
+                check { i.value == k } by proof { @exact(i.valid) }
+                var value = k
+                while (true) #decreases { n } #invariant { i.value == k } {
+                    value = i.value
+                    break
+                }
+                return value
+            }
+            public fun caller(n: Nat): Nat #nothrow {
+                check { n == n } by proof { @exact(refl) }
+                return select(n,n)
+            }
+        """.trimIndent()
+        file.writeText(source)
+        val snapshot = root.resolve("bounds.lymlib")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot) }
+        val name = file.functionName("bounds.select")
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            val checked = compiler.checkLibraryFor("bounds.caller")
+            val caller = assertNotNull(checked.effectExecutionEntry("bounds.caller"))
+            val worker = assertNotNull(caller.calleeOf(name))
+            val loop = effectTerminators(worker.sir.blocks).filterIsInstance<SirEffectTerminator.Loop>().single()
+            assertIs<RuntimeDataType>(worker.runtimeLocalStateTypeOf(loop, loop.carriedTypes.indices.single()))
+        }
+        file.writeText(source.replace("#decreases { n } ", ""))
+        CompilationSession().use { compiler ->
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "a loop capture needs a Type 0 data value")
+        }
+    }
+
     @Test fun anInitializerEquationDescribesOnlyItsOwnVersion() {
         val file = root.resolve("versions").createDirectories().resolve("Versions.lym")
         val source = """
