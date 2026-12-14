@@ -123,5 +123,40 @@ private fun interruptions(): List<List<Nat>> #nothrow = try {
     [[caught,log.count,blocked],log.keys,stillThere,[value,tree.size().toNat]]
 } catch { case err: Exception => [[99]] }
 
+private fun changed(tree: TreeMap<Nat,Nat>, k: Nat, v: Nat): Bool
+    #ensures { tree.length == (if (result) old(tree.length) + 1 else old(tree.length)) } {
+    val alias = tree
+    return when (alias.put(k,v)) {
+        case Option.none => true
+        case Option.some(n) => false
+    }
+}
+
+private fun deleted(tree: TreeMap<Nat,Nat>, k: Nat): Bool
+    #ensures { tree.length == (if (result) old(tree.length) - 1 else old(tree.length)) } {
+    return when (tree.remove(k)) {
+        case Option.none => false
+        case Option.some(n) => true
+    }
+}
+
+private fun initial(): Size #ensures { result == 0 } {
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    return tree.size()
+}
+
+private fun lengths(): List<List<Nat>> #nothrow = try {
+    val tree = empty<Nat,Nat>({ a,b -> natLess(a,b) })
+    val put: Nat = if (changed(tree,5,10)) 1 else 0
+    val installed = tree.size()
+    val overwrite: Nat = if (changed(tree,5,12)) 1 else 0
+    val replaced = tree.size()
+    val missing: Nat = if (deleted(tree,6)) 1 else 0
+    val kept = tree.size()
+    val found: Nat = if (deleted(tree,5)) 1 else 0
+    val finalSize = tree.size();
+    [[put,overwrite,missing,found],[initial().toNat,installed.toNat,replaced.toNat,kept.toNat,finalSize.toNat]]
+} catch { case err: Exception => [[99]] }
+
 public fun main(): List<List<List<Nat>>> #nothrow =
-    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions()]
+    [updates(),ordered(false),ordered(true),equivalentKeys(),interruptions(),lengths()]

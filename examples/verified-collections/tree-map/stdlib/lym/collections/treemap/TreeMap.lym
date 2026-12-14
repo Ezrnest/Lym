@@ -13,7 +13,7 @@ private class Node<K: Type,V: Type>(
 
 private type Link<K: Type,V: Type> = Option<Node<K,V>>
 
-private class Tree<K: Type,V: Type>(var root: Link<K,V>, var count: Size, var visiting: Bool, val before: Order<K>)
+private class Tree<K: Type,V: Type>(var root: Link<K,V>, var visiting: Bool, val before: Order<K>)
 
 public inductive class Storage<K: Type,V: Type>: Type {
     private case store(tree: Tree<K,V>): Storage<K,V>
@@ -149,7 +149,6 @@ private fun insert<K: Type,V: Type>(tree: Tree<K,V>, key: K, value: V): Option<V
     val next = Option.some<Node<K,V>>(leaf)
     if (present<K,V>(prev)) { attach<K,V>(nodeAt<K,V>(prev),left,next) }
     else { tree.root = next }
-    tree.count = tree.count + 1
     fixInsert<K,V>(tree,leaf)
     return Option.none<V>
 }
@@ -228,7 +227,6 @@ private fun erase<K: Type,V: Type>(tree: Tree<K,V>, key: K): Option<V> {
     val left = if (present<K,V>(p)) isLeft<K,V>(nodeAt<K,V>(p),victim) else false
     val black = !victim.red
     replace<K,V>(tree,victim,next)
-    tree.count = tree.count - 1
     if (black) {
         if (isRed<K,V>(next)) {
             val childNode = nodeAt<K,V>(next)
@@ -259,8 +257,22 @@ private fun adjacent<K: Type,V: Type>(x: Node<K,V>, forward: Bool): Link<K,V> {
     return upper
 }
 
-public class TreeMap<K: Type,V: Type>(private var storage: Storage<K,V>) {
-    public fun size(): Size #nothrow = this.storage.tree.count
+public fun sizeAfterPut<V: Type>(n: Size, previous: Option<V>): Size #total #transparent = when (previous) {
+    case Option.none => n + 1
+    case Option.some(v) => n
+}
+
+public fun sizeAfterRemove<V: Type>(n: Size, previous: Option<V>): Size #total #transparent = when (previous) {
+    case Option.none => n
+    case Option.some(v) => n - 1
+}
+
+public class TreeMap<K: Type,V: Type>(private var storage: Storage<K,V>, private var count: Size) {
+    public ghost val length: Size = this.count
+
+    public fun size(): Size #nothrow #terminating
+        #ensures { result == old(this.length) }
+        #ensures { this.length == old(this.length) } = this.count
 
     public fun contains(key: K): Bool {
         val data = this.storage
@@ -275,9 +287,21 @@ public class TreeMap<K: Type,V: Type>(private var storage: Storage<K,V>) {
         }
     }
 
-    public fun put(key: K, value: V): Option<V> = insert<K,V>(this.storage.tree,key,value)
+    public fun put(key: K, value: V): Option<V>
+        #ensures { this.length == sizeAfterPut<V>(old(this.length),result) } {
+        val n = this.count
+        val previous = insert<K,V>(this.storage.tree,key,value)
+        this.count = sizeAfterPut<V>(n,previous)
+        return previous
+    }
 
-    public fun remove(key: K): Option<V> = erase<K,V>(this.storage.tree,key)
+    public fun remove(key: K): Option<V>
+        #ensures { this.length == sizeAfterRemove<V>(old(this.length),result) } {
+        val n = this.count
+        val previous = erase<K,V>(this.storage.tree,key)
+        this.count = sizeAfterRemove<V>(n,previous)
+        return previous
+    }
 
     public fun snapshot(): List<Entry<K,V>> {
         val tree = this.storage.tree
@@ -306,7 +330,8 @@ public class TreeMap<K: Type,V: Type>(private var storage: Storage<K,V>) {
     }
 }
 
-public fun empty<K: Type,V: Type>(before: Order<K>): TreeMap<K,V> {
-    val tree = Tree<K,V>(Option.none<Node<K,V>>,0,false,before)
-    return TreeMap<K,V>(Storage.store<K,V>(tree))
+public fun empty<K: Type,V: Type>(before: Order<K>): TreeMap<K,V>
+    #ensures { result.length == 0 } {
+    val tree = Tree<K,V>(Option.none<Node<K,V>>,false,before)
+    return TreeMap<K,V>(Storage.store<K,V>(tree),0)
 }

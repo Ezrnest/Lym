@@ -16,7 +16,6 @@ private fun matches(link: Position, parent: Position): Bool =
     }
 
 private fun valid(tree: Tree<Nat,Nat>, expected: Size): Bool {
-    if (!natEqual(tree.count.toNat,expected.toNat)) { return false }
     var seen: Size = 0
     var height: Size = 0
     var stack: List<Path> = [Path(tree.root,Option.none<Node<Nat,Nat>>,0,1000,0)]
@@ -78,19 +77,21 @@ private fun permutation(seed: Nat, n: Size): List<Nat> {
 }
 
 private fun verifyOrders(additions: List<Nat>, deletions: List<Nat>): Bool {
-    val tree = Tree<Nat,Nat>(Option.none<Node<Nat,Nat>>,0,false,{ a,b -> natLess(a,b) })
+    val tree = Tree<Nat,Nat>(Option.none<Node<Nat,Nat>>,false,{ a,b -> natLess(a,b) })
+    val map = TreeMap<Nat,Nat>(Storage.store<Nat,Nat>(tree),0)
     var expected: Size = 0
     var todo: List<Nat> = additions
     while (true) {
         when (todo) {
             case List.nil => { break }
             case List.cons(k,rest) => {
-                val previous = insert<Nat,Nat>(tree,k,Nat.Succ(k))
+                val previous = map.put(k,Nat.Succ(k))
                 when (previous) {
                     case Option.some(v) => { return false }
                     case Option.none => {}
                 }
                 expected = expected + 1
+                if (!natEqual(map.size().toNat,expected.toNat)) { return false }
                 if (!valid(tree,expected)) { return false }
                 todo = rest
             }
@@ -101,12 +102,13 @@ private fun verifyOrders(additions: List<Nat>, deletions: List<Nat>): Bool {
         when (todo) {
             case List.nil => { break }
             case List.cons(k,rest) => {
-                val gone = erase<Nat,Nat>(tree,k)
+                val gone = map.remove(k)
                 when (gone) {
                     case Option.none => { return false }
                     case Option.some(v) => { if (!natEqual(v,Nat.Succ(k))) { return false } }
                 }
                 expected = expected - 1
+                if (!natEqual(map.size().toNat,expected.toNat)) { return false }
                 if (!valid(tree,expected)) { return false }
                 if (present<Nat,Nat>(lookup<Nat,Nat>(tree,k))) { return false }
                 todo = rest
@@ -119,10 +121,11 @@ private fun verifyOrders(additions: List<Nat>, deletions: List<Nat>): Bool {
 // The same keys and size can hide a missing black level.
 // Check both orientations and the ordinary erase path on an all-black tree.
 private fun detectBrokenTree(dropLeft: Bool): Bool {
-    val tree = Tree<Nat,Nat>(Option.none<Node<Nat,Nat>>,0,false,{ a,b -> natLess(a,b) })
-    insert<Nat,Nat>(tree,2,3)
-    insert<Nat,Nat>(tree,1,2)
-    insert<Nat,Nat>(tree,3,4)
+    val tree = Tree<Nat,Nat>(Option.none<Node<Nat,Nat>>,false,{ a,b -> natLess(a,b) })
+    val map = TreeMap<Nat,Nat>(Storage.store<Nat,Nat>(tree),0)
+    map.put(2,3)
+    map.put(1,2)
+    map.put(3,4)
     val root = nodeAt<Nat,Nat>(tree.root)
     val l = nodeAt<Nat,Nat>(root.left)
     val r = nodeAt<Nat,Nat>(root.right)
@@ -138,11 +141,9 @@ private fun detectBrokenTree(dropLeft: Bool): Bool {
     val lost = if (dropLeft) root.left else root.right
     if (dropLeft) { root.left = Option.none<Node<Nat,Nat>> }
     else { root.right = Option.none<Node<Nat,Nat>> }
-    tree.count = 2
     if (valid(tree,2)) { return false }
     if (dropLeft) { root.left = lost } else { root.right = lost }
-    tree.count = 3
-    erase<Nat,Nat>(tree,if (dropLeft) 1 else 3)
+    map.remove(if (dropLeft) 1 else 3)
     return valid(tree,2)
 }
 

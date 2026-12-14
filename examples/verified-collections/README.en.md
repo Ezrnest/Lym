@@ -35,6 +35,8 @@ python3 tools/check_collections.py tree-map
 
 `empty<K,V>(before)` fixes a strict ordering function. Two keys identify the same binding when neither precedes the other. Replacement retains the first representative and returns the previous value. The immutable snapshot holds ordered `Entry<K,V>` values. Live traversal follows parent links with a constant number of cursors. A callback failure stops the traversal and releases the reentrancy guard.
 
+The public `length` observation reads the private count. A new map starts at zero and `size()` returns the entry count unchanged. On normal return, `sizeAfterPut` and `sizeAfterRemove` relate the old value option to the new count. The independent client proves that only a new insertion increments the count and only a successful deletion decrements it. The walk below separately compares this count with the actual number of nodes.
+
 Both rotation directions use one local helper. Deleting a node with two children uses its in-order successor. Repair depends on the color at the vacated position. Empty subtrees have no parent pointer, so the repair loop carries the parent and side explicitly. Comparisons finish before link changes begin.
 
 A temporary module runs the internal checks in the same file as the implementation. All insertion and deletion orders on five keys give 14,400 combinations. A separate walk checks root color, key bounds, parent links, red nodes, black height, values and counts after each update. Further checks cover two all-black tree deletions, four monotone 63-key sequences and a mixed sequence. The checker must detect a missing parent link, a red root and a missing black level. The standalone client uses an independently published library without test code.
