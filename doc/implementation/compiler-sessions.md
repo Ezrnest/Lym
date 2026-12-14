@@ -46,6 +46,10 @@
 
 ## 发布、重放与独立复核
 
+[程序完成证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectCompletionProof.kt)在调用处保存后续计算的证明。具名调用的外层绑定和分支末尾直接使用相应证明，避免为同一段计算反复封闭局部上下文。每处显式堆断言仍保留独立证据，重放重新核对根证明和所引用的各个证明点。[证明点替换反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectTerminationTest.kt)
+
+判断一次调用能否保持某个读数时，[读写范围检查](../../src/semantics/src/main/kotlin/lymc/installation/LinkedHeapFrame.kt)先从接收者范围取得实际地址。若地址相同，不能用对象分离证明保持。否则先查本次调用堆的分配描述，再按需搜索已证的不等式。各条成功路径都须交付 kernel 可复核的证据。[同址和分离用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
+
 | 阶段 | 记录范围 |
 | --- | --- |
 | `cache-publish` | 启用本机工件时，核对输入并提交输出及暂存记录。是否实际写入见 `moduleChecks`。 |

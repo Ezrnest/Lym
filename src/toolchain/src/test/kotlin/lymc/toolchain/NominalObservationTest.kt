@@ -215,6 +215,39 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun anAllocationFrameNeedsTheActualReceiverApartEvenForAProjectedWrite() {
+        val file = root.resolve("separate").createDirectories().resolve("Change.lym")
+        val program = """
+            package separate
+            import lym.core.*
+            import lym.collections.array.*
+            public fun change<A: Type,n: Size>(dst: MutableArray<A,n>,j: Index<n>,x: A): Unit
+                #terminating #nothrow #modifies {dst} { dst.setIndexed(j,x) }
+            public fun keep<A: Type,n: Size,m: Size>(src: MutableArray<A,m>,dst: MutableArray<A,n>,j: Index<n>,x: A): Unit
+                #terminating
+                #ensures { src.snapshot() == old(src.snapshot()) } {
+                ghost val before = src.snapshot()
+                if (sameRef(src,dst)) { throw RuntimeException("alias") }
+                change(dst,j,x)
+                check { src.snapshot() == before } by proof { @assumption() }
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(program)
+            val keep = session.check(listOf(file), listOf(root)).selectExport("separate.keep")
+            keep.owner.replay(keep.name)
+            assertEquals(emptySet(), keep.owner.replayDependencies(keep.name).axioms)
+            for (bad in listOf(
+                program.replace("if (sameRef(src,dst))", "if (false)"),
+                program.replace("if (sameRef(src,dst))", "if (sameRef(src,dst)) { } else"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "heap assertion")
+            }
+        }
+    }
+
     @Test fun anAccessFramePreservesTheCurrentProjectionOnBothExits() {
         val file = root.resolve("kept").createDirectories().resolve("Box.lym")
         val program = """

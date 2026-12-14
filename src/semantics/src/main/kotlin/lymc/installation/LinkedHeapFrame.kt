@@ -11,6 +11,7 @@ import lymc.core.bound
 import lymc.core.succ
 import lymc.core.type
 import lymc.core.weaken
+import lymc.core.withoutInnerBinders
 import lymc.sir.EffectCallPacketArguments
 import lymc.sir.EffectCore
 
@@ -122,11 +123,21 @@ internal fun frameNominalRead(
         val added = inner.size - scope.size
         val known = ExitObservationProofs(kernel, inner, facts.map { it.weaken(added) }, includeLocalProofs = true)
         fun separate(other: LymTerm): LymTerm? {
-            known.distinctAddresses(observed, other)?.let { return it }
-            val writer = objects.firstOrNull {
-                kernel.isDefEq(inner, LymTerm.Const(CorePrelude.NAT), other, it.address.weaken(added))
-            } ?: return null
-            return distinctAllocationAddresses(kernel, scope, universe, world, before, actual, writer)?.weaken(added)
+            // For a receiver grant, the outer inclusion goal refers to an
+            // arbitrary member. Compare the receiver itself after elimination.
+            if (kernel.isDefEq(inner, LymTerm.Const(CorePrelude.NAT), observed, other)) return null
+            // The allocation directory often decides this before a general
+            // search through the caller's equalities and heap observations.
+            val address = other.withoutInnerBinders(added)
+            val writer = address?.let { here ->
+                objects.firstOrNull { it.address == here }
+                    ?: objects.firstOrNull { kernel.isDefEq(scope, LymTerm.Const(CorePrelude.NAT), here, it.address) }
+            }
+            if (writer != null) {
+                val separate = distinctAllocationAddresses(kernel, scope, universe, world, before, actual, writer)
+                if (separate != null) return separate.weaken(added)
+            }
+            return known.distinctAddresses(observed, other)
         }
         val member = if (added == 2) inner.frozenReceiverMember() else null
         if (member == null) separate(written)

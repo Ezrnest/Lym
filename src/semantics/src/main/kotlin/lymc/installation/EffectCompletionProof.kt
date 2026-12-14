@@ -1741,7 +1741,10 @@ private class EffectCompletionProof(
             }
             null -> reject("cannot establish completion for the entered computation")
         }
-        if (checked == null) return proof
+        // A named call already has a point for its actual continuation.
+        // Its enclosing bind and terminal arms can use that evidence directly.
+        if (checked == null || checked is EffectProofStep.Exit ||
+            checked is EffectProofStep.Bind && checked.invocation is EffectProofInvocation.Named) return proof
         // Correspondence already opened the actual elimination in this scope.
         val program = if (checked is EffectProofStep.Selection) {
             val (head, operands) = checked.application
