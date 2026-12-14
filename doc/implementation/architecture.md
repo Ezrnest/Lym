@@ -66,6 +66,8 @@
 
 [JVM 布局](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValue.kt) 区分标量、记录、变体、数组、函数等表示。[值适配](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValueAdaptation.kt) 按签名处理泛型擦除、引用视图和函数参数及结果。独立库通过接口身份和 JVM ABI 绑定实际提供方。名义类在跨库传递时必须保持同一对象的身份和可见写入。
 
+若参数化记录的字段引用带共享布局的父记录，且仍含运行类型参数，外层也按构造器声明确定共享存储。例如 `Monoid<A>` 的运算存于父记录，单位元存于外层。泛型 JVM 入口在两处使用同一份类型实参。读取时依旧核对实例化后的字段类型，将单位元的物理存储单独改为某次调用的具体类型会被拒绝。 [跨库调用](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt) · [存储核验](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmRecordLayoutTest.kt)
+
 已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
 
 ## 效果程序的受检事实

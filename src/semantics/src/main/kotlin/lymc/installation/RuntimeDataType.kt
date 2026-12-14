@@ -527,9 +527,15 @@ private fun LymKernel.recordStorageTemplate(family: LRecordClass, bindings: Runt
     val fields = runtimeFields(scope, telescope, bindings, emptySet(), bindings.ghostsOf(constructor.name), family.parameterCount,
         typeParameters, admitsNominalEndpoints = true) ?: return null
     if (fields.any { it.type is RuntimeNominalType }) return null
-    if (fields.none { field -> (hasValueIndex || field.type is RuntimeCallable) &&
-            runtimeTypeParametersOf(listOf(field.type)).isNotEmpty() }) return null
-    return java.util.List.copyOf(fields)
+    // A parent record can carry the callable while the outer record supplies its operands.
+    // Retain a single storage plan across that boundary, including the outer data slots.
+    val needsTemplate = fields.any { field ->
+        val type = field.type
+        val shared = hasValueIndex || type is RuntimeCallable ||
+            type is RuntimeDataType && type.record?.storageTypes != null
+        shared && runtimeTypeParametersOf(listOf(type)).isNotEmpty()
+    }
+    return if (needsTemplate) java.util.List.copyOf(fields) else null
 }
 
 private fun LymKernel.runtimeVariant(

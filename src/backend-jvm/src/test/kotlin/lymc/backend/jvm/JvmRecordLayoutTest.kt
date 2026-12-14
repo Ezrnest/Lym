@@ -77,6 +77,26 @@ class JvmRecordLayoutTest {
         assertContains(failure.message.orEmpty(), "changes the declared field storage")
     }
 
+    @Test fun nestedCallableStorageDoesNotPermitSpecializingTheAdjacentOperand() {
+        val flag = MirBuiltinScalars.booleanType
+        val parameter = MirTypeParameter(0)
+        val operation = MirCallable(parameter, parameter)
+        fun parent(method: MirCallable) = MirDataType("fixture.Parent",
+            MirRecord(MirConstructor("fixture.Parent.mk", listOf(method)), listOf(operation)))
+        val dictionary = MirDataType("fixture.Child", MirRecord(
+            MirConstructor("fixture.Child.mk", listOf(parent(MirCallable(flag, flag)), flag)),
+            listOf(parent(operation), parameter)))
+        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
+        val layout = assertIs<JvmDataLayout.Product>(config.canonicalValueLayout(dictionary))
+        assertEquals(JvmValueType.Scalar.BOOLEAN, layout.fields.last())
+        assertEquals(JvmValueType.Erased, layout.storageFields.last())
+        val specialized = JvmDataLayout.Product(
+            JvmValueType.Product(listOf(layout.storageFields.first(), JvmValueType.Scalar.BOOLEAN)), layout.fields)
+        val changed = JvmTargetConfig(config.method, config.layouts + (dictionary to specialized))
+        val failure = assertFailsWith<IllegalArgumentException> { changed.canonicalValueLayout(dictionary) }
+        assertContains(failure.message.orEmpty(), "changes the declared field storage")
+    }
+
     @Test fun aGhostFieldHasNoJvmSlotOrCapacityCheck() {
         val record = LymTerm.Const(LName("fixture.Stamped"))
         val intro = record.name.child("intro")
