@@ -260,6 +260,9 @@ internal class LinkedWorkerCalls private constructor(
     fun registeredAccessLaw(scope: CoreContext, target: EffectCallInstance): LymTerm? =
         laws[target]?.accessSlot?.let(scope::termAt)
 
+    fun returnedDepth(target: EffectCallInstance): Int =
+        if (laws[target]?.returnedClosureSlot == null) 0 else callees.getValue(target.target).returnedClosureDepth
+
     fun returnedClosureLaw(scope: CoreContext, target: EffectCallInstance): LymTerm =
         scope.termAt(checkNotNull(laws.getValue(target).returnedClosureSlot))
 
@@ -458,7 +461,7 @@ internal class LinkedWorkerCalls private constructor(
             }
             val callbackAdapters = requirements.callbackAdapters.associateWith { ordinal ->
                 val typeDepth = body.typeSlots.lastOrNull()?.plus(1) ?: scope.size
-                val adapter = body.callbackAdapters.getValue(ordinal).weaken(scope.size - typeDepth)
+                val adapter = body.calls.callbackAdapters.getValue(ordinal).weaken(scope.size - typeDepth)
                 val ticket = scope.termAt(body.callbackAdapterSlots.getValue(ordinal))
                 val world = system(scope)
                 val failure = error(scope)
@@ -615,17 +618,39 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Callback, reply: LymTerm,
         before: LymTerm, registry: LymTerm, growth: LymTerm,
     ): ReturnedClosureAt? {
-        val issuedHandle = issued.lastOrNull { it is ReceivedCallback && it.handle(scope) == site.handle }
-            as? ReceivedCallback ?: return null
-        if (issuedHandle.layers < 2) return null
-        val (system, error) = issuedHandle.signature(scope).indices
-        val from = issuedHandle.registry(scope)
-        val actualGrowth = growthAt(scope, system, error, registry, growth, from)
-        val post = listOf(site.argument, before, actualGrowth).fold(issuedHandle.post(scope), LymTerm::App)
-        val shape = checkedCallbackShape(kernel, scope, reply, issuedHandle.layers - 1)
+        val handle = issued.lastOrNull { step -> when (step) {
+            is ReceivedCallback -> step.handle(scope) == site.handle
+            is IssuedCallback -> step.wrapped(scope) == site.handle
+            is IssuedMethod -> false
+        } } ?: return null
+        val (outer, depth) = when (handle) {
+            is ReceivedCallback -> handle.signature(scope) to (handle.layers - 1)
+            is IssuedCallback -> handle.signature(scope) to calls.returnedDepth(handle.target ?: return null)
+            is IssuedMethod -> return null
+        }
+        if (depth < 1) return null
+        val (system, error) = outer.indices
+        val actualGrowth = growthAt(scope, system, error, registry, growth, handle.registry(scope))
+        val shape = checkedCallbackShape(kernel, scope, reply, depth)
             ?: throw CoreKernelException("a nested callback receipt requires a callable reply")
         val signature = linkedCallbackNormalSignature(system, error, tableAt(scope), shape, universe)
-        return ReturnedClosureAt(signature, post, null, issuedHandle.layers - 1)
+        val post = if (handle is ReceivedCallback) {
+            listOf(site.argument, before, actualGrowth).fold(handle.post(scope), LymTerm::App)
+        } else {
+            // Recover the registered call at this exact capture and input. Its law
+            // starts at worker entry, while the selection starts at issuance.
+            check(handle is IssuedCallback)
+            val creation = checkNotNull(handle.creationAt(scope))
+            val packet = LymTerm.App(creation.adapter.unpack, site.argument)
+            val law = calls.returnedClosureLaw(scope, creation.origin.instance)
+            val checked = listOf(packet, before, growthAt(scope, system, error, registry, growth)).fold(law, LymTerm::App)
+            val worker = LymTerm.App(creation.adapter.worker, creation.capture)
+            applyConstant(selectedClosureExitPostAt, outer.levels, outer.indices + listOf(
+                handle.registry(scope), worker, site.handle, handle.handle(scope), handle.invokes(scope),
+                handle.selection(scope), site.argument, before, actualGrowth,
+                ReturnedClosureContract(signature, depth).observation(), checked))
+        }
+        return ReturnedClosureAt(signature, post, null, depth)
     }
 
     fun hasRegisteredLaw(target: EffectCallInstance): Boolean = calls.hasRegisteredLaw(target)
@@ -664,11 +689,8 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         step: EffectProofStep.Bind, site: EffectProofMethodCreation, rule: LName,
         ruleParameters: List<LymTerm>, extraPremises: List<LymTerm>, tail: FactoryProofContinuation,
     ): LymTerm {
-        val factory = calls.factory(site.target)
-        if (site.ticket != scope.termAt(factory.factorySlot)) throw CoreKernelException("creation changes its factory premise")
-        val adapter = factory.adapter(scope, system, error)
-        val prefix = applyConstant(rule, rank, ruleParameters + factory.method.factoryParameters(system, error, factory.accessor).drop(2) +
-            listOf(site.ticket, adapter, scope.termAt(factory.lawSlot), site.capture, step.next) + extraPremises + tail.stateArguments())
+        val creation = calls.factory(site.target).creationArguments(scope, system, error, site)
+        val prefix = applyConstant(rule, rank, ruleParameters + creation + step.next + extraPremises + tail.stateArguments())
         val created = IssuedMethod(site.target, site.origin, site.capture, scope.size)
         val binders = listOf("handle", "issuedRegistry", "growth", "selection")
         val creationGrowthSlot = scope.size + binders.size
@@ -773,7 +795,7 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         val creationGrowthSlot = scope.size + binders.size
         return factoryContinuation(kernel, scope, prefix, tail.binders(binders)) { inner ->
             val receiptSlot = inner.size.takeIf { receipt != null }
-            val created = IssuedCallback(scope.size, receiptSlot, factory.signature, admitted)
+            val created = IssuedCallback(scope.size, receiptSlot, factory.signature, admitted, step.callbackCreation)
             val registry = LinkedProofRegistry(calls, issued + created)
             fun resume(local: CoreContext): LymTerm {
                 val continuation = code.resume(step.next, created.wrapped(local), addedBinders = local.size - scope.size)
@@ -1071,6 +1093,12 @@ internal class FactoryPremise(
 
     fun workerLaw(scope: CoreContext, guarantee: FactoryWorkerGuarantee): LymTerm? = guarantees[guarantee]?.let(scope::termAt)
 
+    fun creationArguments(scope: CoreContext, system: LymTerm, error: LymTerm, site: EffectProofMethodCreation): List<LymTerm> {
+        if (site.ticket != scope.termAt(factorySlot)) throw CoreKernelException("creation changes its factory premise")
+        return method.factoryParameters(system, error, accessor).drop(2) +
+            listOf(site.ticket, adapter(scope, system, error), scope.termAt(lawSlot), site.capture)
+    }
+
     fun creationCompletion(scope: CoreContext, capture: LymTerm): LymTerm {
         val slot = creationCompletionSlot ?: throw CoreKernelException("method creation needs checked factory completion")
         return LymTerm.App(scope.termAt(slot), capture)
@@ -1123,8 +1151,10 @@ private class CallbackFactoryProof(
 
 private class IssuedCallback(
     private val scopeDepth: Int, val receiptSlot: Int?, private val signature: LinkedCallbackReceiptSignature,
-    private val admitted: EffectProofCallbackCreation?,
+    private val admitted: EffectProofCallbackCreation?, private val creation: EffectProofCallbackCreation?,
 ) : IssuedWorker(scopeDepth + 1) {
+    val target get() = creation?.origin?.instance
+    fun creationAt(scope: CoreContext) = creation?.map { it.weaken(scope.size - scopeDepth) }
     fun signature(scope: CoreContext): LinkedCallbackReceiptSignature = signature.weaken(scope.size - scopeDepth)
     fun wrapped(scope: CoreContext): LymTerm = scope.termAt(scopeDepth)
     fun invokes(scope: CoreContext): LymTerm = scope.termAt(scopeDepth + 5)

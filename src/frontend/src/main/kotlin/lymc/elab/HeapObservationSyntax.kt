@@ -169,7 +169,15 @@ internal fun TypeAst.visitHeapObservationSyntax(shadowed: Set<String>, visit: (H
         is TypeAst.Operator -> { left?.let(::scan); scan(right) }
         is TypeAst.Equality -> { scan(left); scan(right) }
         is TypeAst.Lambda -> body.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)
-        is TypeAst.Callable -> result.visitHeapObservationSyntax(params.visitHeapDomains(shadowed, visit), visit)
+        is TypeAst.Callable -> {
+            var locals = params.visitHeapDomains(shadowed, visit)
+            result.visitHeapObservationSyntax(locals, visit)
+            for (clause in requirements) {
+                clause.expr.visitHeapObservationSyntax(locals, visit)
+                clause.error?.visitHeapObservationSyntax(locals, visit)
+                clause.proofName?.let { locals = locals + it }
+            }
+        }
         else -> Unit
     }
 }

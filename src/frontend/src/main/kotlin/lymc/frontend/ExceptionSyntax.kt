@@ -52,7 +52,7 @@ private fun TypeAst.usesSupport(): Boolean = when (this) {
     is TypeAst.Pi -> domain.usesSupport() || codomain.usesSupport()
     // A closed callback may need a continuation to expose its normal-result witness.
     is TypeAst.Callable -> !requiresNoThrow || ensures.isNotEmpty() || exceptional != null ||
-        params.useSupport() || result.usesSupport()
+        requirements.any { it.usesSupport() } || params.useSupport() || result.usesSupport()
     is TypeAst.App -> callee.usesSupport() || args.any { it.usesSupport() }
     is TypeAst.Field -> target.usesSupport()
     is TypeAst.Operator -> left?.usesSupport() == true || right.usesSupport()

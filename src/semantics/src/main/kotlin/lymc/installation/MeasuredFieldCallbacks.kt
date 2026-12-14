@@ -154,6 +154,9 @@ internal fun measuredFieldNormalGoal(
     val place = field.at(kernel, context, context.termAt(startsAt + field.parameter), universe)
     val signature = place.signature(kernel, context, system, error, table, universe)
     val shape = checkNotNull(EffectCallbackType.shape(kernel.whnf(context, place.type)))
+    // Both measured normality and its dependent completion proof rebuild the
+    // parent packet from the index alone. They have no invocation evidence.
+    if (shape.requirements.isNotEmpty()) return null
     val domain = shape.parameterTypes.singleOrNull() ?: return null
     if (!kernel.isTypeDefEq(context, domain, measuredCallbackArgument) ||
         !kernel.isTypeDefEq(context, body.resultAt(context), shape.resultFor(listOf(argument)))) return null

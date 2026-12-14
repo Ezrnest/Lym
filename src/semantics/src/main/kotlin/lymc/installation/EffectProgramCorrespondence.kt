@@ -129,7 +129,6 @@ internal class CheckedEffectBody(
     val staticCallApplications: Map<LymTerm, List<LymTerm>>,
     val failureViewReferences: Set<LName>,
     val callbackSlots: Map<EffectCallInstance, Int>,
-    val callbackAdapters: Map<Int, AdaptedEffectCallback>,
     val callbackAdapterSlots: Map<Int, Int>,
     val callbackAdapterOrigins: Map<Int, CheckedCallbackSource>,
     val exceptionSites: CheckedExceptionSites,
@@ -2930,11 +2929,17 @@ internal fun checkEffectProgramCorrespondence(
                     calls.record(end, checked)
                     // A callable result type alone cannot authorize another invocation.
                     // Consume one factory return from the installed chain at each step.
-                    if (origin is CheckedCallbackSource.Returned && origin.depth > 1) {
+                    val remaining = when (origin) {
+                        is CheckedCallbackSource.Returned -> origin.depth - 1
+                        is CheckedCallbackSource.Binding -> (origin.site as? SirEffectTerminator.BindFunction)
+                            ?.let { returnedCallbackDepths[it.target] } ?: 0
+                        null -> 0
+                    }
+                    if (remaining > 0) {
                         if (EffectCallbackType.shape(kernel.whnf(scope, reply))?.hasSupportedBound != true) {
                             reject("nested returned callback changes its checked signature")
                         }
-                        boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end, origin.depth - 1))
+                        boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end, remaining))
                         openReplies.getOrPut(end, ::mutableListOf).add(checked.result)
                     }
                     enterInvocation(candidate, call, reply, false, emptyList(),
@@ -4088,13 +4093,13 @@ internal fun checkEffectProgramCorrespondence(
         lambdas.freezeOccurrences(), observationUses.erased())
     return CheckedEffectBody(context, body, checkedArguments, workerResult, workUniverse, java.util.List.copyOf(typeSlots),
         Collections.unmodifiableMap(registeredCalls), Collections.unmodifiableMap(recursiveSlots),
-        Collections.unmodifiableMap(factorySlots), calls.finish(boundSignatures, checkedCallbacks), checkedValues,
+        Collections.unmodifiableMap(factorySlots), calls.finish(boundSignatures, checkedCallbacks, callbackAdapters), checkedValues,
         Collections.unmodifiableMap(requests),
         CheckedEffectPoints(proofPoints, body, context.size, recursiveIterations, proofDirectives,
             staticFacts.apply { values.removeIf { it.isEmpty() } }),
         partialLoops.map { it.worker to it.definition }, Collections.unmodifiableMap(runtimeGuardEliminations),
         Collections.unmodifiableMap(staticCallApplications), Collections.unmodifiableSet(failureViewReferences),
-        Collections.unmodifiableMap(callbackSlots), Collections.unmodifiableMap(callbackAdapters),
+        Collections.unmodifiableMap(callbackSlots),
         Collections.unmodifiableMap(callbackAdapterSlots), Collections.unmodifiableMap(callbackAdapterOrigins),
         CheckedExceptionSites(raisedTypes, exceptionBinders, exceptionAliases))
 }

@@ -40,6 +40,136 @@ class EffectGroupContractTest {
         }
     }
 
+    @Test fun callerAndWorkerShareThePublicStaticCallbackPremises() {
+        val file = root.resolve("premises").createDirectories().resolve("Use.lym")
+        val source = """
+            package premises
+            public type Action = fun(x: Nat, y: Nat): Nat #nothrow
+                #requires static (agree: x == y) #requires static (zero: y == 0)
+            private fun checked(a: Nat, b: Nat): Nat #nothrow #requires static (same: a == b) = a
+            public fun make(): Action #nothrow = checked
+            public fun apply(f: Action, m: Nat, n: Nat): Nat #nothrow
+                #requires static (eq: m == n) #requires static (z: n == 0) =
+                f(m, n) using (zero = z, agree = eq)
+            public fun entry(): Nat #nothrow {
+                val f = make()
+                return apply(f, 0, 0)
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            for (expression in listOf("checked", "{ a, b -> checked(a, b) }", "{ a, b -> b }")) {
+                file.writeText(source.replace("= checked", "= $expression"))
+                val entry = session.check(listOf(file), listOf(root)).selectExport("premises.entry")
+                assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+            }
+            fun rejected(program: String, diagnostic: String) {
+                file.writeText(program)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), diagnostic)
+            }
+            rejected(source.replace("same: a == b", "same: a == 1"), "missing static evidence for precondition 'same'")
+            rejected(source.replace(" #requires static (z: n == 0)", "").replace("zero = z, ", ""),
+                "missing static evidence for precondition 'zero'")
+            rejected(source.replace("zero = z", "other = z"), "unknown precondition 'other'")
+            rejected(source.replace("static (zero: y == 0)", "{ y == 0 }"), "static precondition")
+        }
+    }
+
+    @Test fun callbackEvidenceSurvivesPublicationAndCannotBeDroppedByAssignment() {
+        val source = root.resolve("api").createDirectories().resolve("Callback.lym")
+        source.writeText("""
+            package api
+            public type Action = fun(x: Nat): Nat #nothrow #requires static (valid: x == 0)
+            private fun keep(first: Nat)(later: Nat): Nat #nothrow #requires static { later == 0 } = first
+            public fun make(x: Nat): Action #nothrow = keep(x)
+        """.trimIndent())
+        val header = root.resolve("api.lymi")
+        val published = CompilationSession().use { it.publishInterface(listOf(source), listOf(root), header) }
+        Files.delete(source)
+        val client = root.resolve("client").createDirectories().resolve("Entry.lym")
+        val usage = """
+            package client
+            import api.*
+            public fun entry(x: Nat, n: Nat): Nat #nothrow #requires static (p: n == 0) =
+                make(x)(n) using (valid = p)
+        """.trimIndent()
+        CompilationSession(listOf(LogicLibraryInput(header, published.sha256))).use { session ->
+            client.writeText(usage)
+            val entry = session.check(listOf(client), listOf(root)).selectExport("client.entry")
+            assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+            client.writeText(usage.replace(" #requires static (p: n == 0)", "").replace(" using (valid = p)", ""))
+            val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
+            assertContains(missing.message.orEmpty(), "missing static evidence for precondition 'valid'")
+            client.writeText("""
+                package client
+                import api.*
+                public type Plain = fun(Nat): Nat #nothrow
+                public fun forget(f: Action): Plain #nothrow = f
+            """.trimIndent())
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root)) }
+        }
+    }
+
+    @Test fun adapterUsesOnlyMatchingFactsAndRespectsTheirPublicNames() {
+        val file = root.resolve("facts").createDirectories().resolve("Call.lym")
+        val source = """
+            package facts
+            public type First = fun(x: Nat, y: Nat): Nat #nothrow
+                #requires static { x == y } #requires static { y == 0 }
+            public type Second = fun(a: Nat, b: Nat): Nat #nothrow
+                #requires static (zero: b == 0) #requires static (agree: a == b)
+            public fun apply(f: Second, n: Nat): Nat #nothrow
+                #requires static (ok: n == 0) = f(n, n) using (zero = ok)
+            public fun reordered(f: First): Nat #nothrow = apply(f, 0)
+            public fun entry(): Nat #nothrow {
+                val f: First = { x, y -> x }
+                return reordered(f)
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.check(listOf(file), listOf(root)).selectExport("facts.entry")
+            assertEquals(emptySet(), checked.owner.linkedEffectNormalExitsOf(checked.name).axioms)
+            file.writeText(source.replace("y == 0", "y == 1"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+        }
+    }
+
+    @Test fun savedMethodsAndGroupedReferencesCarryTheFinalApplicationPremise() {
+        val file = root.resolve("methods").createDirectories().resolve("Cell.lym")
+        val source = """
+            package methods
+            public type Action = fun(n: Nat): Nat #nothrow #requires static { n == 0 }
+            public type Choose = fun(x: Nat)(n: Nat): Nat #nothrow #requires static { n == 0 }
+            private fun keep(x: Nat)(n: Nat): Nat #nothrow #requires static { n == 0 } = x
+            public class Cell(var value: Nat) {
+                public fun read(n: Nat): Nat #nothrow #requires static { n == 0 } = this.value
+                public fun unrestricted(n: Nat): Nat #nothrow = n
+            }
+            private fun method(c: Cell): Action #nothrow {
+                val saved = c.read
+                val alias = saved
+                return alias
+            }
+            public fun entry(c: Cell): Nat #nothrow {
+                val select: Choose = keep
+                val restricted: Action = c.unrestricted
+                val f = method(c)
+                return select(f(0))(0)
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val entry = session.check(listOf(file), listOf(root)).selectExport("methods.entry")
+            assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+            for (call in listOf("select(0)(1)", "restricted(1)", "f(1)")) {
+                file.writeText(source.replace("select(f(0))(0)", call))
+                val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(missing.message.orEmpty(), "missing static evidence")
+            }
+        }
+    }
+
     @Test fun bindingAReceiverCannotDiscardAPremiseOrWidenTheCallbackBound() {
         val file = root.resolve("owners").createDirectories().resolve("Cell.lym")
         val source = """
@@ -67,6 +197,37 @@ class EffectGroupContractTest {
             file.writeText(source.replace("#requires { this.value == n }", "#requires static (ok: n == 0)"))
             val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
             assertContains(missing.message.orEmpty(), "missing static evidence for precondition 'ok'")
+        }
+    }
+
+    @Test fun returnedMethodKeepsItsFactoryReceiptAcrossALocalAndSnapshot() {
+        val file = root.resolve("owners").createDirectories().resolve("Cell.lym")
+        file.writeText("""
+            package owners
+            public class Missing(): Exception("missing")
+            public type Action = fun(Nat): Nat #throws Missing
+            public class Cell(var value: Nat) {
+                public fun inspect(n: Nat): Nat #throws Missing #requires { this.value == n } = n
+            }
+            private fun make(cell: Cell): Action #nothrow {
+                val saved = cell.inspect
+                return saved
+            }
+            private fun use(f: Action, n: Nat): Nat #nothrow =
+                try { f(n) } catch { case caught: Exception => 0 }
+            public fun entry(cell: Cell, n: Nat): Nat #nothrow {
+                val f = make(cell)
+                return use(f, n)
+            }
+        """.trimIndent())
+        val archive = root.resolve("owners.snapshot")
+        val input = CompilationSession().use {
+            LogicLibraryInput.localSnapshot(archive, it.writeLocalBuildSnapshot(listOf(file), listOf(root), archive))
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use {
+            val entry = it.checkLibraryFor("owners.entry").selectExport("owners.entry")
+            assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
         }
     }
 

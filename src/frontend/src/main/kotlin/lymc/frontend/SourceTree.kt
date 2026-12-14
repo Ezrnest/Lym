@@ -108,7 +108,7 @@ private fun TypeAst.freeze(): TypeAst = when (this) {
         parameterGroupSizes = parameterGroupSizes.toPersistentList())
     is TypeAst.Callable -> copy(modifiers = modifiers.toPersistentSet(), params = params.frozen { it.freeze() },
         result = result.freeze(), throwsTypes = throwsTypes.frozen { it.freeze() },
-        reads = reads?.freeze(), modifies = modifies?.freeze(),
+        reads = reads?.freeze(), modifies = modifies?.freeze(), requirements = requirements.frozen { it.freeze() },
         ensures = ensures.frozen { it.freeze() }, exceptional = exceptional?.freeze(), noEscape = noEscape.toPersistentList())
     is TypeAst.Operator -> copy(left = left?.freeze(), right = right.freeze())
     is TypeAst.Equality -> copy(left = left.freeze(), right = right.freeze())
@@ -118,12 +118,14 @@ private fun TypeAst.freeze(): TypeAst = when (this) {
     is TypeAst.Literal, is TypeAst.Hole, is TypeAst.Error -> this
 }
 
+private fun Requires.freeze(): Requires = copy(expr = expr.freeze(), error = error?.freeze())
+
 private fun Ensures.freeze(): Ensures = copy(expr = expr.freeze(), proof = proof?.freeze())
 
 private fun ExceptionalEnsures.freeze(): ExceptionalEnsures = copy(expr = expr.freeze(), proof = proof?.freeze())
 
 private fun Contract.freeze(): Contract = when (this) {
-    is Requires -> copy(expr = expr.freeze(), error = error?.freeze())
+    is Requires -> freeze()
     is Ensures -> freeze()
     is ExceptionalEnsures -> freeze()
     is Invariant -> copy(expr = expr.freeze())

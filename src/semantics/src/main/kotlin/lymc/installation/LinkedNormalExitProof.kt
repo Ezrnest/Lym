@@ -423,8 +423,14 @@ internal fun normalExitRequirements(
                     return
                 }
                 is SirEffectTerminator.InvokeCallback -> {
-                    val parent = body.calls.callbackInvocations.getValue(site).origin as? CheckedCallbackSource.Returned
-                    if (parent == null || parent.depth != source.depth + 1) {
+                    val parent = body.calls.callbackInvocations.getValue(site).origin
+                    val binding = (parent as? CheckedCallbackSource.Binding)?.site as? SirEffectTerminator.BindFunction
+                    if (binding != null) {
+                        callbackCalls += binding.instance
+                        returnedCalls += binding.instance
+                        return
+                    }
+                    if (parent !is CheckedCallbackSource.Returned || parent.depth != source.depth + 1) {
                         throw CoreKernelException("a #nothrow proof needs a linked receipt for each returned callback")
                     }
                     source = parent

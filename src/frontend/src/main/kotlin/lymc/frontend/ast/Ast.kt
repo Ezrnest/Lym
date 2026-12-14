@@ -522,6 +522,7 @@ sealed interface TypeAst {
         val ensures: List<Ensures> = emptyList(),
         val exceptional: ExceptionalEnsures? = null,
         override val noEscape: List<NoEscapeClause> = emptyList(),
+        val requirements: List<Requires> = emptyList(),
     ) : TypeAst, CallableSpec
     /** An authored operator. Its operands may themselves contain binders or type applications. */
     data class Operator(val left: TypeAst?, val op: String, val right: TypeAst, override val span: SourceSpan) : TypeAst
@@ -875,7 +876,7 @@ fun TypeAst.render(): String = when (this) {
             (if (it.isGhost) "ghost " else "") + if (it.name == "_") it.type.render() else "${it.name}: ${it.type.render()}"
         })
         val hasSuffix = modifiers.isNotEmpty() || noThrow || throwsTypes.isNotEmpty() || reads != null || modifies != null ||
-            ensures.isNotEmpty() || exceptional != null || noEscape.isNotEmpty()
+            requirements.isNotEmpty() || ensures.isNotEmpty() || exceptional != null || noEscape.isNotEmpty()
         val renderedResult = result.render()
         if (hasSuffix && result.endsWithCallable()) append('(').append(renderedResult).append(')')
         else append(renderedResult)
@@ -889,6 +890,13 @@ fun TypeAst.render(): String = when (this) {
             append(clause.places?.joinToString(", ", "{", "}", transform = Expr::render) ?: "*")
         }
         noEscape.forEach { append(" #noescape(").append(it.parameter).append(')') }
+        for (requirement in requirements) {
+            append(" #requires")
+            if (requirement.isStatic) append(" static")
+            if (requirement.proofName == null) append(" { ").append(requirement.expr.render()).append(" }")
+            else append(" (").append(requirement.proofName).append(": ").append(requirement.expr.render()).append(')')
+            requirement.error?.let { append(" else throw ").append(it.render()) }
+        }
         ensures.forEach { append(" #ensures { ").append(it.expr.render()).append(" }") }
         exceptional?.let { append(" #ensures throws { ").append(it.expr.render()).append(" }") }
     }

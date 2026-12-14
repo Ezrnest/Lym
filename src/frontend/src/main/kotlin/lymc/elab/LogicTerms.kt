@@ -30,6 +30,8 @@ import lymc.sir.EffectCallSignature
 import lymc.sir.EffectCallbackType
 import lymc.sir.ExceptionAncestry
 import lymc.sir.EffectCore
+import lymc.sir.EffectRequirement
+import lymc.sir.EffectValueRefinement
 import lymc.sir.NominalAllocationOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.NominalStableFieldOperand
@@ -252,7 +254,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, CorePrelude.NOTHING,
-    EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
+    EffectValueRefinement.family, EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
     textFamily, textConstructor, characterFamily, characterConstructor, CorePrelude.INT, nonNegativeInteger, negativeSuccessorInteger,
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.UINT16),
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.INT32),
@@ -1793,13 +1795,20 @@ internal class LogicTerms(
         parameters: LogicScope,
         runtimeFailure: ((Requires, LogicScope) -> RuntimeRequirementFailure)? = null,
         entryObservationCount: Int = 0,
+    ): BoundCallRequirements = bindRequirements(declaration.contracts.filterIsInstance<Requires>(), parameters,
+        declaration.params.size, declaration.isGhost, runtimeFailure, entryObservationCount)
+
+    private fun bindRequirements(
+        clauses: List<Requires>, parameters: LogicScope, parameterCount: Int, ghost: Boolean,
+        runtimeFailure: ((Requires, LogicScope) -> RuntimeRequirementFailure)? = null,
+        entryObservationCount: Int = 0,
     ): BoundCallRequirements {
         val firstObservation = parameters.bindings.size - entryObservationCount
         val observations = firstObservation until parameters.bindings.size
-        val firstValueParameter = firstObservation - declaration.params.size
+        val firstValueParameter = firstObservation - parameterCount
         var scope = parameters
-        val requirements = declaration.contracts.filterIsInstance<Requires>().map { clause ->
-            val isStatic = declaration.isGhost || clause.isStatic
+        val requirements = clauses.map { clause ->
+            val isStatic = ghost || clause.isStatic
             if (clause.error != null && isStatic) {
                 throw LogicDiagnostic(clause.span, "a static precondition cannot declare a runtime failure")
             }
@@ -2219,6 +2228,20 @@ internal class LogicTerms(
         }
         val resultRank = rank(authored.context, result, ast.result.span)
 
+        ast.requirements.firstOrNull { !it.isStatic }?.let {
+            throw LogicDiagnostic(it.span, "a callback type needs a static precondition (#requires static)")
+        }
+        val requirements = bindRequirements(ast.requirements, authored, parameters.size, ghost = false)
+            .clauses.mapIndexed { index, clause ->
+                if (clause.proposition.withoutInnerBinders(index) == null) {
+                    throw LogicDiagnostic(ast.requirements[index].span, "a callback precondition cannot depend on an earlier proof")
+                }
+                EffectRequirement(clause.declaration, clause.proposition)
+            }
+        if (requirements.isNotEmpty() && result.withoutInnerBinders(parameters.size) == null) {
+            throw LogicDiagnostic(ast.result.span, "a callback with static preconditions needs a result independent of its arguments")
+        }
+
         val bound = if (ast.noThrow) LymTerm.Const(CorePrelude.NOTHING) else {
             val errors = declaredExceptions(ast.throwsTypes, authored, exceptionClass).filter {
                 exceptionClass(it) != ExceptionAncestry.RUNTIME_EXCEPTION
@@ -2226,7 +2249,7 @@ internal class LogicTerms(
             EffectCallbackType.errorBound(errors.filter { name -> exceptionLineage(name).drop(1).none { it in errors } })
         }
         val reply = CallbackOutcome.forBound(bound)?.packet(result, resultRank) ?: result
-        return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, bound) {
+        return EffectCallbackType.callable(parameters.zip(ranks), reply, resultRank, bound, requirements) {
             effectArgumentAccessor(it, ast.span)
         }
     }

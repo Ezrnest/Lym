@@ -50,8 +50,14 @@ object EffectCallbackType {
 
     internal class Packet private constructor(
         val type: LymTerm, val rank: CoreLevel, private val cells: List<Cell>,
+        // The tail predicates are open over data only. Restore the ordinary worker
+        // telescope (including preceding proof binders) at the call boundary.
+        private val premises: List<EffectRequirement>,
     ) {
         val parameterTypes: List<LymTerm> = cells.map(Cell::domain)
+        val requirements: List<EffectRequirement> = premises.mapIndexed { index, premise ->
+            premise.copy(proposition = premise.proposition.weaken(index))
+        }
 
         fun weakenAmbient(count: Int): Packet = if (count == 0 || type.maxLooseBVarIndex < 0) this else
             transform({ term, depth -> term.weaken(count, depth) })
@@ -60,27 +66,38 @@ object EffectCallbackType {
             term: (LymTerm, Int) -> LymTerm, level: (CoreLevel) -> CoreLevel = { it },
         ): Packet = Packet(term(type, 0), level(rank), cells.mapIndexed { depth, cell ->
             Cell(term(cell.domain, depth), term(cell.rest, depth) as LymTerm.Lam, cell.levels.map(level))
+        }, premises.map { premise ->
+            premise.copy(proposition = term(premise.proposition, cells.size))
         })
 
         fun unpack(value: LymTerm, accessor: (LName) -> LName): List<LymTerm> {
-            if (cells.isEmpty()) return emptyList()
-            val first = accessor(packet.child("first"))
-            val second = accessor(packet.child("second"))
-            val arguments = ArrayList<LymTerm>(cells.size)
+            val arguments = ArrayList<LymTerm>(cells.size + premises.size)
             var remaining = value
-            for (cell in cells) {
-                val type = cell.domain.instantiateArguments(arguments)
-                val rest = cell.rest.instantiateArguments(arguments)
-                val operands = listOf(type, rest, remaining)
-                arguments.add(apply(first, cell.levels, operands))
-                remaining = apply(second, cell.levels, operands)
+            if (cells.isNotEmpty()) {
+                val first = accessor(packet.child("first"))
+                val second = accessor(packet.child("second"))
+                for (cell in cells) {
+                    val type = cell.domain.instantiateArguments(arguments)
+                    val rest = cell.rest.instantiateArguments(arguments)
+                    val operands = listOf(type, rest, remaining)
+                    arguments.add(apply(first, cell.levels, operands))
+                    remaining = apply(second, cell.levels, operands)
+                }
+            }
+            for (refinement in refinements(premises, arguments).asReversed()) {
+                arguments.add(cells.size, refinement.property(remaining, accessor))
+                remaining = refinement.value(remaining, accessor)
             }
             return arguments
         }
 
         fun pack(arguments: List<LymTerm>): LymTerm {
-            require(arguments.size == cells.size)
-            return cells.indices.reversed().fold(unit as LymTerm) { tail, index ->
+            require(arguments.size == cells.size + premises.size)
+            var evidence: LymTerm = unit
+            for ((index, refinement) in refinements(premises, arguments.subList(0, cells.size)).withIndex()) {
+                evidence = refinement.pack(evidence, arguments[cells.size + index])
+            }
+            return cells.indices.reversed().fold(evidence) { tail, index ->
                 val prefix = arguments.subList(0, index)
                 val cell = cells[index]
                 apply(packet.child("intro"), cell.levels, listOf(cell.domain.instantiateArguments(prefix),
@@ -100,16 +117,38 @@ object EffectCallbackType {
                 add(actual)
                 tail = suffix
             }
+            // The kernel checks each proof against its instantiated premise. Only
+            // the data operands are compared with the erased invocation in SIR.
+            for (refinement in refinements(premises, this).asReversed()) {
+                val (data, predicate, prior) = operands(tail, refinement.constructor, 4)
+                if (data != refinement.data || predicate != refinement.predicate) {
+                    reject("callback packet changes a static precondition")
+                }
+                tail = prior
+            }
             if (tail != unit) reject("callback packet needs a canonical end")
         }
 
         companion object {
+            /** A proof refines the packet terminator, never a runtime argument. */
+            private fun refinements(
+                premises: List<EffectRequirement>, arguments: List<LymTerm>? = null,
+            ): List<EffectValueRefinement> {
+                if (premises.isEmpty()) return emptyList()
+                var previous: LymTerm = CorePrelude.unitType()
+                return premises.map { premise ->
+                    val goal = if (arguments == null) premise.proposition else premise.proposition.instantiateArguments(arguments)
+                    val predicate = LymTerm.Lam(premise.name, previous, goal.weaken(1))
+                    EffectValueRefinement(previous, predicate).also { previous = it.type }
+                }
+            }
+
             fun read(type: LymTerm, rank: CoreLevel): Packet? {
                 val cells = mutableListOf<Cell>()
                 var cursor = type
                 var currentRank = rank
-                while (cursor != CorePrelude.unitType()) {
-                    val (levels, operands) = cursor.callbackApplication(packet, 2) ?: return null
+                while (true) {
+                    val (levels, operands) = cursor.callbackApplication(packet, 2) ?: break
                     if (levels.size != 2) return null
                     val (domain, tail) = operands
                     val rest = tail as? LymTerm.Lam ?: return null
@@ -119,13 +158,28 @@ object EffectCallbackType {
                     cursor = rest.body
                     currentRank = tailRank
                 }
-                return if (currentRank.equivalentTo(level(0))) Packet(type, rank, cells) else null
+                if (!currentRank.equivalentTo(level(0))) return null
+                val premises = ArrayDeque<EffectRequirement>()
+                while (cursor != CorePrelude.unitType()) {
+                    val (levels, operands) = cursor.callbackApplication(EffectValueRefinement.family, 2) ?: return null
+                    if (levels != listOf(level(1))) return null
+                    val (prior, predicate) = operands
+                    if (predicate !is LymTerm.Lam || predicate.domain != prior) return null
+                    val goal = predicate.body.withoutInnerBinders(1) ?: return null
+                    premises.addFirst(EffectRequirement(predicate.nameHint, goal))
+                    cursor = prior
+                }
+                return Packet(type, rank, cells, premises.toList())
             }
 
-            fun of(parameters: List<Pair<CoreBinding, CoreLevel>>): Packet {
+            fun of(parameters: List<Pair<CoreBinding, CoreLevel>>, requirements: List<EffectRequirement>): Packet {
+                val premises = requirements.mapIndexed { index, requirement ->
+                    require(requirement.runtime == null)
+                    requirement.copy(proposition = requireNotNull(requirement.proposition.withoutInnerBinders(index)))
+                }
                 // Every source parameter adds a cell, including a parameter of type Unit.
                 val cells = ArrayDeque<Cell>()
-                var domain: LymTerm = CorePrelude.unitType()
+                var domain: LymTerm = refinements(premises).lastOrNull()?.type ?: CorePrelude.unitType()
                 var packetRank = level(0)
                 for ((parameter, rank) in parameters.asReversed()) {
                     val rest = LymTerm.Lam(parameter.nameHint, parameter.type, domain)
@@ -134,7 +188,7 @@ object EffectCallbackType {
                     domain = apply(packet, levels, listOf(parameter.type, rest))
                     packetRank = rank.max(packetRank)
                 }
-                return Packet(domain, packetRank, cells.toList())
+                return Packet(domain, packetRank, cells.toList(), premises)
             }
         }
     }
@@ -144,9 +198,16 @@ object EffectCallbackType {
         parameters: List<Pair<CoreBinding, CoreLevel>>,
         private val result: LymTerm,
         private val resultRank: CoreLevel,
+        requirements: List<EffectRequirement> = emptyList(),
     ) {
-        val layout = Packet.of(parameters)
+        val layout = Packet.of(parameters, requirements)
         private val count = parameters.size
+
+        init {
+            // Type inference and runtime layout request the result before the
+            // caller has established the evidence for a particular invocation.
+            require(requirements.isEmpty() || result.withoutInnerBinders(count) != null)
+        }
 
         fun family(accessor: (LName) -> LName): LymTerm.Lam {
             val body = result.withoutInnerBinders(count)?.weaken(1)
@@ -167,6 +228,7 @@ object EffectCallbackType {
         val argumentUniverse: CoreLevel get() = layout.rank
         val payloadUniverse: CoreLevel get() = argumentUniverse.max(resultUniverse)
         val parameterTypes: List<LymTerm> get() = layout.parameterTypes
+        val requirements: List<EffectRequirement> get() = layout.requirements
         val independentResult: LymTerm? get() = resultFamily.body.withoutInnerBinders(1)
 
         fun handleType(): LymTerm =
@@ -208,12 +270,23 @@ object EffectCallbackType {
             val local = scope.extend("arguments", argumentType)
             val target = weaken(1)
             val actual = source.weaken(1)
-            val fields = target.layout.unpack(bound(0), accessor)
-            for (position in fields.indices) {
+            val publicFields = target.layout.unpack(bound(0), accessor)
+            val fields = publicFields.take(parameterTypes.size).toMutableList()
+            for (position in parameterTypes.indices) {
                 val prefix = fields.subList(0, position)
                 val from = actual.parameterTypes[position].instantiateArguments(prefix)
                 val to = target.parameterTypes[position].instantiateArguments(prefix)
                 if (!types.isTypeDefEq(local, from, to)) return null
+            }
+            // Match on the instantiated proposition. A source may need only a
+            // subset of the public facts, in a different order or under other names.
+            for (requirement in actual.requirements) {
+                val goal = requirement.proposition.instantiateArguments(fields)
+                val evidence = target.requirements.indices.firstOrNull { index ->
+                    val prefix = publicFields.subList(0, parameterTypes.size + index)
+                    types.isTypeDefEq(local, goal, target.requirements[index].proposition.instantiateArguments(prefix))
+                } ?: return null
+                fields.add(publicFields[parameterTypes.size + evidence])
             }
             val packed = actual.pack(fields)
             if (!types.isTypeDefEq(local, actual.resultAt(packed), target.resultAt(bound(0)))) return null
@@ -249,13 +322,14 @@ object EffectCallbackType {
         if (result.domain != argument) return null
         val (argumentUniverse, resultUniverse) = levels
         val layout = Packet.read(argument, argumentUniverse) ?: return null
+        if (layout.requirements.isNotEmpty() && result.body.withoutInnerBinders(1) == null) return null
         return Shape(layout, result, resultUniverse, error)
     }
 
     fun callable(
         parameters: List<Pair<CoreBinding, CoreLevel>>, result: LymTerm, resultRank: CoreLevel,
-        errorType: LymTerm, accessor: (LName) -> LName,
-    ): LymTerm = Signature(parameters, result, resultRank).handleType(accessor, errorType)
+        errorType: LymTerm, requirements: List<EffectRequirement> = emptyList(), accessor: (LName) -> LName,
+    ): LymTerm = Signature(parameters, result, resultRank, requirements).handleType(accessor, errorType)
 
     private fun LymTerm.callbackApplication(name: LName, arity: Int): Pair<List<CoreLevel>, List<LymTerm>>? {
         val arguments = ArrayDeque<LymTerm>(arity)

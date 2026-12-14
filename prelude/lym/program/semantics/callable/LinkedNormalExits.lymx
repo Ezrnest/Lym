@@ -1458,6 +1458,23 @@ public type LinkedFactorySelections(S: Type,E: Type,C: Type h,sig: C -> Signatur
         entryRegistration.{h}<S,E,table>,before,outcome,after>) ->
         And<factorySelectionExit<S,E,sig(capture).Arg,sig(capture).Ret,table>(worker(capture),outcome,after),after.heap == before.heap>
 
+// Creating a bound handle cannot fail. Invoking its worker needs a separate law.
+public theorem linkedFactoryCreationNormal<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,
+    factory: BoundFactory<S,E,C,sig,owner,ordinal>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
+    law: LinkedFactorySelections<S,E,C,sig,owner,ordinal,table,factory,worker>,capture: C):
+    LinkedWorkerNormalExits.{h}<S,E,Fn<S,sig(capture).Arg,sig(capture).Ret>,table,base,
+        bindLinkedFactory.{h}<S,E,C,sig,owner,ordinal>(factory,capture)> by proof {
+    @intro(before) @intro(grew) @intro(outcome)
+    when (outcome) {
+        case Exit.ok(f) => { @intro(after) @intro(run) @exact(True.intro) }
+        case Exit.failed(error) => {
+            @intro(after) @intro(run)
+            @exact(law(capture,before,Exit.failed.{h}<E,Fn<S,sig(capture).Arg,sig(capture).Ret>>(error),after,run).left)
+        }
+    }
+}
+
 public theorem linkedWorkerBindFactoryExit<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,
     factory: BoundFactory<S,E,C,sig,owner,ordinal>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
@@ -1883,6 +1900,33 @@ public theorem linkedReturnedClosureWithAfterGrowth<S: Type,E: Type,F: Type,Arg:
     @exact(law(at,concatenateGrowth(growth,more)))
 }
 
+// A locally selected callback exposes the same postcondition as a returned one.
+// The proof applies to this packet, this registry and the worker actually selected.
+public theorem selectedClosureExitPostAt<S: Type,E: Type,F: Type,Arg: Type a,Ret: Arg -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,issued: LinkedRegistry<S,E,table>,
+    worker: (x: Arg) -> Computation.{max(max(a,b),h)}<S,E,Ret(x)>>(
+    wrapped: ClosureHandle.{a,b}<Arg,Ret,F>,raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,Arg,Ret>,
+    calls: (x: Arg) -> callClosureIn.{h,a,b}<S,E,F,Arg,Ret>(wrapped,x) ==
+        Computation.invoke.{max(max(a,b),h)}<S,E,Arg,Ret>(raw,x),
+    selected: SelectedWorkerFrom<S,E,table,Arg,Ret,raw,worker,issued>,x: Arg,
+    at: EntryState.{max(max(a,b),h)}<S,E,table>,more: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),issued,at.table>,
+    post: Exit.{max(max(a,b),h)}<E,Ret(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    checked: ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),Ret(x),worker(x),at,post>):
+    ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),Ret(x),callClosureIn.{h,a,b}<S,E,F,Arg,Ret>(wrapped,x),at,post> by proof {
+    @exact({
+        val source = callClosureIn.{h,a,b}<S,E,F,Arg,Ret>(wrapped,x)
+        val linked = Computation.invoke.{max(max(a,b),h)}<S,E,Arg,Ret>(raw,x)
+        val property = { p: Computation.{max(max(a,b),h)}<S,E,Ret(x)> ->
+            ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+                entryMachine<S,E>(table),Ret(x),p,at,post> }
+        val law = linkedWorkerInvokeExitPost.{max(max(a,b),h)}<S,E,table,issued,Arg,Ret>(
+            raw,worker,x,selected,at,more,post,checked)
+        transport(property,linked,source,eqSym(source,linked,calls(x)),law)
+    })
+}
+
 public theorem linkedNativeFactoryReturnsClosureWith<S: Type,E: Type,F: Type,Arg: Type a,Ret: Arg -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,post: LinkedClosureExitPost.{h,a,b}<S,E,Arg,Ret,table>,
     base: LinkedRegistry<S,E,table>,C: Type max(max(a,b),h),owner: String,ordinal: Nat,
@@ -1904,7 +1948,6 @@ public theorem linkedNativeFactoryReturnsClosureWith<S: Type,E: Type,F: Type,Arg
         val Handle = ClosureHandle.{a,b}<Arg,Ret,F>
         val K = CodeKey<S,E,table>
         val spec = tableShape<S,E>(table)
-        val St = EntryState.{max(max(a,b),h)}<S,E,table>
         val policy = staticLinkedNormalCalls<S,E,table>(noNormalCalls<S>)
         val observed = returnedClosureWith.{h,a,b}<S,E,F,Arg,Ret,table,post>
         val next = { f: Handle -> Computation.done.{max(max(a,b),h)}<S,E,Handle>(f) }
@@ -1914,15 +1957,10 @@ public theorem linkedNativeFactoryReturnsClosureWith<S: Type,E: Type,F: Type,Arg
                 val receipt = selectedClosureNormalReceipt.{h,a,b}<S,E,F,Arg,Ret,table,issued,worker(capture)>(
                     wrapped,raw,calls,selected,{ x -> linkedWorkerNormalAfterGrowth.{max(max(a,b),h)}<S,E,Ret(x),table,base,issued,worker(capture)(x)>(normal(x),growth) })
                 val evidence: LinkedClosureReceiptWith.{h,a,b}<S,E,F,Arg,Ret,table,post,issued,wrapped> =
-                    And(receipt,{ x -> { at,more -> {
-                        val source = callClosureIn.{h,a,b}<S,E,F,Arg,Ret>(wrapped,x)
-                        val linked = Computation.invoke.{max(max(a,b),h)}<S,E,Arg,Ret>(raw,x)
-                        val property = { p: Computation.{max(max(a,b),h)}<S,E,Ret(x)> ->
-                            ExitPost<S,K,spec,E,St,entryMachine<S,E>(table),Ret(x),p,at,post(x)> }
-                        val law = linkedWorkerInvokeExitPost.{max(max(a,b),h)}<S,E,table,issued,Arg,Ret>(
-                            raw,worker(capture),x,selected,at,more,post(x),checked(x)(at,concatenateGrowth(growth,more)))
-                        transport(property,linked,source,eqSym(source,linked,calls(x)),law)
-                    } } })
+                    And(receipt,{ x -> { at,more ->
+                        selectedClosureExitPostAt.{h,a,b}<S,E,F,Arg,Ret,table,issued,worker(capture)>(
+                            wrapped,raw,calls,selected,x,at,more,post(x),checked(x)(at,concatenateGrowth(growth,more)))
+                    } })
                 linkedConditionDoneObservingAt.{max(max(a,b),h)}<S,E,Handle,table,policy>(wrapped,observed,
                     LiveState<S,K,spec>(issued,before.heap),evidence)
             } })

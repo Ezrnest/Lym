@@ -16,15 +16,17 @@ private val returnedFactoryLaw = LName("lym.program.semantics.callable.linkedNat
 private val returnedClosureObservation = LName("lym.program.semantics.callable.returnedClosureNormal")
 private val callable = LName("lym.program.semantics.callable")
 private val bindNormalThenExit = callable.child("linkedWorkerBindNormalThenExit")
+private val factoryCreationNormal = callable.child("linkedFactoryCreationNormal")
 private val nestedClosureType = callable.child("LinkedWorkerReturnsClosureWith")
 private val nestedFactoryLaw = callable.child("linkedNativeFactoryReturnsClosureWith")
 private val nestedObservation = callable.child("returnedClosureWith")
 private val nestedNormal = callable.child("returnedClosureWithNormal")
 private val nestedPost = callable.child("returnedClosureWithPost")
+internal val selectedClosureExitPostAt = callable.child("selectedClosureExitPostAt")
 
 internal val returnedClosureReferences = linkedNormalExitReferences + boundNormalExitReferences +
     callbackNormalExitReferences + setOf(returnedClosureType, returnedFactoryLaw, returnedClosureObservation,
-        nestedClosureType, nestedFactoryLaw, nestedObservation, nestedNormal, nestedPost, bindNormalThenExit)
+        nestedClosureType, nestedFactoryLaw, nestedObservation, nestedNormal, nestedPost, bindNormalThenExit, factoryCreationNormal, selectedClosureExitPostAt)
 
 internal data class ReturnedClosureAt(
     val signature: LinkedCallbackReceiptSignature, val post: LymTerm, val measured: LinkedMeasuredFieldGuarantee?,
@@ -130,6 +132,7 @@ internal fun CheckedLinkedWorkers.directlyReturnedCallback(): EffectProofCallbac
 
 private class FactoryPath(
     val creation: EffectProofCallbackCreation, val prefixLength: Int, val calls: Set<EffectCallInstance>,
+    val factories: Set<LName>,
 )
 
 /** Follow only ordinary straight-line binds. A conditional call needs its own
@@ -137,12 +140,18 @@ private class FactoryPath(
 private fun CheckedLinkedWorkers.factoryPath(): FactoryPath? {
     if (body.calls.callbackSites.isEmpty()) return null
     val calls = linkedSetOf<EffectCallInstance>()
+    val factories = linkedSetOf<LName>()
     var code = entry(0)
     var length = 0
     while (true) {
-        code.returnedFactory()?.let { return FactoryPath(it, length, calls) }
+        code.returnedFactory()?.let { return FactoryPath(it, length, calls, factories) }
         val bind = code.checkedStep() as? EffectProofStep.Bind ?: return null
-        if (bind.staticCall == null && bind.returned == null) {
+        val method = bind.methodCreation
+        if (method != null) {
+            val origin = method.origin ?: return null
+            if (origin.virtual != null || method.target !in body.factorySlots) return null
+            factories += method.target
+        } else if (bind.staticCall == null && bind.returned == null) {
             val instance = (bind.invocation as? EffectProofInvocation.Named)?.instance ?: return null
             val name = instance.target
             if (!callee(name).sourceInterface.noThrow || callbackParameters(name).isNotEmpty() ||
@@ -173,7 +182,8 @@ internal fun returnedClosureGoal(
     val depth = 1 + if (captured == null) callee.returnedClosureDepth else 0
     val shape = checkedCallbackShape(kernel, body.context, body.resultType, depth)
         ?: throw CoreKernelException("nested callback evidence exceeds its checked return type")
-    val requirements = LinkedWorkerRequirements(calls = (path.calls + target).toList(), factories = emptyList(), callbacks = listOf(target),
+    val requirements = LinkedWorkerRequirements(calls = (path.calls + target).toList(), factories = path.factories.toList(),
+        callbacks = listOf(target),
         returnedCalls = if (depth > 1) setOf(target) else emptySet(),
         measuredCalls = if (captured == null) emptySet() else setOf(target))
     val calls = LinkedWorkerCalls.prepare(body.context, worker, requirements, accessor, kernel = kernel) { scope, call, _ ->
@@ -206,7 +216,12 @@ internal fun returnedClosureGoal(
                 val bind = code.checkedStep() as EffectProofStep.Bind
                 val system = worker.systemAt(scope)
                 val error = worker.errorAt(scope)
-                val head = if (bind.staticCall != null || bind.returned != null) {
+                val method = bind.methodCreation
+                val head = if (method != null) {
+                    val creation = calls.factory(method.target).creationArguments(scope, system, error, method)
+                    applyConstant(factoryCreationNormal, listOf(body.workUniverse),
+                        listOf(system, error, calls.tableAt(scope), calls.baseAt(scope)) + creation)
+                } else if (bind.staticCall != null || bind.returned != null) {
                     NormalExitProof(kernel, accessor = accessor, universe = body.workUniverse)
                         .prove(scope, system, error, bind.reply, code.first(bind.first), registry)
                 } else {

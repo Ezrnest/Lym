@@ -2450,13 +2450,20 @@ class Parser private constructor(
             diagnostics.error("expected type", fallbackSpan)
             return TypeAst.Error(fallbackSpan)
         }
-        return TypeParser(tokens, diagnostics, fallbackSpan, operatorSyntax, ::parseCallablePredicate).parse()
+        return TypeParser(tokens, diagnostics, fallbackSpan, operatorSyntax, ::parseCallablePredicate, ::parseCallableRequirement).parse()
     }
 
-    private fun parseCallablePredicate(tokens: List<Token>): Expr {
+    private fun embeddedParser(tokens: List<Token>): Parser {
         val end = tokens.last().span.end
-        val parser = Parser(tokens + Token(TokenKind.EOF, "<eof>", SourceSpan(end, end)), diagnostics, operatorSyntax)
-        return parser.parseBracedExpr()
+        return Parser(tokens + Token(TokenKind.EOF, "<eof>", SourceSpan(end, end)), diagnostics, operatorSyntax)
+    }
+
+    private fun parseCallablePredicate(tokens: List<Token>): Expr = embeddedParser(tokens).parseBracedExpr()
+
+    private fun parseCallableRequirement(tokens: List<Token>): Pair<Requires, Int> {
+        val parser = embeddedParser(tokens)
+        val clause = parser.parseContract() as Requires
+        return clause to parser.index
     }
 
     private fun parseQualifiedName(allowStar: Boolean = false, stopAtUniverseArguments: Boolean = false): String {
@@ -2807,6 +2814,7 @@ private class TypeParser(
     private val fallbackSpan: SourceSpan,
     private val operatorSyntax: OperatorSyntax,
     private val parseCallablePredicate: (List<Token>) -> Expr,
+    private val parseCallableRequirement: (List<Token>) -> Pair<Requires, Int>,
 ) {
     private var index = 0
 
@@ -2962,12 +2970,19 @@ private class TypeParser(
         var throwsSpan: SourceSpan? = null
         val errors = mutableListOf<TypeAst>()
         val footprints = linkedMapOf<String, FootprintClause>()
+        val requirements = mutableListOf<Requires>()
         val ensures = mutableListOf<Ensures>()
         val noEscape = mutableListOf<NoEscapeClause>()
         var exceptional: ExceptionalEnsures? = null
         while (true) {
             val prefix = peek()?.takeIf { it.isSymbol("#") } ?: break
             val next = tokens.getOrNull(index + 1)?.takeIf { it.isSpecificationName() } ?: break
+            if (next.text == "requires") {
+                val (clause, consumed) = parseCallableRequirement(tokens.subList(index, tokens.size))
+                requirements += clause
+                index += consumed
+                continue
+            }
             val guarantee = callableModifier(next)
             if (guarantee == null && next.text !in footprintKeywords && next.text !in callableTypeSpecifications) break
             advance()
@@ -3040,7 +3055,7 @@ private class TypeParser(
         val end = tokens.getOrNull(index - 1)?.span?.end ?: result.span.end
         val callable = TypeAst.Callable(modifiers, parameters, result, errors, nothrow, SourceSpan(first.span.start, end),
             reads = footprints["reads"], modifies = footprints["modifies"], ensures = ensures, exceptional = exceptional,
-            noEscape = noEscape)
+            noEscape = noEscape, requirements = requirements)
         return callable.withParameterGroups(groups, diagnostics)
     }
 
@@ -3097,7 +3112,8 @@ private class TypeParser(
                 val span = SourceSpan(param.span.start, typeTokens.last().span.end)
                 params += Param(
                     name = param.text,
-                    type = TypeParser(typeTokens, diagnostics, span, operatorSyntax, parseCallablePredicate).parse(),
+                    type = TypeParser(typeTokens, diagnostics, span, operatorSyntax,
+                        parseCallablePredicate, parseCallableRequirement).parse(),
                     isGhost = false,
                     span = span,
                 )

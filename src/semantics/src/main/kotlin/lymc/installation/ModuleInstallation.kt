@@ -2847,7 +2847,7 @@ class InstallationTransaction internal constructor(
             val proof = supplied?.get(index)
             if (signature.name != name || worker.definition.name != name ||
                 signature.pure || signature.coreErrorType != null || signature.arguments.entryObservations.isNotEmpty() ||
-                signature.arguments.requirements.isNotEmpty() || proof?.literalWorkers.orEmpty().isNotEmpty()) {
+                signature.arguments.requirements.any { it.runtime != null } || proof?.literalWorkers.orEmpty().isNotEmpty()) {
                 throw CoreKernelException("program '${owner.name}' changes its checked private literal worker '$name'")
             }
             installEffectProgram(signature, worker.definition, exported = false, noThrow = true, access = null,
@@ -3418,6 +3418,7 @@ class InstallationTransaction internal constructor(
                 EffectBoundMethod.signatureType.child("intro"), RegisteredEffectCallback.bindRegisteredCallback,
                 EffectCallbackType.callClosure, EffectCallbackType.handle, EffectCallbackType.packet,
                 EffectCallbackType.packet.child("intro"), CorePrelude.UNIT, CorePrelude.UNIT.child("unit"), CorePrelude.NOTHING))
+            if (invokesCallback || adaptsCallback) compilerReferences.add(EffectValueRefinement.intro.name)
             if (adaptsCallback) compilerReferences.add(lymc.sir.AdaptedEffectCallback.bindNativeClosureFactory)
         }
         val hasRecursiveDeployment = group != null || callees.keys.any { (findEffectProgram(it) as? CheckedEffectProgram)?.hasRecursiveDeployment == true }
@@ -3844,6 +3845,7 @@ class InstallationTransaction internal constructor(
         val returned = if (noThrow && normal != null && body.calls.callbackSites.isNotEmpty()) {
             val references = (certificateReferences + returnedClosureReferences).toMutableSet()
             returnedClosureGoal(kernel, linkedWorkers, effectArgumentAccessor(references))?.let { goal ->
+                addBoundNormalReferences(references, goal.requirements.factories, body, linkedWorkers.callees)
                 goal.measuredField?.let { field ->
                     references.addAll(measuredFieldCallbackReferences)
                     references.addAll(field.layoutReferences)

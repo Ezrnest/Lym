@@ -483,7 +483,7 @@ private sealed interface EffectInvocation : CallCandidate {
         override val arguments: List<Expr>,
     ) : EffectInvocation {
         override val returnType: LymTerm get() = shape.resultFamily.body
-        override val telescope = EffectArgumentTelescope(shape.parameterTypes, requirements = emptyList())
+        override val telescope = shape.callArguments()
 
         fun shapeAt(scope: LogicScope): EffectCallbackType.Shape = shape.weaken(scope.bindings.size - scopeDepth)
     }
@@ -666,6 +666,8 @@ internal class ElaboratedEffectBody(
     }
 }
 
+private fun EffectCallbackType.Shape.callArguments() = EffectArgumentTelescope(parameterTypes, requirements)
+
 internal fun prepareEffectSource(
     declaration: FunDecl,
     name: LName,
@@ -675,7 +677,7 @@ internal fun prepareEffectSource(
     kernel: LymKernel,
     exceptionClass: (LName) -> ExceptionAncestry?,
     nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
-    inheritedVirtualArguments: EffectArgumentTelescope? = null,
+    inheritedArguments: EffectArgumentTelescope? = null,
     virtual: Boolean = false,
     checksInheritedVirtualEntry: Boolean = false,
     inheritedUniverses: List<Int> = emptyList(),
@@ -685,7 +687,7 @@ internal fun prepareEffectSource(
     val typeParameters = parameters.bindings.take(declaration.typeParams.size)
     val valueParameters = parameters.bindings.drop(typeParameters.size)
     val clauses = declaration.contracts.filterIsInstance<Requires>()
-    val (contractParameters, requirements, entryObservations) = if (inheritedVirtualArguments == null ||
+    val (contractParameters, requirements, entryObservations) = if (inheritedArguments == null ||
         checksInheritedVirtualEntry && clauses.isNotEmpty()) {
         val plan = planDeclarationHeapObservations(clauses.map { it.expr }, parameters,
             typeParameters.size until parameters.bindings.size, terms, kernel,
@@ -699,15 +701,15 @@ internal fun prepareEffectSource(
         clauses.firstOrNull()?.let { requirement ->
             throw LogicDiagnostic(requirement.span, "a virtual override inherits the slot's checked preconditions")
         }
-        val observed = inheritedVirtualArguments.entryObservations.fold(parameters) { scope, observation ->
+        val observed = inheritedArguments.entryObservations.fold(parameters) { scope, observation ->
             scope.extend(null, observation.type, isGhost = true)
         }
-        val scope = inheritedVirtualArguments.requirements.fold(observed) { scope, requirement ->
-            // The proposition is already in authored slot order. Child source names are irrelevant to its binders.
+        val scope = inheritedArguments.requirements.fold(observed) { scope, requirement ->
+            // Both a slot implementation and a callback receive proofs after their value parameters.
             val name = requirement.name?.takeUnless { scope.local(it) != null }
             scope.extend(name, requirement.proposition).withFact(bound(0))
         }
-        Triple(scope, inheritedVirtualArguments.requirements, inheritedVirtualArguments.entryObservations)
+        Triple(scope, inheritedArguments.requirements, inheritedArguments.entryObservations)
     }
     var prefix = typeParameters.fold(CoreContext.empty) { scope, binder -> scope.extend(binder.nameHint, binder.type) }
     val parameterSorts = valueParameters.map { binder ->
@@ -1761,7 +1763,7 @@ internal fun elaborateEffectBody(
                 }
             }
             val parameters = arguments.parameterTypes
-            if (arguments.requirements.isNotEmpty() || arguments.entryObservations.isNotEmpty() ||
+            if (callback.requirements.isNotEmpty() || arguments.requirements.isNotEmpty() || arguments.entryObservations.isNotEmpty() ||
                 parameters.size != callback.parameterTypes.size) return false
             var context = scope.context
             for ((declared, annotated) in parameters.zip(callback.parameterTypes)) {
@@ -2457,6 +2459,11 @@ internal fun elaborateEffectBody(
                     match(domain, supplied.parameterTypes[index], arity, depth = index)
                 }
                 val count = callback.parameterTypes.size
+                if (callback.requirements.size == supplied.requirements.size) {
+                    for ((index, requirement) in callback.requirements.withIndex()) {
+                        match(requirement.proposition, supplied.requirements[index].proposition, arity, depth = count + index)
+                    }
+                }
                 val arguments = (count - 1 downTo 0).map(::bound)
                 match(callback.weaken(count).resultFor(arguments), supplied.weaken(count).resultFor(arguments), arity, depth = count)
                 return
@@ -2751,7 +2758,7 @@ internal fun elaborateEffectBody(
                     invocation.registered?.outcomeCarrier
                 }
                 is EffectInvocation.Callback -> {
-                    if (call.gives != null || hasLabels || call.using.isNotEmpty()) {
+                    if (call.gives != null || hasLabels) {
                         throw LogicDiagnostic(call.span, "an effect callback needs its authored positional arguments")
                     }
                     null
@@ -3015,7 +3022,9 @@ internal fun elaborateEffectBody(
                 is EffectInvocation.Bound -> (invocation.captured as? LocalBoundEffectMethod.Virtual)?.call
                 else -> null
             }
-            val telescope = virtual?.sourceArguments ?: named?.signatureAt(scope)?.arguments ?: invocation.telescope
+            // Evaluating earlier operands can extend the scope of an open callback signature.
+            val telescope = virtual?.sourceArguments ?: named?.signatureAt(scope)?.arguments
+                ?: (invocation as? EffectInvocation.Callback)?.shapeAt(scope)?.callArguments() ?: invocation.telescope
             val requirements = telescope.requirements
             val checkVirtualEntry = virtual?.checksEntryRequirements == true
             val publicArguments = if (!checkVirtualEntry) arguments else {
@@ -3198,7 +3207,7 @@ internal fun elaborateEffectBody(
                 val view = EffectCallbackType.shape(kernel.whnf(scope.context, type))
                 // A plain local can keep its direct method handle until it actually escapes.
                 if (view != null && (binding == null || !target.noThrow || target.arguments.requirements.isNotEmpty() ||
-                        view.errorType != LymTerm.Const(CorePrelude.NOTHING))) {
+                        view.requirements.isNotEmpty() || view.errorType != LymTerm.Const(CorePrelude.NOTHING))) {
                     return bindReceiver(captured, type, binding, selection.span)
                 }
             }
@@ -3260,13 +3269,16 @@ internal fun elaborateEffectBody(
                     }
                 }
             }
-            val needsEvidence = target.noThrow && target.arguments.requirements.isNotEmpty()
+            val needsEvidence = target.noThrow && (target.arguments.requirements.isNotEmpty() || view.requirements.isNotEmpty())
             if (groups != null || target.nominalOwner == null && (outcome != null || needsEvidence)) {
                 val parameters = view.parameterTypes.indices.map { index ->
                     Param("\$argument$index", TypeAst.Hole(reference.span), false, reference.span)
                 }
                 val call = Expr.Call(reference, parameters.map { Expr.Name(it.name, reference.span) }, reference.span)
                 return bindLiteral(Expr.Lambda(parameters, call, reference.span), expected, binding)
+            }
+            if (!target.noThrow || target.nominalOwner != null) {
+                throw LogicDiagnostic(reference.span, "'${target.name}' needs a checked #nothrow signature to bind as a callback")
             }
             val applied = reference as? Expr.TypeApply
             val explicit = applied?.args.orEmpty()
@@ -3289,7 +3301,7 @@ internal fun elaborateEffectBody(
             }
             val callback = RegisteredEffectCallback.resolve(signature, kernel.typeQueries(), typePrefix.context) ?: run {
                 throw LogicDiagnostic(reference.span,
-                    "'${signature.name}' needs a checked #nothrow signature with no call preconditions to bind as a callback")
+                    "'${signature.name}' needs a checked #nothrow signature with explicit data parameters to bind as a callback")
             }
             return bindResolvedCallback(callback, binding, view.errorType)
         }
@@ -3365,6 +3377,7 @@ internal fun elaborateEffectBody(
                 TypeAst.Hole(expression.span), emptyList(), body, expression.span, Visibility.PRIVATE, noThrow = true)
             // These parameters and the dependent reply came from the already elaborated outer telescope.
             val lifted = prepareEffectSource(function, worker, childTerms, parameters, result, kernel, exceptionClass, nominalField,
+                inheritedArguments = shape.takeIf { it.requirements.isNotEmpty() }?.callArguments(),
                 inheritedUniverses = prepared.universeParameters + terms.usedUniverses())
             val region = elaborateEffectBody(lifted, childTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
@@ -3484,9 +3497,10 @@ internal fun elaborateEffectBody(
         fun bindGroupCallback(prefix: EffectGroupPrefix, expected: LymTerm?, binding: String?, span: SourceSpan): CheckedLocal {
             val signature = prefix.registration
             val final = prefix.next == prefix.groups.sizes.lastIndex
-            val errorType = if (expected == null) LymTerm.Const(CorePrelude.NOTHING) else
-                EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }?.errorType
+            val view = if (expected == null) null else
+                EffectCallbackType.shape(kernel.whnf(scope.context, expected))?.takeIf { it.hasSupportedBound }
                     ?: throw LogicDiagnostic(span, "a partial application needs a supported callback signature")
+            val errorType = view?.errorType ?: LymTerm.Const(CorePrelude.NOTHING)
             val outcome = CallbackOutcome.forBound(errorType)
             // Only the last application can run the worker. Compare the public bounds,
             // even if this particular implementation has a narrower inferred carrier.
@@ -3508,7 +3522,7 @@ internal fun elaborateEffectBody(
             // remains available for proofs and leaves a returned factory as the first step.
             val keepConstants = expected != null && literalTerms != null && prefix.arguments.any { it.isClosedNatural }
             if (keepConstants || !final || outcome != null || signature.nominalOwner != null || prefix.valueIndices.isNotEmpty() ||
-                signature.arguments.requirements.isNotEmpty()) {
+                signature.arguments.requirements.isNotEmpty() || !view?.requirements.isNullOrEmpty()) {
                 // Recheck static evidence for every admitted argument. Dynamic decisions
                 // use the heap on each invocation and must fit the callback's error bound.
                 if (expected == null) throw LogicUnsolved(span, "partial application needs a callback type")

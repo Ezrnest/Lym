@@ -97,7 +97,7 @@ internal fun totalFunctionType(
 
 internal fun TypeAst.Callable.withParameterGroups(groups: List<ParameterGroup>, diagnostics: DiagnosticBag): TypeAst {
     val plain = throwsTypes.isEmpty() && reads == null && modifies == null && noEscape.isEmpty() &&
-        ensures.isEmpty() && exceptional == null
+        requirements.isEmpty() && ensures.isEmpty() && exceptional == null
     if (plain && isTotal) return totalFunctionType(groups, result, diagnostics)
     checkGroupNames(groups, diagnostics)
     if (groups.size == 1) return this

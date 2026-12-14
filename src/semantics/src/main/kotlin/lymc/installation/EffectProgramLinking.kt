@@ -16,6 +16,7 @@ import lymc.core.level
 import lymc.core.termDependencies
 import lymc.core.weaken
 import lymc.signature.preludeName
+import lymc.sir.AdaptedEffectCallback
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCallOperands
@@ -70,6 +71,7 @@ internal class EffectDispatchImage(
     private val sites: LymTerm
     private val factories: Map<BoundFactoryKey, IssuedFactory>
     private val callbackFactories: Map<EffectCallInstance, IssuedCallbackFactory>
+    private val adapterFactories: Map<AdaptedEffectCallback, IssuedCallbackFactory>
     private val closedStaticWorkers = mutableMapOf<LName, LymTerm>()
 
     init {
@@ -137,7 +139,8 @@ internal class EffectDispatchImage(
             if (group == null) {
                 val dependencies = program.directTargets.map(::declare)
                 val callbacks = callbackTypes(program, dependencies)
-                val factoryTypes = methodFactoryTypes(program) + callbacks.values
+                val factoryTypes = methodFactoryTypes(program) + callbacks.values +
+                    program.calls.callbackAdapters.values.map { it.factoryType(rank.single(), system, error) }
                 val loops = declareLoops(program, dependencies, callbacks)
                 val row = namedRow(codeRows.size, program, dependencies, factoryTypes, loops)
                 entries[name] = row
@@ -191,8 +194,18 @@ internal class EffectDispatchImage(
         }
         val callbackRows = (listOf(entry) + entries.values.map { it.program })
             .flatMap { it.calls.callbackBindings.keys }.distinct().map { it to preparedCallbacks.getValue(it) }
+        // An adapter has its own checked capture and worker, even when its
+        // source handle arrives as a parameter rather than a named function.
+        val adapters = (listOf(entry) + entries.values.map { it.program })
+            .flatMap { it.calls.callbackAdapters.values }.distinct()
+        val adapterRows = adapters.map { adapter ->
+            val operands = adapter.factoryOperands(rank.single(), system, error)
+            val worker = adapter.worker(rank.single(), system, error)
+            applyConstant(RegisteredEffectCallback.boundWorkerCode, rank, operands + worker)
+        }
         val element = applyConstant(EffectCore.publishedCode, rank, ambient)
-        table = coreList(element, listRank, rows.map { it.code } + boundRows.map { it.code } + callbackRows.map { it.second.code })
+        table = coreList(element, listRank, rows.map { it.code } + boundRows.map { it.code } +
+            callbackRows.map { it.second.code } + adapterRows)
         key = linking("CodeKey", system, error, table)
         lookup = linking("tableEntry", system, error, table)
         sites = linking("tableSite", system, error, table)
@@ -222,6 +235,14 @@ internal class EffectDispatchImage(
             target to IssuedCallbackFactory(ticket) {
                 applyConstant(factorySelectionsAtCode, rank, row.operands + listOf(table, worker, slot, binding))
             }
+        }.toMap()
+        adapterFactories = adapters.mapIndexed { index, adapter ->
+            val slot = natural(rows.size + boundRows.size + callbackRows.size + index)
+            val operands = adapter.factoryOperands(rank.single(), system, error) +
+                listOf(table, adapter.worker(rank.single(), system, error), slot, codeBinding(slot))
+            val ticket = applyConstant(RegisteredEffectCallback.boundWorkerFactory, rank, operands)
+            kernel.checkTerm(CoreContext.empty, ticket, adapter.factoryType(rank.single(), system, error))
+            adapter to IssuedCallbackFactory(ticket) { applyConstant(factorySelectionsAtCode, rank, operands) }
         }.toMap()
     }
 
@@ -306,7 +327,8 @@ internal class EffectDispatchImage(
                 is EffectDeployment.Group -> {
                     val captures = stage.dependencies.map { registeredAt(it, depth) } +
                         stage.factories.map { factories.getValue(it).ticket } +
-                        stage.callbacks.map { callbackFactories.getValue(it).ticket }
+                        stage.callbacks.map { callbackFactories.getValue(it).ticket } +
+                        stage.adapters.map { adapterFactories.getValue(it).ticket }
                     prepareGroup(stage, captures, depth + 1, issued)
                 }
             }
@@ -435,7 +457,9 @@ internal class EffectDispatchImage(
                     }
                 }
             }
-        } + requirements.callbacks.map { target -> callbackFactories.getValue(target).selection.weaken(depth) } + requirements.loops.map(loopSelection)
+        } + requirements.callbacks.map { target -> callbackFactories.getValue(target).selection.weaken(depth) } +
+            requirements.callbackAdapters.map { adapterFactories.getValue(program.calls.callbackAdapters.getValue(it)).selection.weaken(depth) } +
+            requirements.loops.map(loopSelection)
 
     private fun capturedFactoryAccessLaw(row: BoundMethodRow, base: LymTerm): LymTerm {
         val method = row.method
@@ -520,7 +544,8 @@ internal class EffectDispatchImage(
 
     private fun tickets(program: CheckedEffectProgram): List<LymTerm> =
         program.calls.boundSignatures.values.map { factories.getValue(factoryKey(it)).ticket } +
-            program.calls.callbackBindings.keys.map { callbackFactories.getValue(it).ticket }
+            program.calls.callbackBindings.keys.map { callbackFactories.getValue(it).ticket } +
+            program.calls.callbackAdapters.values.map { adapterFactories.getValue(it).ticket }
 
     private fun methodFactoryTypes(program: CheckedEffectProgram): List<LymTerm> =
         program.calls.boundSignatures.values.map { it.factoryType(system, error, ::accessor) }
@@ -563,15 +588,18 @@ internal class EffectDispatchImage(
             loop.name to loop.operands(system, error)
         }
         val signatures = named + iterations.mapValues { (_, operands) -> RecursiveSignature(operands.resultFamily) }
+        val adapters = programs.flatMap { it.calls.callbackAdapters.values }
         val fields = dependencies.map { it.readyType } + methods.values.map { it.factoryType(system, error, ::accessor) } + callbacks.values +
-            signatures.values.map { signature -> EffectCore.functionHandle(system, signature.family) }
+            adapters.map { it.factoryType(rank.single(), system, error) } + signatures.values.map { signature -> EffectCore.functionHandle(system, signature.family) }
         val environment = EffectCallOperands.argumentType(fields)
         val values = EffectCallOperands.unpack(fields, bound(0), ::accessor)
         val names = dependencies.mapIndexed { index, row -> row.index to values[index] }.toMap()
         val tickets = methods.keys.mapIndexed { index, name -> name to values[dependencies.size + index] }.toMap()
         val callbackOffset = dependencies.size + methods.size
         val callbackTickets = callbacks.keys.mapIndexed { index, name -> name to values[callbackOffset + index] }.toMap()
-        val peers = signatures.keys.zip(values.drop(callbackOffset + callbacks.size)).toMap()
+        val adapterOffset = callbackOffset + callbacks.size
+        val adapterTickets = adapters.mapIndexed { index, adapter -> adapter to values[adapterOffset + index] }.toMap()
+        val peers = signatures.keys.zip(values.drop(adapterOffset + adapters.size)).toMap()
         val members = ArrayList<EffectRecursiveRow>(named.size)
         val loops = ArrayList<EffectGroupLoop>(iterations.size)
         for (program in programs) {
@@ -580,6 +608,7 @@ internal class EffectDispatchImage(
             val captures = exterior.map { names.getValue(it.index) } +
                 program.calls.boundSignatures.values.map { tickets.getValue(factoryKey(it)) } +
                 program.calls.callbackBindings.keys.map(callbackTickets::getValue) +
+                program.calls.callbackAdapters.values.map(adapterTickets::getValue) +
                 program.recursiveTargets.map(peers::getValue)
             val localLoops = program.partialLoops.map { peers.getValue(it.name) }
             val signature = named[sir.name]
@@ -611,7 +640,7 @@ internal class EffectDispatchImage(
                     loopSignature, loopMember, loop.name, loopPrefix + self, loop.ordinal))
             }
         }
-        return EffectDeployment.Group(members + loops, dependencies, methods.keys.toList(), callbacks.keys.toList(), fields, environment)
+        return EffectDeployment.Group(members + loops, dependencies, methods.keys.toList(), callbacks.keys.toList(), adapters, fields, environment)
     }
 
     private fun worker(
@@ -759,7 +788,8 @@ private sealed interface EffectDeployment {
     class Single(val row: EffectCodeRow) : EffectDeployment
     class Group(
         val members: List<EffectGroupRow>, val dependencies: List<EffectNamedRow>, val factories: List<BoundFactoryKey>,
-        val callbacks: List<EffectCallInstance>, val fields: List<LymTerm>, val environment: LymTerm,
+        val callbacks: List<EffectCallInstance>, val adapters: List<AdaptedEffectCallback>,
+        val fields: List<LymTerm>, val environment: LymTerm,
     ) : EffectDeployment
 }
 

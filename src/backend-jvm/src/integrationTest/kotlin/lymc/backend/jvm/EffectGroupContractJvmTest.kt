@@ -14,6 +14,27 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun staticEvidenceIsErasedFromCapturedCallbackArguments() {
+        val file = root.resolve("verified").createDirectories().resolve("Entry.lym")
+        file.writeText("""
+            package verified
+            public type Action = fun(n: Nat): Nat #nothrow #requires static { n == 0 }
+            private fun keep(value: Nat)(later: Nat): Nat #nothrow #requires static { later == 0 } = value
+            private fun make(value: Nat): Action #nothrow = keep(value)
+            private fun apply(f: Action): Nat #nothrow = f(0)
+            public fun entry(): Nat #nothrow {
+                val saved = make(37)
+                return apply(saved)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("verified.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("verified.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("37", runtime.display()) }
+    }
+
     @Test fun guardedCallbacksKeepTheCheckedExceptionBoundAndReceiverIdentity() {
         val source = root.resolve("narrow").createDirectories().resolve("Use.lym")
         source.writeText("""
@@ -41,6 +62,10 @@ class EffectGroupContractJvmTest {
                 return cell
             }
             private fun method(cell: Cell): Action #nothrow = receiver(cell).read
+            private fun savedMethod(cell: Cell): Action #nothrow {
+                val saved = receiver(cell).read
+                return saved
+            }
             private fun run(f: Action, n: Nat, fail: Bool): Nat =
                 try { f(n, fail) } catch {
                     case caught: Missing => 81
@@ -51,14 +76,18 @@ class EffectGroupContractJvmTest {
                 val cell = Cell(1, 0)
                 val f = bind(cell)
                 val g = method(cell)
+                val h = savedMethod(cell)
                 val first = run(f, 1, false)
                 val second = run(g, 1, true)
+                val savedFirst = run(h, 1, false)
                 cell.value = 2
                 val third = run(f, 1, true)
                 val fourth = run(g, 1, true)
                 val fifth = run(f, 2, true)
                 val sixth = run(g, 2, false)
-                return [first, second, third, fourth, fifth, sixth, cell.calls]
+                val savedSecond = run(h, 1, true)
+                val savedThird = run(h, 2, true)
+                return [first, second, third, fourth, fifth, sixth, savedFirst, savedSecond, savedThird, cell.calls]
             }
         """.trimIndent())
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
@@ -66,7 +95,7 @@ class EffectGroupContractJvmTest {
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val jar = root.resolve("narrow.jar")
         generateJvmFixture(checked).compile().writeJar(jar)
-        withJvmFixture(jar) { runtime -> assertEquals("[1, 81, 91, 91, 81, 2, 5]", runtime.display()) }
+        withJvmFixture(jar) { runtime -> assertEquals("[1, 81, 91, 91, 81, 2, 1, 91, 81, 8]", runtime.display()) }
     }
 
     @Test fun callbackChecksTheCurrentHeapBeforeEveryFinalApplication() {

@@ -4,6 +4,7 @@ import java.util.Collections
 import java.util.IdentityHashMap
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.sir.AdaptedEffectCallback
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectCallInstance
 import lymc.sir.RegisteredEffectCallback
@@ -62,6 +63,7 @@ internal class CheckedEffectCalls private constructor(
     val bindings: Map<SirEffectTerminator.BindMethod, CheckedMethodBinding>,
     val invocations: Map<SirEffectTerminator.Invocation, CheckedInvocationSite>,
     val callbackBindings: Map<EffectCallInstance, RegisteredEffectCallback>,
+    val callbackAdapters: Map<Int, AdaptedEffectCallback>,
     val callbackSites: Set<SirEffectTerminator.BindFunction>,
     val callbackInvocations: Map<SirEffectTerminator.InvokeCallback, CheckedCallbackInvocation>,
 ) {
@@ -128,9 +130,10 @@ internal class CheckedEffectCalls private constructor(
 
         fun finish(
             methods: Map<LName, EffectBoundMethod>, callbacks: Map<EffectCallInstance, RegisteredEffectCallback>,
+            adapters: Map<Int, AdaptedEffectCallback>,
         ) = CheckedEffectCalls(Collections.unmodifiableMap(methods), Collections.unmodifiableMap(bindings),
             Collections.unmodifiableMap(invocations), Collections.unmodifiableMap(callbacks),
-            Collections.unmodifiableSet(callbackSites), Collections.unmodifiableMap(callbackInvocations))
+            Collections.unmodifiableMap(adapters), Collections.unmodifiableSet(callbackSites), Collections.unmodifiableMap(callbackInvocations))
     }
 }
 

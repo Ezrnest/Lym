@@ -21,7 +21,8 @@ class RegisteredEffectCallback private constructor(
     private val remaining = signature.parameterTypes.drop(captureCount)
     private fun strengthen(term: LymTerm, under: Int): LymTerm? {
         if (captureCount == 0) return term
-        var shifted = remaining.take(under).foldRight(term, LymTerm::Lam)
+        val prefix = signature.arguments.workerDomains.subList(captureCount, captureCount + under)
+        var shifted = prefix.foldRight(term, LymTerm::Lam)
             .withoutInnerBinders(captureCount) ?: return null
         repeat(under) { shifted = (shifted as LymTerm.Lam).body }
         return shifted
@@ -30,7 +31,10 @@ class RegisteredEffectCallback private constructor(
     private val authored = EffectCallbackType.Signature(remaining.indices.map { index ->
         CoreBinding(null, requireNotNull(strengthen(remaining[index], index))) to
             effectPayloadUniverse(signature.arguments.parameterSorts[captureCount + index])
-    }, requireNotNull(strengthen(signature.returnType, remaining.size)), resultUniverse)
+    }, requireNotNull(strengthen(signature.returnType, remaining.size)), resultUniverse,
+        signature.arguments.requirements.mapIndexed { index, premise ->
+            premise.copy(proposition = requireNotNull(strengthen(premise.proposition, remaining.size + index)))
+        })
     private val captureArguments = EffectArgumentTelescope(signature.parameterTypes.take(captureCount), emptyList(),
         parameterSorts = signature.arguments.parameterSorts.take(captureCount))
     private val packet = authored.layout
@@ -155,7 +159,7 @@ class RegisteredEffectCallback private constructor(
 
         fun resolve(signature: EffectCallSignature, types: CoreTypeQueries, ambient: CoreContext, captureCount: Int = 0): RegisteredEffectCallback? {
             if (!signature.noThrow || signature.nominalOwner != null || signature.arguments.typeParameters.isNotEmpty() ||
-                signature.arguments.requirements.isNotEmpty() ||
+                signature.arguments.entryObservations.isNotEmpty() || signature.arguments.requirements.any { it.runtime != null } ||
                 signature.arguments.callSignature.contextParameters.isNotEmpty()) return null
             if (captureCount !in 0..signature.parameterTypes.size) return null
             return try {
