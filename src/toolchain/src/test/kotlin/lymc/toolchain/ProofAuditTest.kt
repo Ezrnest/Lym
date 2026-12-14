@@ -128,6 +128,28 @@ class ProofAuditTest {
         assertContains(failure.message.orEmpty(), "trailing core-term bytes")
     }
 
+    @Test fun abstractRingLawsSurviveRemovalOfThePublishedInterfaceAndSources() {
+        fun ringSource(side: String, pkg: String): Path {
+            val file = Files.createDirectories(root.resolve("$side/$pkg")).resolve("Ring.lymx")
+            return Files.writeString(file, checkNotNull(javaClass.getResource("/$pkg/Ring.lymx")).readText())
+        }
+        val definitions = ringSource("provider", "algebra")
+        val sources = listOf(definitions)
+        val library = root.resolve("ring.lymlib")
+        val digest = publish("algebra", sources, library)
+        val law = export("algebra.unitLaw", providerInputs("algebra", sources) + listOf("--publication", digest))
+        Files.delete(definitions)
+
+        val client = ringSource("client", "client")
+        val inputs = clientInputs(client, library, digest)
+        val reuse = export("client.reuse", inputs)
+        val inverse = export("client.multiplyInverse", inputs)
+        Files.delete(client)
+        Files.delete(library)
+        checkDependency(reuse, law)
+        assertReport(verify(inverse, complete = true), "", inverse.target)
+    }
+
     @Test fun foldProofNeedsOnlyTheMatchingPublicationAndNoStrategyImplementation() {
         val monoid = source("provider/algebra/Monoid.lymx")
         val sources = listOf(monoid, source("provider/strategies/Apply.lymx"))

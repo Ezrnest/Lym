@@ -12,15 +12,15 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 现有 `Semiring<A: Type>` 将载体固定在 `Type 0`。它声明了加法、乘法、零、一、两种结合律、加法交换律和左右分配律。要支撑泛型多项式正规化，标准库还须把载体推广到 `A : Type u`，给出加法单位律、乘法单位律及零对乘法的左右吸收律。交换半环再提供乘法交换律。各规律可以复用共享父结构，证明须针对本结构的实际运算。 [现有 Semiring 声明](https://github.com/Ezrnest/LymStdlib/blob/a98184ff181a3f157ff8692ccc44f86a53c7a83b/stdlib/lym/math/algebra/Semiring.lymx) · [mathlib 的半环层级](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Algebra/Ring/Defs.html)
 
-先证明表达式求值与正规化保持语义，再让策略实例化正确性定理。先用显式字典构造最小的抽象半环和一个具体实例，逐条删除单位律、零吸收律或乘法交换律来定位真正的前提。通用定理和客户调用都须绑定同一份运算，不能从另一份同载体字典借规律。
+[代数提供方](../../../src/toolchain/src/test/resources/algebra/Ring.lymx)已在 `A : Type u` 上给出上述规律。半环的父记录是加法幺半群，乘法幺半群另存。只有 `CommSemiring` 要求乘法交换。定理 `squareSum` 先用右分配律，再用两次左分配律，最后交换一个交叉项的因子。[独立客户](../../../src/toolchain/src/test/resources/client/Ring.lymx)用 Prelude 的自然数定理构造实例，复用该定理证明平方展开，并用 `refl` 核对 `(2 + 3)² = 25`。这是显式证明，通用多项式正规化及其正确性定理仍待实现。LymStdlib 尚未迁移。
 
 ## 共享父接口
 
-目标是在任意 `r : Ring<A>` 上，沿 `Semiring` 和 `AddGroup` 取得的加法 `Monoid<A>` 可直接用 `refl` 判等。这里的路径表示数学角色，具体成员名待定。验证时只引入抽象变量 `r`，不展开某个具体环的构造器。
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SharedParentProjectionTest.kt)使用单父接口。`Ring<A>` 保存一个半环、取负运算和相对于该半环加法的左右逆元律。`asSemiring(r).parent` 和 `asAddGroup(r).parent` 都归约为 `r.parent.parent`。移走提供方源码后，客户在抽象环上用 `refl` 验证两条路径，沿加法群路径复用单位律，并结合分配律、逆元律和零吸收律证明 `x * y + x * (-y) = 0`。
 
-[最小菱形回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SharedParentProjectionTest.kt)用现有单父接口试验这种表示。`RingData<A>` 在 `A : Type u` 上各保存一份加法和乘法字典。`asSemiring`、`asAddGroup` 公开透明方程，两个视图的 `.parent` 都归约为 `r.addition`。移走提供方源码后，客户用 `refl` 核对两条路径，并沿另一条路径复用单位律。前者重放无外部定理依赖，后者需采信 `algebra.unitLaw`。
+[独立复核](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)再移走客户源码及库。`client.multiplyInverse` 单凭客户附件通过完整复核。`client.reuse` 先报告缺少 `algebra.unitLaw`，补入对应发布的证明后通过，两者均不依赖额外公理。
 
-反例分别检查三处边界。把乘法字典与加法逆元证明一起传入构造器时，依赖字段类型不匹配。试用 `refl` 合并加法与乘法时，证明失败。同时启用两份字典时，显式选择各自有效，省略实参在调用处报告歧义。该样例只取环的部分字段，仍需验证完整代数规律、多父声明及指出冲突路径和字段的诊断。
+构造反例覆盖把加法逆元律用于乘法、缺少单位律或任一零吸收律、左右零吸收律调换、遗漏乘法交换律和用加法交换律代替它。客户也不能用 `refl` 合并两个运算，同时启用它们时须显式选择。多父声明和共享冲突的目标如下。
 
 1. 结构声明标出共享的父角色。可以只存一份加法幺半群，让两条路径的其余字段依赖这份值，再由受检投影构造两个父视图。另一种布局也须给出同样的公开归约。后续规律引用这些实际投影。
 2. 若构造者分别给出两个父结构，在构造处比较共享部分。不同加法或零元须报冲突，列出两条路径和首个不一致字段。仅附上一条命题等式，不能让两个独立的投影自动定义相等。

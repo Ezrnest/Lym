@@ -1,0 +1,56 @@
+package client
+
+import lym.core.*
+import lym.math.nat.*
+import algebra.*
+
+universe u
+
+public theorem shared<A: Type u>(r: Ring<A>):
+    asSemiring(r).parent == asAddGroup(r).parent by proof { @exact(refl) }
+
+public theorem reuse<A: Type u>(r: Ring<A>, x: A):
+    withUnit(asSemiring(r).parent, x) == x by proof {
+    @exact(unitLaw(asAddGroup(r).parent, x))
+}
+
+public fun addZero<A: Type u>(r: Ring<A>, x: A): A #transparent {
+    val add = combine(asSemiring(r).parent)
+    return add(x, r.parent.parent.identity)
+}
+
+public theorem addZeroLaw<A: Type u>(r: Ring<A>, x: A): addZero(r, x) == x by proof {
+    @exact(asAddGroup(r).parent.rightUnit(x))
+}
+
+public theorem multiplyInverse<A: Type u>(r: Ring<A>, x: A, y: A):
+    r.parent.parent.op(r.parent.multiplication.op(x, y), r.parent.multiplication.op(x, asAddGroup(r).neg(y))) ==
+        asAddGroup(r).parent.identity by proof {
+    @rewriteBack(r.parent.leftDistrib(x, y, asAddGroup(r).neg(y)))
+    @rewrite(asAddGroup(r).rightInverse(y))
+    @exact(r.parent.mulZero(x))
+}
+
+public fun explicitChoice<A: Type u>(r: Ring<A>, x: A): A =
+    withContext(addition = r.parent.parent, multiplication = r.parent.multiplication) {
+        withUnit(addition, withUnit(multiplication, x))
+    }
+
+public val addition: Monoid<Nat> #transparent =
+    Monoid.mk<Nat>(plus, Nat.Zero, plusZeroLeft, plusZeroRight, plusAssoc)
+
+public val multiplication: Monoid<Nat> #transparent =
+    Monoid.mk<Nat>(times, 1, plusZeroRight, { x: Nat ->
+        eqTrans(times(x, 1), times(1, x), x, timesComm(x, 1), plusZeroRight(x))
+    }, timesAssoc)
+
+public val naturals: CommSemiring<Nat> #transparent =
+    CommSemiring.mk<Nat>(Semiring.mk<Nat>(addition, multiplication, plusComm,
+        timesZeroLeft, timesZeroRight, timesPlusRight, timesPlusLeft), timesComm)
+
+public theorem expand(x: Nat, y: Nat):
+    (x + y) * (x + y) == (x * x + x * y) + (x * y + y * y) by proof {
+    @exact(squareSum(naturals, x, y))
+}
+
+public theorem compute(): square(naturals.parent, 2 + 3) == 25 by proof { @exact(refl) }

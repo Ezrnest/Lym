@@ -1,0 +1,69 @@
+package algebra
+
+import lym.core.*
+
+universe u
+
+public interface Monoid<A: Type u> {
+    fun op(x: A, y: A): A
+    context val identity: A
+    theorem leftUnit(x: A): op(identity, x) == x
+    theorem rightUnit(x: A): op(x, identity) == x
+    theorem assoc(x: A, y: A, z: A): op(op(x, y), z) == op(x, op(y, z))
+}
+
+public interface Semiring<A: Type u>: Monoid<A> {
+    context val multiplication: Monoid<A>
+    theorem addComm(x: A, y: A): parent.op(x, y) == parent.op(y, x)
+    theorem zeroMul(x: A): multiplication.op(parent.identity, x) == parent.identity
+    theorem mulZero(x: A): multiplication.op(x, parent.identity) == parent.identity
+    theorem leftDistrib(x: A, y: A, z: A): multiplication.op(x, parent.op(y, z)) ==
+        parent.op(multiplication.op(x, y), multiplication.op(x, z))
+    theorem rightDistrib(x: A, y: A, z: A): multiplication.op(parent.op(x, y), z) ==
+        parent.op(multiplication.op(x, z), multiplication.op(y, z))
+}
+
+public interface CommSemiring<A: Type u>: Semiring<A> {
+    theorem mulComm(x: A, y: A): parent.multiplication.op(x, y) == parent.multiplication.op(y, x)
+}
+
+public interface AddGroup<A: Type u>: Monoid<A> {
+    fun neg(x: A): A
+    theorem leftInverse(x: A): parent.op(neg(x), x) == parent.identity
+    theorem rightInverse(x: A): parent.op(x, neg(x)) == parent.identity
+}
+
+public interface Ring<A: Type u>: Semiring<A> {
+    fun neg(x: A): A
+    theorem leftInverse(x: A): parent.parent.op(neg(x), x) == parent.parent.identity
+    theorem rightInverse(x: A): parent.parent.op(x, neg(x)) == parent.parent.identity
+}
+
+public fun asSemiring<A: Type u>(r: Ring<A>): Semiring<A> #transparent = r.parent
+
+public fun asAddGroup<A: Type u>(r: Ring<A>): AddGroup<A> #transparent =
+    AddGroup.mk<A>(r.parent.parent, r.neg, r.leftInverse, r.rightInverse)
+
+public fun combine<A: Type u>(m: Monoid<A>)(left: A, right: A): A #transparent =
+    m.op(left, right)
+
+public fun withUnit<A: Type u>(context m: Monoid<A>, x: A): A #transparent =
+    m.op(x, m.identity)
+
+public theorem unitLaw<A: Type u>(m: Monoid<A>, x: A): withUnit(m, x) == x by proof {
+    @exact(m.rightUnit(x))
+}
+
+public fun square<A: Type u>(s: Semiring<A>, x: A): A #transparent = s.multiplication.op(x, x)
+
+public theorem squareSum<A: Type u>(s: CommSemiring<A>, x: A, y: A):
+    square(s.parent, s.parent.parent.op(x, y)) ==
+        s.parent.parent.op(
+            s.parent.parent.op(square(s.parent, x), s.parent.multiplication.op(x, y)),
+            s.parent.parent.op(s.parent.multiplication.op(x, y), square(s.parent, y))) by proof {
+    @rewrite(s.parent.rightDistrib(x, y, s.parent.parent.op(x, y)))
+    @rewrite(s.parent.leftDistrib(x, x, y))
+    @rewrite(s.parent.leftDistrib(y, x, y))
+    @rewrite(s.mulComm(y, x))
+    @exact(refl)
+}
