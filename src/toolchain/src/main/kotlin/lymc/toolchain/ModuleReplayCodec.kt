@@ -120,7 +120,7 @@ internal fun List<ModuleReplayStep>.recursiveGroupMismatch(): String? {
 
 internal fun DeclarationCandidate.EffectProgram.supportsRecursiveEffectGroup(): Boolean =
     literalWorkers.isEmpty() && !sir.pure &&
-        if (sir.measure != null) terminating else !terminating && access == null && postconditions.isEmpty()
+        if (sir.measure != null) terminating else !terminating && access?.reads == null && access?.modifies == null && postconditions.isEmpty()
 
 internal val DeclarationCandidate.replayName: LName get() = when (this) {
     is DeclarationCandidate.Definition -> declaration.name

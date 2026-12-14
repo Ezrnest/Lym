@@ -15,6 +15,49 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun callbackNonescapeProtectsAnOperandOrACaptureWithoutChangingRuntimeArguments() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Visit.lym")
+        provider.writeText("""
+            package cells
+            public class Cell(var n: Nat)
+            public type Step = fun(target: Cell): Unit #nothrow #noescape(target)
+            public fun send(c: Cell, act: Step): Nat #nothrow #noescape(c) {
+                act(c)
+                return c.n
+            }
+            public fun run(c: Cell, f: fun(): Unit #nothrow #noescape(c)): Nat #nothrow #noescape(c) {
+                f()
+                return c.n
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"),
+            listOf("cells.send", "cells.run"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Use.lym")
+        client.writeText("""
+            package use
+            import lym.core.*
+            import cells.*
+            public fun advance(c: Cell): List<Nat> #nothrow #noescape(c) {
+                val alias = c
+                val step: Step = { target -> { target.n = Nat.Succ(target.n) } }
+                val a = send(alias,step)
+                val inc: fun(): Unit #nothrow #noescape(c) = { -> { c.n = Nat.Succ(c.n) } }
+                val b = run(c,inc)
+                return [a,b,alias.n]
+            }
+            public fun entry(): List<Nat> #nothrow = advance(Cell(5))
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("use.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("[6, 7, 7]", it.display()) }
+    }
+
     @Test fun checkedCallbackPostsDoNotReplayCapturedEffects() {
         val file = root.resolve("post").createDirectories().resolve("Entry.lym")
         file.writeText("""

@@ -74,6 +74,81 @@ class ReferencePublicationTest {
         }
     }
 
+    @Test fun factoryChecksThePublicFailureEvenWhenThePrivateWorkerOnlyReceivesProofs() {
+        val provider = root.resolve("cells").createDirectories().resolve("Cell.lym")
+        val definitions = source + "\n" + """
+            public type Guard = fun(c: Cell,x: Nat): Unit #nothrow #noescape(c) #requires { x == 0 } else throw Failed(c)
+            public fun make(): Guard #nothrow = { c,x -> { c.n = x } }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            for (bad in listOf(
+                definitions,
+                definitions.substringBefore("public fun make") + "public fun run(f: Guard): Nat #nothrow = 0",
+                source + "\npublic fun run<A: Type>(c: Cell,n: Nat,a:A): Nat #noescape(c) #requires { n == 0 } else throw Failed(c) = n",
+            )) {
+                provider.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(provider), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "parameter 1 through entry failure")
+            }
+            provider.writeText(definitions.replace(" else throw Failed(c)", ""))
+            compiler.check(listOf(provider), listOf(root))
+        }
+    }
+
+    @Test fun recursivePeersAndCallbackWorkersMustProtectTheInvokedObject() {
+        val provider = root.resolve("cells").createDirectories().resolve("Cell.lym")
+        val definitions = source + "\n" + """
+            public type Step = fun(target: Cell): Unit #nothrow #noescape(target)
+            public type Plain = fun(target: Cell): Unit #nothrow
+            public fun send(c: Cell, act: Step): Nat #nothrow #noescape(c) {
+                act(c)
+                return c.n
+            }
+            public fun run(c: Cell, d: Cell, f: fun(): Unit #nothrow #noescape(c)): Nat #noescape(c) #nothrow {
+                f()
+                return c.n
+            }
+            public fun viaBound(c: Cell): Nat #nothrow #noescape(c) {
+                val caller: fun(): Unit #nothrow #noescape(c) = c.tick
+                caller()
+                return c.n
+            }
+            public fun local(c: Cell): Nat #nothrow #noescape(c) {
+                val act: Step = { target -> { target.n = Nat.Succ(target.n) } }
+                return send(c, act)
+            }
+            mutual {
+                public fun first(c: Cell,again: Bool): Unit #noescape(c) {
+                    if (again) { second(false,c) } else { c.n = Nat.Succ(c.n) }
+                }
+                private fun second(again: Bool,c: Cell): Unit #noescape(c) { first(c,again) }
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("group.snapshot")
+        CompilationSession().use { compiler ->
+            for (bad in listOf(
+                definitions.replace("act: Step):", "act: Plain):"),
+                definitions.replace("f: fun(): Unit #nothrow #noescape(c)", "f: fun(): Unit #nothrow #noescape(d)"),
+                definitions.replace("private fun second(again: Bool,c: Cell): Unit #noescape(c)",
+                    "private fun second(again: Bool,c: Cell): Unit"),
+                definitions.replace("target.n = Nat.Succ(target.n)", "raw(target)"),
+                definitions.replace("= c.tick", "= { -> raw(c) }"),
+            )) {
+                provider.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(provider), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#noescape")
+            }
+            provider.writeText(definitions)
+            val digest = compiler.writeLocalBuildSnapshot(listOf(provider), listOf(root), snapshot)
+            val name = provider.functionName("cells.local")
+            Files.delete(provider)
+            compiler.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(snapshot, digest)))
+            val checked = compiler.checkLibraryFor(name.value)
+            assertNotNull(checked.effectExecutionEntry("cells.local"))
+            assertNotNull(checked.effectExecutionEntry("cells.first"))
+        }
+    }
+
     @Test fun signaturesPreservePositionsAndReplayRejectsAnUnprovedPromise() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Cell.lym")

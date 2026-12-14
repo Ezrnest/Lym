@@ -7,6 +7,7 @@ import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
+import lymc.core.instantiateArguments
 import lymc.core.weaken
 import lymc.signature.NominalFieldName
 
@@ -15,7 +16,7 @@ import lymc.signature.NominalFieldName
  * these operands just like the other dependent parts of the signature. */
 class CallbackBounds private constructor(
     private val reads: List<Location>?, private val writes: List<Location>?,
-    val terminating: Boolean, private val arguments: Int,
+    val terminating: Boolean, private val arguments: Int, protected: List<LymTerm>,
 ) {
     private data class Location(val receiver: LymTerm, val fields: List<NominalFieldName>, val selection: Selection?)
 
@@ -29,8 +30,16 @@ class CallbackBounds private constructor(
         data class Literal(val bound: SirAccessBound.Constant) : Limit
     }
 
+    /** Terms in the full parameter telescope, before any application. */
+    internal val protectedReceivers: List<LymTerm> = java.util.List.copyOf(protected)
+
+    internal fun protectedAt(values: List<LymTerm>): List<LymTerm> {
+        require(values.size == arguments)
+        return protectedReceivers.map { it.instantiateArguments(values) }
+    }
+
     fun access(prefix: List<LymTerm>): SirDeclaredAccess? {
-        if (reads == null && writes == null) return null
+        if (reads == null && writes == null && protectedReceivers.isEmpty()) return null
         val operands = prefix.map { it.weaken(arguments) } + (arguments - 1 downTo 0).map(::bound)
         fun position(term: LymTerm): Int = operands.indexOf(term).takeIf { it >= 0 }
             ?: throw CoreKernelException("callback access needs an actual captured or supplied receiver or index")
@@ -46,13 +55,14 @@ class CallbackBounds private constructor(
             }
             SirAccessPath(position(location.receiver), location.fields, selector)
         }
-        return SirDeclaredAccess(paths(reads), paths(writes))
+        return SirDeclaredAccess(paths(reads), paths(writes), protectedReceivers.map(::position).distinct().sorted())
     }
 
     /** A view can weaken either guarantee independently, never strengthen it. */
     internal fun admits(source: CallbackBounds?): Boolean {
         fun covers(target: List<Location>?, actual: List<Location>?) =
             target == null || actual != null && target.containsAll(actual)
+        if (!source?.protectedReceivers.orEmpty().containsAll(protectedReceivers)) return false
         return (!terminating || source?.terminating == true) && covers(reads, source?.reads) && covers(writes, source?.writes)
     }
 
@@ -60,12 +70,16 @@ class CallbackBounds private constructor(
         val family = LName("lym.program.computation.CallbackBounds")
         val scope = LName("lym.program.computation.CallbackScope")
         val location = LName("lym.program.computation.CallbackLocation")
+        val protection = LName("lym.program.computation.CallbackProtected")
         val member = LName("lym.program.computation.CallbackMember")
         val offset = LName("lym.program.computation.CallbackOffset")
         val literal = LName("lym.program.computation.CallbackLiteral")
         val range = LName("lym.program.computation.CallbackRange")
         val end = LymTerm.Const(LName("lym.core.True"))
         private fun flag(value: Boolean) = LymTerm.Const(CorePrelude.BOOL.child(value.toString()))
+
+        fun protect(universe: CoreLevel, domain: LymTerm, receiver: LymTerm, tail: LymTerm): LymTerm =
+            listOf(domain, receiver, tail).fold(LymTerm.Const(protection, listOf(universe)) as LymTerm, LymTerm::App)
 
         fun place(
             universe: CoreLevel, domain: LymTerm, receiver: LymTerm, write: Boolean,
@@ -141,8 +155,14 @@ class CallbackBounds private constructor(
             val reads = if (value(hasReads)) mutableListOf<Location>() else null
             val writes = if (value(hasWrites)) mutableListOf<Location>() else null
             val terminating = value(completion)
-            if (reads == null && writes == null && !terminating) reject()
+            val protected = mutableListOf<LymTerm>()
             var rest = places
+            while (head(rest) == protection) {
+                val (_, receiver, next) = unpack(rest, protection, 3)
+                protected.add(receiver)
+                rest = next
+            }
+            if (reads == null && writes == null && !terminating && protected.isEmpty()) reject()
             while (rest != end) {
                 val (_, receiver, write, path, tail) = unpack(rest, location, 5)
                 val target = (if (value(write)) writes else reads) ?: reject()
@@ -164,7 +184,7 @@ class CallbackBounds private constructor(
                 target.add(Location(receiver, keys, selection))
                 rest = tail
             }
-            return CallbackBounds(reads, writes, terminating, domains.size)
+            return CallbackBounds(reads, writes, terminating, domains.size, protected)
         }
     }
 }

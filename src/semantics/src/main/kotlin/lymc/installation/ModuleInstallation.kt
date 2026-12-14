@@ -250,6 +250,7 @@ private class PreparedEffectGroup(
     val workers: Map<LName, SirEffectFunction>,
     val escaping: Set<LName>,
     val normalClaims: Set<LName>,
+    val protections: Map<LName, List<Int>>,
     val arguments: Map<LName, EffectArgumentTelescope>,
 )
 
@@ -2970,7 +2971,8 @@ class InstallationTransaction internal constructor(
             if (measured && candidates.any { it.sir.measure == null || !it.terminating }) {
                 throw CoreKernelException("a measured recursive group needs a measure and termination contract on every member")
             }
-            val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet())
+            val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet(),
+                candidates.associate { it.sir.name to it.access?.noEscape.orEmpty() })
             return candidates.map { member ->
                 installEffectProgram(member.sir, member.definition, member.exported, member.noThrow, access = member.access,
                     postconditions = member.postconditions, supplied = member.supplied, loopWorkers = member.loopWorkers,
@@ -2982,7 +2984,9 @@ class InstallationTransaction internal constructor(
         }
     }
 
-    private fun prepareEffectGroup(functions: List<SirEffectFunction>, normalClaims: Set<LName>): PreparedEffectGroup {
+    private fun prepareEffectGroup(
+        functions: List<SirEffectFunction>, normalClaims: Set<LName>, protections: Map<LName, List<Int>>,
+    ): PreparedEffectGroup {
         val workers = functions.associateBy { it.name }
         if (workers.isEmpty() || workers.size != functions.size) {
             throw CoreKernelException("a recursive effect group needs distinct worker identities")
@@ -3041,7 +3045,7 @@ class InstallationTransaction internal constructor(
                 pending.addAll(callers[name].orEmpty())
             }
         }
-        return PreparedEffectGroup(CheckedEffectGroup(workers.keys.toList()), workers, escaping, normalClaims,
+        return PreparedEffectGroup(CheckedEffectGroup(workers.keys.toList()), workers, escaping, normalClaims, protections,
             workers.mapValues { (_, worker) -> checkedCallbackArguments(kernel, worker.arguments) })
     }
 
@@ -3157,7 +3161,7 @@ class InstallationTransaction internal constructor(
         val callInstances = effectCallInstances(sir.blocks)
         val namedTargets = callInstances.map(EffectCallInstance::target).distinct()
         val group = preparedGroup ?: if (sir.name in namedTargets) {
-            prepareEffectGroup(listOf(sir), if (noThrow) setOf(sir.name) else emptySet())
+            prepareEffectGroup(listOf(sir), if (noThrow) setOf(sir.name) else emptySet(), mapOf(sir.name to access?.noEscape.orEmpty()))
         } else null
         val peers = group?.workers.orEmpty()
         val (recursiveTargets, directTargets) = namedTargets.partition { it in peers }
@@ -3749,15 +3753,18 @@ class InstallationTransaction internal constructor(
             }
         }
         val escapingPeers = group?.let { it.escaping - it.normalClaims }.orEmpty()
-        val publication = ReferencePublication.check(kernel, access, sir.arguments, ::findNominalClass)
-        if (publication != null && virtualMember != null) throw CoreKernelException("#noescape is unavailable on a virtual slot")
+        if (virtualMember != null && !access?.noEscape.isNullOrEmpty()) {
+            throw CoreKernelException("#noescape is unavailable on a virtual slot")
+        }
         fun checkBody(): CheckedEffectBody = checkEffectProgramCorrespondence(
             sir, checkNotNull(kernel.environment.lookup(definition.name)), kernel,
             { context, field, type -> findNominalField(field, type, memberOwner, context = context) }, allocations, callees,
             argumentAccessor, purePrograms,
             slotAt = { context, field, type -> findNominalArraySlot(context, field, type, memberOwner) },
             indexedSlotAt = { context, type -> findNominalArraySlot(context, null, type) }, indexedAt = ::findIndexedObject,
-            guardProjectionAt = ::findGuardProjection, publication = publication,
+            guardProjectionAt = ::findGuardProjection,
+            access = access, nominalAt = ::findNominalClass,
+            peerProtection = group?.protections.orEmpty(),
             proofObservationFieldAt = { context, field, type -> findObservedField(context, field, type, memberOwner) },
             entryObservationFieldAt = { context, field, type ->
                 findObservedField(context, field, type, memberOwner.takeUnless { exported })

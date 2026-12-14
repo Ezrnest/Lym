@@ -31,6 +31,9 @@ internal fun checkCallbackContract(
                 throw CoreKernelException("callback binding of '${worker.name}' lacks the requested #$keyword for the actual capture")
             }
         }
+        if (!actual?.noEscape.orEmpty().containsAll(requested?.noEscape.orEmpty())) {
+            throw CoreKernelException("callback binding of '${worker.name}' lacks #noescape for the actual capture or argument")
+        }
         checkRange("reads", requested?.reads, actual?.reads)
         checkRange("modifies", requested?.modifies, actual?.modifies)
     }

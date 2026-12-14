@@ -5,12 +5,14 @@ import lymc.core.CoreKernelException
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
 import lymc.core.weaken
 import lymc.signature.RuntimeRequirementArgument
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectCallbackType
+import lymc.sir.EffectRequirement
 import lymc.sir.SirDeclaredAccess
 import lymc.sir.nominalTypeHead
 
@@ -26,26 +28,58 @@ internal class ReferencePublication private constructor(
             kernel: LymKernel, access: SirDeclaredAccess?, arguments: EffectArgumentTelescope,
             nominal: (LName) -> CheckedNominalClass?,
         ): ReferencePublication? {
-            val positions = access?.noEscape?.takeIf { it.isNotEmpty() } ?: return null
-            var scope = arguments.typeParameters.fold(CoreContext.empty) { at, type -> at.extend(type.nameHint, type.type) }
-            val scopes = arguments.parameterTypes.map { type -> scope.also { scope = scope.extend(null, type) } }
-            val roots = positions.associateWith { position ->
-                val at = scopes.getOrNull(position) ?: throw CoreKernelException("#noescape needs an authored value parameter")
-                val type = kernel.whnf(at, arguments.parameterTypes[position])
+            if (access?.noEscape.isNullOrEmpty() && arguments.callbackParameters.values.none { !it.bounds?.protectedReceivers.isNullOrEmpty() }) return null
+            val prefix = arguments.typeParameters.fold(CoreContext.empty) { at, type -> at.extend(type.nameHint, type.type) }
+            var scope = prefix
+            for ((position, type) in arguments.parameterTypes.withIndex()) {
+                arguments.callbackParameters[position]?.let { checkCallback(kernel, scope, it, nominal) }
+                scope = scope.extend(null, type)
+            }
+            val protected = access?.noEscape?.takeIf { it.isNotEmpty() } ?: return null
+            val receivers = protected.associateWith { position ->
+                if (position !in arguments.parameterTypes.indices) throw CoreKernelException("#noescape needs an authored value parameter")
+                bound(arguments.parameterTypes.lastIndex - position)
+            }
+            // Declaration guards index the generic prefix as well.
+            return checkPositions(kernel, scope, receivers, arguments.requirements, 0, nominal)
+        }
+
+        /** An adapter or factory may expose a decision even if the private
+         * worker assumes the premise statically. Check the actual public view. */
+        fun checkCallback(
+            kernel: LymKernel, scope: CoreContext, shape: EffectCallbackType.Shape, nominal: (LName) -> CheckedNominalClass?,
+        ) {
+            val protected = shape.bounds?.protectedReceivers?.takeIf { it.isNotEmpty() } ?: return
+            val at = shape.parameterTypes.fold(scope) { context, type -> context.extend(null, type) }
+            val receivers = protected.associateBy { term ->
+                val slot = (term as? LymTerm.BVar)?.index ?: throw CoreKernelException("#noescape needs a stable receiver")
+                // Negative positions denote the immutable capture prefix.
+                shape.parameterTypes.lastIndex - slot
+            }
+            checkPositions(kernel, at, receivers, shape.requirements, scope.size, nominal)
+        }
+
+        private fun checkPositions(
+            kernel: LymKernel, scope: CoreContext, receivers: Map<Int, LymTerm>,
+            requirements: List<EffectRequirement>, offset: Int, nominal: (LName) -> CheckedNominalClass?,
+        ): ReferencePublication {
+            val roots = receivers.mapValues { (position, receiver) ->
+                val type = kernel.whnf(scope, kernel.infer(scope, receiver))
                 val owner = nominalTypeHead(type)?.name?.let(nominal)
-                if (owner == null || CheckedNominalInstance.instantiate(kernel, at, owner, type) == null) {
-                    throw CoreKernelException("#noescape needs an object at parameter ${position + 1}")
+                if (owner == null || CheckedNominalInstance.instantiate(kernel, scope, owner, type) == null) {
+                    throw CoreKernelException("#noescape needs an object at ${rootLabel(position)}")
                 }
                 owner
             }
             val result = ReferencePublication(kernel, roots, nominal)
             // Failed entry decisions run before the worker. They can allocate a
             // fresh error but may not pack a protected reference in that error.
-            for (premise in arguments.requirements) {
+            for (premise in requirements) {
                 val failure = premise.runtime?.failure ?: continue
                 for (operand in failure.arguments) if (operand is RuntimeRequirementArgument.Parameter) {
-                    val at = scopes.getOrNull(operand.position) ?: throw CoreKernelException("invalid entry failure argument")
-                    result.expose(at, arguments.parameterTypes[operand.position], "entry failure")
+                    val index = offset + operand.position
+                    if (index !in offset until scope.size) throw CoreKernelException("invalid entry failure argument")
+                    result.expose(scope, kernel.infer(scope, bound(scope.size - 1 - index)), "entry failure")
                 }
             }
             return result
@@ -53,10 +87,20 @@ internal class ReferencePublication private constructor(
     }
 
     private fun reject(position: Int, channel: String): Nothing =
-        throw CoreKernelException("#noescape cannot exclude publication of parameter ${position + 1} through $channel")
+        throw CoreKernelException("#noescape cannot exclude publication of ${rootLabel(position)} through $channel")
 
     fun expose(scope: CoreContext, type: LymTerm, channel: String) {
         for ((position, root) in roots) if (!separate(scope, type, root, emptyMap())) reject(position, channel)
+    }
+
+    fun invokeCallback(protected: List<LymTerm>, origin: (LymTerm.BVar) -> Int?) {
+        // A callback can have unknown captures, even when it takes no data
+        // arguments. Require the exact object on each application.
+        for (position in roots.keys) {
+            if (protected.none { (it as? LymTerm.BVar)?.let(origin) == position }) {
+                reject(position, "a callback without matching #noescape")
+            }
+        }
     }
 
     fun invoke(
@@ -67,7 +111,8 @@ internal class ReferencePublication private constructor(
             // The callee protects this exact object, including its aliases.
             if (protection.any { index -> (arguments.getOrNull(index) as? LymTerm.BVar)?.let(origin) == position }) continue
             if (arguments.any { !separate(scope, kernel.infer(scope, it), root, emptyMap()) }) {
-                reject(position, "call to '$target' without matching #noescape")
+                val spelling = target.value.substringAfterLast('.').substringBefore('$')
+                reject(position, "call to '$spelling' without matching #noescape")
             }
         }
     }
@@ -117,3 +162,6 @@ internal class ReferencePublication private constructor(
 
     private data class Seen(val type: LymTerm, val depth: Int)
 }
+
+private fun rootLabel(position: Int): String =
+    if (position < 0) "the protected capture" else "parameter ${position + 1}"

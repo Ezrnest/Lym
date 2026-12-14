@@ -390,6 +390,10 @@ LymStdlib 的 `lym.program.array` 提供 `arraySlotLens`，以 `Index<n>` 选择
 
 封闭的实例方法可用 `#noescape(this)` 保护实际接收者，也可保护显式对象形参。调用另一函数或方法时，若实参可能带出受保护对象，必须把这个对象本身交给对方承诺保护的位置。受检的局部别名保留身份。其他实参即使恰好同型，也不能替代该对象。接口保留各保护位置，导入本地快照时重新核验程序。参见[正反例和篡改检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/ReferencePublicationTest.kt)。
 
-带此保证的函数目前不能借用回调或互递归组的非逃逸承诺。回调绑定与组内调用的逐次传递仍须单独验证。
+互递归组的每个成员可以保护不同位置。例如 `first(c,n)` 保护第一项，`second(n,c)` 保护第二项，前者可以转交给后者。每个实现都按自己的签名核验。少了接收方的保证，传递便无法成立。
+
+程序回调可以保护本次实参，也可以保护定义处已有的对象。前者写作 `fun(target: Cell): Unit #nothrow #noescape(target)`，后者写作 `fun(): Unit #nothrow #noescape(c)`。捕获和实参在绑定时与实际工作体逐项核对。调用点还须用本次传入的对象实例化保证。若外层函数保护 `c`，则即使回调不接收数据参数，也要排除通过它已经捕获的别名发布 `c`。绑定方法和函数值转换遵守同一规则。不能靠转换加强非逃逸保证。
+
+当回调带有运行判定时，公有签名的失败载荷和私有工作体分开检查。即使工作体只接收已建立的证明，工厂也不能通过返回的回调发布受保护的对象。见[跨库执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)。
 
 带受检堆计划的虚槽不接受 `#noescape` 子句。

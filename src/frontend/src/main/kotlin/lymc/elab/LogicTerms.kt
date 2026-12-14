@@ -266,7 +266,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
     EffectCallbackType.certified, CallbackGuards.family, CallbackGuards.decision, CallbackGuards.failure, CallbackGuards.argument, CallbackGuards.text,
-    CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.member,
+    CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.protection, CallbackBounds.member,
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
     preludeName("lym.program.semantics.contractArgument"),
@@ -2337,7 +2337,7 @@ internal class LogicTerms(
 
     private fun effectCallableType(ast: TypeAst.Callable, scope: LogicScope): LymTerm {
         if (ast.modifiers.any { it != FunModifier.TERMINATING } ||
-            ast.noEscape.isNotEmpty() || ast.params.any { it.isGhost || it.isContext }) {
+            ast.params.any { it.isGhost || it.isContext }) {
             throw LogicDiagnostic(ast.span, "this effect callable type needs ordinary data parameters and supported guarantees")
         }
         if (kernel.environment.lookupInductive(closureHandle) == null) {
@@ -2438,7 +2438,7 @@ internal class LogicTerms(
             LymTerm.App(LymTerm.App(LymTerm.Const(CallbackGuards.family), rest), guard)
         }
         val terminating = FunModifier.TERMINATING in ast.modifiers
-        val index = if (!ast.hasAccessBound && !terminating) contract else {
+        val index = if (!ast.hasAccessBound && !terminating && ast.noEscape.isEmpty()) contract else {
             fun location(place: Expr, write: Boolean, tail: LymTerm): LymTerm {
                 val path = declaredAccessPath(place, if (write) "modifies" else "reads", authored, authored.bindings.indices,
                     kernel, nominalField, nominalArraySlot)
@@ -2453,7 +2453,17 @@ internal class LogicTerms(
                 location(place, true, tail)
             }
             val places = ast.reads?.places.orEmpty().foldRight(writes) { place, tail -> location(place, false, tail) }
-            val bounds = CallbackBounds.encode(ast.reads?.places != null, ast.modifies?.places != null, terminating, places)
+            val protected = ast.noEscape.foldRight(places) { clause, tail ->
+                val receiver = authored.local(clause.parameter)
+                    ?.takeIf { authored.localPosition(it) != null && !authored.isGhostLocal(clause.parameter) }
+                    ?: throw LogicDiagnostic(clause.span, "#noescape needs a stable object binding or callback parameter")
+                val domain = kernel.infer(authored.context, receiver)
+                if (nominalExpectedType(authored, domain) == null) {
+                    throw LogicDiagnostic(clause.span, "#noescape needs an object at '${clause.parameter}'")
+                }
+                CallbackBounds.protect(rank(authored.context, domain, clause.span), domain, receiver, tail)
+            }
+            val bounds = CallbackBounds.encode(ast.reads?.places != null, ast.modifies?.places != null, terminating, protected)
             CallbackBounds.withBounds(contract, authored.pi(bounds, scope.bindings.size))
         }
         return EffectCallbackType.callable(parameters.zip(ranks), carried?.type ?: reply, resultRank, index, requirements) {

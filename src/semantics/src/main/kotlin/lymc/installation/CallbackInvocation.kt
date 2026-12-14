@@ -10,9 +10,10 @@ import lymc.sir.SirDeclaredAccess
 
 internal fun CheckedEffectInterface.callbackAccessPolicies(
     resolve: (List<LymTerm>, SirDeclaredAccess) -> CheckedAccessPolicy,
-): Map<Int, CheckedAccessPolicy> = if (access == null) emptyMap() else buildMap {
+): Map<Int, CheckedAccessPolicy> = if (access?.reads == null && access?.modifies == null) emptyMap() else buildMap {
     for ((parameter, shape) in arguments.callbackParameters.toSortedMap()) {
         val contract = shape.bounds?.access((0 until parameter).reversed().map(::bound)) ?: continue
+        if (contract.reads == null && contract.modifies == null) continue
         put(parameter, resolve(arguments.parameterTypes.take(parameter) + shape.parameterTypes, contract))
     }
 }

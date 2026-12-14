@@ -59,6 +59,7 @@ import lymc.sir.NominalArraySlotOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.ReachedFieldValue
 import lymc.sir.ReachedFieldLookup
+import lymc.sir.SirDeclaredAccess
 import lymc.sir.entryFields
 import lymc.sir.preludeText
 import lymc.sir.reachingFieldValue
@@ -543,7 +544,9 @@ internal fun checkEffectProgramCorrespondence(
     indexedSlotAt: (CoreContext, LymTerm) -> NominalArraySlotOperand? = { _, _ -> null },
     indexedAt: (CoreContext, LymTerm) -> IndexedObjectOperand? = { _, _ -> null },
     guardProjectionAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
-    publication: ReferencePublication? = null,
+    access: SirDeclaredAccess? = null,
+    nominalAt: (LName) -> CheckedNominalClass? = { null },
+    peerProtection: Map<LName, List<Int>> = emptyMap(),
     proofObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     entryObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     ghostParametersOf: (LName) -> Set<Int>,
@@ -919,6 +922,7 @@ internal fun checkEffectProgramCorrespondence(
     val authoredResult = authoredInCore(sir.returnType, authoredValueCount)
     val functionResultSort = payloadSort(context, authoredResult)
         ?: reject("effect result does not fit the computation universe")
+    val publication = ReferencePublication.check(kernel, access, checkedArguments, nominalAt)
     publication?.expose(context, authoredResult, "the return type")
     val entryObservations = sir.arguments.entryObservations
     val entryObservationLayouts = HeapObservationLayouts(entryObservationFieldAt, indexedAt)
@@ -2685,7 +2689,8 @@ internal fun checkEffectProgramCorrespondence(
                     }
                     if (publication != null) {
                         val operands = if (receiver == null) decoded.values else listOf(receiver) + decoded.values
-                        publication.invoke(scope, end.target, operands, callee?.contract?.access?.noEscape.orEmpty(), ::authoredParameter)
+                        val protection = if (peer == null) callee?.contract?.access?.noEscape else peerProtection[end.target]
+                        publication.invoke(scope, end.target, operands, protection.orEmpty(), ::authoredParameter)
                     }
                     val callInstance = (end as? SirEffectTerminator.Invoke)?.instance ?: EffectCallInstance(virtual?.slot ?: end.target)
                     val target = RuntimeGuardCallee.Effect(callInstance)
@@ -2884,6 +2889,7 @@ internal fun checkEffectProgramCorrespondence(
                         ?: reject("callback binding needs a supported public exception bound")
                     val boundType = view.errorType
                     if (EffectCallbackType.hasContract(boundType)) {
+                        ReferencePublication.checkCallback(kernel, scope, view, nominalAt)
                         checkCallbackContract(kernel, scope, view, callees.getValue(end.target), end.instance,
                             scopeSize - typeScope, captures)
                     }
@@ -2918,6 +2924,9 @@ internal fun checkEffectProgramCorrespondence(
                     val offset = scopeSize - typeScope
                     val sourceType = end.sourceType.weaken(offset)
                     val reply = end.targetType.weaken(offset)
+                    EffectCallbackType.shape(kernel.whnf(scope, reply))?.let {
+                        ReferencePublication.checkCallback(kernel, scope, it, nominalAt)
+                    }
                     val inferred = kernel.infer(scope, actual)
                     if (!kernel.isTypeDefEq(scope, inferred, sourceType)) reject("callback adapter changes its actual input signature")
                     val adapter = callbackAdapters.getValue(end.ordinal).weaken(offset)
@@ -2960,7 +2969,8 @@ internal fun checkEffectProgramCorrespondence(
                     val packetArguments = shape.checkedInvocationArguments(invocation, system(scopeSize), error(scopeSize), handle,
                         ::operands, ::reject)
                     val arguments = packetArguments.take(shape.parameterTypes.size)
-                    if (publication != null) reject("#noescape needs a matching callback guarantee for this invocation")
+                    ReferencePublication.checkCallback(kernel, scope, shape, nominalAt)
+                    if (publication != null) publication.invokeCallback(shape.bounds?.protectedAt(arguments).orEmpty(), ::authoredParameter)
                     if (guardEntrance != null) {
                         noteGuardedCall(end, RuntimeGuardCallee.Callback(end.handle), packetArguments, end.arguments)
                         if (guardEntrance.matchedCall?.site !== end) reject("runtime guard needs its checked callback invocation")
