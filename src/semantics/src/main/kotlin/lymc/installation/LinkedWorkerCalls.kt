@@ -764,7 +764,7 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
 
     fun bindCallbackRun(
         kernel: LymKernel, scope: CoreContext, system: LymTerm, error: LymTerm, result: LymTerm,
-        code: EffectProofCode, step: EffectProofStep.Bind, rule: LName, premises: List<LymTerm>, tail: FactoryProofContinuation.Observing,
+        code: EffectProofCode, step: EffectProofStep.Bind, rule: LName, premises: List<LymTerm>, tail: FactoryProofContinuation,
     ): LymTerm {
         val factory = step.callbackCreation?.let { callbackFactory(scope, system, error, it) }
             ?: callbackFactory(scope, system, error, checkNotNull(step.callbackAdaptation))

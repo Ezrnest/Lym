@@ -255,6 +255,7 @@ lym/program/semantics/NormalExits.lymx
 lym/program/semantics/CallOutcomeExecution.lymx
 lym/program/semantics/callable/LinkedWorkerCompletion.lymx
 lym/program/semantics/callable/LinkedClosureCompletion.lymx
+lym/program/semantics/callable/LinkedNativeFactoryAccess.lymx
 lym/program/semantics/callable/LinkedNativeFactoryCompletion.lymx
 lym/program/semantics/callable/RecursiveLoopCompletion.lymx
 lym/program/semantics/callable/LinkedWorkerPost.lymx

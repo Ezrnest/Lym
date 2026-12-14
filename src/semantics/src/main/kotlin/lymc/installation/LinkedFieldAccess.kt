@@ -7,6 +7,7 @@ import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.weaken
+import lymc.sir.EffectCore
 import lymc.sir.SirEffectTerminator
 
 internal val linkedWorkerExistingAccess = LName("lym.program.semantics.callable.linkedWorkerExistingAccess")
@@ -19,6 +20,12 @@ private val linkedWorkerBindFactoryAccess = LName("lym.program.semantics.callabl
 private val linkedWorkerAccessAfterGrowth = LName("lym.program.semantics.callable.linkedWorkerAccessAfterGrowth")
 private val linkedWorkerInvokeAccess = LName("lym.program.semantics.callable.linkedWorkerInvokeAccess")
 private val linkedWorkerCallAccess = LName("lym.program.semantics.callable.linkedWorkerCallAccess")
+
+private val bindCallbackAccess = LName("lym.program.semantics.callable.linkedNativeClosureFactoryBindAccess")
+private val selectedClosureAccess = LName("lym.program.semantics.callable.selectedClosureAccess")
+internal val callbackFieldAccessReferences = linkedFactoryReferences + setOf(
+    bindCallbackAccess, selectedClosureAccess, linkedWorkerAccessAfterGrowth, EffectCore.invoke, EffectCore.function,
+)
 
 internal val linkedCallAccessReferences = setOf(
     linkedWorkerExistingAccess, linkedWorkerDoneBindAccess, linkedWorkerObservedReadAccess,
@@ -75,12 +82,18 @@ internal class LinkedFieldAccess private constructor(
         val base = registry.baseAt(scope)
         val parameters = listOf(system, error, result, table, base)
         val creation = bind.methodCreation
-        if (creation != null) {
-            return registry.bindFactory(kernel, scope, system, error, code, bind, creation, linkedWorkerBindFactoryAccess,
-                parameters, listOf(reads, writes, heapFacts.required)) { inner, rest, opened ->
+        if (creation != null || bind.callbackCreation != null || bind.callbackAdaptation != null) {
+            val tail = FactoryProofContinuation.Ordinary { inner, rest, opened ->
                 val depth = inner.size - scope.size
                 proveTail(inner, operands.mapAccessOperands { it.weaken(depth) }, rest, heapFacts.map { it.weaken(depth) },
                     LinkedFieldAccess(calls, requirements, opened, accessor, qualifierKeys, context, callbacks, recursive))
+            }
+            val limits = listOf(reads, writes, heapFacts.required)
+            return if (creation == null) {
+                registry.bindCallbackRun(kernel, scope, system, error, result, code, bind, bindCallbackAccess, limits, tail)
+            } else {
+                registry.bindFactory(kernel, scope, system, error, code, bind, creation, linkedWorkerBindFactoryAccess,
+                    parameters, limits, tail)
             }
         }
         val reply = bind.reply
@@ -95,7 +108,18 @@ internal class LinkedFieldAccess private constructor(
         val method = bind.invocation as? EffectProofInvocation.Bound
         val selected = method?.let { registry.invocation(scope, system, error, it, FactoryWorkerGuarantee.ACCESS) }
         val invocation = bind.invocation
-        val child = if (invocation is EffectProofInvocation.Callback) {
+        val child = if (invocation is EffectProofInvocation.Callback && invocation.parameter == null) {
+            val receipt = registry.selectedCallback(scope, invocation)
+                ?: throw CoreKernelException("callback invocation needs its bound worker's #reads/#modifies evidence")
+            val call = registry.registered(scope, receipt.call)
+            val actuals = call.reference.arguments.decode(call.argument, accessor).map { kernel.whnf(scope, it) }
+            instantiateCallAccess(kernel, scope, system, call.callee, actuals.values, actuals.generics,
+                call.reference.instance.universeArguments, registry.universe, heapFacts, reads, writes, facts) { frozen, terms ->
+                val law = (actuals.workerOperands + frozen).fold(call.law, LymTerm::App)
+                val advanced = accessAtCall(call.reference.invoke(call.argument), terms, law)
+                receipt.lift(selectedClosureAccess, listOf(terms.reads, terms.writes, terms.pre, advanced))
+            }
+        } else if (invocation is EffectProofInvocation.Callback) {
             val access = callbacks[invocation.parameter]
                 ?: throw CoreKernelException("callback invocation needs its actual #reads/#modifies evidence")
             val actual = access.invocation.actual(scope, invocation, accessor)
@@ -199,8 +223,15 @@ internal class LinkedFieldAccess private constructor(
         ): LinkedFieldAccess {
             val body = linkedWorkers.body
             val factoryAccess = body.calls.directSites.filterIsInstance<SirEffectTerminator.InvokeBound>().mapTo(linkedSetOf()) { it.target }
-            val requirements = LinkedWorkerRequirements(body.registeredCalls.keys.toList(), body.factorySlots.keys.toList(),
-                factoryAccess = factoryAccess, requiresWorkerSelection = requiresWorkerSelection, callbackAccess = callbackPolicies.keys)
+            val direct = body.calls.directSites.filterIsInstance<SirEffectTerminator.Invoke>().mapTo(mutableSetOf()) { it.instance }
+            // Creating a closure alone never runs its worker. Ask for a worker
+            // law only if available, or if a direct invocation requires one.
+            val accessCalls = body.registeredCalls.keys.filter {
+                it !in body.callbackSlots || it in direct || linkedWorkers.callee(it.target).accessPolicy != null
+            }
+            val requirements = LinkedWorkerRequirements(accessCalls, body.factorySlots.keys.toList(),
+                factoryAccess = factoryAccess, requiresWorkerSelection = requiresWorkerSelection, callbackAccess = callbackPolicies.keys,
+                callbacks = body.callbackSlots.keys.toList(), callbackAdapters = body.callbackAdapterSlots.keys.toList())
             val calls = LinkedWorkerCalls.prepare(initial, linkedWorkers, requirements, accessor) { _, reference, callee ->
                 linkedInvocationAccessType(reference, callee, accessor)
             }

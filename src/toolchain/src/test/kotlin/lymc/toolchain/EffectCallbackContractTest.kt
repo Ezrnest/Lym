@@ -19,6 +19,46 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun localAccessFollowsSelectedCapturesThroughFurtherRegistrations() {
+        val file = root.resolve("frames").createDirectories().resolve("Library.lym")
+        val source = """
+            package frames
+            public class Cell(var value: Nat)
+            public fun local(c: Cell, d: Cell): Nat #nothrow #reads {c.value} #modifies {c.value} {
+                val set: fun(n: Nat): Nat #nothrow #reads {c.value} #modifies {c.value} = { n -> { c.value = n; c.value } }
+                val other: fun(n: Nat): Nat #nothrow #reads {d.value} #modifies {d.value} = { n -> { d.value = n; d.value } }
+                val alias = set
+                return alias(set(5))
+            }
+            public fun create(c: Cell): Nat #nothrow #reads {} #modifies {} {
+                val later: fun(n: Nat): Nat #nothrow = { n -> { c.value = n; c.value } }
+                return 0
+            }
+            public fun use(c: Cell, op: fun(n: Nat): Nat #nothrow #reads {c.value} #modifies {c.value}): Nat
+                #nothrow #reads {c.value} #modifies {c.value} = op(7)
+            public fun send(c: Cell): Nat #nothrow #reads {c.value} #modifies {c.value} =
+                use(c, { n -> { c.value = n; c.value } })
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.check(listOf(file), listOf(root))
+            for (name in listOf("frames.local", "frames.create")) {
+                val selected = checked.selectExport(name)
+                assertEquals(emptySet(), selected.owner.linkedEffectAccessOf(selected.name).axioms)
+            }
+            for (bad in listOf(
+                source.replace("val alias = set", "val alias = other"),
+                source.replace("alias(set(5))", "alias(other(5))"),
+                source.replace("return 0", "return later(0)"),
+                source.replace("send(c: Cell): Nat #nothrow #reads {c.value}", "send(c: Cell): Nat #nothrow #reads {}"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#reads/#modifies")
+            }
+        }
+    }
+
     @Test fun eachInvocationMustFitTheCallersActualReadAndWriteRanges() {
         val file = root.resolve("access").createDirectories().resolve("Library.lym")
         val source = """

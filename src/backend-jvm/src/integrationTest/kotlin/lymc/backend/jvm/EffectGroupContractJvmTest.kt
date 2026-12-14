@@ -64,7 +64,7 @@ class EffectGroupContractJvmTest {
             package use
             import cells.*
             import lym.core.*
-            private fun apply(c: Counter, n: Nat): Nat #nothrow $completion
+            private fun apply(c: Counter, n: Nat): Nat #nothrow $completion $footprint
                 #ensures { c.value == Nat.Succ(Nat.Succ(old(c.value))) } #ensures { result == n } =
                 twice(c, { x -> { c.value = Nat.Succ(c.value); x } }, n)
             public fun entry(n: Nat): List<Nat> #nothrow {

@@ -3426,8 +3426,7 @@ class InstallationTransaction internal constructor(
         if (callbackBindings.isNotEmpty() || invokesCallback || adaptsCallback) {
             val observesInvocationResult = postconditions.all { it is SirValuePost || it is SirHeapPost } &&
                 (terminating || !adaptsCallback)
-            val unsupportedAccess = boundedAccess != null && (callbackBindings.isNotEmpty() || adaptsCallback)
-            if (sir.pure || unsupportedAccess || postconditions.isNotEmpty() && !observesInvocationResult) {
+            if (sir.pure || postconditions.isNotEmpty() && !observesInvocationResult) {
                 throw CoreKernelException("program '${sir.name}' needs checked contract composition for callback bindings and calls")
             }
             compilerReferences.addAll(listOf(EffectCore.bind, EffectBoundMethod.factory,
@@ -4507,6 +4506,9 @@ class InstallationTransaction internal constructor(
                 virtualFieldAccessGoal(proofKernel, linkedWorkers, policy, accessor, forwarded, virtual::getValue)
             }
             val linked = goal.linked
+            if (linked != null && (linked.requirements.callbacks.isNotEmpty() || linked.requirements.callbackAdapters.isNotEmpty())) {
+                references.addAll(callbackFieldAccessReferences)
+            }
             if (linked != null && linked.requirements.factories.isNotEmpty()) {
                 references.addAll(boundFieldAccessReferences)
                 for (target in linked.requirements.factories) {

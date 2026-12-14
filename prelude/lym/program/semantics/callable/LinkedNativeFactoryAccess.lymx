@@ -1,0 +1,90 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h,a,b
+
+// A creation may install a name but it does not touch the program heap.
+// The continuation receives the actual worker selection at the reached registry.
+public theorem linkedNativeClosureFactoryBindAccess<S: Type,E: Type,F: Type,R: Type max(max(a,b),h),
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,
+    C: Type max(max(a,b),h),A: Type a,B: A -> Type b,owner: String,ordinal: Nat,
+    factory: BoundFactory.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal>,
+    worker: C -> (x: A) -> Computation.{max(max(a,b),h)}<S,E,B(x)>>(
+    selection: LinkedFactorySelections.{max(max(a,b),h)}<S,E,C,{ _: C -> Signature.{max(max(a,b),h)}(A,B) },owner,ordinal,table,factory,worker>,
+    capture: C,next: ClosureHandle.{a,b}<A,B,F> -> Computation.{max(max(a,b),h)}<S,E,R>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{max(max(a,b),h)}<S> -> Prop,
+    tail: (wrapped: ClosureHandle.{a,b}<A,B,F>, raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
+        issued: LinkedRegistry<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,issued>,
+        SelectedWorkerFrom<S,E,table,A,B,raw,worker(capture),issued>,
+        ((x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) == Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x))) ->
+        LinkedWorkerDataAccessFrom<S,E,R,table,issued,reads,writes,next(wrapped),pre>):
+    LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,
+        Computation.bind.{max(max(a,b),h)}<S,E,ClosureHandle.{a,b}<A,B,F>,R>(
+            bindNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal>(factory,capture),next),pre> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{max(max(a,b),h)}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val Raw = Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>
+        val Handle = ClosureHandle.{a,b}<A,B,F>
+        val sig = { _: C -> Signature.{max(max(a,b),h)}(A,B) }
+        val first = bindLinkedFactory.{max(max(a,b),h)}<S,E,C,sig,owner,ordinal>(factory,capture)
+        val actual = bindNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal>(factory,capture)
+        val goal = { make: Computation.{max(max(a,b),h)}<S,E,Handle> ->
+            LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,
+                Computation.bind.{max(max(a,b),h)}<S,E,Handle,R>(make,next),pre> }
+        observeNativeClosureFactory.{h,a,b}<S,E,F,C,A,B,owner,ordinal,goal(actual)>(factory,capture,{ wrap,shape,invokes -> {
+            val pack = { f: Raw -> Computation.done.{max(max(a,b),h)}<S,E,Handle>(wrap(f)) }
+            val decoded = Computation.bind.{max(max(a,b),h)}<S,E,Raw,Handle>(first,pack)
+            val access = linkedWorkerBindFactoryAccess.{max(max(a,b),h)}<S,E,Handle,table,base,C,sig,owner,ordinal,factory,worker>(
+                selection,capture,pack,reads,writes,pre,{ f,registry,_,_ ->
+                    linkedWorkerExistingAccess<S,E,Handle,table,registry,reads,writes,pack(f),pre>(
+                        workerDataAccessWithEntry<S,E,Handle,reads,writes,pack(f),pre>(
+                            checkedWorkerDataAccess<S,E,Handle,reads,writes,pack(f)>(True.intro))) })
+            val required = { ex: Exit.{max(max(a,b),h)}<E,Handle>,at: St ->
+                valueExit.{max(max(a,b),h)}<E,Handle>({ wrapped: Handle ->
+                    EntryDataBound<S,E,R,linkEntry<S,E,R>(table,next(wrapped)),reads,writes,start(next(wrapped),at)> },
+                    { _: E -> True },ex) }
+            val proof = linkedWorkerBindAccessFromReply<S,E,R,table,base,Handle,decoded,reads,writes,reads,writes,pre,pre,next>(
+                access,{ _,prior -> prior },{ _,yes -> yes },{ _,yes -> yes },
+                { before,growth,prior,wrapped,end,_,run -> {
+                    val issued = linkedFactoryBindExitPost.{max(max(a,b),h)}<S,E,Handle,table,base,C,sig,owner,ordinal,factory,worker>(
+                        selection,capture,pack,required,before,growth,{ f,registry,grew,selected,_ -> {
+                            val after = LiveState<S,K,spec>(registry,before.heap)
+                            val valid = tail(wrap(f),f,registry,grew,selected,invokes(f))(
+                                after,RegistryGrowth.same<S,K,spec>(registry),prior)
+                            returnedExitPost<S,K,spec,E,St,m,Handle,required>(wrap(f),after,valid)
+                        } })
+                    issued(Exit.ok.{max(max(a,b),h)}<E,Handle>(wrapped),end,run)
+                } })
+            transport(goal,decoded,actual,eqSym(actual,decoded,shape),proof)
+        } })
+    })
+}
+
+// Invoking the wrapper executes this very worker with this very argument.
+public theorem selectedClosureAccess<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,issued: LinkedRegistry<S,E,table>,
+    worker: (x: A) -> Computation.{max(max(a,b),h)}<S,E,B(x)>>(
+    wrapped: ClosureHandle.{a,b}<A,B,F>,raw: Fn.{0,max(max(a,b),h),max(max(a,b),h)}<S,A,B>,
+    calls: (x: A) -> callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x) ==
+        Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x),
+    selected: SelectedWorkerFrom<S,E,table,A,B,raw,worker,issued>,x: A,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{max(max(a,b),h)}<S> -> Prop,
+    checked: LinkedWorkerDataAccessFrom<S,E,B(x),table,issued,reads,writes,worker(x),pre>):
+    LinkedWorkerDataAccessFrom<S,E,B(x),table,issued,reads,writes,callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x),pre> by proof {
+    @exact({
+        val source = callClosureIn.{h,a,b}<S,E,F,A,B>(wrapped,x)
+        val linked = Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,x)
+        val goal = { p: Computation.{max(max(a,b),h)}<S,E,B(x)> ->
+            LinkedWorkerDataAccessFrom<S,E,B(x),table,issued,reads,writes,p,pre> }
+        val proof = linkedWorkerInvokeAccess.{max(max(a,b),h)}<S,E,table,issued,A,B,raw,worker,x,reads,writes,pre>(selected,checked)
+        transport(goal,linked,source,eqSym(source,linked,calls(x)),proof)
+    })
+}

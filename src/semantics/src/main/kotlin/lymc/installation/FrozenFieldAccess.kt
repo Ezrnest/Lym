@@ -355,7 +355,8 @@ internal fun fieldAccessGoal(
     if (sir.measure != null && body.recursiveSlots.isNotEmpty()) {
         return measuredFieldAccessGoal(kernel, pathContext, linkedWorkers, policy, accessor)
     }
-    val linked = if (body.registeredCalls.isEmpty() && body.factorySlots.isEmpty() && callbackPolicies.isEmpty()) null else
+    val linked = if (body.registeredCalls.isEmpty() && body.factorySlots.isEmpty() &&
+        body.callbackAdapterSlots.isEmpty() && callbackPolicies.isEmpty()) null else
         LinkedFieldAccess.prepare(pathContext, linkedWorkers, accessor, callbackPolicies = callbackPolicies)
     val context = linked?.context ?: pathContext
     val added = context.size - bodyContext.size
