@@ -13,6 +13,8 @@ internal data class ProofAuditReport(
     val packageAxioms: Set<LName>,
     val kernelRules: List<String>,
     val dependencyPaths: Map<LName, List<LName>>,
+    val pendingWorkers: Map<LName, String>,
+    val verifiedWorkers: Map<LName, String>,
 ) {
     val opaque: Set<LName> get() = pending.keys
     val reportedAxioms: Set<LName> get() = issuerClaims.values.flatten().toSet()
@@ -21,9 +23,10 @@ internal data class ProofAuditReport(
 /** Additional proofs may discharge assumptions but never supply or replace the customer's logical environment. */
 internal fun verifyProof(
     target: String, input: ProofInput, additions: List<ProofInput>, complete: Boolean,
-    timings: CompilationTimings?,
+    timings: CompilationTimings?, workerInputs: List<ProofInput> = emptyList(),
 ): ProofAuditReport {
     val attachments = linkedMapOf<LName, ProofAttachment>()
+    val workers = linkedMapOf<LName, WorkerAttachment>()
     val root = timings.measurePhase("proof-read") {
         val main = ProofAttachment.read(input)
         if (main.target.value != target) throw LogicInputError("proof is for '${main.target}', expected '$target'")
@@ -31,6 +34,10 @@ internal fun verifyProof(
         for (extra in additions) {
             val proof = ProofAttachment.read(extra, main)
             if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
+        }
+        for (extra in workerInputs) {
+            val worker = WorkerAttachment.read(extra)
+            if (workers.put(worker.target, worker) != null) throw LogicInputError("duplicate worker for '${worker.target}'")
         }
         main
     }
@@ -48,6 +55,9 @@ internal fun verifyProof(
         val reported = linkedMapOf<LName, Set<LName>>()
         val paths = linkedMapOf<LName, List<LName>>()
         val required = linkedMapOf(root.target to selected.owner)
+        val linked = linkedMapOf<LName, LName>()
+        val pendingWorkers = linkedMapOf<LName, String>()
+        val verifiedWorkers = linkedMapOf<LName, String>()
         val queue = ArrayDeque<LName>()
         queue.add(root.target)
         while (queue.isNotEmpty()) {
@@ -55,15 +65,28 @@ internal fun verifyProof(
             val owner = required.getValue(name)
             val publication = checked.libraryPublicationOf(owner)
                 ?: throw LogicInputError("missing publication for '$name'")
-            val proof = attachments[name]
-            if (proof == null) {
-                pending[name] = publication
-                continue
+            val program = linked[name]
+            val result = if (program == null) {
+                val proof = attachments[name]
+                if (proof == null) {
+                    pending[name] = publication
+                    continue
+                }
+                if (proof.publication.hex != publication || proof.rules != owner.kernelRules.sorted()) {
+                    throw LogicInputError("wrong publication or kernel rules for '$name'")
+                }
+                owner.verifyTheoremEvidence(name, proof.evidence)
+            } else {
+                val worker = workers[program]
+                if (worker == null) {
+                    pendingWorkers[program] = publication
+                    continue
+                }
+                if (worker.publication.hex != publication) throw LogicInputError("wrong worker publication for '$program'")
+                val surface = records.single { it.publication == worker.publication }.contents.modules[owner.name]?.surface
+                    ?: throw LogicInputError("missing worker interface for '$program'")
+                worker.verify(owner, surface).also { verifiedWorkers[program] = publication }
             }
-            if (proof.publication.hex != publication || proof.rules != owner.kernelRules.sorted()) {
-                throw LogicInputError("wrong publication or kernel rules for '$name'")
-            }
-            val result = owner.verifyTheoremEvidence(name, proof.evidence)
             // A private helper counts outside this check only if the same installed
             // interface pins its theorem signature. A fresh local name never suffices.
             for (theorem in result.verified) {
@@ -72,7 +95,7 @@ internal fun verifyProof(
             definitions.addAll(result.opaqueDefinitions)
             axioms.addAll(result.axioms)
             reported.putAll(result.reportedAxioms)
-            val prefix = paths[name].orEmpty().dropLast(1)
+            val prefix = if (program == null) paths[name].orEmpty().dropLast(1) else paths[name].orEmpty()
             for ((endpoint, path) in result.dependencyPaths) {
                 if (endpoint !in paths) paths[endpoint] = prefix + path
             }
@@ -82,11 +105,27 @@ internal fun verifyProof(
                     queue.add(dependency)
                 }
             }
+            for ((worker, symbol) in result.linkedEntries) {
+                if (symbol !in required) {
+                    required[symbol] = checked.workerOwner(worker)
+                    linked[symbol] = worker
+                    queue.add(symbol)
+                }
+            }
         }
         // Check every supplied dependency even if a different attachment covered it.
         // A local proof is never an assumption in the proof of another local theorem.
         for (name in attachments.keys) {
-            if (name !in required) throw LogicInputError("unrelated proof for '$name'")
+            if (name !in required || name in linked) throw LogicInputError("unrelated proof for '$name'")
+        }
+        for (name in workers.keys) {
+            if (name !in verifiedWorkers) throw LogicInputError("unrelated worker for '$name'")
+        }
+        for ((symbol, worker) in linked) {
+            if (worker in verifiedWorkers) {
+                definitions.remove(symbol)
+                reported.remove(symbol)
+            }
         }
         for ((name, owner) in certified) {
             if (required[name] === owner) {
@@ -95,9 +134,14 @@ internal fun verifyProof(
             }
         }
         if (complete && pending.isNotEmpty()) throw LogicInputError("unverified external theorems: ${pending.keys.sorted()}")
+        if (complete && pendingWorkers.isNotEmpty()) {
+            throw LogicInputError("unverified worker implementations: ${pendingWorkers.keys.sorted()}")
+        }
         if (complete && definitions.isNotEmpty()) throw LogicInputError("unverified opaque definitions: ${definitions.sorted()}")
         val publicProofs = certified.filter { (name, owner) -> name in owner.exports }.keys
         ProofAuditReport(root.publication.hex, publicProofs, pending, definitions, axioms, reported,
-            selected.owner.trustedAxioms, root.rules, paths.filterKeys { it in pending || it in definitions || it in axioms })
+            selected.owner.trustedAxioms, root.rules, paths.filterKeys {
+                it in pending || it in definitions || it in axioms || it in linked
+            }, pendingWorkers, verifiedWorkers)
     }
 }

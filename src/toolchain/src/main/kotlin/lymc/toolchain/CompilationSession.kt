@@ -115,6 +115,9 @@ class CheckedCompilation internal constructor(
     internal fun proofOwner(name: LName): CheckedModule =
         libraries.keys.singleOrNull { it.ownsPublishedTheorem(name) }
             ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
+    internal fun workerOwner(name: LName): CheckedModule =
+        libraries.keys.singleOrNull { it.effectInterfaceOf(name) != null && it.ownsDeclaration(name.child("\$linkedEntry")) }
+            ?: throw LogicInputError("missing or ambiguous linked computation for '$name'")
 
     internal fun trustedInterfacePublications(): List<TrustedInterfacePublication> =
         libraries.mapNotNull { (module, origin) ->
@@ -440,6 +443,27 @@ class CompilationSession internal constructor(
         ProofExportReceipt(attachment.target, publication, digest)
     }
 
+    @Synchronized internal fun exportWorker(
+        target: String, files: List<Path>, roots: List<Path>, output: Path, module: String?, expectedPublication: String,
+    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}, collectWorkers = true) { capture, destination, checked ->
+        val selected = checked.selectExport(target)
+        val contents = capture.contents()
+        val surface = contents.modules[selected.owner.name]?.surface
+        if (surface == null || selected.name !in surface.workerIdentities) {
+            throw LogicInputError("no published linked computation for '${selected.name}'")
+        }
+        val publication = ArtifactIdentity.content(LogicLibraryCodec.encode(contents))
+        if (expectedPublication != publication.hex) {
+            throw LogicInputError("publication mismatch for '${selected.name}': expected $expectedPublication, got ${publication.hex}")
+        }
+        val closure = selected.owner.workerClosure(selected.name)
+        val steps = capture.workers.getValue(selected.owner.name).filter { it.candidate.replayName in closure }
+            .mapIndexed { index, step -> step.copy(file = 0, declaration = index) }
+        val attachment = WorkerAttachment(selected.name, publication, steps)
+        val digest = capture.writeBytes(destination, attachment.encode())
+        ProofExportReceipt(selected.name, publication.hex, digest)
+    }
+
     @Synchronized fun publishProjectInterface(
         project: ProjectPlan, output: Path, module: String? = null, checkpoint: () -> Unit = {},
     ): LibraryInterfacePublication = publishSurface(emptyList(), emptyList(), output, module, checkpoint, project)
@@ -504,6 +528,7 @@ class CompilationSession internal constructor(
     private fun <T> publishLibraryInterface(
         files: List<Path>, roots: List<Path>, output: Path, module: String?, checkpoint: () -> Unit,
         standardLibrarySources: StandardLibrarySources? = null, project: ProjectPlan? = null,
+        collectWorkers: Boolean = false,
         finish: (LogicLibraryCapture, Path, CheckedCompilation) -> T,
     ): T {
         val destination = publicationDestination(output)
@@ -522,7 +547,7 @@ class CompilationSession internal constructor(
         val sources = project?.sources ?: files
         val inputs = (project?.packages?.values?.flatten() ?: files).map { it.toRealPath() } + libraryInputPaths +
             project?.projectDependencies?.keys.orEmpty() + listOfNotNull(standardLibrary?.jvmFile)
-        val capture = LogicLibraryCapture(inputs, publicOnly = true, project = projectPublication)
+        val capture = LogicLibraryCapture(inputs, publicOnly = true, project = projectPublication, collectWorkers = collectWorkers)
         capture.checkOutput(destination)
         val name = module ?: projectPublication?.packages?.first() ?: standardLibrarySources?.let { "LymStdlib" }
         return compile(sources, project?.roots ?: roots, checkpoint, observations = null, publication = capture, requestedModule = name,
@@ -572,9 +597,9 @@ class CompilationSession internal constructor(
         check(!closed) { "compilation session is closed" }
         check(!checking) { "compilation session is already checking" }
         checking = true
-        // A private build archive needs the declaration submissions that produced its proofs.
-        val privateArchive = publication?.publicOnly == false
-        val reuse = observations == null && !privateArchive
+        // A worker audit and a private build archive both need the original declaration submissions.
+        val requiresSteps = publication?.requiresSteps == true
+        val reuse = observations == null && !requiresSteps
         val artifacts = if (reuse) replayCache?.Request() else null
         // Workspace goals and tactic traces need no observations inside the bundled Prelude.
         // Observations never publish a snapshot, even after successfully checking the goal.
@@ -594,7 +619,7 @@ class CompilationSession internal constructor(
                 }
                 val local = when {
                     reuse -> snapshot.modules
-                    privateArchive -> snapshot.modules.archiveDependencies()
+                    requiresSteps -> snapshot.modules.archiveDependencies()
                     else -> emptyMap()
                 }
                 val bootstrap = sources.preludeModule.name
@@ -621,7 +646,7 @@ class CompilationSession internal constructor(
                 val bootstrapOrigin = when {
                     observations?.acceptsCheckedPrelude == true -> PreludeOrigin.PUBLICATION
                     bundledPrelude == null || observations != null -> null
-                    prelude || privateArchive -> PreludeOrigin.SOURCE
+                    prelude || requiresSteps -> PreludeOrigin.SOURCE
                     else -> bundledPrelude
                 }
                 val driver = ModuleChecker(sources, observations, previous, checkpoint, artifacts, libraries, publication, sourceLookup,
@@ -635,7 +660,7 @@ class CompilationSession internal constructor(
                 val checked = driver.snapshot()
                 val next = when {
                     reuse -> Snapshot(sources.snapshot(), checked)
-                    privateArchive -> Snapshot(snapshot.sources,
+                    requiresSteps -> Snapshot(snapshot.sources,
                         snapshot.modules.filterValues { it.library == null } + checked.archiveDependencies())
                     else -> snapshot
                 }

@@ -48,8 +48,9 @@ fun runLogic(args: List<String>, out: PrintStream, err: PrintStream): Int {
 internal fun runSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
     val proofGoal = action == "goal"
     val replay = action == "replay"
-    val exportProof = action == "export-proof"
-    val named = action == "lookup" || replay || exportProof
+    val exportWorker = action == "export-worker"
+    val export = action == "export-proof" || exportWorker
+    val named = action == "lookup" || replay || export
     val symbol = if (named) args.firstOrNull() else null
     if (named && (symbol == null || symbol.startsWith("-"))) { err.println(usage); return 2 }
     val line = args.getOrNull(0)?.toIntOrNull() ?: 0
@@ -94,11 +95,11 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                     if (!tail.hasNext()) { err.println(usage); return 2 }
                     libraries.add(LogicLibraryInput(location, tail.next()))
                 }
-                arg == "--output" && (action == "publish" || exportProof) && output == null && tail.hasNext() -> output = Path.of(tail.next())
-                arg == "--publication" && exportProof && expectedPublication == null && tail.hasNext() ->
+                arg == "--output" && (action == "publish" || export) && output == null && tail.hasNext() -> output = Path.of(tail.next())
+                arg == "--publication" && export && expectedPublication == null && tail.hasNext() ->
                     expectedPublication = tail.next()
-                arg == "--support" && exportProof && !support -> support = true
-                arg == "--project" && !replay && !exportProof &&
+                arg == "--support" && action == "export-proof" && !support -> support = true
+                arg == "--project" && !replay && !export &&
                     project == null && tail.hasNext() -> {
                     val directory = tail.next()
                     if (directory.startsWith('-')) { err.println(usage); return 2 }
@@ -114,7 +115,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 arg == "--tactic-trace" && action == "check" -> reportTactics = true
                 arg == "--json" && action == "check" -> json = true
                 arg == "--cold" && (action == "check" || action == "publish") -> cold = true
-                arg == "--timings" && (action == "check" || action == "publish" || replay || exportProof) -> timings = CompilationTimings(err)
+                arg == "--timings" && (action == "check" || action == "publish" || replay || export) -> timings = CompilationTimings(err)
                 arg == "--tactic-budget" && !replay -> {
                     tacticLimits = try {
                         readTacticBudget(tail, tacticLimits)
@@ -145,13 +146,15 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             plan to plan?.extension?.let { InstalledStandardLibrary.resolve(it) }
         }
         val limits = tacticLimits ?: TacticLimits()
-        if (exportProof) {
+        if (export) {
             val destination = output ?: run { err.println(usage); return 2 }
-            if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
+            if (files.isEmpty()) throw LogicInputError("$action requires local source declarations")
             val receipt = CompilationSession.forProject(libraries, null, timings = timings, tacticLimits = limits).use { session ->
-                session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication, support)
+                if (exportWorker) session.exportWorker(checkNotNull(symbol), files, roots, destination, module,
+                    expectedPublication ?: throw LogicInputError("export-worker requires --publication SHA256"))
+                else session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication, support)
             }
-            out.println("exported proof ${receipt.target}")
+            out.println("exported ${if (exportWorker) "worker" else "proof"} ${receipt.target}")
             out.println("publication=${receipt.publication}")
             out.println("sha256=${receipt.sha256}")
             return 0

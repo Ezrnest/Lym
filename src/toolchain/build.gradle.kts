@@ -19,6 +19,9 @@ sourceSets.test {
 // Most cross-package tests copy fixture sources into fresh, isolated roots.
 // Changes to those files must invalidate a previous in-process test result.
 tasks.test {
+    inputs.files(rootProject.fileTree("examples/program-contracts/user-proofs") {
+        include("**/*.lym", "**/*.lymx")
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(rootProject.fileTree("tests") {
         include("installed-toolchain/**/*.lymx", "fixtures/language/packages/**/*.lymx")
         exclude("installed-toolchain/polynomial/**")

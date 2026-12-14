@@ -609,7 +609,7 @@ class CheckedModule private constructor(
     /** Project only the public logical meaning and compiler metadata needed by source consumers. */
     fun publicationInterface(): PublishedModuleInterface = publicationProjection().surface
 
-    fun publicationProjection(): ModuleInterfaceProjection {
+    fun publicationProjection(identifyWorker: ((List<WorkerDeclaration>) -> String)? = null): ModuleInterfaceProjection {
         val owned = checked.environment.allDeclarations().mapNotNullTo(linkedSetOf()) { declaration ->
             declaration.name.takeUnless { name -> imports.any { it.checked.environment.lookup(name) != null } }
         }
@@ -645,6 +645,14 @@ class CheckedModule private constructor(
         val core = checked.projectCoreInterface(publicOwned,
             coreRoots + accessors.map { it.accessor }, checked.selectedInterfaceEquations(publicOwned), regenerateClasses)
         val publicEntries = core.entries.associateBy { it.providedName() }
+        val workerIdentities = if (identifyWorker == null) emptyMap() else buildMap {
+            for (effect in effects) {
+                val symbol = effect.name.child("\$linkedEntry")
+                if (symbol !in publicEntries || effectPrograms[effect.name] !is CheckedEffectProgram) continue
+                val entry = checkNotNull(checked.environment.lookup(symbol))
+                put(effect.name, identifyWorker(workerDeclarations(effect.name, entry)))
+            }
+        }
         val tacticReferences = linkedSetOf<LName>()
         val tacticBodies = buildMap {
             for ((name, signature) in signatures) {
@@ -663,7 +671,7 @@ class CheckedModule private constructor(
         val surface = PublishedModuleInterface(core.entries, effects, signatures, accessors, ghostParameters.filterKeys { it in exports },
             publishedClasses.map { it.second }, pureNominalOwners = pureNominalOwners, purePostconditions = purePostconditions,
             constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies,
-            ruleGroups = ruleGroups.filterKeys { it in exports })
+            ruleGroups = ruleGroups.filterKeys { it in exports }, workerIdentities = workerIdentities)
         return ModuleInterfaceProjection(surface, core.externalReferences + tacticReferences)
     }
 
@@ -857,6 +865,66 @@ class CheckedModule private constructor(
         }
         check(owners.size == replay.certificateCount)
         return CheckedProofReplay(java.util.Collections.unmodifiableMap(owners), replay.opaqueTheorems, replay.axioms)
+    }
+
+    /** A deployment can register a local callee without a direct syntactic reference in its body. */
+    fun workerClosure(target: LName): Set<LName> = buildSet {
+        val pending = ArrayDeque(listOf(target))
+        while (pending.isNotEmpty()) {
+            val name = pending.removeFirst()
+            val program = effectPrograms[name] as? CheckedEffectProgram ?: continue
+            if (add(name)) pending.addAll(program.executionTargets)
+        }
+    }
+
+    private fun workerDeclarations(target: LName, entry: lymc.core.DeclarationShape): List<WorkerDeclaration> {
+        val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
+        return checked.environment.workerDeclarations(entry, roots, certificates) { name ->
+            imports.any { it.checked.environment.lookup(name) != null }
+        }
+    }
+
+    /** Reinstall the operation graph, clauses and proof terms in a separate transaction. Only the
+     * original public layouts and declared imports are available to the submitted implementation.
+     * Build the computation from the new dispatch image, never from the imported observation. */
+    fun verifyWorkerEvidence(
+        target: LName, install: InstallationTransaction.() -> Unit,
+    ): VerifiedWorkerEvidence {
+        val symbol = target.child("\$linkedEntry")
+        val entry = checked.environment.lookup(symbol)
+        if (interfaceImports == null || target !in exports || effectPrograms[target] !is ImportedEffectCall ||
+            entry == null || !ownsDeclaration(symbol)) {
+            throw CoreKernelException("no published linked computation for '$target'")
+        }
+        // Regenerate the provider's layouts. Importing the provider itself here would also
+        // import the very effect contract and public observation that are being checked.
+        val layouts = checked.environment.allDeclarations().mapNotNull { nominalClasses[it.name] }
+            .filter { it.name in exports }.toList()
+        val replay = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
+            if (layouts.isNotEmpty()) {
+                val support = PublishedModuleInterface(layouts.map { CoreInterfaceEntry.Regenerate(it.name) },
+                    emptyList(), emptyMap(), emptyList(), emptyMap(), layouts.map { it.publicLayout() })
+                importPublishedInterface(layouts.mapTo(hashSetOf()) { it.name }, support, publication = null)
+            }
+            install()
+        }
+        val program = replay.effectPrograms[target] as? CheckedEffectProgram
+            ?: throw CoreKernelException("missing worker implementation for '$target'")
+        val closure = replay.workerClosure(target)
+        if (target !in replay.exports || replay.effectPrograms.keys.any { it !in closure }) {
+            throw CoreKernelException("unrelated worker implementation for '$target'")
+        }
+        val type = logicalEntryType(program.sourceInterface)
+            ?: throw CoreKernelException("unsupported linked computation for '$target'")
+        val rebuilt = replay.effectDispatchImage(target).logicalEntry(symbol, type)
+        val body = entry.value
+        if (!type.sameStructure(entry.type) || rebuilt.exposesRequest != (body != null) ||
+            body != null && !body.sameStructure(checkNotNull(rebuilt.declaration.value))) {
+            throw CoreKernelException("worker implementation differs from the publication for '$target'")
+        }
+        val signature = replay.publicationInterface().effects.single { it.name == target }
+        val dependencies = replay.checked.environment.evidenceReport(target, emptySet(), closure + replay.certificates.keys)
+        return VerifiedWorkerEvidence(signature, dependencies, replay.workerDeclarations(target, rebuilt.declaration))
     }
 
     /** Export only the local proofs and private equations needed beyond the pinned interface. */
@@ -1328,9 +1396,6 @@ class InstallationTransaction internal constructor(
             { findEffectProgram(it) as? CheckedEffectProgram }, { findRecordAccessor(it)?.accessor })
         return image.logicalEntry(symbol, type)
     }
-
-    private fun linkedEntryOwner(symbol: LName): LName? =
-        if (symbol.value.endsWith(".\$linkedEntry")) LName(symbol.value.substringBeforeLast('.')) else null
 
     /** A descriptor and its layout theorem are checked together and share their actual arguments. */
     fun queryNominalLayoutEvidence(context: CoreContext, goal: LymTerm): LymTerm? {

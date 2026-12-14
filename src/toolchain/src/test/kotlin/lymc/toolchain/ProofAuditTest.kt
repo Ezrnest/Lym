@@ -17,6 +17,7 @@ import lymc.cli.check.runMaintenance
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.elab.LogicDiagnostic
+import lymc.installation.EffectProofs
 import lymc.installation.EvidenceDeclaration
 import org.junit.jupiter.api.io.TempDir
 
@@ -102,6 +103,89 @@ class ProofAuditTest {
         assertReport(verify(client), provider.target, client.target)
         assertContains(verify(client, complete = true, expected = 1), provider.target)
         assertReport(verify(client, provider, complete = true), "", client.target, provider.target)
+    }
+
+    @Test fun workerEvidenceBindsTheActualEntryItsAccessLawAndThePinnedPublication() {
+        fun fixture(relative: String) = source(relative, tests.parent.resolve("examples/program-contracts/user-proofs/$relative"))
+        val meter = fixture("provider/act/Meter.lym")
+        val sources = listOf(meter, fixture("provider/act/Entries.lymx"))
+        val inputs = providerInputs("act", sources)
+        val library = root.resolve("act.lymlib")
+        val publication = publish("act", sources, library)
+        fun worker(name: String, file: String, pin: String): ProofInput {
+            val path = root.resolve("$file.lymworker")
+            val command = listOf("export-worker", name, "--output", path.toString(), "--publication", pin)
+            val receipt = maintain(command + inputs)
+            val hash = ArtifactIdentity.file(path).hex
+            assertContains(receipt, "sha256=$hash")
+            return ProofInput(path, hash)
+        }
+        val record = worker("act.record", "original", publication)
+        val clear = worker("act.clear", "other", publication)
+        val actual = WorkerAttachment.read(record)
+        val step = actual.steps.single()
+        val name = actual.target.value
+        assertContains(name, "act.record\$overload")
+        val command = listOf("export-worker", "act.record", "--output", record.file.toString())
+        assertContains(maintain(command + inputs, 1), "requires --publication")
+        Files.writeString(meter, Files.readString(meter).replace("m.value = n", "m.value = 0"))
+        val changed = root.resolve("changed.lymlib")
+        val changedPin = publish("act", sources, changed)
+        assertNotEquals(publication, changedPin)
+        assertContains(maintain(command + listOf("--publication", publication) + inputs, 1), "publication mismatch")
+        assertEquals(record.sha256, ArtifactIdentity.file(record.file).hex)
+        val other = worker("act.record", "changed", changedPin)
+        assertEquals(actual.target, WorkerAttachment.read(other).target)
+        sources.forEach(Files::delete)
+        Files.delete(changed)
+
+        val laws = fixture("proof-author/laws/Updates.lymx")
+        val authorRoot = root.resolve("proof-author")
+        val author = root.resolve("laws.lymlib")
+        val authorPin = CompilationSession(listOf(LogicLibraryInput(library, publication))).use {
+            it.publishInterface(listOf(laws), listOf(authorRoot), author, "laws").sha256
+        }
+        val arguments = listOf("--module", "laws", "--source-root", authorRoot.toString(), "--library",
+            library.toString(), publication, "--publication", authorPin, laws.toString())
+        val first = export("laws.sameReceiver", arguments)
+        val second = export("laws.issuedRowsSurviveUpdate", arguments)
+        Files.delete(laws)
+        val client = fixture("client/thirdparty/Use.lymx")
+        val target = export("thirdparty.sameEntryAndGrowth",
+            clientInputs(client, library, publication) + listOf("--library", author.toString(), authorPin))
+        listOf(client, library, author).forEach(Files::delete)
+        val pending = verify(target, first, second)
+        assertReport(pending, "", target.target, first.target, second.target)
+        assertContains(pending, "pendingWorker $name publication=$publication")
+        assertContains(pending, "dependency ${target.target} -> act.recordEntry -> $name.\$linkedEntry")
+        assertContains(verify(target, first, second, complete = true, expected = 1), "unverified worker implementations")
+
+        fun audit(vararg workers: ProofInput, expected: Int = 0) = maintain(
+            listOf("verify-proof", target.target, target.file.toString(), target.digest, "--complete") +
+                listOf(first, second).flatMap { listOf("--with-proof", it.file.toString(), it.digest) } +
+                workers.flatMap { listOf("--with-worker", it.file.toString(), it.sha256) }, expected)
+        val verified = audit(record)
+        assertReport(verified, "", target.target, first.target, second.target)
+        assertContains(verified, "verifiedWorker $name publication=$publication")
+        assertFalse("pendingWorker" in verified)
+        assertContains(audit(other, expected = 1), "wrong worker publication")
+        assertContains(audit(record, clear, expected = 1), "unrelated worker")
+        assertContains(audit(record, record, expected = 1), "duplicate worker")
+        assertContains(audit(record.copy(sha256 = clear.sha256), expected = 1), "worker SHA-256 mismatch")
+        // Even a rehashed attachment claiming the correct publication must replay against that release.
+        fun corrupt(altered: WorkerAttachment): String {
+            val file = Files.write(root.resolve("tampered.lymworker"), altered.encode())
+            return audit(ProofInput(file, ArtifactIdentity.file(file).hex), expected = 1)
+        }
+        assertContains(corrupt(WorkerAttachment.read(other).copy(publication = actual.publication)),
+            "worker implementation differs")
+        val unrelated = WorkerAttachment.read(clear).steps.single().copy(declaration = 1)
+        assertContains(corrupt(actual.copy(steps = listOf(step, unrelated))), "unrelated worker implementation")
+        val proofs = checkNotNull(step.effectProofs)
+        val badAccess = EffectProofs(proofs.normalExits, LymTerm.Const(LName("lym.core.Nat"), emptyList()),
+            proofs.postconditions, proofs.purity, proofs.publicObservation, proofs.termination,
+            proofs.completionPoints, proofs.literalWorkers)
+        assertContains(corrupt(actual.copy(steps = listOf(step.copy(effectProofs = badAccess)))), "#reads/#modifies")
     }
 
     @Test fun proofGraphBoundsAndPinnedSupplementBytesAreCheckedIndependently() {

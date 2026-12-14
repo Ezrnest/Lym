@@ -434,7 +434,7 @@ internal class ModuleChecker(
         val restoredModule = if (identity != null) {
             restore(source.name, artifacts, identity, fileScopes, recursiveGroups, resourceOrigins, quotientFile, ::install)
         } else null
-        val collectSteps = identity != null || capture?.publicOnly == false || (bundled && capturePrelude != null)
+        val collectSteps = identity != null || capture?.requiresSteps == true || (bundled && capturePrelude != null)
         val steps = if (restoredModule == null && collectSteps) mutableListOf<ModuleReplayStep>() else null
         var checkedGroups: List<ProofGroupReplay> = emptyList()
         val module = if (restoredModule != null) {
@@ -525,7 +525,7 @@ internal class ModuleChecker(
                 if (provider.contents.packageModules.getValue(pkg).surface != null) put(pkg, provider.publication)
             }
         }
-        val projection = if (capture.publicOnly) module.publicationProjection() else null
+        val projection = if (capture.publicOnly) module.publicationProjection(::workerIdentity) else null
         val references = projection?.references()?.toSet().orEmpty()
         projectPublication?.let { project ->
             val sourceOwners = buildMap {
@@ -540,7 +540,9 @@ internal class ModuleChecker(
         val interfaceImports = if (projection == null) emptySet() else {
             // A published computation can contain Prelude operations introduced by elaboration.
             // Record their checked owner alongside the source imports when restoring the interface.
-            val support = references.mapNotNullTo(linkedSetOf()) { preludeExportPackages[it] }
+            // These are derived dependencies. A hash-set iteration order must not affect
+            // the publication digest seen by an independent proof or worker exporter.
+            val support = references.mapNotNullTo(sortedSetOf()) { preludeExportPackages[it] }
             for (pkg in support) {
                 if (imports.add(pkg)) capture.bootstrap[pkg] = bootstrapIdentity(sources.preludeModule)
             }
@@ -551,6 +553,9 @@ internal class ModuleChecker(
         if (!capture.publicOnly) {
             claim.validateScope(plan.scopes, visibleExports(dependencies.values))
             claim.validateSourceBindings(module)
+        }
+        if (capture.collectWorkers) {
+            capture.workers[source.name] = steps.filter { it.candidate is DeclarationCandidate.EffectProgram }
         }
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })
     }
@@ -1081,7 +1086,7 @@ private fun sourceEffectInterfaceIdentity(
     }
 }
 
-private fun InstallationTransaction.replayEffect(candidate: DeclarationCandidate.EffectProgram, proofs: EffectProofs) =
+internal fun InstallationTransaction.replayEffect(candidate: DeclarationCandidate.EffectProgram, proofs: EffectProofs) =
     replayEffectProgram(candidate.sir, candidate.definition, candidate.exported,
         noThrow = candidate.noThrow, access = candidate.access, postconditions = candidate.postconditions,
         proofs = proofs, loopWorkers = candidate.loopWorkers, terminating = candidate.terminating,

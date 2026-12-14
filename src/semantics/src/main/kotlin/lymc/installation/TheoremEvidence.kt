@@ -28,6 +28,7 @@ class VerifiedTheoremEvidence internal constructor(
     val axioms: Set<LName>,
     val reportedAxioms: Map<LName, Set<LName>>,
     val dependencyPaths: Map<LName, List<LName>>,
+    val linkedEntries: Map<LName, LName>,
 )
 
 /**
@@ -95,7 +96,9 @@ internal fun LymKernel.theoremSupport(
 }
 
 /** Only freshly checked terms and the pinned import scope contribute to this traversal. */
-internal fun LymEnvironment.evidenceReport(target: LName, supplied: Set<LName>): VerifiedTheoremEvidence {
+internal fun LymEnvironment.evidenceReport(
+    target: LName, supplied: Set<LName>, additionalRoots: Set<LName> = emptySet(),
+): VerifiedTheoremEvidence {
     val verified = linkedSetOf<LName>()
     val previous = hashMapOf<LName, LName>()
     val pending = ArrayDeque<LName>()
@@ -103,15 +106,18 @@ internal fun LymEnvironment.evidenceReport(target: LName, supplied: Set<LName>):
     val definitions = linkedSetOf<LName>()
     val axioms = linkedSetOf<LName>()
     val reported = linkedMapOf<LName, Set<LName>>()
+    val linkedEntries = linkedMapOf<LName, LName>()
     fun enqueue(parent: LName, dependencies: Set<LName>) {
         for (name in dependencies.sorted()) {
             if (name != target && previous.putIfAbsent(name, parent) == null) pending.add(name)
         }
     }
     pending.add(target)
+    enqueue(target, additionalRoots)
     while (pending.isNotEmpty()) {
         val name = pending.removeFirst()
         val declaration = checkNotNull(lookup(name))
+        linkedEntryOwner(name)?.let { linkedEntries[it] = name }
         when (declaration.kind) {
             LDeclarationKind.CHECKED_THEOREM -> {
                 // checkTheorem collected references from both the proposition and the actual proof.
@@ -132,9 +138,10 @@ internal fun LymEnvironment.evidenceReport(target: LName, supplied: Set<LName>):
         if (name != target && name !in previous) throw CoreKernelException("unrelated evidence '$name' for '$target'")
     }
     // A reported axiom is an issuer's claim. Only checked references form edges in these paths.
-    val paths = (opaque + definitions + axioms).associateWith { endpoint ->
+    val paths = (opaque + definitions + axioms + linkedEntries.values).associateWith { endpoint ->
         generateSequence(endpoint) { previous[it] }.toList().asReversed()
     }
     return VerifiedTheoremEvidence(java.util.Set.copyOf(verified), java.util.Set.copyOf(opaque),
-        java.util.Set.copyOf(definitions), java.util.Set.copyOf(axioms), java.util.Map.copyOf(reported), paths)
+        java.util.Set.copyOf(definitions), java.util.Set.copyOf(axioms), java.util.Map.copyOf(reported), paths,
+        java.util.Map.copyOf(linkedEntries))
 }

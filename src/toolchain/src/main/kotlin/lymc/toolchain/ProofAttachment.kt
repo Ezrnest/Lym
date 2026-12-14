@@ -15,7 +15,15 @@ import lymc.artifact.writeString
 import lymc.core.LName
 import lymc.installation.EvidenceDeclaration
 
-internal data class ProofInput(val file: Path, val sha256: String)
+internal data class ProofInput(val file: Path, val sha256: String) {
+    fun readBytes(kind: String): ByteArray {
+        if (!Files.isRegularFile(file)) throw LogicInputError("expected a $kind file: $file")
+        val bytes = Files.newInputStream(file).use { it.readNBytes(LogicLibraryCodec.maxBytes + 1) }
+        if (bytes.size > LogicLibraryCodec.maxBytes) throw LogicInputError("$kind attachment exceeds the byte limit")
+        if (ArtifactIdentity.content(bytes).hex != sha256) throw LogicInputError("$kind SHA-256 mismatch for '$file'")
+        return bytes
+    }
+}
 
 internal data class ProofExportReceipt(val target: LName, val publication: String, val sha256: String)
 
@@ -84,12 +92,7 @@ internal data class ProofAttachment(
         }
 
         fun read(input: ProofInput, root: ProofAttachment? = null): ProofAttachment {
-            if (!Files.isRegularFile(input.file)) throw LogicInputError("expected a proof file: ${input.file}")
-            val bytes = Files.newInputStream(input.file).use { it.readNBytes(LogicLibraryCodec.maxBytes + 1) }
-            if (bytes.size > LogicLibraryCodec.maxBytes) throw LogicInputError("proof attachment exceeds the byte limit")
-            if (ArtifactIdentity.content(bytes).hex != input.sha256) {
-                throw LogicInputError("proof SHA-256 mismatch for '${input.file}'")
-            }
+            val bytes = input.readBytes("proof")
             try {
                 val stream = DataInputStream(bytes.inputStream())
                 format(stream.readInt() == FORMAT, "unsupported proof format")

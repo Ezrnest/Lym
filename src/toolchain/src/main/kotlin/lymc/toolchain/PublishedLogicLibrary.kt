@@ -154,7 +154,10 @@ internal class PublishedLogicLibrary private constructor(
 
 internal class LogicLibraryCapture(
     private val inputs: List<Path>, val publicOnly: Boolean = false, val project: ProjectPublication? = null,
+    val collectWorkers: Boolean = false,
 ) {
+    val requiresSteps get() = !publicOnly || collectWorkers
+    val workers = mutableMapOf<String, List<ModuleReplayStep>>()
     val bootstrap = linkedMapOf<String, ArtifactIdentity>()
     private val modules = linkedMapOf<String, PublishedLogicModule>()
     private val dependencySources = linkedSetOf<Path>()

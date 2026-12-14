@@ -33,6 +33,7 @@ class PublishedModuleInterface(
     constructorParameters: Map<LName, Int> = emptyMap(),
     tacticImplementations: Map<LName, List<CoreInterfaceEntry>> = emptyMap(),
     ruleGroups: Map<LName, List<LName>> = emptyMap(),
+    workerIdentities: Map<LName, String> = emptyMap(),
 ) {
     val core: List<CoreInterfaceEntry> = java.util.List.copyOf(core)
     val pureNominalOwners: Map<LName, LName> = java.util.Map.copyOf(pureNominalOwners)
@@ -42,6 +43,7 @@ class PublishedModuleInterface(
         java.util.Map.copyOf(tacticImplementations.mapValues { java.util.List.copyOf(it.value) })
     val ruleGroups: Map<LName, List<LName>> =
         java.util.Map.copyOf(ruleGroups.mapValues { java.util.List.copyOf(it.value) })
+    val workerIdentities: Map<LName, String> = java.util.Map.copyOf(workerIdentities)
 }
 
 internal fun CoreInterfaceEntry.providedName(): LName = when (this) {

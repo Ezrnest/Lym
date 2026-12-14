@@ -68,7 +68,22 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 每行 `dependency` 给出目标到一个不透明前提或实际公理的引用路径。只核验客户时，路径止于签发定理。补入提供方证明后，路径沿已核对的引用继续延伸。仅由签发者申报的公理不会产生路径。
 
-导出前请确认可以交付所选证明用到的私有定义体和文件信息。私有声明的[规范名](../src/frontend/src/main/kotlin/lymc/elab/LogicSymbols.kt)含可还原的源文件路径，附件和依赖路径报告都会保留该名字。接收方按附件摘要固定这些内容。已发布的不透明签名不能由附件改写或展开。需要工作体或额外布局证据的证明尚不在此范围。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
+导出前请确认可以交付所选证明用到的私有定义体和文件信息。私有声明的[规范名](../src/frontend/src/main/kotlin/lymc/elab/LogicSymbols.kt)含可还原的源文件路径，附件和依赖路径报告都会保留该名字。接收方按附件摘要固定这些内容。已发布的不透明签名不能由附件改写或展开。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
+
+### 复核公开计算入口
+
+[三方示例](../examples/program-contracts/README.md#第三方为已发布的工作体证明定理)中，`thirdparty.sameEntryAndGrowth` 依赖 `laws.sameReceiver` 和 `laws.issuedRowsSurviveUpdate`。即使补齐两条定理，`pendingWorker NAME publication=SHA256` 仍会列出实际的 `act.record`。实现提供方按原发布参数单独导出工作体，接收方将它与两条定理一起交给原根证明。下例的 `publication` 取自该行，四个附件摘要取自各自导出回执的 `sha256`。
+
+```sh
+provider=examples/program-contracts/user-proofs/provider
+"$maintenance" export-worker act.record --publication "$publication" --module act \
+  --source-root "$provider" --output record.lymworker "$provider/act/Meter.lym" "$provider/act/Entries.lymx"
+"$maintenance" verify-proof thirdparty.sameEntryAndGrowth client.lymproof "$client_sha" \
+  --with-proof first.lymproof "$first_sha" --with-proof second.lymproof "$second_sha" \
+  --with-worker record.lymworker "$worker_sha" --complete
+```
+
+`verifiedWorker` 列出已重建并核对的计算入口，`--complete` 要求没有待核的实现。实现附件会披露所选工作体的代码和证据，提供方须确认允许交付。普通接口只增记实现摘要。已有的公开计算入口需用新工具链重新发布。支持范围和局限见[工作体与公开证明附件](../doc/implementation/declaration-evidence.md#工作体与公开证明附件)。
 
 ### 单独验收安装版证明附件
 

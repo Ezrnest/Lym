@@ -12,12 +12,13 @@ private val maintenanceUsage = """
     lym-maintenance prelude [--source-root DIR] [--work | [--source PATH | --package NAME] [--json]] [--cold] [--timings]
     lym-maintenance replay NAME [--dependencies] [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
     lym-maintenance export-proof NAME --output FILE [--timings] [--publication SHA256 [--support]] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
-    lym-maintenance verify-proof NAME FILE SHA256 [--with-proof FILE SHA256]... [--complete] [--timings]
+    lym-maintenance export-worker NAME --output FILE --publication SHA256 [--timings] [--module NAME] [--source-root DIR] [--library FILE SHA256]... SOURCE...
+    lym-maintenance verify-proof NAME FILE SHA256 [--with-proof FILE SHA256]... [--with-worker FILE SHA256]... [--complete] [--timings]
 """.trimIndent()
 
 internal fun runMaintenance(args: List<String>, out: PrintStream, err: PrintStream): Int = when (args.firstOrNull()) {
     "prelude" -> runPrelude(args.drop(1), out, err)
-    "replay", "export-proof" -> runSourceAction(args.first(), args.drop(1), maintenanceUsage, out, err)
+    "replay", "export-proof", "export-worker" -> runSourceAction(args.first(), args.drop(1), maintenanceUsage, out, err)
     "verify-proof" -> runProofAudit(args.drop(1), out, err)
     else -> { err.println(maintenanceUsage); 2 }
 }
@@ -28,27 +29,31 @@ private fun runProofAudit(args: List<String>, out: PrintStream, err: PrintStream
         if (args.size < 3 || args.take(3).any { it.startsWith('-') }) return usage()
         val input = ProofInput(Path.of(args[1]), args[2])
         val additions = mutableListOf<ProofInput>()
+        val workers = mutableListOf<ProofInput>()
         var complete = false
         var timings: CompilationTimings? = null
         var i = 3
         while (i < args.size) {
-            when (args[i++]) {
+            when (val option = args[i++]) {
                 "--timings" -> if (timings != null) return usage() else timings = CompilationTimings(err)
                 "--complete" -> if (complete) return usage() else complete = true
-                "--with-proof" -> {
+                "--with-proof", "--with-worker" -> {
                     if (i + 1 >= args.size) return usage()
-                    additions.add(ProofInput(Path.of(args[i]), args[i + 1]))
+                    val inputs = if (option == "--with-worker") workers else additions
+                    inputs.add(ProofInput(Path.of(args[i]), args[i + 1]))
                     i += 2
                 }
                 else -> return usage()
             }
         }
-        val report = verifyProof(args.first(), input, additions, complete, timings)
+        val report = verifyProof(args.first(), input, additions, complete, timings, workers)
         out.println("verified proof ${args.first()} publication=${report.publication}")
         out.println("verified=${report.verified.sorted()}")
         out.println("opaque=${report.opaque.sorted()}")
         for ((name, publication) in report.pending.toSortedMap()) out.println("opaque $name publication=$publication")
         out.println("opaqueDefinitions=${report.opaqueDefinitions.sorted()}")
+        for ((name, publication) in report.pendingWorkers.toSortedMap()) out.println("pendingWorker $name publication=$publication")
+        for ((name, publication) in report.verifiedWorkers.toSortedMap()) out.println("verifiedWorker $name publication=$publication")
         out.println("packageAxioms=${report.packageAxioms.sorted()}")
         out.println("axioms=${report.axioms.sorted()}")
         out.println("reportedAxioms=${report.reportedAxioms.sorted()}")
