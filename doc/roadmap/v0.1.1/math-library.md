@@ -12,7 +12,11 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 现有 `Semiring<A: Type>` 将载体固定在 `Type 0`。它声明了加法、乘法、零、一、两种结合律、加法交换律和左右分配律。要支撑泛型多项式正规化，标准库还须把载体推广到 `A : Type u`，给出加法单位律、乘法单位律及零对乘法的左右吸收律。交换半环再提供乘法交换律。各规律可以复用共享父结构，证明须针对本结构的实际运算。 [现有 Semiring 声明](https://github.com/Ezrnest/LymStdlib/blob/a98184ff181a3f157ff8692ccc44f86a53c7a83b/stdlib/lym/math/algebra/Semiring.lymx) · [mathlib 的半环层级](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Algebra/Ring/Defs.html)
 
-[代数提供方](../../../src/toolchain/src/test/resources/algebra/Ring.lymx)已在 `A : Type u` 上给出上述规律。半环的父记录是加法幺半群，乘法幺半群另存。只有 `CommSemiring` 要求乘法交换。定理 `squareSum` 先用右分配律，再用两次左分配律，最后交换一个交叉项的因子。[独立客户](../../../src/toolchain/src/test/resources/client/Ring.lymx)用 Prelude 的自然数定理构造实例，复用该定理证明平方展开，并用 `refl` 核对 `(2 + 3)² = 25`。这是显式证明，通用多项式正规化及其正确性定理仍待实现。LymStdlib 尚未迁移。
+[代数提供方](../../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)已在 `A : Type u` 上给出上述规律。半环的父记录是加法幺半群，乘法幺半群另存。只有 `CommSemiring` 要求乘法交换。定理 `squareSum` 先用右分配律，再用两次左分配律，最后交换一个交叉项的因子。[独立客户](../../../tests/installed-toolchain/polynomial/client/Ring.lymx)用 Prelude 的自然数定理构造实例，复用该定理证明平方展开，并用 `refl` 核对 `(2 + 3)² = 25`。LymStdlib 尚未迁移。
+
+[多项式](../../../tests/installed-toolchain/polynomial/algebra/Polynomial.lymx)用乘积的列表表示和，每个因子保留编号和原值。零是空和，一是只含空积的和。乘法递归分配到两边的每一项，两层排序复用[插入引理](../../../tests/installed-toolchain/polynomial/algebra/SortedFold.lymx)。任意比较函数都保持交换幺半群中的折叠结果。比较函数决定能否得到相同的表示，不影响求值等式的有效性。
+
+[正确性证明](../../../tests/installed-toolchain/polynomial/algebra/Certificates.lymx)在 `Normal<A, s>` 中一起保存原值、正规形及其求值等式。`normalizedAdd` 和 `normalizedMul` 组合左右两份证明，`agree` 再用正规形之间的等式导出原目标。[客户](../../../tests/installed-toolchain/polynomial/client/Checked.lymx)直接组合这些定理核对抽象平方展开式，作为自动策略的独立对照。
 
 ## 共享父接口
 

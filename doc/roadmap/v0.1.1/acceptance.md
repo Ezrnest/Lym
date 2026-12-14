@@ -239,6 +239,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 先在代数库内独立证明正规化保持求值，对抽象交换半环验证该定理。把证据换成同类型而运算不同的字典所给的规律，须在回填时失败。
 
+[手写客户](../../../tests/installed-toolchain/polynomial/client/Checked.lymx)已在 `A : Type u` 上组合[求值等式](../../../tests/installed-toolchain/polynomial/algebra/Certificates.lymx)验证平方展开式。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)拒绝同编号的两个抽象变量冒充同一因子，也拒绝把另一份结构的证据用在本次乘法中。移走库与源码后，客户附件要求 `algebra.agree`、`algebra.normalizedAdd` 和 `algebra.normalizedMul`。补齐后三份证明共同引用的引理按声明身份核验，共复核七条公开定理，不透明前提及实际公理均为空。
+
 第三方库用纯 Lym 编写 `@ring`，只公开策略入口，内部正规化器和表达式类型保持私有。客户在 `A : Type u` 的抽象交换半环及具体实例上，用它证明 `x + 0 = x`、`x * 1 = x`、`x * 0 = 0`、`x * y = y * x`，并验证 `(x + y) * (x + y)` 的展开式。只给一般半环时，任意 `x,y` 的乘法交换律必须留下未解目标或报告失败。在客户源码中直接引用策略的私有表达式类型或正规化器应被拒绝。 [策略发布边界](proof-automation.md#跨包策略的公开边界) · [mathlib 的环正规化](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/Ring/RingNF.html)
 
 ### 多重集与有限集

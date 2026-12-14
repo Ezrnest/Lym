@@ -1,0 +1,24 @@
+package client
+
+import lym.core.*
+import algebra.*
+
+universe u
+
+public theorem checkedSquare<A: Type u>(s: CommSemiring<A>, x: A, y: A):
+    s.parent.multiplication.op(s.parent.parent.op(x, y), s.parent.parent.op(x, y)) ==
+        s.parent.parent.op(
+            s.parent.parent.op(s.parent.multiplication.op(x, x), s.parent.multiplication.op(x, y)),
+            s.parent.parent.op(s.parent.multiplication.op(x, y), s.parent.multiplication.op(y, y))) by proof {
+    @exact({
+        val a = normalFactor(s, 0, x)
+        val b = normalFactor(s, 1, y)
+        val total = normalAdd(s, a, b)
+        val whole = normalMul(s, total, total)
+        val cross = normalMul(s, a, b)
+        val terms = normalAdd(s,
+            normalAdd(s, normalMul(s, a, a), cross),
+            normalAdd(s, cross, normalMul(s, b, b)))
+        agree(s, whole, terms, eqRefl(whole.form))
+    })
+}

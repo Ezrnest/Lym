@@ -11,6 +11,11 @@ val distributionLicense = rootProject.file("LICENSE")
 val previewJvmOptions = listOf("--enable-preview")
 val compilerCommand = "lymc"
 
+// The same algebra sources exercise the in-process checker and the installed distributions.
+sourceSets.test {
+    resources.srcDir(rootProject.file("tests/installed-toolchain/polynomial"))
+}
+
 val jvm = sourceSets.create("jvm")
 jvm.compileClasspath += sourceSets.main.get().output
 configurations.named(jvm.implementationConfigurationName) { extendsFrom(configurations.implementation.get()) }

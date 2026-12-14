@@ -16,6 +16,7 @@ import lymc.artifact.ArtifactIdentity
 import lymc.cli.check.runMaintenance
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.elab.LogicDiagnostic
 import lymc.installation.EvidenceDeclaration
 import org.junit.jupiter.api.io.TempDir
 
@@ -284,6 +285,43 @@ class ProofAuditTest {
         for (proofs in listOf(listOf(map, ext), listOf(ext, map))) {
             assertReport(verify(add, *proofs.toTypedArray(), complete = true), "", add.target, map.target, ext.target)
         }
+    }
+
+    @Test fun polynomialCertificatesRequireTheActualFactorsAndTheSameSemiring() {
+        val sources = listOf("Ring", "SortedFold", "Polynomial", "Certificates").map { mathSource("provider", "algebra/$it") }
+        val library = root.resolve("algebra.lymlib")
+        val digest = publish("algebra", sources, library)
+        val inputs = providerInputs("algebra", sources) + listOf("--publication", digest)
+        val (agree, add, multiply) = listOf("agree", "normalizedAdd", "normalizedMul").map { export("algebra.$it", inputs) }
+        sources.forEach(Files::delete)
+
+        val client = mathSource("client", "client/Checked")
+        val square = export("client.checkedSquare", clientInputs(client, library, digest))
+        CompilationSession(listOf(LogicLibraryInput(library, digest))).use { session ->
+            val header = Files.readString(client).substringBefore("public theorem")
+            fun reject(statement: String) {
+                Files.writeString(client, header + statement.trimIndent())
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(root.resolve("client"))) }
+                assertContains(failure.message.orEmpty(), "type mismatch")
+            }
+            reject("""
+                public theorem collision<A: Type u>(s: CommSemiring<A>, x: A, y: A): x == y by proof {
+                    @exact(agree(s, normalFactor(s, 0, x), normalFactor(s, 0, y), eqRefl(normalFactor(s, 0, x).form)))
+                }
+            """)
+            reject("""
+                public ghost fun mixed<A: Type u>(s: CommSemiring<A>, other: CommSemiring<A>, x: A): Normal<A, s> =
+                    normalMul(s, normalFactor(other, 0, x), normalOne(s))
+            """)
+        }
+        Files.delete(client)
+        Files.delete(library)
+        assertReport(verify(square), "algebra.agree, algebra.normalizedAdd, algebra.normalizedMul", square.target)
+        verify(square, agree, add, complete = true, expected = 1)
+        val report = verify(square, multiply, agree, add, complete = true)
+        assertReport(report, "", square.target, agree.target, add.target, multiply.target,
+            "algebra.evaluateExpansion", "algebra.evaluateSum", "algebra.orderedSumSound")
+        assertContains(report, "opaqueDefinitions=[]")
     }
 
     @Test fun abstractRingLawsSurviveRemovalOfThePublishedInterfaceAndSources() {

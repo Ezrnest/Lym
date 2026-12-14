@@ -1,0 +1,72 @@
+package algebra
+
+import lym.core.*
+
+universe u
+
+// The normal form carries an equality in the original semiring. Ranks alone prove nothing.
+public inductive class Normal<A: Type u, s: CommSemiring<A>>(
+    original: A, form: Polynomial<A>, sound: evaluate(s, form) == original
+): Type u
+
+public ghost fun normalZero<A: Type u>(s: CommSemiring<A>): Normal<A, s> #transparent =
+    Normal<A, s>(s.parent.parent.identity, List.nil<Product<A>>, eqRefl(s.parent.parent.identity))
+
+public ghost fun normalOne<A: Type u>(s: CommSemiring<A>): Normal<A, s> #transparent =
+    Normal<A, s>(s.parent.multiplication.identity, [List.nil<Factor<A>>],
+        s.parent.parent.rightUnit(s.parent.multiplication.identity))
+
+public ghost fun normalFactor<A: Type u>(s: CommSemiring<A>, rank: Nat, x: A): Normal<A, s> #transparent =
+    Normal<A, s>(x, [[Factor<A>(rank, x)]],
+        eqTrans(s.parent.parent.op(s.parent.multiplication.op(x, s.parent.multiplication.identity), s.parent.parent.identity),
+            s.parent.multiplication.op(x, s.parent.multiplication.identity), x,
+            s.parent.parent.rightUnit(s.parent.multiplication.op(x, s.parent.multiplication.identity)),
+            s.parent.multiplication.rightUnit(x)))
+
+public theorem normalizedAdd<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>):
+    evaluate(s, sum(x.form, y.form)) == s.parent.parent.op(x.original, y.original) by proof {
+    @rewrite(evaluateSum(s, x.form, y.form))
+    @rewrite(x.sound)
+    @rewrite(y.sound)
+    @exact(refl)
+}
+
+public theorem normalizedMul<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>):
+    evaluate(s, expand(x.form, y.form)) == s.parent.multiplication.op(x.original, y.original) by proof {
+    @rewrite(evaluateExpansion(s, x.form, y.form))
+    @rewrite(x.sound)
+    @rewrite(y.sound)
+    @exact(refl)
+}
+
+public ghost fun normalAdd<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>): Normal<A, s> #transparent =
+    Normal<A, s>(s.parent.parent.op(x.original, y.original), sum(x.form, y.form), normalizedAdd(s, x, y))
+
+public ghost fun normalMul<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>): Normal<A, s> #transparent =
+    Normal<A, s>(s.parent.multiplication.op(x.original, y.original), expand(x.form, y.form), normalizedMul(s, x, y))
+
+public theorem agree<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>,
+    same: x.form == y.form): x.original == y.original by proof {
+    @rewriteBack(x.sound)
+    @rewriteBack(y.sound)
+    @rewrite(same)
+    @exact(refl)
+}
+
+// A single typed argument gives an independent strategy access to all the checked operations.
+public inductive class RingProofs<A: Type u>(
+    semiring: CommSemiring<A>,
+    zero: Normal<A, semiring>,
+    one: Normal<A, semiring>,
+    atom: (Nat, A) -> Normal<A, semiring>,
+    add: (Normal<A, semiring>, Normal<A, semiring>) -> Normal<A, semiring>,
+    mul: (Normal<A, semiring>, Normal<A, semiring>) -> Normal<A, semiring>,
+    conclude: (x: Normal<A, semiring>, y: Normal<A, semiring>, x.form == y.form) -> x.original == y.original
+): Type u
+
+public ghost fun certificates<A: Type u>(s: CommSemiring<A>): RingProofs<A> #transparent =
+    RingProofs<A>(s, normalZero(s), normalOne(s),
+        { rank, x -> normalFactor(s, rank, x) },
+        { x, y -> normalAdd(s, x, y) },
+        { x, y -> normalMul(s, x, y) },
+        { x, y, same -> agree(s, x, y, same) })

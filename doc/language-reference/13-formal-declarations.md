@@ -230,9 +230,9 @@ public interface Monoid<A: Type u>: Semigroup<A> {
 
 `withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，包含所有泛型参数。匹配时先从所需记录推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
 
-例如，下列[半环与加法群的投影函数](../../src/toolchain/src/test/resources/algebra/Ring.lymx)都能提供所需的加法幺半群。
+例如，下列[半环与加法群的投影函数](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)都能提供所需的加法幺半群。
 
-```lym source=../../src/toolchain/src/test/resources/algebra/Ring.lymx
+```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
 public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
 public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.parent
 ```
