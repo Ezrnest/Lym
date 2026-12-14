@@ -296,6 +296,224 @@ private fun traversals(): List<List<Nat>> #nothrow = try {
     [[start,alias.value,caught],seen.value,xs.snapshot()]
 } catch { case err: Exception => [[99]] }
 
+private ghost fun inc(s: Nat,x: Nat): Nat #transparent = Nat.Succ(x)
+private ghost fun third(s: Nat,x: Nat): Bool #transparent = natEqual(s,2)
+private ghost fun increment(): Update<Nat,Nat> #transparent =
+    Update<Nat,Nat>(countVisit<Nat>,inc,third)
+
+private theorem atCount(before: Size -> Option<Nat>,length: Size,full: occupied(length,before),i: Nat,
+    valid: natLe(i,length.toNat)): afterVisits(History<Nat,Nat>(before,0,increment()),i) == i by proof {
+    @have(all, occupied(Size(i),before)) {
+        @intro(j) @intro(live)
+        @exact(full(j,natLeTransitive(Nat.Succ(j.toNat),i,length.toNat,live,valid)))
+    }
+    @exact(visitCount<Nat>(before,0,Size(i),all))
+}
+
+private theorem thirdFailure(before: Size -> Option<Nat>,now: Size -> Option<Nat>,length: Size,total: Nat,
+    full: occupied(length,before),
+    failure: interrupted(History<Nat,Nat>(before,0,increment()),now,length,total)):
+    And<total == 3,committed(History<Nat,Nat>(before,0,increment()),now,2)> by proof {
+    @destruct(failure,Exists(i,And(below,And(changed,And(state,Exists(x,And(read,failed)))))))
+    @have(here, i == 2) {
+        @have(hit, natEqual(afterVisits(History<Nat,Nat>(before,0,increment()),i),2) == true) {
+            @exact(failed)
+        }
+        @exact(eqTrans(i,afterVisits(History<Nat,Nat>(before,0,increment()),i),2,
+            eqSym(afterVisits(History<Nat,Nat>(before,0,increment()),i),i,
+                atCount(before,length,full,i,natLeOfSucc(i,length.toNat,below))),
+            natEqualSound(afterVisits(History<Nat,Nat>(before,0,increment()),i))(2)(hit)))
+    }
+    @have(value, total == Nat.Succ(i)) {
+        @exact(eqTrans(total,afterVisits(History<Nat,Nat>(before,0,increment()),Nat.Succ(i)),Nat.Succ(i),state,
+            atCount(before,length,full,Nat.Succ(i),below)))
+    }
+    @have(count, total == Nat.Succ(2)) { @rewriteBack(here) @exact(value) }
+    @exact(And(count,transport({ k: Nat -> committed(History<Nat,Nat>(before,0,increment()),now,k) },i,2,here,changed)))
+}
+
+private theorem raisedItem(before: Size -> Option<Nat>,j: Nat,y: Option<Nat>,x: Nat,
+    input: before(Size(j)) == Option.some<Nat>(x),
+    committed: committedItem(History<Nat,Nat>(before,0,increment()),j,y)):
+    y == Option.some<Nat>(Nat.Succ(x)) by proof {
+    @destruct(committed,Exists(oldValue,And(read,And(_,written))))
+    @have(same, oldValue == x) {
+        @exact(optionSomeInjective(oldValue,x,eqTrans(Option.some<Nat>(oldValue),before(Size(j)),Option.some<Nat>(x),
+            eqSym(before(Size(j)),Option.some<Nat>(oldValue),read),input)))
+    }
+    @rewriteBack(same) @exact(written)
+}
+
+private ghost fun four(): List<Nat> #transparent = [10,20,30,40]
+private ghost fun changedFour(): List<Nat> #transparent = [11,21,30,40]
+
+private theorem fourValues(before: Size -> Option<Nat>,now: Size -> Option<Nat>,capacity: Size,
+    model: describes(four(),4,capacity,before),
+    changed: committed(History<Nat,Nat>(before,0,increment()),now,2)):
+    observedPrefix(now,4) == changedFour() by proof {
+    @destruct(changed,And(prefix,suffix))
+    @have(full, complete(four(),4)) { @exact(refl) }
+    @have(first, now(Size(0)) == Option.some<Nat>(11)) {
+        @exact(raisedItem(before,0,now(Size(0)),10,knownPosition(four(),4,capacity,before,Size(0),10,model,
+            full,True.intro,eqRefl(10)),prefix(0,True.intro)))
+    }
+    @have(second, now(Size(1)) == Option.some<Nat>(21)) {
+        @exact(raisedItem(before,1,now(Size(1)),20,knownPosition(four(),4,capacity,before,Size(1),20,model,
+            full,True.intro,eqRefl(20)),prefix(1,True.intro)))
+    }
+    @have(rest, now(Size(2)) == Option.some<Nat>(30)) {
+        @rewrite(suffix(2,True.intro))
+        @exact(knownPosition(four(),4,capacity,before,Size(2),30,model,full,True.intro,eqRefl(30)))
+    }
+    @have(last, now(Size(3)) == Option.some<Nat>(40)) {
+        @rewrite(suffix(3,True.intro))
+        @exact(knownPosition(four(),4,capacity,before,Size(3),40,model,full,True.intro,eqRefl(40)))
+    }
+    @rewrite(appendPosition(now,3,40,last))
+    @rewrite(appendPosition(now,2,30,rest))
+    @rewrite(appendPosition(now,1,21,second))
+    @rewrite(appendPosition(now,0,11,first))
+    @rewrite(startPrefix(now))
+    @exact(refl)
+}
+
+private theorem runFour(before: Size -> Option<Nat>,now: Size -> Option<Nat>,capacity: Size,items: List<Nat>,n: Size,
+    initial: Nat,total: Nat,after: List<Nat>,canRun: Prop,model: describes(items,n,capacity,before),
+    all: complete(items,n) -> occupied(n,before),
+    failure: canRun -> complete(items,n) -> interrupted(History<Nat,Nat>(before,initial,increment()),now,n,total),
+    reconstructed: after == observedPrefix(now,n.toNat)):
+    canRun -> n == 4 -> items == four() -> initial == 0 -> And<total == 3,after == changedFour()> by proof {
+    @intro(idle) @intro(size) @intro(values) @intro(zero)
+    @have(full, complete(items,n)) { @rewrite(size) @rewrite(values) @exact(refl) }
+    @have(stopped, interrupted(History<Nat,Nat>(before,0,increment()),now,n,total)) {
+        @rewriteBack(zero)
+        @exact(failure(idle)(full))
+    }
+    @destruct(thirdFailure(before,now,n,total,all(full),stopped),And(count,done))
+    @have(expected, describes(four(),4,capacity,before)) {
+        @rewriteBack(values) @rewriteBack(size)
+        @exact(model)
+    }
+    @have(changed, after == changedFour()) {
+        @rewrite(reconstructed) @rewrite(size)
+        @exact(fourValues(before,now,capacity,expected,done))
+    }
+    @exact(And(count,changed))
+}
+
+private theorem noSuccess(before: Size -> Option<Nat>,now: Size -> Option<Nat>,values: List<Nat>,n: Size,initial: Nat,
+    all: complete(values,n) -> occupied(n,before),
+    done: committed(History<Nat,Nat>(before,initial,increment()),now,n.toNat)):
+    n == 4 -> values == four() -> initial == 0 -> False by proof {
+    @intro(size) @intro(items) @intro(zero)
+    @have(full, complete(values,n)) { @rewrite(size) @rewrite(items) @exact(refl) }
+    @have(live, Lt<2,n.toNat>) { @rewrite(size) @exact(True.intro) }
+    @destruct(done,And(prefix,_))
+    @destruct(prefix(2,live),Exists(x,And(_,And(proceed,_))))
+    @have(expected, afterVisits(History<Nat,Nat>(before,initial,increment()),2) == 2) {
+        @rewrite(zero)
+        @exact(atCount(before,n,all(full),2,natLeOfSucc(2,n.toNat,live)))
+    }
+    @have(skip, natEqual(afterVisits(History<Nat,Nat>(before,initial,increment()),2),2) == false) { @exact(proceed) }
+    @have(absurd, true == false) {
+        @exact(eqTrans(true,natEqual(afterVisits(History<Nat,Nat>(before,initial,increment()),2),2),false,
+            eqSym(natEqual(afterVisits(History<Nat,Nat>(before,initial,increment()),2),2),true,
+                congrArg({ s: Nat -> natEqual(s,2) },afterVisits(History<Nat,Nat>(before,initial,increment()),2),2,expected)),skip))
+    }
+    when (absurd) {}
+}
+
+private fun raiseThird(xs: ArrayList<Nat>,n: VisitState<Nat>,issue: RuntimeException): Unit #terminating
+    #throws RuntimeException #reads {xs,xs.contents,n.value} #modifies {xs.contents,n.value}
+    #ensures { xs.length == old(xs.length) }
+    #ensures { old(xs.dense) -> xs.dense }
+    #ensures { committed(History<Nat,Nat>(old(xs.at),old(n.value),increment()),xs.at,old(xs.length).toNat) }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { old(xs.dense) -> xs.dense }
+    #ensures throws { old(xs.unlocked) -> old(xs.dense) -> error == issue }
+    #ensures throws { old(xs.unlocked) -> old(xs.dense) ->
+        interrupted(History<Nat,Nat>(old(xs.at),old(n.value),increment()),xs.at,old(xs.length),n.value) } =
+    xs.mapInPlaceWith<Nat,increment()>(n,issue,{ item -> {
+        val prior = n.value
+        n.value = Nat.Succ(prior)
+        if (natEqual(prior,2)) { throw issue }
+        Nat.Succ(item)
+    } })
+
+private fun checkFailure(xs: ArrayList<Nat>,n: VisitState<Nat>,issue: RuntimeException): Unit #terminating
+    #throws RuntimeException #reads {xs,xs.contents,n.value} #modifies {xs.contents,n.value}
+    #ensures { xs.length == old(xs.length) }
+    #ensures { old(xs.dense) -> xs.dense }
+    #ensures { old(xs.length) == 4 -> old(xs.contents) == four() -> old(n.value) == 0 -> False }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { old(xs.dense) -> xs.dense }
+    #ensures throws { old(xs.unlocked) -> old(xs.dense) -> error == issue }
+    #ensures throws { old(xs.unlocked) -> old(xs.length) == 4 -> old(xs.contents) == four() -> old(n.value) == 0 ->
+        (n.value == 3) ∧ (xs.contents == changedFour()) } {
+    ghost val input = xs.model
+    ghost val before = input.at
+    ghost val live = input.length
+    ghost val limit = input.capacity
+    ghost val items = input.items
+    ghost val initial = n.value
+    ghost val idle = xs.unlocked
+    val known = check { describes(items,live,limit,before) } by proof { @exact(input.agreement) }
+    val completeAt = check { complete(items,live) -> occupied(live,before) } by proof {
+        @destruct(input.criterion,And(forward,_))
+        @exact(forward)
+    }
+    try {
+        raiseThird(xs,n,issue)
+        ghost val now = xs.at
+        val done = check { committed(History<Nat,Nat>(before,initial,increment()),now,live.toNat) } by proof { @assumption() }
+        check { live == 4 -> items == four() -> initial == 0 -> False } by proof {
+            @exact(noSuccess(before,now,items,live,initial,completeAt,done))
+        }
+    } catch {
+        case caught: RuntimeException => {
+            ghost val output = xs.model
+            ghost val now = output.at
+            ghost val after = output.items
+            ghost val len = output.length
+            ghost val total = n.value
+            val stopped = check { idle -> complete(items,live) ->
+                interrupted(History<Nat,Nat>(before,initial,increment()),now,live,total) } by proof { @assumption() }
+            val rebuilt = check { after == observedPrefix(now,len.toNat) } by proof { @exact(output.reconstructed) }
+            val same = check { len == live } by proof { @assumption() }
+            val kept = check { after == observedPrefix(now,live.toNat) } by proof { @rewriteBack(same) @exact(rebuilt) }
+            check { idle -> live == 4 -> items == four() -> initial == 0 -> And<total == 3,after == changedFour()> } by proof {
+                @exact(runFour(before,now,limit,items,live,initial,total,after,idle,known,completeAt,stopped,kept))
+            }
+            throw caught
+        }
+    }
+}
+
+private fun recover(xs: ArrayList<Nat>,n: VisitState<Nat>,issue: RuntimeException): RuntimeException #nothrow #terminating
+    #reads {xs,xs.contents,n.value} #modifies {xs.contents,n.value}
+    #ensures { old(xs.unlocked) -> old(xs.dense) -> old(xs.length) == 4 -> old(xs.contents) == four() ->
+        old(n.value) == 0 -> result == issue }
+    #ensures { xs.length == old(xs.length) }
+    #ensures { old(xs.dense) -> xs.dense }
+    #ensures { old(xs.unlocked) -> old(xs.length) == 4 -> old(xs.contents) == four() -> old(n.value) == 0 ->
+        (n.value == 3) ∧ (xs.contents == changedFour()) } = try {
+    checkFailure(xs,n,issue)
+    RuntimeException("unexpected return")
+} catch { case caught: RuntimeException => caught }
+
+private fun checkedInterruption(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    xs.add(10)
+    xs.add(20)
+    xs.add(30)
+    xs.add(40)
+    val alias = xs
+    val issue = RuntimeException("third")
+    val n = VisitState<Nat>(0)
+    val caught: Nat = if (sameRef(recover(alias,n,issue),issue)) 1 else 2;
+    [[caught,n.value],xs.snapshot(),alias.snapshot()]
+} catch { case err: Exception => [[99]] }
+
 private fun transform(stop: Nat): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     appendTwice(xs,10,20)
@@ -502,4 +720,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      guards(),
      lengths(),
      bounds(),
-     traversals()]
+     traversals(),
+     checkedInterruption()]

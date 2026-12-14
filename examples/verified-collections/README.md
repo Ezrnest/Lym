@@ -82,6 +82,16 @@ python3 tools/check_collections.py array-list
 
 独立客户用同一遍历证明了两件事。`countAll` 的计数等于任意初值加列表长度。`trace` 每次把当前元素放到记录头部，保留重复项。运行用例从 7 开始，空表返回 7，访问四项后通过别名读到 11。[写另一个计数器](../../tests/installed-toolchain/collections/array-list/RejectedVisitor.lym)和[每次加二](../../tests/installed-toolchain/collections/array-list/RejectedStep.lym)都无法提交逐次加一的证明。
 
+### 原地转换与失败
+
+`mapInPlaceWith<S,plan>(state,issue,update)` 用 `#satisfies(updateContract<A,S>(plan,issue), state = state.value)` 约束每次调用。回调只读写该字段，先更新它，然后按入口状态和输入决定返回新值或抛出指定异常。列表长度和存储身份在两个出口都不变。入口有效槽已满时，出口仍然如此。
+
+[前缀证明](array-list/stdlib/lym/collections/arraylist/InPlace.lymx)从入口的每个槽和初始状态计算第 `k` 次成功后的状态。正常返回时全部替换完成。若入口允许写入且有效槽已满，抛错时有某个 `k < length`，前 `k` 项已按顺序替换，从下标 `k` 起保持原值。回调状态包含失败这一次的写入，异常与 `issue` 相同。若入口正在进行受保护的遍历，方法可能在调用回调前就拒绝写入。
+
+[客户](array-list-client/src/app/Main.lym)证明输入 `[10,20,30,40]` 从零计数、第三次失败时不能正常返回。`recover` 捕获原异常后证明计数为 3，内容为 `[11,21,30,40]`，别名在执行时读到相同结果。改成[抛出新异常](../../tests/installed-toolchain/collections/array-list/RejectedExceptionIdentity.lym)、[漏掉失败写入](../../tests/installed-toolchain/collections/array-list/RejectedFailedWrite.lym)、[写第二个计数器](../../tests/installed-toolchain/collections/array-list/RejectedOtherState.lym)、[多计一次](../../tests/installed-toolchain/collections/array-list/RejectedFailureCount.lym)或[声称失败槽已经提交](../../tests/installed-toolchain/collections/array-list/RejectedFailedSlot.lym)都无法通过检查。
+
+JVM 探针检查空表及 1、4、257、4097 项的首次、中间、末次失败和全部成功。每次回调读取一项，每次成功写入一项，不复制数组，不构造列表。静态方案和历史不出现在生成的方法参数里。
+
 ### 查询保证
 
 两个容器的 `size()` 和列表的 `capacity()` 都承诺终止、无异常、不发布接收者、仅读取接收者且不写入。两个客户的 `count` 分别重用这些保证。列表客户还证明取大小前后容量相等，只需公开的只读保证，无需查看 `capacityOf` 如何解释存储。

@@ -6,6 +6,7 @@ import lym.collections.arraylist.ArrayList;
 import lym.collections.arraylist.VisitState;
 import lym.core.Option$none;
 import lym.core.Option$some;
+import lym.core.Result$err;
 import lym.core.Result$ok;
 import static audit.Meter.*;
 
@@ -109,6 +110,35 @@ public final class Costs {
         require(seen[0] == n && reads == n && writes == 0 && arrays == 0 && listCells == 0, "read-only visits");
     }
 
+    private static void transform(int n, int stop) {
+        var xs = $Fns.withCapacity(n);
+        for (int i = 0; i < n; i++) $Fns.add(xs, i);
+        Object[] original = backing(xs);
+        var state = new VisitState<Object>(0);
+        var issue = new RuntimeException("interrupted");
+        reset();
+        try {
+            $Fns.mapInPlaceWith(xs, state, issue, item -> {
+                int k = (int) state.f0;
+                require(k == (int) item, "unexpected input or call order");
+                state.f0 = k + 1;
+                return k == stop ? new Result$err(issue) : new Result$ok(k + 1);
+            });
+            require(stop >= n, "missing interruption");
+        } catch (RuntimeException raised) {
+            require(raised == issue && stop < n, "wrong interruption");
+        }
+        int expectedCalls = Math.min(stop + 1, n);
+        int committed = Math.min(stop, n);
+        require((int) state.f0 == expectedCalls && reads == expectedCalls && writes == committed,
+                "unexpected callback or write count");
+        require(arrays == 0 && listCells == 0 && bulkCopies == 0 && wrappers == committed,
+                "unexpected temporary storage");
+        require(original == backing(xs) && $Fns.size$(xs) == n, "changed backing or length");
+        for (int i = 0; i < n; i++) require((int) $Fns.get(xs, i) == (i < stop ? i + 1 : i), "wrong prefix");
+        slots(xs);
+    }
+
     private static void windows() {
         var xs = $Fns.withCapacity(5);
         var shared = new Object();
@@ -190,6 +220,10 @@ public final class Costs {
         for (int n : new int[]{0, 1, 2, 3, 17, 257, 4096, 4097, 65537}) append(n);
         for (int n : new int[]{0, 1, 257, 4097}) appendRanges(n);
         for (int n : new int[]{0, 1, 257, 4097}) visits(n);
+        transform(0, 0);
+        for (int n : new int[]{1, 4, 257, 4097}) {
+            for (int stop : new int[]{0, n / 2, n - 1, n}) transform(n, stop);
+        }
         windows();
         edits(257);
     }

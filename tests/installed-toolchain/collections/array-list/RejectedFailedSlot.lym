@@ -1,0 +1,21 @@
+package app
+import lym.core.*
+import lym.math.nat.compare.*
+import lym.collections.arraylist.*
+
+public ghost fun inc(s: Nat,x: Nat): Nat #transparent = Nat.Succ(x)
+public ghost fun third(s: Nat,x: Nat): Bool #transparent = natEqual(s,2)
+public ghost fun increment(): Update<Nat,Nat> #transparent =
+    Update<Nat,Nat>(countVisit<Nat>,inc,third)
+
+public fun invalid(xs: ArrayList<Nat>,n: VisitState<Nat>,issue: RuntimeException): Unit #throws RuntimeException #terminating
+    #ensures throws { old(xs.unlocked) -> old(xs.dense) ->
+        committed(History<Nat,Nat>(old(xs.at),old(n.value),increment()),xs.at,n.value) } =
+    xs.mapInPlaceWith<Nat,increment()>(n,issue,{ item -> {
+        val prior = n.value
+        n.value = Nat.Succ(prior)
+        if (natEqual(prior,2)) { throw issue }
+        Nat.Succ(item)
+    } })
+
+public fun main(): Nat #nothrow = 0

@@ -8,6 +8,7 @@ import lym.math.nat.compare.*
 import lym.collections.array.*
 import lym.collections.listAppend
 import lym.collections.listAtValue
+import lym.collections.listAtUnique
 import lym.collections.listSize
 import lym.collections.isSome
 import lym.collections.optionIsSomeIffExists
@@ -163,16 +164,59 @@ public theorem prefixCriterion<A: Type,n: Size>(xs: Array<Option<A>,n>,length: S
     @exact(And(forward,backward))
 }
 
+// Reconstruct from public positions without naming the backing allocation.
+public ghost fun observedPrefix<A: Type>(at: Size -> Option<A>,k: Nat): List<A> = when (k) {
+    case Nat.Zero => List.nil<A>
+    case Nat.Succ(i) => includeSlot(observedPrefix<A>(at,i),at(Size(i)))
+}
+
+public theorem startPrefix<A: Type>(at: Size -> Option<A>):
+    observedPrefix(at,Nat.Zero) == List.nil<A> by proof { @exact(refl) }
+
+public theorem appendPosition<A: Type>(at: Size -> Option<A>,i: Nat,x: A,seen: at(Size(i)) == Option.some<A>(x)):
+    observedPrefix(at,Nat.Succ(i)) == listAppend(observedPrefix(at,i),List.cons<A>(x,List.nil<A>)) by proof {
+    @have(grow, includeSlot(observedPrefix(at,i),at(Size(i))) ==
+        listAppend(observedPrefix(at,i),List.cons<A>(x,List.nil<A>))) {
+        @rewrite(seen) @exact(refl)
+    }
+    @exact(grow)
+}
+
+internal theorem positionsAgree<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Size,k: Nat):
+    natLe(k,count.toNat) -> prefixValues(xs,k) == observedPrefix({ i: Size -> liveElement(xs,count,i) },k) by proof {
+    @induct(k) {
+        case Nat.Zero => { @intro(bound) @rewrite(emptyValues(xs)) @exact(refl) }
+        case Nat.Succ(i) with ih => {
+            @intro(bound)
+            @rewrite(prefixStep(xs,i))
+            @rewrite(ih(natLeOfSucc(i,count.toNat,bound)))
+            @rewriteBack(liveCell(xs,count,Size(i),bound))
+            @exact(refl)
+        }
+    }
+}
+
+public theorem knownPosition<A: Type>(items: List<A>,length: Size,capacity: Size,at: Size -> Option<A>,i: Size,x: A,
+    agreement: describes(items,length,capacity,at),full: complete(items,length),live: Lt<i.toNat,length.toNat>,
+    seen: listAtValue(items,i.toNat,x)): at(i) == Option.some<A>(x) by proof {
+    @destruct(agreement(full),And(_,reads))
+    @destruct(reads(i,live),Exists(found,And(value,indexed)))
+    @rewrite(listAtUnique(items,i.toNat,x,found,seen,indexed))
+    @exact(value)
+}
+
 // Bundle the public observations with their law so a scalar call never has
 // to import or validate an unrelated backing array just to return a count.
 public inductive class SequenceModel<A: Type>(items: List<A>,length: Size,capacity: Size,at: Size -> Option<A>,
     agreement: describes(items,length,capacity,at),
+    reconstructed: items == observedPrefix(at,length.toNat),
     criterion: Iff<complete(items,length),occupied(length,at)>,
     outside: (i: Size) -> Not<Lt<i.toNat,length.toNat>> -> at(i) == Option.none<A>)
 
 public ghost fun sequenceModel<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size): SequenceModel<A> #transparent =
     SequenceModel<A>(prefixValues(xs,length.toNat),length,n,{ i: Size -> liveElement(xs,length,i) },
-        occupiedPrefix(xs,length),prefixCriterion(xs,length),outsideCell(xs,length))
+        occupiedPrefix(xs,length),positionsAgree(xs,length,length.toNat,natLeReflexive(length.toNat)),
+        prefixCriterion(xs,length),outsideCell(xs,length))
 
 public theorem replaceComplete<A: Type>(items: List<A>,length: Size,i: Size,x: A,out: List<A>,
     changes: writesElement(items,length,i,x,out)):

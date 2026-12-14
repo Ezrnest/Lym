@@ -1,0 +1,127 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+import lym.collections.isSome
+import lym.collections.array.*
+
+public inductive class Update<A: Type,S: Type>(step: (S,A) -> S,output: (S,A) -> A,stops: (S,A) -> Bool): Type
+
+// Positions and state refer to the entry before any callbacks ran.
+public inductive class History<A: Type,S: Type>(at: Size -> Option<A>,initial: S,plan: Update<A,S>): Type
+
+public ghost fun afterVisits<A: Type,S: Type>(h: History<A,S>,k: Nat): S #transparent =
+    visits<A,S>(h.at,h.initial,h.plan.step,k)
+
+public ghost fun committedItem<A: Type,S: Type>(h: History<A,S>,j: Nat,value: Option<A>): Prop #transparent =
+    Exists<A,{ x: A -> And<h.at(Size(j)) == Option.some<A>(x),
+        And<h.plan.stops(afterVisits(h,j),x) == false,value == Option.some<A>(h.plan.output(afterVisits(h,j),x))>> }>
+
+public ghost fun committed<A: Type,S: Type>(h: History<A,S>,now: Size -> Option<A>,k: Nat): Prop #transparent =
+    And<(j: Nat) -> Lt<j,k> -> committedItem(h,j,now(Size(j))),
+        (j: Nat) -> natLe(k,j) -> now(Size(j)) == h.at(Size(j))>
+
+// The failing call has advanced the callback state but has not written its slot.
+public ghost fun interrupted<A: Type,S: Type>(h: History<A,S>,now: Size -> Option<A>,length: Size,state: S): Prop #transparent =
+    Exists<Nat,{ k: Nat -> And<Lt<k,length.toNat>,And<committed(h,now,k),
+        And<state == afterVisits(h,Nat.Succ(k)),
+            Exists<A,{ x: A -> And<h.at(Size(k)) == Option.some<A>(x),h.plan.stops(afterVisits(h,k),x) == true> }>>>> }>
+
+internal theorem noCommit<A: Type,S: Type>(h: History<A,S>): committed(h,h.at,Nat.Zero) by proof {
+    @have(empty, (j: Nat) -> Lt<j,Nat.Zero> -> committedItem(h,j,h.at(Size(j)))) {
+        @intro(j) @intro(live) when (live) {}
+    }
+    @have(same, (j: Nat) -> natLe(Nat.Zero,j) -> h.at(Size(j)) == h.at(Size(j))) {
+        @intro(j) @intro(live) @exact(refl)
+    }
+    @exact(And(empty,same))
+}
+
+internal theorem currentInput<A: Type,S: Type>(h: History<A,S>,now: Size -> Option<A>,i: Nat,
+    done: committed(h,now,i)): now(Size(i)) == h.at(Size(i)) by proof {
+    @destruct(done,And(_,suffix))
+    @exact(suffix(i,natLeReflexive(i)))
+}
+
+internal theorem commitNext<A: Type,S: Type>(h: History<A,S>,prior: Size -> Option<A>,now: Size -> Option<A>,
+    i: Nat,done: committed(h,prior,i),others: preservesOther<A>(prior,now,Size(i)),s: S,x: A,y: A,
+    input: h.at(Size(i)) == Option.some<A>(x),entry: s == afterVisits(h,i),
+    returned: y == h.plan.output(s,x),proceed: h.plan.stops(s,x) == false,wrote: now(Size(i)) == Option.some<A>(y)):
+    committed(h,now,Nat.Succ(i)) by proof {
+    @destruct(done,And(prefix,suffix))
+    @have(next, committedItem(h,i,now(Size(i)))) {
+        @have(normal, h.plan.stops(afterVisits(h,i),x) == false) { @rewriteBack(entry) @exact(proceed) }
+        @have(value, now(Size(i)) == Option.some<A>(h.plan.output(afterVisits(h,i),x))) {
+            @rewriteBack(entry) @rewriteBack(returned) @exact(wrote)
+        }
+        @exact(Exists(x,And(input,And(normal,value))))
+    }
+    @have(all, (j: Nat) -> Lt<j,Nat.Succ(i)> -> committedItem(h,j,now(Size(j)))) {
+        @intro(j) @intro(live)
+        when (natDecidableEq(j,i)) {
+            case Decidable.isTrue(here) => { @rewrite(here) @exact(next) }
+            case Decidable.isFalse(other) => {
+                @have(earlier, Lt<j,i>) {
+                    @exact(natLeBeforeSuccessor(Nat.Succ(j),i,live,{ eq -> other(natSuccInjective(j,i,eq)) }))
+                }
+                @rewrite(others(Size(j))({ eq -> other(eqSym(i,j,eq)) }))
+                @exact(prefix(j,earlier))
+            }
+        }
+    }
+    @have(rest, (j: Nat) -> natLe(Nat.Succ(i),j) -> now(Size(j)) == h.at(Size(j))) {
+        @intro(j) @intro(later)
+        @rewrite(others(Size(j))(separate(i,j,later)))
+        @exact(suffix(j,natLeTransitive(i,Nat.Succ(i),j,natLeStep(i,i,natLeReflexive(i)),later)))
+    }
+    @exact(And(all,rest))
+}
+
+internal theorem interruptAt<A: Type,S: Type>(h: History<A,S>,now: Size -> Option<A>,length: Size,
+    i: Nat,live: Lt<i,length.toNat>,done: committed(h,now,i),s: S,x: A,
+    input: h.at(Size(i)) == Option.some<A>(x),entry: s == afterVisits(h,i),stop: h.plan.stops(s,x) == true):
+    interrupted(h,now,length,h.plan.step(s,x)) by proof {
+    @have(next, h.plan.step(s,x) == afterVisits(h,Nat.Succ(i))) {
+        @exact(nextVisit<A,S>(h.at,h.initial,h.plan.step,i,x,s,input,entry))
+    }
+    @have(failed, h.plan.stops(afterVisits(h,i),x) == true) { @rewriteBack(entry) @exact(stop) }
+    @exact(Exists(i,And(live,And(done,And(next,Exists(x,And(input,failed)))))))
+}
+
+internal ghost fun readAt<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Size): Size -> Option<A> #transparent =
+    { i: Size -> liveElement(xs,count,i) }
+
+internal theorem missingVisit<A: Type,S: Type,n: Size>(h: History<A,S>,xs: Array<Option<A>,n>,count: Size,i: Nat,
+    done: committed(h,readAt(xs,count),i),live: Lt<i,count.toNat>):
+    (inside: Lt<i,n.toNat>) -> xs.getIndexed(Index<n>(Size(i),inside)) == Option.none<A> ->
+        occupied(count,h.at) -> False by proof {
+    @intro(inside) @intro(missing) @intro(full)
+    @have(gap, h.at(Size(i)) == Option.none<A>) {
+        @rewriteBack(currentInput(h,readAt(xs,count),i,done))
+        @have(absent, liveElement(xs,count,Size(i)) == Option.none<A>) {
+            @rewrite(liveCell(xs,count,Size(i),live))
+            @rewrite(slotRead(xs,i,inside))
+            @exact(missing)
+        }
+        @exact(absent)
+    }
+    @have(bad, Option.none<A>.isSome() == true) {
+        @rewriteBack(gap)
+        @exact(full(Size(i),live))
+    }
+    @have(absurd, false == true) { @exact(bad) }
+    when (absurd) {}
+}
+
+internal theorem preserveDensity<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Size,i: Size,x: A):
+    (inside: Lt<i.toNat,n.toNat>) -> Lt<i.toNat,count.toNat> ->
+    complete(prefixValues(xs,count.toNat),count) ->
+    complete(prefixValues(xs.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),count.toNat),count) by proof {
+    @intro(inside) @intro(live)
+    @exact(replaceComplete(prefixValues(xs,count.toNat),count,i,x,
+        prefixValues(xs.updatedIndexed(Index<n>(i,inside),Option.some<A>(x)),count.toNat),
+        writePosition(xs,count,i,x)(inside)(live)))
+}

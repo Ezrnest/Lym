@@ -74,6 +74,16 @@ Clients use the public logical properties `length` and `limit` to verify normal 
 
 The independent client proves that `countAll` adds the list length to any initial count. With the same traversal, `trace` prepends each item to a log, retaining duplicates. Starting at 7, the client gets 7 for an empty list and reads 11 through an alias after four visits. Neither [updating a different counter](../../tests/installed-toolchain/collections/array-list/RejectedVisitor.lym) nor [incrementing twice](../../tests/installed-toolchain/collections/array-list/RejectedStep.lym) establishes a single increment at each visit.
 
+### Interrupted in-place updates
+
+`mapInPlaceWith<S,plan>(state,issue,update)` checks each call against `#satisfies(updateContract<A,S>(plan,issue), state = state.value)`. The callback can read and write only the designated field. It updates that field, then either returns the replacement or throws the supplied exception according to the incoming state and item. Both exits preserve the length and storage identity. If every live slot was occupied on entry, all remain occupied.
+
+The [prefix proof](array-list/stdlib/lym/collections/arraylist/InPlace.lymx) computes the state after `k` successes from the original slots and initial state. Normal return commits every replacement. If the list was writable and all live slots were occupied, failure leaves some `k < length` successful replacements in order, preserving all slots from index `k` onward. The callback state includes the failing call and the exception is `issue` itself. A guarded traversal may instead block the update before any callback runs.
+
+The [client](array-list-client/src/app/Main.lym) rules out normal return on input `[10,20,30,40]` with a counter starting at zero and failure on call three. After catching the exception, `recover` proves its identity, a final count of 3 and contents `[11,21,30,40]`. An alias sees the same contents at runtime. Checks reject [a fresh exception](../../tests/installed-toolchain/collections/array-list/RejectedExceptionIdentity.lym), [a missing write](../../tests/installed-toolchain/collections/array-list/RejectedFailedWrite.lym), [a different counter](../../tests/installed-toolchain/collections/array-list/RejectedOtherState.lym), [an extra count](../../tests/installed-toolchain/collections/array-list/RejectedFailureCount.lym) and [a claimed write to the failed slot](../../tests/installed-toolchain/collections/array-list/RejectedFailedSlot.lym).
+
+The JVM probe checks the empty case, then first, middle and last failure and full success at lengths 1, 4, 257 and 4097. Each call reads one item and each success writes one. The loop copies no arrays and builds no lists. The static plan and history are absent from the method parameters.
+
 ### Query guarantees
 
 Both implementations of `size()` and the list's `capacity()` promise to terminate without throwing, keep the receiver private, read only its state and perform no writes. Each client's `count` reuses these guarantees. The list client also proves that reading the size preserves capacity without unfolding `capacityOf`.

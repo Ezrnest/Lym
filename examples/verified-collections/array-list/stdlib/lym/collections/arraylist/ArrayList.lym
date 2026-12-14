@@ -1,6 +1,8 @@
 package lym.collections.arraylist
 
 import lym.core.*
+import lym.program.computation.Signature
+import lym.program.semantics.StateContract
 import lym.logic.*
 import lym.math.nat.order.*
 import lym.math.nat.minus
@@ -432,7 +434,123 @@ private fun duplicate<A: Type,n: Size>(dst: MutableArray<Option<A>,n>,count: Siz
     }
 }
 
+public ghost fun updateSig<A: Type>(): Signature.{0} #transparent =
+    Signature.{0}(A,{ _: A -> A })
+
+public ghost fun updateContract<A: Type,S: Type>(plan: Update<A,S>,issue: RuntimeException):
+    StateContract<updateSig<A>(),S,RuntimeException> #transparent =
+    StateContract<updateSig<A>(),S,RuntimeException>(
+        { _ -> True },
+        { x,s,y,next -> next == plan.step(s,x) ∧ y == plan.output(s,x) ∧ plan.stops(s,x) == false },
+        { x,s,err,next -> next == plan.step(s,x) ∧ err == issue ∧ plan.stops(s,x) == true })
+
 public class VisitState<S: Type>(var value: S)
+
+private fun updateSlots<A: Type,n: Size,S: Type,plan: Update<A,S>>(slots: MutableArray<Option<A>,n>,count: Size,
+        state: VisitState<S>,issue: RuntimeException,
+        update: fun(x: A): A #terminating #throws RuntimeException #reads {state.value} #modifies {state.value}
+            #satisfies(updateContract<A,S>(plan,issue), state = state.value)): Unit #terminating #throws RuntimeException
+    #requires static { fits: natLe(count.toNat,n.toNat) }
+    #reads {slots,state.value} #modifies {slots,state.value}
+    #ensures { complete(prefixValues(old(slots.snapshot()),count.toNat),count) ->
+        complete(prefixValues(slots.snapshot(),count.toNat),count) }
+    #ensures throws { complete(prefixValues(old(slots.snapshot()),count.toNat),count) ->
+        complete(prefixValues(slots.snapshot(),count.toNat),count) }
+    #ensures throws { occupied(count,readAt(old(slots.snapshot()),count)) -> error == issue }
+    #ensures throws { occupied(count,readAt(old(slots.snapshot()),count)) ->
+        interrupted(History<A,S>(readAt(old(slots.snapshot()),count),old(state.value),plan),readAt(slots.snapshot(),count),count,state.value) }
+    #ensures { committed(History<A,S>(readAt(old(slots.snapshot()),count),old(state.value),plan),readAt(slots.snapshot(),count),count.toNat) }
+    #ensures { state.value == afterVisits(History<A,S>(readAt(old(slots.snapshot()),count),old(state.value),plan),count.toNat) } {
+    ghost val saved = slots.snapshot()
+    ghost val initial = state.value
+    ghost val history = History<A,S>(readAt(saved,count),initial,plan)
+    var i: Nat = Nat.Zero
+    var remaining: Nat = count.toNat
+    check { plus(remaining,i) == count.toNat } by proof { @exact(plusZeroRight(count.toNat)) }
+    check { committed(history,readAt(saved,count),i) } by proof { @exact(noCommit(history)) }
+    while (true)
+        #invariant { plus(remaining,i) == count.toNat }
+        #invariant { committed(history,readAt(slots.snapshot(),count),i) }
+        #invariant { complete(prefixValues(saved,count.toNat),count) ->
+            complete(prefixValues(slots.snapshot(),count.toNat),count) }
+        #invariant { state.value == afterVisits(history,i) }
+        #decreases { remaining } {
+        ghost val prior = remaining
+        ghost val current = slots.snapshot()
+        ghost val now = readAt(current,count)
+        ghost val s = state.value
+        val done = check { committed(history,now,i) } by proof { @assumption() }
+        val prev = check { s == afterVisits(history,i) } by proof { @assumption() }
+        when (remaining) {
+            case Zero => {
+                val end = check { plus(Nat.Zero,i) == count.toNat } by proof { @assumption() }
+                check { committed(history,now,count.toNat) } by proof { @rewriteBack(end) @exact(done) }
+                check { s == afterVisits(history,count.toNat) } by proof { @rewriteBack(end) @exact(prev) }
+                break
+            }
+            case Succ(k) => {
+                val same = check { plus(Nat.Succ(k),i) == count.toNat } by proof { @assumption() }
+                val live = check { Lt<i,count.toNat> } by proof { @exact(pendingIndex(count.toNat,i,k,same)) }
+                val inside = check { Lt<i,n.toNat> } by proof {
+                    @exact(natLeTransitive(Nat.Succ(i),count.toNat,n.toNat,live,fits))
+                }
+                val j = Index<n>(Size(i),inside)
+                val found = slots.getIndexed(j)
+                check { current.getIndexed(j) == found } by proof { @assumption() }
+                when (found) {
+                    case Option.none => {
+                        val missing = check { current.getIndexed(j) == Option.none<A> } by proof { @assumption() }
+                        check { occupied(count,history.at) -> False } by proof {
+                            @exact(missingVisit(history,current,count,i,done,live)(inside)(missing))
+                        }
+                        throw RuntimeException("empty slot")
+                    }
+                    case Option.some(item) => {
+                        val read = check { current.getIndexed(j) == Option.some<A>(item) } by proof { @assumption() }
+                        val input = check { history.at(Size(i)) == Option.some<A>(item) } by proof {
+                            @rewriteBack(currentInput(history,now,i,done))
+                            @exact(readCell(current,count,Size(i),item)(inside)(live)(read))
+                        }
+                        val index = i
+                        val out: A = try { update(item) } catch {
+                            case raised: RuntimeException => {
+                                val stop = check { plan.stops(s,item) == true } by proof { @assumption() }
+                                check { interrupted(history,now,count,plan.step(s,item)) } by proof {
+                                    @exact(interruptAt(history,now,count,index,live,done,s,item,input,prev,stop))
+                                }
+                                throw raised
+                            }
+                        }
+                        val output = check { out == plan.output(s,item) } by proof { @assumption() }
+                        val proceed = check { plan.stops(s,item) == false } by proof { @assumption() }
+                        check { plan.step(s,item) == afterVisits(history,Nat.Succ(i)) } by proof {
+                            @exact(nextVisit<A,S>(history.at,initial,plan.step,i,item,s,input,prev))
+                        }
+                        slots.setIndexed(j,Option.some<A>(out))
+                        ghost val changed = current.updatedIndexed(j,Option.some<A>(out))
+                        val dense = check { complete(prefixValues(saved,count.toNat),count) ->
+                            complete(prefixValues(current,count.toNat),count) } by proof { @assumption() }
+                        check { complete(prefixValues(saved,count.toNat),count) ->
+                            complete(prefixValues(changed,count.toNat),count) } by proof {
+                            @intro(full)
+                            @exact(preserveDensity(current,count,Size(i),out,inside,live,dense(full)))
+                        }
+                        check { committed(history,readAt(changed,count),Nat.Succ(i)) } by proof {
+                            @exact(commitNext(history,now,readAt(changed,count),i,done,
+                                writeOthers(current,count,Size(i),out)(inside),s,item,out,input,prev,output,proceed,
+                                wroteCell(current,count,Size(i),out)(inside)(live)))
+                        }
+                        check { plus(k,Nat.Succ(i)) == count.toNat } by proof { @exact(advanceIndex(count.toNat,i,k,same)) }
+                        i = Nat.Succ(i)
+                        remaining = k
+                        check { Lt<remaining,prior> } by proof { @exact(ltSucc(k)) }
+                        continue
+                    }
+                }
+            }
+        }
+    }
+}
 
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
     public ghost val allocation: Storage<A> = this.backing
@@ -440,6 +558,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     public ghost val limit: Size = capacityOf(this.backing)
     public ghost val contents: List<A> = prefixValues(storageData<A>(this.allocation).snapshot(),this.length.toNat)
     public ghost val at: Size -> Option<A> = { i: Size -> liveElement(storageData<A>(this.allocation).snapshot(),this.length,i) }
+    public ghost val unlocked: Prop = this.busy == false
     public ghost val dense: Prop = complete(this.contents,this.length)
     public ghost val model: SequenceModel<A> = sequenceModel(storageData<A>(this.allocation).snapshot(),this.length)
     public ghost val released: Size -> Prop = { end: Size ->
@@ -494,6 +613,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     // When the input is another list, growth must preserve the allocation
     // it selected on entry. Reuse the loaded store for the same owner.
     internal fun growReading(minimum: Size, other: ArrayList<A>): Unit #terminating
+        #ensures { this.unlocked }
         #ensures { storageData<A>(old(other.allocation)).snapshot() == old(storageData<A>(other.allocation).snapshot()) }
         #ensures { this.contents == old(this.contents) }
         #ensures throws { this.contents == old(this.contents) }
@@ -555,6 +675,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun reserve(minimum: Size): Unit #terminating
+        #ensures { this.unlocked }
         #ensures { this.contents == old(this.contents) }
         #ensures throws { this.contents == old(this.contents) }
         #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
@@ -607,6 +728,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun add(element: A): Unit #terminating
+        #ensures { this.unlocked }
         #ensures { this.length == old(this.length) + 1 }
         #ensures { old(this.dense) -> this.dense }
         #ensures { natLe(listSize(old(this.contents)),old(this.length).toNat) }
@@ -902,6 +1024,58 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         } else { throw RuntimeException("inconsistent capacity") }
     }
 
+    public fun mapInPlaceWith<S: Type,plan: Update<A,S>>(state: VisitState<S>,issue: RuntimeException,
+        update: fun(x: A): A #terminating #throws RuntimeException #reads {state.value} #modifies {state.value}
+            #satisfies(updateContract<A,S>(plan,issue), state = state.value)): Unit #terminating #throws RuntimeException
+        #reads {this,this.contents,state.value} #modifies {storageData<A>(this.allocation),state.value}
+        #ensures { this.unlocked }
+        #ensures throws { old(this.unlocked) -> this.unlocked }
+        #ensures { this.length == old(this.length) }
+        #ensures { old(this.dense) -> this.dense }
+        #ensures throws { old(this.dense) -> this.dense }
+        #ensures { this.allocation == old(this.allocation) }
+        #ensures throws { this.allocation == old(this.allocation) }
+        #ensures { committed(History<A,S>(old(this.at),old(state.value),plan),this.at,old(this.length).toNat) }
+        #ensures { state.value == afterVisits(History<A,S>(old(this.at),old(state.value),plan),old(this.length).toNat) }
+        #ensures throws { old(this.unlocked) -> old(this.dense) -> error == issue }
+        #ensures throws { old(this.unlocked) -> old(this.dense) ->
+            interrupted(History<A,S>(old(this.at),old(state.value),plan),this.at,old(this.length),state.value) }
+        #ensures throws { this.length == old(this.length) } {
+        val busy = this.busy
+        if (busy) {
+            val held = check { busy == true } by proof { @assumption() }
+            check { busy == false -> False } by proof {
+                @rewrite(held)
+                @intro(absurd) when (absurd) {}
+            }
+            throw RuntimeException("cannot modify a list during traversal")
+        }
+        val count = this.count
+        val store = this.backing
+        val slots = store.slots
+        ghost val saved = slots.snapshot()
+        check { complete(prefixValues(saved,count.toNat),count) -> occupied(count,readAt(saved,count)) } by proof {
+            @destruct(prefixCriterion(saved,count),And(forward,_))
+            @exact(forward)
+        }
+        if (count <= store.capacity) {
+            val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
+            val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
+                @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
+            }
+            updateSlots<A,store.capacity,S,plan>(slots,count,state,issue,update) using (fits = fits)
+        } else {
+            val small = check { sizeLessEqual(count,store.capacity) == false } by proof { @assumption() }
+            check { complete(prefixValues(saved,count.toNat),count) -> False } by proof {
+                @intro(full)
+                @exact(natLeSuccIrreflexive(store.capacity.toNat,natLeTransitive(Nat.Succ(store.capacity.toNat),
+                    count.toNat,store.capacity.toNat,natLeBoolFalseLt(count.toNat,store.capacity.toNat,small),
+                    fullFits(saved,count.toNat,full))))
+            }
+            throw RuntimeException("inconsistent capacity")
+        }
+    }
+
     public fun mapInPlace(f: fun(item: A): A #throws Exception): Unit #throws Exception {
         checkWritable(this.busy)
         val n = this.count
@@ -1171,6 +1345,7 @@ public fun withCapacity<A: Type>(capacity: Size): ArrayList<A> #nothrow #termina
     #ensures { result.length == 0 }
     #ensures { result.contents == List.nil<A> }
     #ensures { result.dense }
+    #ensures { result.unlocked }
     #ensures { result.limit == capacity } {
     val slots = makeMutableArray<Option<A>>(capacity,Option.none<A>)
     ghost val initial = slots.snapshot()
@@ -1183,6 +1358,7 @@ public fun empty<A: Type>(): ArrayList<A> #nothrow #terminating #reads {} #modif
     #ensures { result.length == 0 }
     #ensures { result.contents == List.nil<A> }
     #ensures { result.dense }
+    #ensures { result.unlocked }
     #ensures { result.limit == 0 } = withCapacity<A>(0)
 
 // A logical window follows the owner across backing-array replacements.
