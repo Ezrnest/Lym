@@ -198,3 +198,4 @@ class ProofAudit:
                 or paths is not None and dependency_lines != paths):
             raise RuntimeError(f"unexpected {stage} proof audit: {[line for line in lines if line not in rules]}")
         self.record(stage, **{stage: lines})
+        return dependency_lines

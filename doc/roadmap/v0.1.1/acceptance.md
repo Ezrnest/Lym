@@ -354,6 +354,20 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版 `--profile --case helpers --case measured --case members --jobs 3` 一次运行用时 24.35 秒，三项均通过。安装目录摘要 `2e1ea917a3f7036c9fa4fac9bc3019d2d1cf35c9988af0125b5efba5b37f697b`。客户证明、提供方定理和实现附件分别为 11,423、9,549、12,811 字节。客户首次检查、原会话复查、新进程恢复各用 1,424、2、1,352 毫秒，分别定型 1、0、0 条声明。客户证明加实现附件的完整复核用时 1.79 秒，峰值 RSS 460 MiB，无公理或不透明依赖。
 
+### 实现引用的外部证明
+
+[客户](../../../tests/installed-toolchain/worker-evidence/external/used/Prepared.lymx)只使用 `nested.entry`。准备阶段用到的[程序](../../../tests/installed-toolchain/worker-evidence/external/nested/Bump.lym)以私有引理 `reorder` 满足调用前提。引理引用独立发布的 [`laws.exchange`](../../../tests/installed-toolchain/worker-evidence/external/laws/Exchange.lymx)，通过命题外延性把两个析取方向的蕴含合成等式。三次检查的包公理都有 `propExt`。
+
+| 已交材料 | 待补依赖 | 签发方报告的公理 | 已核验部分使用的公理 |
+| --- | --- | --- | --- |
+| 客户证明 | `nested.caller` 的实现 | 计算入口报告 `propExt` | 无 |
+| 再交实现 | `laws.exchange` | 外部定理报告 `propExt` | 无 |
+| 再交原定理 | 无 | 无待核声明 | `propExt` |
+
+最后一条路径从客户证明经公开入口、实际工作体和 `reorder` 到达 `laws.exchange` 与 `propExt`。脚本要求中间两次检查使用相同的私有声明身份。缺少原定理时完整复核失败。同一包中同型的 `laws.other` 也无法补入。若没有工作体材料，客户证明并未直接引用 `laws.exchange`，单交此定理也会按无关材料拒绝。
+
+安装版 `--profile --case externalWorker --case helpers --case worker --jobs 3` 一次运行用时 31.52 秒，三项均通过。安装目录摘要与[共用证据记录](#定理与实现共用的证据)相同。`externalWorker` 的客户证明、实现与外部定理分别为 13,351、10,998、5,976 字节。客户首次检查、原会话复查、新进程恢复各用 1,332、4、1,290 毫秒。首次检查对客户和外延性包各定型一条声明，其余两次均无重新定型。完整复核为 2.10 秒，峰值 RSS 466 MiB。
+
 ## 三组数学项目
 
 ### 代数层级、子群与多项式策略

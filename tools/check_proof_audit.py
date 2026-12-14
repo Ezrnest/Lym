@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -144,6 +145,46 @@ def implementation_case(folder, provider_path, client_path, target, rejections, 
     return verify
 
 
+def external_worker_case(checker, record, *, profile=False):
+    """Only the worker body knows which third-party theorem justifies the static argument."""
+    project = IMPLEMENTATIONS / "external"
+    axiom = "lym.logic.extensionality.propExt"
+    target, law, other = "used.prepared", "laws.exchange", "laws.other"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+        with audit.issue() as issuer:
+            inputs, pin = issuer.publish("laws", project, ["laws/Exchange.lymx"], "laws", side="lemmas")
+            for name in (law, other):
+                issuer.export(name, inputs, pin)
+            shutil.rmtree(issuer.directory / "lemmas")
+            provider, owner = issuer.publish("nested", project, ["nested/Bump.lym"], dependencies=issuer.libraries)
+            check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, [
+                ("backwards", "exchange(n == 0, n == 1)", "exchange(n == 1, n == 0)", ["type mismatch"]),
+            ])
+            worker = issuer.export_worker("nested.caller", provider, owner)
+            shutil.rmtree(issuer.directory / "provider")
+            client = issuer.sources(project, "client", ["used/Prepared.lymx"], issuer.libraries)
+            issuer.export(target, client)
+        symbol = f"{worker}.$linkedEntry"
+        entry = f"dependency {target} -> nested.entry -> {symbol}"
+        audit.verify("clientOnly", target, package=[axiom], definitions=[symbol],
+                     required_workers=[worker], claims={symbol: [axiom]}, paths=[entry])
+        audit.reject("premature", target, [law], f"unrelated proof for '{law}'")
+        audit.reject("sameType", target, [other], f"unrelated proof for '{other}'", workers=[worker])
+        audit.reject("missingLaw", target, [], f"unverified external theorems: [{law}]", workers=[worker])
+        paths = audit.verify("implementationFirst", target, workers=[worker], required_workers=[worker],
+                             package=[axiom], pending={law: pin}, claims={law: [axiom]})
+        # The private identifier carries the issuer's source identity. The very same
+        # declaration must occur on the path extended by the independent proof.
+        path, = [line for line in paths if line.endswith(f" -> {law}")]
+        prefix = f"{entry} -> {worker} -> "
+        private = path.removeprefix(prefix).removesuffix(f" -> {law}")
+        if entry not in paths or not re.fullmatch(r"nested\.\$private[0-9a-f]+\.reorder", private):
+            raise RuntimeError(f"unexpected worker proof dependency: {paths}")
+        audit.verify("completeEvidence", target, [law], verified=[law], required_workers=[worker], workers=[worker],
+                     package=[axiom], actual=[axiom], paths=[f"{path} -> {axiom}", entry])
+
+
 def polynomial_case(checker, record, *, profile=False):
     # Each arithmetic step includes the same-publication lemmas used in its proof.
     shared = ("algebra.orderedSumSound", "algebra.evaluateSum")
@@ -280,6 +321,7 @@ CASES = {
     "finiteSets": finite_case,
     "polynomial": polynomial_case,
     "worker": worker_case,
+    "externalWorker": external_worker_case,
     "layouts": implementation_case("layouts", "nested/Workers.lym", "used/Client.lymx", "used.retained", [
         ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
         ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),
