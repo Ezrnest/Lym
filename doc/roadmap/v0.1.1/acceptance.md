@@ -260,6 +260,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版与 `retry`、`heuristic` 合跑 `--profile --jobs 3`，共 37.58 秒。首次检查、同会话复查、新进程恢复分别耗时 1,195、4、1,121 毫秒，客户声明定型次数为 5、0、0。移走库、策略、源码和缓存后，手写应用、搜索及两次策略调用各自仅需 7,112 字节的 `verified.certify` 补证。客户 `selected` 的附件为 13,503 字节，补证后完整复核 1.64 秒，无公理或待核项。
 
+### 从复合条件逐层推断函数
+
+`--case images` 的[规则](../../../tests/installed-toolchain/heuristic/stages/Image.lymx)从前提 `P(f(g(a)))` 证明这个条件以及三个分别关于 `i`、`j`、`k` 的存在命题。[客户](../../../tests/installed-toolchain/heuristic/client/Image.lymx)没有写出 `P`、`f` 和 `g`。匹配器从 `score(k) == goal` 取得 `P`，由 `score(two(j, j)) == goal` 取得复制输入的函数，再从 `two(label(i, v), label(i, v))` 确定配对函数。两个位置的输入必须一致。最后由具体条件取回 `a`。要求原始编号形如后继的 `afterZero` 不能用于任意编号。
+
+手写应用、规则搜索、[独立策略](../../../tests/installed-toolchain/heuristic/decide/Single.lymx)和载体为 `Type` 的策略客户都只需补交 `stages.image`。两次策略调用均只看到第二条规则，生成工作量分别为 3,817 和 3,753，输出各 121，执行各 343。[工具链测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/DependentRuleTest.kt)验证生成与执行上限各自少一都失败，另核对相同头部引出的错误内层猜测不会影响应用或重写。安装版还拒绝强用第一条规则、只改一处配对输入、两份副本取不同的值、换掉外层条件和提交另一项证据。
+
+与 `retry`、`schedule` 一同运行 `--profile --jobs 3`，共 37.20 秒。首次检查、会话内复查、新进程恢复分别 1,312、3、1,199 毫秒，客户声明定型次数为 6、0、0。移走源码、库和缓存后，用 7,590 字节的提供方附件补齐 16,185 字节的 `client.selected`，完整复核 1.80 秒，无公理和未核验依赖。
+
 ### 规则组的安装版记录
 
 加入显式组后重新运行 [Fold 验收](../../../tools/check_installed_toolchain.py)，移走提供方源码后的客户检查用时 1.09 秒，重放 `customer.groupedAppend` 用时 1.74 秒。用 `@solve()` 去掉显式选择后，检查器在原调用行报告没有可用证据。八个反例全部按预期拒绝。

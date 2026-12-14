@@ -1,0 +1,52 @@
+package client
+
+import lym.core.*
+import lym.logic.*
+import stages.*
+import decide.chooseOnly
+
+universe u
+
+public fun label<T: Type u>(n: Nat, v: T): Pair<Nat, T> #transparent = (n, v)
+public fun two<T: Type u>(x: T, y: T): List<T> #transparent = [x, y]
+
+public theorem manual<T: Type u>(
+    a: Nat, v: T, score: List<Pair<Nat, T>> -> Nat, goal: Nat,
+    h: score(two(label(a, v), label(a, v))) == goal):
+    And<score(two(label(a, v), label(a, v))) == goal,
+        And<Exists<Nat, { i: Nat -> score(two(label(i, v), label(i, v))) == goal }>,
+            And<Exists<Pair<Nat, T>, { j: Pair<Nat, T> -> score(two(j, j)) == goal }>,
+                Exists<List<Pair<Nat, T>>, { k: List<Pair<Nat, T>> -> score(k) == goal }>>>> by proof {
+    @apply(image)
+    @exact(h)
+}
+
+public theorem selected<T: Type u>(
+    a: Nat, v: T, score: List<Pair<Nat, T>> -> Nat, goal: Nat,
+    h: score(two(label(a, v), label(a, v))) == goal):
+    And<score(two(label(a, v), label(a, v))) == goal,
+        And<Exists<Nat, { i: Nat -> score(two(label(i, v), label(i, v))) == goal }>,
+            And<Exists<Pair<Nat, T>, { j: Pair<Nat, T> -> score(two(j, j)) == goal }>,
+                Exists<List<Pair<Nat, T>>, { k: List<Pair<Nat, T>> -> score(k) == goal }>>>> by proof {
+    @chooseOnly(images)
+}
+
+public theorem automatic<T: Type u>(
+    a: Nat, v: T, score: List<Pair<Nat, T>> -> Nat, goal: Nat,
+    h: score(two(label(a, v), label(a, v))) == goal):
+    And<score(two(label(a, v), label(a, v))) == goal,
+        And<Exists<Nat, { i: Nat -> score(two(label(i, v), label(i, v))) == goal }>,
+            And<Exists<Pair<Nat, T>, { j: Pair<Nat, T> -> score(two(j, j)) == goal }>,
+                Exists<List<Pair<Nat, T>>, { k: List<Pair<Nat, T>> -> score(k) == goal }>>>> by proof {
+    @solve(images)
+}
+
+public theorem higher(
+    a: Nat, v: Type, score: List<Pair<Nat, Type>> -> Nat, goal: Nat,
+    h: score(two(label(a, v), label(a, v))) == goal):
+    And<score(two(label(a, v), label(a, v))) == goal,
+        And<Exists<Nat, { i: Nat -> score(two(label(i, v), label(i, v))) == goal }>,
+            And<Exists<Pair<Nat, Type>, { j: Pair<Nat, Type> -> score(two(j, j)) == goal }>,
+                Exists<List<Pair<Nat, Type>>, { k: List<Pair<Nat, Type>> -> score(k) == goal }>>>> by proof {
+    @chooseOnly(images)
+}

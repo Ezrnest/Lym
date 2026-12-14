@@ -66,6 +66,41 @@ internal class BoundPatternTest {
         assertEquals(app(c, bound(0)), next.arguments.single())
     }
 
+    @Test fun anOuterPermutationRevealsBothInputsAndRetiresTheEarlierGuess() {
+        // Slots are P, F, x. Under the first binder compare P(F(x), F(i))
+        // with R(g(i,i), g(z,z)). Only the second occurrence P(j,k) = R(k,j)
+        // determines which actual belongs to each occurrence of F.
+        val r = LymTerm.Const(LName("R"))
+        val g = LymTerm.Const(LName("g"))
+        val z = LymTerm.Const(LName("z"))
+        fun call(f: LymTerm, x: LymTerm, y: LymTerm) = app(app(f, x), y)
+        fun both(first: LymTerm, second: LymTerm) = call(c, LymTerm.Pi(a, first), LymTerm.Pi(a, LymTerm.Pi(a, second)))
+        val pattern = both(call(bound(3), app(bound(2), bound(1)), app(bound(2), bound(0))),
+            call(bound(4), bound(1), bound(0)))
+        val actual = both(call(r, call(g, bound(0), bound(0)), call(g, z, z)), call(r, bound(0), bound(1)))
+        val predicate = LymTerm.Lam(a, LymTerm.Lam(a, call(r, bound(0), bound(1))))
+        val duplicate = LymTerm.Lam(a, call(g, bound(0), bound(0)))
+        var cost = 0
+        fun infer(scope: BoundPatternScope) = TelescopeInference(3, emptyList(), { cost++ }, boundPatterns = scope)
+        val first = BoundPatternScope { cost++ }
+        assertFalse(infer(first).match(pattern, actual, 3))
+        val outer = checkNotNull(first.retry())
+        assertEquals(predicate, outer.solution(0))
+        assertNull(outer.solution(1))
+        assertNull(outer.solution(2))
+        val firstCost = cost
+        assertFalse(infer(outer).match(pattern, actual, 3))
+        val inner = checkNotNull(outer.retry())
+        assertEquals(predicate, inner.solution(0))
+        assertEquals(duplicate, inner.solution(1))
+        assertNull(inner.solution(2))
+        assertTrue(cost > firstCost)
+        val solved = infer(inner)
+        assertTrue(solved.match(pattern, actual, 3))
+        assertEquals(listOf(predicate, duplicate, z), solved.arguments.toList())
+        assertNull(inner.retry())
+    }
+
     @Test fun recoveredArgumentsRespectDepthMissingInputsAndPartiallyAppliedHeads() {
         var cost = 0
         val scope = BoundPatternScope { cost++ }

@@ -94,11 +94,12 @@ internal class TelescopeInference(
                             if (arguments[slot] != null && arguments[slot] != function) return false
                             val inputs = boundPatterns.inputs(function, formalArguments.size, depth, actual) ?: return false
                             arguments[slot] = function
+                            var compatible = true
                             for (i in inputs.indices) {
                                 val input = inputs[i] ?: continue
-                                if (!match(formalArguments[i], input, arity, depth, source = source)) return false
+                                compatible = match(formalArguments[i], input, arity, depth, source = source) && compatible
                             }
-                            return true
+                            return compatible
                         }
                         val candidate = if (depth > 0) boundPatterns.candidate(depth, formalArguments, actual) else null
                         boundPatterns.application(slot, candidate)
@@ -113,17 +114,23 @@ internal class TelescopeInference(
                 if (actual !is LymTerm.App) return false
                 val (actualHead, actualArguments) = application(actual)
                 if (formalArguments.size != actualArguments.size) return false
-                val tentativeHead = (formalHead as? LymTerm.BVar)?.takeIf { it.index >= depth }
-                    ?.telescopeSlot(arity, depth)?.takeIf { it >= 0 && arguments[it] == null }
+                val variable = (formalHead as? LymTerm.BVar)?.takeIf { it.index >= depth }
+                    ?.telescopeSlot(arity, depth)?.takeIf { it >= 0 }
+                val tentativeHead = variable?.takeIf { arguments[it] == null }
                 // Only arguments to the same head describe corresponding telescope slots.
                 if (!match(formalHead, actualHead, arity, depth, source = source, head = true)) return false
                 val previousArguments = tentativeHead?.let { slot -> arguments.copyOf().also { it[slot] = null } }
                 val previousLevels = tentativeHead?.let { levels.keys.toSet() }
                 val previousConstraints = constraints
-                var compatible = true
-                for (i in formalArguments.indices) {
-                    compatible = match(formalArguments[i], actualArguments[i], arity, depth, source = source) && compatible
+                fun matchInputs(): Boolean {
+                    var compatible = true
+                    for (i in formalArguments.indices) {
+                        compatible = match(formalArguments[i], actualArguments[i], arity, depth, source = source) && compatible
+                    }
+                    return compatible
                 }
+                val compatible = if (boundPatterns != null && variable != null) boundPatterns.underTentativeHead(::matchInputs)
+                    else matchInputs()
                 if (!compatible && previousArguments != null) {
                     previousArguments.copyInto(arguments)
                     levels.keys.retainAll(checkNotNull(previousLevels))

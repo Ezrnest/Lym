@@ -15,18 +15,21 @@ internal class BoundPatternScope private constructor(
 
     private val domains = ArrayList<LymTerm?>()
     private var observations: MutableMap<Int, Occurrences>? = null
+    private var tentativeHeads = 0
 
+    private class Constraint(val value: LymTerm, val heads: Int)
     private class Occurrences {
-        var direct: LymTerm? = null
-        var abstracted: LymTerm? = null
+        var direct: Constraint? = null
+        var abstracted: Constraint? = null
         var needsInput = false
 
-        // A whole function fixes its actual syntax. An applied occurrence
-        // alone cannot choose between a named head and an explicit lambda.
-        fun retryWith(): LymTerm? = when {
-            needsInput -> direct ?: abstracted
-            abstracted != null -> direct
-            else -> null
+        fun retryWith(): Constraint? {
+            val whole = direct
+            val applied = abstracted
+            if (!needsInput && (whole == null || applied == null)) return null
+            // Among equally exposed constraints the whole function fixes its
+            // actual syntax, even if a named head would fit its applications.
+            return if (whole == null || applied != null && applied.heads < whole.heads) applied else whole
         }
     }
 
@@ -36,24 +39,43 @@ internal class BoundPatternScope private constructor(
     }
 
     fun direct(slot: Int, value: LymTerm) {
-        if (fixed.isEmpty() && (value is LymTerm.Lam || value is LymTerm.App)) occurrences(slot).direct = value
+        if (slot in fixed || value !is LymTerm.Lam && value !is LymTerm.App) return
+        val seen = occurrences(slot)
+        if (tentativeHeads <= (seen.direct?.heads ?: Int.MAX_VALUE)) seen.direct = Constraint(value, tentativeHeads)
     }
 
     fun application(slot: Int, candidate: LymTerm?) {
-        if (fixed.isNotEmpty()) return
+        if (slot in fixed) return
         val seen = occurrences(slot)
         if (candidate == null) seen.needsInput = true
-        else if (seen.abstracted == null) seen.abstracted = candidate
+        else if (tentativeHeads < (seen.abstracted?.heads ?: Int.MAX_VALUE)) {
+            seen.abstracted = Constraint(candidate, tentativeHeads)
+        }
     }
 
-    /** Retain only repeated function constraints. No ordinary argument or
-     * universe assignment survives a failed structural match. */
+    // Arguments aligned under a guessed head may be different after that
+    // function is learned. Do not commit these guesses alongside the head.
+    fun underTentativeHead(match: () -> Boolean): Boolean {
+        tentativeHeads++
+        return try {
+            match()
+        } finally {
+            tentativeHeads--
+        }
+    }
+
+    /** Fix the most exposed repeated functions together. Reconsider their
+     * arguments on a fresh pass, with no ordinary or universe assignments. */
     fun retry(): BoundPatternScope? {
         val seen = observations ?: return null
-        val solutions = buildMap {
-            for ((slot, use) in seen) use.retryWith()?.let { put(slot, it) }
+        val depth = seen.values.minOfOrNull { it.retryWith()?.heads ?: Int.MAX_VALUE } ?: return null
+        if (depth == Int.MAX_VALUE) return null
+        val solutions = fixed.toMutableMap()
+        for ((slot, use) in seen) {
+            val next = use.retryWith() ?: continue
+            if (next.heads == depth) solutions[slot] = next.value
         }
-        return if (solutions.isEmpty()) null else BoundPatternScope(solutions, charge)
+        return BoundPatternScope(solutions, charge)
     }
 
     fun solution(slot: Int): LymTerm? = fixed[slot]

@@ -275,15 +275,15 @@ internal class RuleApplicationMatcher(
 
     private val exposed = mutableMapOf<Pair<Prefix, Shape>, LymTerm>()
 
-    /** Retry at most once with functions learned from the very same occurrence.
-     * In particular a failed attempt cannot seed another member or rewrite site. */
+    /** Each retry fixes at least one previously unknown function in this
+     * occurrence. No assignment can seed another member or rewrite site. */
     fun matchOccurrence(count: Int, rule: RewriteRule, pattern: LymTerm, actual: LymTerm): TelescopeInference? {
-        fun attempt(scope: BoundPatternScope): TelescopeInference? {
+        var scope = BoundPatternScope(charge)
+        while (true) {
             val inference = TelescopeInference(count, rule.universeParameters, charge, boundPatterns = scope)
-            return inference.takeIf { it.match(pattern, actual, count) }
+            if (inference.match(pattern, actual, count)) return inference
+            scope = scope.retry() ?: return null
         }
-        val scope = BoundPatternScope(charge)
-        return attempt(scope) ?: scope.retry()?.let(::attempt)
     }
 
     fun open(rule: RewriteRule): Opened {

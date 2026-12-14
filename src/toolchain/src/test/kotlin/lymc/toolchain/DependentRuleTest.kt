@@ -9,8 +9,96 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.frontend.TacticLimits
 
 internal class DependentRuleTest : RuleQueryFixture() {
+    @Test fun recoveredFunctionsExposeTheArgumentsOfOtherRuleSlotsOneLayerAtATime() {
+        val inputs = listOf(publish("decide/Single.lymx"), publish("stages/Image.lymx"))
+        val client = copy("client/Image.lymx")
+        val original = client.readText()
+        fun check(limits: TacticLimits = TacticLimits()) = CompilationSession(limits, inputs).use { session ->
+            val traces = LogicObservations(recordTactics = true)
+            val checked = session.inspect(listOf(client), roots, traces)
+            for (name in listOf("manual", "selected", "automatic", "higher")) {
+                val target = LName("client.$name")
+                val replay = checked.selectExport(target.value).owner.replayDependencies(target)
+                assertEquals(setOf(LName("stages.image")), replay.opaqueTheorems)
+                assertEquals(emptySet(), replay.axioms)
+            }
+            checkNotNull(traces.tacticTrace)
+        }
+        val trace = check()
+        assertEquals(2, trace.size)
+        for (call in trace) {
+            assertEquals(listOf("matchRules", "apply", "assumption"), call.events.map { it.operation })
+            assertEquals(listOf("stages.image"), call.events.first().rules)
+            assertEquals(1, call.events.last().goalCount)
+        }
+        val generation = trace.maxOf { it.generation }
+        val execution = trace.maxOf { it.execution }
+        assertEquals(trace, check(TacticLimits(generation = generation, execution = execution)))
+        for (limit in listOf(TacticLimits(generation = generation - 1), TacticLimits(execution = execution - 1))) {
+            val failure = assertFailsWith<LogicDiagnostic> { check(limit) }
+            assertContains(failure.message.orEmpty(), "budget exhausted")
+        }
+        for ((before, after) in listOf(
+            "two(label(i, v), label(i, v))" to "two(label(i, v), label(a, v))",
+            "two(j, j)" to "two(j, label(a, v))",
+            "@apply(image)" to "@apply(afterZero)",
+        )) {
+            client.writeText(original.replaceFirst(before, after))
+            val failure = assertFailsWith<LogicDiagnostic> { check() }
+            assertContains(failure.message.orEmpty(), "does not match")
+        }
+    }
+
+    @Test fun aTentativeOuterHeadCannotFixTheWrongInnerFunction() {
+        val original = """
+            package stacked
+            import lym.core.*
+            import lym.logic.*
+            import lym.math.nat.*
+
+            private theorem carry(P: Nat -> Prop, f: Nat -> Nat, a: Nat, h: P(f(a))):
+                And<P(f(a)), And<Exists<Nat, { i: Nat -> P(f(i)) }>,
+                    Exists<Nat, { j: Nat -> P(j) }>>> by proof {
+                @exact(And(h, And(Exists<Nat, { i: Nat -> P(f(i)) }>(a, h),
+                    Exists<Nat, { j: Nat -> P(j) }>(f(a), h))))
+            }
+
+            public theorem twice(a: Nat, q: Nat -> Prop, g: Nat -> Nat, h: q(g(a))):
+                And<q(g(a)), And<Exists<Nat, { i: Nat -> q(g(i)) }>,
+                    Exists<Nat, { j: Nat -> q(g(j)) }>>> by proof {
+                @apply(carry)
+                @exact(h)
+            }
+
+            private theorem trim(P: Nat -> Prop, f: Nat -> Nat, a: Nat, rank: (Prop, Nat -> Prop, Nat -> Prop) -> Nat):
+                rank(P(f(a)), { i: Nat -> P(f(i)) }, { j: Nat -> P(j) }) + 0 ==
+                rank(P(f(a)), { i: Nat -> P(f(i)) }, { j: Nat -> P(j) }) by proof {
+                @exact(plusZeroRight(rank(P(f(a)), { i: Nat -> P(f(i)) }, { j: Nat -> P(j) })))
+            }
+            public theorem measured(a: Nat, q: Nat -> Prop, g: Nat -> Nat, rank: (Prop, Nat -> Prop, Nat -> Prop) -> Nat):
+                rank(q(g(a)), { i: Nat -> q(g(i)) }, { j: Nat -> q(g(j)) }) + 0 ==
+                rank(q(g(a)), { i: Nat -> q(g(i)) }, { j: Nat -> q(g(j)) }) by proof {
+                @rewrite(trim)
+                @exact(refl)
+            }
+        """.trimIndent()
+        val path = source("stacked/Images.lymx", original)
+        CompilationSession().use { session ->
+            val checked = session.check(listOf(path), roots)
+            for ((target, rule) in mapOf("twice" to "carry", "measured" to "trim")) {
+                val name = LName("stacked.$target")
+                val replay = checked.selectExport(name.value).owner.replayDependencies(name)
+                assertTrue(replay.certificates.keys.any { it.value.endsWith(".$rule") })
+            }
+            path.writeText(original.replace("j: Nat -> q(g(j)) }) +", "j: Nat -> q(g(g(j))) }) +"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(path), roots) }
+            assertContains(failure.message.orEmpty(), "pattern did not match")
+        }
+    }
+
     @Test fun repeatedPredicateApplicationsRecoverDependentWitnessesAndFilterEarlierRules() {
         val search = publish("decide/Single.lymx")
         val rule = publish("verified/Certify.lymx")

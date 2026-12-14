@@ -1,0 +1,26 @@
+package stages
+
+import lym.core.*
+import lym.logic.*
+
+universe u, v, w
+
+public theorem image<A: Type u, B: Type v, C: Type w>(
+    g: A -> B, f: B -> C, P: C -> Prop, a: A, h: P(f(g(a)))):
+    And<P(f(g(a))), And<Exists<A, { i: A -> P(f(g(i))) }>,
+        And<Exists<B, { j: B -> P(f(j)) }>, Exists<C, { k: C -> P(k) }>>>> by proof {
+    @exact(And(h, And(
+        Exists<A, { i: A -> P(f(g(i))) }>(a, h),
+        And(Exists<B, { j: B -> P(f(j)) }>(g(a), h), Exists<C, { k: C -> P(k) }>(f(g(a)), h)))))
+}
+
+public theorem afterZero<B: Type v, C: Type w>(
+    g: Nat -> B, f: B -> C, P: C -> Prop, a: Nat, h: P(f(g(Nat.Succ(a))))):
+    And<P(f(g(Nat.Succ(a)))), And<Exists<Nat, { i: Nat -> P(f(g(i))) }>,
+        And<Exists<B, { j: B -> P(f(j)) }>, Exists<C, { k: C -> P(k) }>>>> by proof {
+    @exact(And(h, And(
+        Exists<Nat, { i: Nat -> P(f(g(i))) }>(Nat.Succ(a), h),
+        And(Exists<B, { j: B -> P(f(j)) }>(g(Nat.Succ(a)), h), Exists<C, { k: C -> P(k) }>(f(g(Nat.Succ(a))), h)))))
+}
+
+public rulegroup images { afterZero, image }

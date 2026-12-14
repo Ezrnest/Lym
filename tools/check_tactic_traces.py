@@ -85,24 +85,41 @@ def check_dependent(checker, inputs, issuer, environment, record):
     record("witnesses", searchSeconds=elapsed, tacticTrace=traces)
 
 
-def check_repeated(checker, inputs, issuer, environment, record):
+def check_inferred(checker, inputs, issuer, environment, record, case, theorem, rejections):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     if len(traces) != 2 or not all(t["tactic"] == "chooseOnly" and t["result"] == "closed" for t in traces):
-        raise RuntimeError(f"unexpected repeated-predicate invocations: {traces}")
+        raise RuntimeError(f"unexpected {case} invocations: {traces}")
     for trace in traces:
         events = trace["events"]
         if ([e["operation"] for e in events] != ["matchRules", "apply", "assumption"]
-                or [e["rules"] for e in events[:2]] != [["verified.certify"]] * 2
+                or [e["rules"] for e in events[:2]] != [[theorem]] * 2
                 or events[2]["goalCount"] != 1):
-            raise RuntimeError(f"unexpected obligations for the recovered pair: {events}")
-    check_rejections(checker, inputs, issuer, environment, elapsed, [
+            raise RuntimeError(f"unexpected obligations for {case}: {events}")
+    check_rejections(checker, inputs, issuer, environment, elapsed, rejections)
+    record(case, searchSeconds=elapsed, tacticTrace=traces)
+
+
+def check_repeated(checker, inputs, issuer, environment, record):
+    check_inferred(checker, inputs, issuer, environment, record, "repeated", "verified.certify", [
         ("notSuccessor", "@apply(certify)", "@apply(following)", ["does not match"]),
         ("differentBody", "lookup(i, j) == value", "value == lookup(i, j)", ["does not match"]),
         ("wrongProof", "h: lookup(a, b) == value", "h: value == lookup(a, b)", ["type mismatch"]),
         ("differentType", "lookup(i, j) == Nat", "lookup(i, j) == Bool", ["expected one rule"]),
         ("wrongTypeProof", "h: lookup(a, b) == Nat", "h: lookup(a, b) == Bool", ["missing evidence"]),
     ])
-    record("repeated", searchSeconds=elapsed, tacticTrace=traces)
+
+
+def check_images(checker, inputs, issuer, environment, record):
+    check_inferred(checker, inputs, issuer, environment, record, "images", "stages.image", [
+        ("notSuccessor", "@apply(image)", "@apply(afterZero)", ["does not match"]),
+        ("inconsistentImage", "two(label(i, v), label(i, v))", "two(label(i, v), label(a, v))",
+         ["does not match"]),
+        ("inconsistentPair", "score(two(j, j))", "score(two(j, label(a, v)))", ["does not match"]),
+        ("wrongGoal", "k: List<Pair<Nat, Type>> -> score(k) == goal",
+         "k: List<Pair<Nat, Type>> -> score(k) == Nat.Succ(goal)", ["expected one rule"]),
+        ("otherProof", "h: score(two(label(a, v), label(a, v))) == goal",
+         "h: score(two(label(a, v), label(a, v))) == Nat.Succ(goal)", ["type mismatch"]),
+    ])
 
 
 def check_schedule(checker, inputs, issuer, environment, record):
