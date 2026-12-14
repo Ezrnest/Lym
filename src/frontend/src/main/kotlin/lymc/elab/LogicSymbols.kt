@@ -147,6 +147,7 @@ internal fun nominalMethodDeclaration(owner: ClassDecl, method: ClassMethod, uni
     val receiver = Param("this", receiverType, false, method.span)
     return function.copy(name = "${owner.name}.${method.name}", typeParams = owner.typeParams + function.typeParams,
         params = listOf(receiver) + function.params,
+        maintainsClassInvariant = owner.members.any { it is ClassFieldInitializer && it.invariant },
         parameterGroupSizes = function.parameterGroupSizes.mapIndexed { i, size -> if (i == 0) size + 1 else size },
         visibility = minOf(owner.visibility, function.visibility))
 }

@@ -16,6 +16,7 @@ import lymc.core.level
 import lymc.core.normalize
 import lymc.core.prop
 import lymc.core.weaken
+import lymc.core.withoutInnerBinders
 import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.EffectIterationResult
@@ -143,6 +144,7 @@ internal class ExitObservationProofs(
         }
     }
 
+    private val evidence = facts
     private val assumptions = facts.asReversed().map { proof -> proof to lazy(LazyThreadSafetyMode.NONE) {
         val localType = (proof as? LymTerm.BVar)?.let { scope.lookup(it.index)?.type?.weaken(it.index + 1) }
         localType ?: kernel.infer(scope, proof)
@@ -152,6 +154,25 @@ internal class ExitObservationProofs(
         Candidates().apply {
             val roots = assumptions.mapNotNull { (proof, type) -> add(proof, type.value) }
             roots.forEach(::split)
+            // Eliminate a preservation law only when the reached facts
+            // already prove its exact premise. Each rule fires at most once.
+            // Dropping the proof binder rules out dependent implications.
+            val remaining = ordered.filter { it.type is LymTerm.Pi }.toMutableList()
+            while (remaining.isNotEmpty()) {
+                val count = ordered.size
+                remaining.removeAll { fact ->
+                    val rule = fact.type as LymTerm.Pi
+                    val conclusion = rule.codomain.withoutInnerBinders(1) ?: return@removeAll true
+                    if (!kernel.isProposition(scope, rule.domain)) return@removeAll true
+                    val premise = reduce(rule.domain)
+                    val proof = byShape[shape(premise)].orEmpty().firstOrNull {
+                        it.type == premise || kernel.isTypeDefEq(scope, it.type, premise)
+                    }?.proof ?: return@removeAll false
+                    add(LymTerm.App(fact.proof, proof), conclusion)?.let(::split)
+                    true
+                }
+                if (ordered.size == count) break
+            }
         }
     }
 
@@ -354,6 +375,12 @@ internal class ExitObservationProofs(
                 val equations = if (includeLocalProofs) matching + local.byShape[shape].orEmpty() else matching
                 equalityChain(type, left, right, head.levels, equations, specialize)?.let { return it }
             }
+        }
+        if (reduced is LymTerm.Pi && kernel.isProposition(scope, reduced.domain)) {
+            val extended = ExitObservationProofs(kernel, scope.extend(reduced.nameHint, reduced.domain),
+                evidence.map { it.weaken(1) } + bound(0), includeLocalProofs)
+            val proof = extended.findProof(reduced.codomain) ?: return null
+            return LymTerm.Lam(reduced.domain, proof)
         }
         return if (originalConjuncts == null) application.andOperands()?.let(::split) else null
     }

@@ -24,9 +24,11 @@ internal fun elaborateNominalObservations(
     val fields = parameters.indices.filter { parameters[it].storage != NominalStorage.ARGUMENT }
     val start = source.bindings.size
     val slots = fields.withIndex().associate { (index, field) -> parameters[field].spelling to start + index }
+    val definitions = mutableMapOf<String, LymTerm>()
     val observed = LogicalHeapObservationScope(SirHeapPhase.EXIT) { expression, scope, _, _ ->
         val field = expression.member()?.takeIf { it.receiver.name()?.value == "this" }
         field?.let { slots[it.name] }?.let(scope::valueAt)
+            ?: field?.let { definitions[it.name] }?.weaken(scope.bindings.size - start - fields.size)
     }
     val scope = fields.foldIndexed(source) { depth, entry, field ->
         val parameter = parameters[field]
@@ -34,6 +36,11 @@ internal fun elaborateNominalObservations(
     }.copy(heapObservation = observed)
     return properties.map { property ->
         val field = property.field
+        if (property.invariant && (parameters.isEmpty() || parameters.any {
+                !it.privateToOwner || it.storage != NominalStorage.MUTABLE
+            })) {
+            throw LogicDiagnostic(field.span, "a class invariant needs closed private mutable storage")
+        }
         val visibility = field.visibilityIn(owner)
         if (visibility != Visibility.PRIVATE && visibility != owner.visibility) {
             throw LogicDiagnostic(field.span, "logical property '${field.name}' must be private or have the visibility of its class")
@@ -42,9 +49,10 @@ internal fun elaborateNominalObservations(
         val expected = type.weaken(fields.size)
         val body = terms.expr(property.value, scope, expected)
         kernel.checkTerm(scope.context, body, expected)
+        definitions[field.name] = body
         val (kept, actual) = compactHeapObservations(start, fields, listOf(body))
         NominalObservation(field.name, field.parameter.fieldVisibility == Visibility.PRIVATE,
-            kept, type, body.instantiateArguments(actual))
+            kept, type, body.instantiateArguments(actual), invariant = property.invariant)
     }
 }
 

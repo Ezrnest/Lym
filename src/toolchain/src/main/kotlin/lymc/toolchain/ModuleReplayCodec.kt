@@ -332,14 +332,17 @@ private fun ReplayWriter.nominalRecipe(recipe: NominalClassRecipe) {
 
 internal fun ReplayWriter.observations(properties: List<NominalObservation>) = values(properties) {
     writeString(it.spelling)
-    writeBoolean(it.privateToOwner)
+    // The two original flag bytes continue to encode ordinary logical properties.
+    writeByte((if (it.privateToOwner) 1 else 0) + (if (it.invariant) 2 else 0))
     values(it.inputs, ::writeInt)
     term(it.type)
     term(it.body)
 }
 
 internal fun ReplayReader.observations(): List<NominalObservation> = values {
-    NominalObservation(readRequiredString(), flag(), values(::index), term(), term())
+    val name = readRequiredString()
+    val flags = readUnsignedByte().also { require(it in 0..3) }
+    NominalObservation(name, flags and 1 != 0, values(::index), term(), term(), invariant = flags and 2 != 0)
 }
 
 private fun ReplayReader.nominalRecipe(tag: CandidateTag): NominalClassRecipe {

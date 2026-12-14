@@ -23,6 +23,7 @@ import lymc.core.leq
 import lymc.core.level
 import lymc.core.max
 import lymc.core.normalize
+import lymc.core.prop
 import lymc.core.succ
 import lymc.core.substituteParams
 import lymc.core.termDependencies
@@ -137,6 +138,7 @@ class CheckedNominalClass internal constructor(
     observationLayout: List<CheckedNominalField> = fields,
 ) {
     val observations: List<NominalObservation> = java.util.List.copyOf(observations)
+    internal val invariants = observations.filter { it.invariant }.sortedBy { it.privateToOwner }
     val fields: List<CheckedNominalField> = java.util.List.copyOf(fields)
     internal val storedFields: List<CheckedNominalField> = java.util.List.copyOf(inheritedFields + fields)
     internal val parentInitializers: Set<LName> = java.util.Set.copyOf(parentInitializers)
@@ -571,6 +573,11 @@ private fun installNominalLayout(
         val names = parameters.mapTo(hashSetOf()) { it.spelling }
         for (observation in observations) {
             val label = observation.spelling
+            if (observation.invariant && (observation.type != prop() || opaqueConstructor == null ||
+                    parameters.isEmpty() || parameters.any { kernel.isTypeBinding(context, it.type) } ||
+                    !referenceOnly && parameters.any { !it.privateToOwner || it.storage != NominalStorage.MUTABLE })) {
+                reject("class invariant '$label' needs a proposition over closed private mutable storage")
+            }
             if (label.isBlank() || label.any { it in ".$/" || it.isWhitespace() || it.isISOControl() } || !names.add(label)) {
                 reject("invalid or duplicate logical property '$label'")
             }

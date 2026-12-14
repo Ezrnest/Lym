@@ -42,7 +42,7 @@ data class NominalParameter(
  * binds the selected fields in input order. It has no executable slot. */
 class NominalObservation(
     val spelling: String, val privateToOwner: Boolean, inputs: List<Int>,
-    val type: LymTerm, val body: LymTerm,
+    val type: LymTerm, val body: LymTerm, val invariant: Boolean = false,
 ) {
     val inputs: List<Int> = java.util.List.copyOf(inputs)
 }

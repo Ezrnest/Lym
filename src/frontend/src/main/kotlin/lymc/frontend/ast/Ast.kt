@@ -126,6 +126,8 @@ data class FunDecl(
     val decisionFor: DecisionAnnotation? = null,
     val isExtensionProperty: Boolean = false,
     val mayReferenceSelf: Boolean = true,
+    /** Set when a member must account for both exits of its public exception carrier. */
+    val maintainsClassInvariant: Boolean = false,
     override val reads: FootprintClause? = null,
     override val modifies: FootprintClause? = null,
     override val noEscape: List<NoEscapeClause> = emptyList(),
@@ -309,7 +311,9 @@ sealed interface ClassMember {
     val span: SourceSpan
 }
 
-data class ClassFieldInitializer(val field: ClassField, val value: Expr) : ClassMember {
+data class ClassFieldInitializer(
+    val field: ClassField, val value: Expr, val invariant: Boolean = false,
+) : ClassMember {
     override val span: SourceSpan get() = this.field.span
 }
 

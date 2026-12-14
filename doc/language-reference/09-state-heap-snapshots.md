@@ -134,6 +134,35 @@ public fun setThenGet<A: Type>(c: Box<A>, value: A): A #nothrow
 
 只读调用可以保持由多个字段计算得到的观察。若 `size()` 承诺 `#modifies {}`，客户可以据此证明另一属性 `limit = capacityOf(backing)` 保持。检查器先证明本次接收者的 `backing` 没有变化，再用等式逐项替换同一函数的参数。此推导无需展开 `capacityOf` 的定义。换用另一对象的字段，或放宽允许写入的位置，就需要额外证据。见[跨库的复合观察](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)。
 
+### 封闭类的具名不变式
+
+在无继承、主构造参数全为私有可变字段的类中，`#invariant` 给需要维护的命题命名。省略可见性时仅声明类可见。定义可以引用字段或先前定义的逻辑属性。公开名称可以在客户的规格中使用。
+
+```lym
+public class PairCell(private var left: Nat, private var right: Nat) {
+    public ghost val first: Nat = this.left
+    public #invariant aligned { this.first == this.right }
+
+    public fun reset(n: Nat): Unit #nothrow {
+        this.left = n
+        this.right = n
+    }
+}
+
+public fun make(n: Nat): PairCell #nothrow #ensures { result.aligned } {
+    val c = PairCell(n,n)
+    val alias = c
+    alias.reset(Nat.Succ(n))
+    return c
+}
+```
+
+构造的静态前提把初始化实参代入每条命题，包括私有命题。客户需要证明这些前提，不能调用未检查的原始分配操作。公开接口保留匿名的初始化条件，私有不变式的名字和方法恢复证明留在实现内。公开类的初始化前提只能依赖公开声明。初始化证据擦除，不生成额外的条件判断或字段。
+
+对每条不变式 `P`，方法分别证明正常和语言异常出口的 `P(入口) → P(出口)`。`#nothrow` 的异常出口已由自己的证明排除。客户使用保持定理时仍需给出同一对象在相应入口的事实。例如上面的初始事实来自 `PairCell(n,n)`。凭一个普通形参的类型不能直接断言其当前状态。
+
+可以分步修改接收者。上例在第一次写入后暂时失去同步，第二次写入后恢复。异常处理及 `finally` 也按清理后的真实出口检查。当前限制对参与不变式的字段只经本方法的 `this` 写入。核验还会阻止在修改期间可能观察打开状态的调用。不同接收者、提前返回、异常漏修和绕过构造入口的重放见[不变式回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalInvariantTest.kt)。
+
 ### 公开逻辑属性与入口判定
 
 若公开属性直接等于一个私有可变字段，且字段类型不依赖类的参数或宇宙变量，普通前提可以在需要判定时读取该值。例如以下方法在每次调用时按当前上界检查，别名写入后不能沿用旧的判定结果。

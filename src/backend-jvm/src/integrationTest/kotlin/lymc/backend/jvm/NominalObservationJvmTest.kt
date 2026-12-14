@@ -81,6 +81,64 @@ class NominalObservationJvmTest {
         withJvmFixture(application) { assertEquals("[1, 42, 17]", it.display()) }
     }
 
+    @Test fun constructionProofsEraseAndCleanupRestoresTheReceiverOnFailure() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("paired").createDirectories().resolve("Pair.lym")
+        provider.writeText("""
+            package paired
+            import lym.core.*
+
+            public class PairCell(private var left: Nat, private var right: Nat) {
+                public ghost val first: Nat = this.left
+                public #invariant aligned { this.first == this.right }
+                private #invariant hidden { this.right == this.left }
+                public fun put(n: Nat, fail: Bool): Unit {
+                    this.left = n
+                    try {
+                        if (fail) { throw RuntimeException("early") }
+                    } finally {
+                        this.right = n
+                    }
+                }
+                public fun reset(n: Nat): Unit #nothrow {
+                    this.left = n
+                    this.right = n
+                }
+                public fun current(): Nat #nothrow = this.left
+            }
+
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("pair.jar"),
+            listOf("paired.PairCell.reset", "paired.PairCell.current", "paired.PairCell.put"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("clients").createDirectories().resolve("Main.lym")
+        client.writeText("""
+            package clients
+            import lym.core.*
+            import paired.PairCell
+            public fun make(n: Nat): PairCell #nothrow #ensures {result.aligned} {
+                val c = PairCell(n,n)
+                val alias = c
+                alias.reset(Nat.Succ(n))
+                return c
+            }
+            public fun main(): Nat #nothrow {
+                val c = make(3)
+                return try {
+                    c.put(17,true)
+                    0
+                } catch { case caught: RuntimeException => c.current() }
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("clients.main"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("17", it.display()) }
+    }
+
     @Test fun aLogicalProjectionDoesNotGrantAccessToProviderStorage() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("sealedstate").createDirectories().resolve("Vault.lym")

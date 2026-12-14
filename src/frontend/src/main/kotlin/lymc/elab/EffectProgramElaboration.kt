@@ -859,14 +859,15 @@ internal fun elaborateEffectBody(
     val heapProof = EffectHeapProofElaborator(terms, kernel, ::checkedField, indexedObject,
         { context, type -> nominalArraySlot(context, null, type) }, pendingCalls)
     val exceptional = declaration.contracts.filterIsInstance<ExceptionalEnsures>()
-    val postCarrier = exceptional.firstOrNull()?.let { clause ->
-        if (declaration.noThrow) throw LogicDiagnostic(clause.span, "#nothrow cannot declare #ensures throws")
+    val invariantExit = declaration.span.takeIf { declaration.maintainsClassInvariant && !declaration.noThrow }
+    val postCarrier = (exceptional.firstOrNull()?.span ?: invariantExit)?.let { span ->
+        if (declaration.noThrow) throw LogicDiagnostic(span, "#nothrow cannot declare #ensures throws")
         val runtime = LymTerm.Const(LName("lym.core.RuntimeException"))
         prepared.declaredExceptions.fold(runtime) { carrier, error ->
-            joinFailureCarriers(carrier, LymTerm.Const(error), { exceptionLineage(it.name) }, clause.span)
+            joinFailureCarriers(carrier, LymTerm.Const(error), { exceptionLineage(it.name) }, span)
         }.also { carrier ->
             if (knownCarrier != null && knownCarrier != carrier) {
-                throw LogicDiagnostic(clause.span, "#ensures throws needs the public exception carrier for the worker")
+                throw LogicDiagnostic(span, "#ensures throws needs the public exception carrier for the worker")
             }
         }
     }

@@ -1706,7 +1706,10 @@ class InstallationTransaction internal constructor(
             LymTerm.App(type, bound(parameters.size + generics.lastIndex - index))
         }
         if (name != owner.name.child("\$construct") || !source.noThrow || source.pure || source.access != null ||
-            source.postconditions.isNotEmpty() || source.arguments.requirements.isNotEmpty() ||
+            source.postconditions != owner.initializationPosts(source.arguments) || source.arguments.entryObservations.isNotEmpty() ||
+            source.arguments.requirements.any { it.runtime != null || it.name != null } ||
+            source.arguments.requirements.take(owner.invariants.size) != owner.initializationRequirements() ||
+            !owner.referenceOnly && source.arguments.requirements.size != owner.invariants.size ||
             source.callSignature.contextParameters.isNotEmpty() || source.returnType != result ||
             source.universeParameters != owner.referenceConstructor.levels.map { (it as CoreLevel.Param).id } ||
             source.arguments.typeParameters.map { it.type } != generics.map { it.type } ||
@@ -1744,7 +1747,9 @@ class InstallationTransaction internal constructor(
 
     fun queryEffectNominalConstructor(ownerName: LName): NominalConstructorCall? {
         ensureOpen()
-        val owner = findNominalClass(ownerName)?.takeIf { it.referenceOnly || it.indexed && !bundledPrelude } ?: return null
+        val owner = findNominalClass(ownerName)?.takeIf {
+            it.referenceOnly || it.indexed && !bundledPrelude || it.invariants.isNotEmpty()
+        } ?: return null
         val name = checkNotNull(owner.opaqueConstructor)
         val signature = checkNotNull(findEffectCall(name))
         return NominalConstructorCall(signature, owner.constructor.parameters.map { it.spelling })
@@ -3059,6 +3064,7 @@ class InstallationTransaction internal constructor(
         virtualMember: Pair<LName, PublishedVirtualMethod>? = null,
         constructorOwner: LName? = null,
         terminating: Boolean = false,
+        privatePostCount: Int = 0,
     ): EffectProofs = submit {
         if (definition.trusted || definition.value == null || definition.transparency != CoreTransparency.TRANSPARENT) {
             throw CoreKernelException("program '${sir.name}' requires a reducible checked body")
@@ -3333,6 +3339,9 @@ class InstallationTransaction internal constructor(
         for (site in terminators.filterIsInstance<SirEffectTerminator.AllocateObject>()) {
             if (site in runtimeAllocations && site in allocations) {
                 throw CoreKernelException("signed failure allocation must belong to one runtime guard")
+            }
+            if (constructorOwner != site.owner && findNominalClass(site.owner)?.invariants?.isNotEmpty() == true) {
+                throw CoreKernelException("construction of '${site.owner}' requires its checked invariant premises")
             }
             val failureLayout = runtimeAllocations[site]
             if (failureLayout == null && (site.nominalType.maxLooseBVarIndex >= 0 || site.nominalType.maxUniverseParameterId >= 0)) {
@@ -3932,7 +3941,7 @@ class InstallationTransaction internal constructor(
         // independently of what the callback will do when invoked.
         val localFactoryCompletion = !exported && group == null && linkedWorkers.directlyReturnedCallback() != null
         val provesTermination = terminating || localFactoryCompletion
-        val source = CheckedEffectInterface(kernel, sir, body, noThrow, access, postconditions,
+        val source = CheckedEffectInterface(kernel, sir, body, noThrow, access, postconditions.dropLast(privatePostCount),
             terminating = provesTermination, exceptions = declaredErrors, errorBound = publicErrorBound)
         fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess): CheckedAccessPolicy {
             val owner = memberOwner.takeUnless { exported }
@@ -5103,8 +5112,8 @@ class InstallationTransaction internal constructor(
     ) {
         val indexed = bundledPrelude && name == IndexedObjectOperand.preludeName
         val constructorCandidate = name.child("\$construct").takeIf {
-            indexed || exported && !declaresVirtualSlots && recipe.mutableOnly && recipe.parameters.isNotEmpty() &&
-                recipe.parameters.all { it.privateToOwner } &&
+            indexed || (exported || recipe.observations.any { it.invariant }) && !declaresVirtualSlots &&
+                recipe.mutableOnly && recipe.parameters.isNotEmpty() && recipe.parameters.all { it.privateToOwner } &&
                 kernel.isEffectStaticParameterTelescope(recipe.typeParameters)
         }
         val owner = installNominalClassLayout(name, recipe, exported, declaresVirtualSlots, constructorCandidate, indexed)
@@ -5120,13 +5129,14 @@ class InstallationTransaction internal constructor(
                 (kernel.whnf(context, kernel.infer(context, it)) as LymTerm.Sort).level.normalize()
             }
             val (sir, definition) = nominalConstructorWorker(
-                constructor, allocation, parameters, recipe.universeParameters, parameterSorts,
+                constructor, allocation, parameters, recipe.universeParameters, parameterSorts, owner.initializationRequirements(),
             )
             installEffectProgram(sir, definition, exported = false, noThrow = true, access = null,
-                postconditions = emptyList(), supplied = null, constructorOwner = owner.name, terminating = indexed)
+                postconditions = owner.initializationPosts(sir.arguments), supplied = null, constructorOwner = owner.name,
+                terminating = indexed || owner.invariants.isNotEmpty())
             val source = effectPrograms.getValue(constructor).sourceInterface
             checkNominalConstructorSignature(owner, source)
-            checkPublicEffectInterface(constructor, source)
+            if (exported) checkPublicEffectInterface(constructor, source)
         }
     }
 
@@ -5241,8 +5251,18 @@ class InstallationTransaction internal constructor(
                     if (sir.name != workerName || definition.name != workerName) {
                         throw CoreKernelException("member '$memberName' differs from its class declaration")
                     }
-                    installEffectProgram(sir, definition, member.exported, noThrow, access, postconditions, supplied, owner,
-                        normalExitSearch, loopWorkers, virtualMember = slot?.let { memberName to it }, terminating = terminating)
+                    val conditions = owner.invariantPosts(sir, noThrow)
+                    try {
+                        installEffectProgram(sir, definition, member.exported, noThrow, access,
+                            postconditions + conditions.map { it.claim }, supplied, owner, normalExitSearch, loopWorkers,
+                            virtualMember = slot?.let { memberName to it }, terminating = terminating,
+                            privatePostCount = conditions.count { it.property.privateToOwner })
+                    } catch (failure: EffectPostconditionException) {
+                        val condition = conditions.getOrNull(failure.index - postconditions.size) ?: throw failure
+                        val exit = if (condition.claim.exit == SirPostExit.RETURNED) "normal" else "exceptional"
+                        throw CoreKernelException("member '$memberName' cannot restore class invariant '${condition.property.spelling}' " +
+                            "on $exit exit: ${failure.message}")
+                    }
                 }
                 try {
                     build(scope).also {

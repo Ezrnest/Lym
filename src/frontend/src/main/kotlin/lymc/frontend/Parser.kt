@@ -1062,7 +1062,15 @@ class Parser private constructor(
                     if (intrinsic != null && !checkKeyword("fun")) {
                         diagnostics.error("@intrinsic applies to a class method", intrinsic.span)
                     }
-                    if (checkKeyword("val") || checkKeyword("var") ||
+                    if (specificationName()?.text == "invariant") {
+                        advanceSpecification()
+                        val spelling = expectIdentifier("class invariant name")
+                        val condition = parseBracedExpr()
+                        val span = SourceSpan(memberStart, previousOrCurrent().span.end)
+                        val parameter = Param(spelling, TypeAst.Sort(SortName.PROP, span), isGhost = true, span,
+                            fieldVisibility = memberVisibility ?: Visibility.PRIVATE)
+                        members += ClassFieldInitializer(ClassField(parameter, mutable = false), condition, invariant = true)
+                    } else if (checkKeyword("val") || checkKeyword("var") ||
                         checkKeyword("ghost") && (peek(1).isKeyword("val") || peek(1).isKeyword("var"))) {
                         val parameter = parseClassParameter(setOf("=", "}", ";"), inBody = true, memberStart, memberVisibility)
                         expectSymbol("=")
