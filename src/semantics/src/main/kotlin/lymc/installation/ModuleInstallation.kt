@@ -416,6 +416,7 @@ class CheckedModule private constructor(
     private val ruleGroups: Map<LName, List<LName>>,
     internal val imports: List<CheckedModule>,
     private val interfaceImports: Set<LName>?,
+    private val deploymentSupport: Set<LName>,
 ) {
     val kernelRules: List<String> get() = checked.environment.primitiveRuleIds
 
@@ -459,10 +460,14 @@ class CheckedModule private constructor(
 
     /** Includes checked private and generated declarations needed to track ownership at publication. */
     fun ownsDeclaration(name: LName): Boolean {
+        if (name in deploymentSupport) return false
         if (name in effectPrograms || name in recordAccessors || name in ruleGroups) return true
         val declaration = checked.environment.lookup(name) ?: return false
         return imports.none { it.checked.environment.lookup(name) === declaration }
     }
+
+    private fun externalDeclaration(name: LName): Boolean =
+        name in deploymentSupport || imports.any { it.checked.environment.lookup(name) != null }
 
     /** Inspect a source declaration's checked facts without replaying its proof or exposing a body. */
     fun localDeclarationEvidence(name: LName): CheckedDeclarationEvidence? {
@@ -621,7 +626,7 @@ class CheckedModule private constructor(
 
     fun publicationProjection(identifyWorker: ((List<WorkerDeclaration>) -> String)? = null): ModuleInterfaceProjection {
         val owned = checked.environment.allDeclarations().mapNotNullTo(linkedSetOf()) { declaration ->
-            declaration.name.takeUnless { name -> imports.any { it.checked.environment.lookup(name) != null } }
+            declaration.name.takeUnless(::externalDeclaration)
         }
         val publishedClasses = nominalClasses.values.filter { it.name in exports }.map { it to it.publicLayout() }
         val constructorNames = publishedClasses.mapNotNullTo(hashSetOf()) { it.second.opaqueConstructor }
@@ -894,12 +899,21 @@ class CheckedModule private constructor(
         WorkerTypes(checked.environment, nominalClasses.values, exports, ghostParameters, constructorParameters, ::ownsDeclaration)
     }
 
+    internal val workerFamilyMembers: Set<LName> by lazy {
+        buildSet {
+            for (family in checked.environment.allInductives()) {
+                if (!ownsDeclaration(family.name)) continue
+                workerTypes.family(family.name)?.let { addAll(it.members) }
+            }
+        }
+    }
+
     private fun workerDeclarations(
         target: LName, entry: lymc.core.DeclarationShape, deployed: Set<CheckedModule> = emptySet(),
     ): List<WorkerDeclaration> {
         val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
         return checked.environment.workerDeclarations(entry, roots, certificates, workerTypes, programs, effectPrograms, exports) { name ->
-            imports.any { it.checked.environment.lookup(name) != null } || deployed.any { it.ownsDeclaration(name) }
+            externalDeclaration(name) || deployed.any { it.ownsDeclaration(name) }
         }
     }
 
@@ -954,8 +968,8 @@ class CheckedModule private constructor(
         val external = links.modules.filterNot { it.name in selection.publishedTogether }
         val rebuilt = image.logicalEntry(symbol, type, external)
         if (links.modules.isNotEmpty()) {
-            val checker = if (external.size == links.modules.size) replay.checked.copy() else image.kernel
-            checker.checkDeclaration(rebuilt.declaration)
+            if (external.size == links.modules.size) rebuilt.checkIn(replay.checked.copy())
+            else image.kernel.checkDeclaration(rebuilt.declaration)
         }
         val body = entry.value
         if (!type.sameStructure(entry.type) || rebuilt.exposesRequest != (body != null) ||
@@ -1222,7 +1236,8 @@ class CheckedModule private constructor(
                     buildMap {
                         for (dependency in imports) putAll(dependency.constructorParameters)
                         putAll(tx.constructorParameters)
-                    }, java.util.Map.copyOf(tx.tacticImplementations), java.util.Map.copyOf(tx.ruleGroups), imports, visibleImports)
+                    }, java.util.Map.copyOf(tx.tacticImplementations), java.util.Map.copyOf(tx.ruleGroups), imports, visibleImports,
+                    java.util.Set.copyOf(tx.deploymentSupport))
             } finally {
                 tx.close()
             }
@@ -1441,6 +1456,7 @@ class InstallationTransaction internal constructor(
     private var open = true
     private var checking = false
     internal val exports = linkedSetOf<LName>()
+    internal val deploymentSupport = linkedSetOf<LName>()
     internal val certificates = linkedMapOf<LName, LymTerm>()
     internal val programs = linkedMapOf<LName, ProgramBinding>()
     internal val publishedPureCalls = linkedMapOf<LName, ImportedPureCall>()
@@ -1478,7 +1494,8 @@ class InstallationTransaction internal constructor(
         val symbol = name.child("\$linkedEntry")
         val program = findEffectProgram(name) ?: return null
         if (snapshot.environment.lookup(symbol) == null) {
-            snapshot.checkDeclaration(linkedEntryDefinition(name, symbol)?.declaration ?: return null)
+            val entry = linkedEntryDefinition(name, symbol, snapshot) ?: return null
+            entry.checkIn(snapshot)
         }
         val declared = checkNotNull(snapshot.environment.lookup(symbol))
         val expected = when (program) {
@@ -1491,12 +1508,12 @@ class InstallationTransaction internal constructor(
         return symbol
     }
 
-    private fun linkedEntryDefinition(name: LName, symbol: LName): LogicalEffectEntry? {
+    private fun linkedEntryDefinition(name: LName, symbol: LName, scope: LymKernel): LogicalEffectEntry? {
         val program = findEffectProgram(name) as? CheckedEffectProgram ?: return null
         val type = program.logicalEntryType() ?: return null
         if (program.virtualMethod != null) return null
         val deployed = resolveWorker?.let { CheckedModule.sourceDeployment(program, ::findEffectProgram, it) }.orEmpty()
-        val image = CheckedModule.dispatchImage(program, kernel, deployed, kernel::implementationKernel,
+        val image = CheckedModule.dispatchImage(program, scope, deployed, scope::implementationKernel,
             { findEffectProgram(it) as? CheckedEffectProgram }, { findRecordAccessor(it)?.accessor })
         return image.logicalEntry(symbol, type, deployed)
     }
@@ -2685,9 +2702,9 @@ class InstallationTransaction internal constructor(
             val owner = linkedEntryOwner(reference) ?: continue
             if (kernel.environment.lookup(reference) == null) {
                 if (findEffectProgram(owner) == null || !referenceVisible(owner)) rejectInvisibleReference(owner)
-                val entry = linkedEntryDefinition(owner, reference)
+                val entry = linkedEntryDefinition(owner, reference, kernel)
                     ?: throw CoreKernelException("no checked linked entry for '$owner'")
-                kernel.checkDeclaration(entry.declaration)
+                deploymentSupport.addAll(entry.checkIn(kernel))
                 recordName(reference, false)
                 // Only an actual checked request is an equation in a selected public logical view.
                 (if (entry.exposesRequest) equations else opaque).add(reference)
@@ -5507,6 +5524,7 @@ class InstallationTransaction internal constructor(
             decisions.putAll(child.decisions)
             ghostParameters.putAll(child.ghostParameters)
             localNames.addAll(child.localNames)
+            deploymentSupport.addAll(child.deploymentSupport)
             virtualWorkerNames.addAll(child.virtualWorkerNames)
             visibleNames.addAll(child.localNames)
             fileOpaque.addAll(child.opaque)

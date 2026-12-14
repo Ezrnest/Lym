@@ -18,6 +18,7 @@ import kotlin.test.assertTrue
 import lymc.artifact.ArtifactIdentity
 import lymc.cli.check.runLogic
 import lymc.cli.check.runMaintenance
+import lymc.core.CoreInterfaceEntry
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.UncheckedConstructor
@@ -117,6 +118,14 @@ class ProofAuditTest {
     }
 
     @Test fun workerEvidenceLinksSeparateReleasesOnlyWithTheirExplicitImplementations() {
+        checkSeparateReleases("linked")
+    }
+
+    @Test fun workerEvidenceRebuildsPrivateTypesOnlyForTheOwningDeployment() {
+        checkSeparateReleases("private-types")
+    }
+
+    private fun checkSeparateReleases(origin: String) {
         val fixtures = tests.resolve("installed-toolchain/worker-evidence")
         val libraries = mutableListOf<String>()
         val selected = mutableMapOf<String, WorkerAttachment>()
@@ -131,7 +140,7 @@ class ProofAuditTest {
         fun deploy(symbol: String, path: String, workers: List<String>): List<String> {
             val module = symbol.substringBefore('.')
             val input = source("provider/${path.substringAfter('/')}", fixtures.resolve(path))
-            if (module == "origin") {
+            if (module == "origin" && origin == "linked") {
                 Files.writeString(input, Files.readString(input)
                     .replace("Nat.Succ(n)", "up(n)")
                     .replace("public fun advance", """
@@ -139,6 +148,15 @@ class ProofAuditTest {
                         private fun up(n: Nat): Nat #nothrow = shift(n)
                         public fun advance
                     """.trimIndent()))
+            }
+            if (module == "middle" && origin == "private-types") {
+                // Two entries use the same private family in the same file. The
+                // second check must neither redeclare it nor re-export the first.
+                Files.writeString(input, Files.readString(input) + """
+
+                    public fun once(n: Nat): Nat #nothrow = advance(n)
+                    public ghost fun other(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = once(n)
+                """.trimIndent())
             }
             if (module == "outer") {
                 Files.writeString(input, Files.readString(input) + """
@@ -152,6 +170,11 @@ class ProofAuditTest {
             val publish = listOf("publish", "--output", library.toString()) + source
             command(publish + workers)
             val pin = ArtifactIdentity.file(library).hex
+            val surface = assertNotNull(PublishedLogicLibrary.read(LogicLibraryInput(library, pin))
+                .contents.modules.getValue(module).surface)
+            assertTrue(surface.core.none { it is CoreInterfaceEntry.Inductives })
+            assertEquals(if (origin == "private-types" && module == "middle") 2 else 1,
+                surface.core.filterIsInstance<CoreInterfaceEntry.Signature>().count { it.name.value.endsWith(".\$linkedEntry") })
             maintain(listOf("export-worker", symbol, "--output", file.toString(), "--publication", pin) + source + workers)
             selected[symbol] = WorkerAttachment.read(ProofInput(file, ArtifactIdentity.file(file).hex))
             if (module == "outer") export("outer.issued", source + workers)
@@ -176,10 +199,16 @@ class ProofAuditTest {
             libraries.addAll(listOf("--library", library.toString(), pin))
             return listOf("--with-worker", file.toString(), ArtifactIdentity.file(file).hex)
         }
-        val advance = deploy("origin.advance", "linked/origin/Advance.lym", emptyList())
+        val advance = deploy("origin.advance", "$origin/origin/Advance.lym", emptyList())
         val twice = deploy("middle.twice", "deployment/middle/Repeat.lym", advance)
         val caller = deploy("outer.caller", "deployment/outer/Direct.lym", twice + advance)
-        assertEquals(3, selected.getValue("origin.advance").steps.size)
+        val implementation = selected.getValue("origin.advance")
+        if (origin == "linked") assertEquals(3, implementation.steps.size)
+        else {
+            val families = implementation.steps.mapNotNull { it.candidate as? DeclarationCandidate.Inductive }
+            assertEquals(listOf("Box", "Path"), families.map { it.replayName.value.substringAfterLast('.') })
+            assertTrue(families.none { it.exported })
+        }
         assertEquals(1, selected.getValue("middle.twice").steps.size)
         assertEquals(1, selected.getValue("outer.caller").steps.size)
         val client = source("client/used/Prepared.lymx", fixtures.resolve("linked/used/Prepared.lymx"))
@@ -197,6 +226,13 @@ class ProofAuditTest {
         for (worker in selected.values) assertContains(report, "verifiedWorker ${worker.target} publication=${worker.publication.hex}")
         assertContains(maintain(verify + caller + advance, 1), "missing implementation of '$intermediate'")
         assertContains(maintain(verify + caller + twice, 1), "missing implementation of '$leaf'")
+        if (origin == "private-types") {
+            val changed = implementation.copy(steps = implementation.steps.drop(1)
+                .mapIndexed { index, step -> step.copy(declaration = index) })
+            val file = Files.write(root.resolve("missing-type.lymworker"), changed.encode())
+            val incomplete = listOf("--with-worker", file.toString(), ArtifactIdentity.file(file).hex)
+            assertContains(maintain(verify + caller + twice + incomplete, 1), "Box")
+        }
         val issued = root.resolve("outer.issued.lymproof")
         val own = listOf("verify-proof", "outer.issued", issued.toString(), ArtifactIdentity.file(issued).hex, "--complete")
         assertReport(maintain(own + caller + twice + advance), "", "outer.issued")

@@ -200,6 +200,15 @@ def deployment_case(checker, record, *, profile=False):
 
 def separate_deployment_case(checker, record, *, profile=False):
     """Each issuer sees only the preceding public files and explicitly pinned code."""
+    deployed_callers(checker, record, "linked", profile)
+
+
+def private_deployment_case(checker, record, *, profile=False):
+    """Two issuers use the same private data family through the leaf implementation."""
+    deployed_callers(checker, record, "private-types", profile)
+
+
+def deployed_callers(checker, record, origin, profile):
     target = "used.prepared"
     linked = IMPLEMENTATIONS / "linked"
     deployment = IMPLEMENTATIONS / "deployment"
@@ -210,14 +219,23 @@ def separate_deployment_case(checker, record, *, profile=False):
                 module = name.split(".")[0]
                 code = [arg for symbol in implementations for arg in ("--with-worker", *audit.workers[symbol])]
                 inputs, pin = issuer.publish(module, fixtures, [source], module, dependencies=[*issuer.libraries, *code])
+                if origin == "private-types" and module == "middle":
+                    check_rejections(checker, inputs, issuer.directory, issuer.environment, audit.elapsed, [
+                        ("hiddenInCaller", "import origin.advance", "import origin.advance\nimport origin.Box", ["Box"]),
+                    ])
                 worker = issuer.export_worker(name, inputs, pin)
                 shutil.rmtree(issuer.directory / "provider")
                 return worker
 
-            leaf = publish("origin.advance", linked, "origin/Advance.lym")
+            leaf = publish("origin.advance", IMPLEMENTATIONS / origin, "origin/Advance.lym")
             middle = publish("middle.twice", deployment, "middle/Repeat.lym", [leaf])
             outer = publish("outer.caller", deployment, "outer/Direct.lym", [middle, leaf])
             client = issuer.sources(linked, "customer", ["used/Prepared.lymx"], issuer.libraries)
+            if origin == "private-types":
+                check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
+                    ("hiddenInClient", "import outer.entry", "import outer.entry\nimport origin.Path", ["Path"]),
+                    ("wrongPreparation", "prepare)(to)", "prepare)(Nat.Succ(to))", ["type mismatch"]),
+                ])
             issuer.export(target, client)
 
         verify_deployment(audit, target, outer, middle, leaf)
@@ -534,6 +552,7 @@ CASES = {
     "linkedWorker": linked_worker_case,
     "deployment": deployment_case,
     "separateDeployment": separate_deployment_case,
+    "privateDeployment": private_deployment_case,
     "specializedDeployment": specialized_deployment_case,
     "layouts": implementation_case("layouts", "nested/Workers.lym", "used/Client.lymx", "used.retained", [
         ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),

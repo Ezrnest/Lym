@@ -62,8 +62,6 @@ internal fun ImportedEffectCall.logicalEntryType(declared: LymTerm, exception: (
     return logicalEntryType(sourceInterface, error)
 }
 
-internal data class LogicalEffectEntry(val declaration: UncheckedDeclaration, val exposesRequest: Boolean)
-
 /** The same checked dispatch image supplies registration terms to execution and proof checking. */
 internal class EffectDispatchImage(
     val entry: CheckedEffectProgram,
@@ -281,42 +279,9 @@ internal class EffectDispatchImage(
         }
         val value = request ?: linked(body.result, body.program)
         val raw = domains.foldRight(value, LymTerm::Lam)
-        val closed = if (external.isEmpty()) raw else closeDeployment(type, raw, external)
-        val declaration = UncheckedDeclaration(name, type, closed)
-        return LogicalEffectEntry(declaration, exposesRequest = request != null)
-    }
-
-    /** Inline only the checked code missing from the author's public imports. The
-     * resulting entry must still typecheck there, without installing any private names. */
-    private fun closeDeployment(type: LymTerm, raw: LymTerm, external: Collection<CheckedModule>): LymTerm {
-        val active = mutableMapOf<LName, UncheckedDeclaration>()
-        val closed = mutableMapOf<LName, UncheckedDeclaration>()
-        val pending = ArrayDeque<LName>()
-        fun visit(body: LymTerm) {
-            for (name in termDependencies(body, null)) {
-                if (name in closed || publication.environment.lookup(name) != null || external.none { it.ownsDeclaration(name) }) continue
-                if (name in active) reject("cyclic private deployment equation '$name'")
-                pending.addLast(name)
-            }
-        }
-        visit(raw)
-        while (pending.isNotEmpty()) {
-            val name = pending.removeLast()
-            if (name in closed) continue
-            val ready = active.remove(name)
-            if (ready != null) {
-                closed[name] = ready.copy(value = checkNotNull(ready.value).substituteConstants(closed))
-                continue
-            }
-            val declaration = external.firstNotNullOfOrNull { it.workerEquation(name) }
-                ?: reject("cannot close private deployment reference '$name'")
-            active[name] = declaration
-            pending.addLast(name)
-            visit(checkNotNull(declaration.value))
-        }
-        val result = raw.substituteConstants(closed)
-        if (!kernel.isDefEq(CoreContext.empty, type, raw, result)) reject("closing a deployment changes the checked computation")
-        return result
+        val declaration = UncheckedDeclaration(name, type, raw)
+        return if (external.isEmpty()) LogicalEffectEntry(declaration, exposesRequest = request != null)
+        else closeDeployment(kernel, publication, declaration, external)
     }
 
     // Keep the observable request and any immediate return under its actual reply binder.

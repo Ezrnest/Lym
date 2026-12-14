@@ -128,6 +128,8 @@ lymc publish --module middle --source-root "$src" --output middle.lymlib \
 
 导出中间层的实现时沿用以上选择，并用 `--publication` 指定中间层的发布摘要。外层源码需要同时选择底层和中间层的库与实现。只引用公开入口的客户证明照常选择库，不传实现。重复、无关或发布身份不符的实现会被拒绝。带实现的源码检查不复用或写出普通源码模块缓存。
 
+`privateDeployment` 在三个独立发布中复核[使用私有记录和递归类型的工作体](../tests/installed-toolchain/worker-evidence/private-types/origin/Advance.lym)。底层声明随底层实现检查，中间层与客户都不能直接导入。复核还覆盖漏交中间实现、漏交底层实现和倒序提交。[检查记录](../doc/roadmap/v0.1.1/acceptance.md#跨发布调用中的私有归纳类型)
+
 `specializedDeployment` 进一步要求外部实现能在两个层级实例化[同一个私有全函数](../tests/installed-toolchain/worker-evidence/specialized/origin/Advance.lym)，并检查工作体的静态证据。先补齐实现时，仍须列出 `laws.exchange` 所属的发布。补入这条定理后，报告才沿私有引理列出实际使用的 `propExt`。详见[复核记录](../doc/roadmap/v0.1.1/acceptance.md#跨发布调用中的私有泛型函数和证明)。
 
 `polynomial` 分别发布策略与代数库，检查十二次 `@ring` 调用及四个反例。`sharedParents`、`inheritedParent` 和 `roundTrip` 单独核对共享父路径、自动取得加法字典和从父结构重建原值的证明。抽象与自然数客户的平方展开式都只需补入 `algebra.agree`、`algebra.normalizedAdd`、`algebra.normalizedMul`。每次补入一份时核对剩余依赖和已复核引理，共享的插入排序引理在最终报告中只出现一次。

@@ -1,0 +1,21 @@
+package origin
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+universe u
+
+private inductive class Box<A: Type u>(value: A): Type u
+private inductive class Path<A: Type u>: Type u {
+    case start(seed: Box<A>): Path<A>
+    case next(prefix: Path<A>): Path<A>
+}
+private inductive class Unused(value: Nat): Type
+
+private fun finish(path: Path<Nat>): Nat #total = when (path) {
+    case Path.start(box) => box.value
+    case Path.next(prefix) => Nat.Succ(finish(prefix))
+}
+
+public fun advance(n: Nat): Nat #nothrow = finish(Path.next<Nat>(Path.start<Nat>(Box<Nat>(n))))
+public ghost fun begin(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = advance(n)
