@@ -94,6 +94,30 @@ public fun advance(c: Counter): Nat #nothrow
 
 当前支持无继承的封闭类，定义须在给定字段值时独立成立。引用不保存为字段的构造实参、递归引用属性本身、执行带效果的程序或在定义中使用 `old` 都会被拒绝。私有属性仅在所属类内可见。[堆版本、可见性与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt) · [独立客户和 JVM 布局](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)
 
+### 私有存储的公开观察
+
+具有私有可变字段的封闭类可以把观察写入公开后件。下面的 `Box` 允许客户证明先写入再读取会得到刚写入的值。
+
+```lym
+public class Box<A: Type>(private var stored: A) {
+    public ghost val current: A = this.stored
+    public fun put(value: A): Unit #nothrow #ensures { this.current == value } {
+        this.stored = value
+    }
+    public fun get(): A #nothrow #ensures { result == old(this.current) } = this.stored
+}
+
+public fun setThenGet<A: Type>(c: Box<A>, value: A): A #nothrow
+    #ensures { result == value } {
+    c.put(value)
+    return c.get()
+}
+```
+
+`put` 的出口正好是 `get` 的入口。若将 `get` 的保证改为 `result == this.current`，则只知道读取结果等于出口时的观察。客户缺少证据排除 `get` 写入其他值，无法再证明 `setThenGet` 的后件。
+
+公开属性的定义和依赖位置参与接口核验。对于全部由私有可变字段组成的类，客户根据构造参数和已公开的观察重建逻辑布局，仍通过提供方的构造和方法访问对象。客户不能读写 `stored`，不能为 `current` 赋值，也不能在运行时直接返回 `current`。公开透明观察会公开相应的数学关系，不能用来保密其定义。当前不支持任意改变这些关系或构造参数的兼容替换。
+
 ### 方法自身的类型参数
 
 普通类的非虚方法可以声明独立的类型参数。给定 `Box<A: Type>` 和方法 `choose<B: Type>(fallback: B, f: fun(A): B #throws Exception, take: Bool): B #throws Exception`，当 `flags` 的类型是 `Box<Bool>` 时，`flags.choose<Nat>(0,{ b -> if (b) 7 else 1 },true)` 固定 `A = Bool`、`B = Nat`。点号调用从接收者推断类参数，显式类型实参只对应方法自身的参数。普通实参和预期结果能确定方法参数时可省略它们。不能重复传入接收者的类型参数，也不能在同一方法中重用类参数名。[类型推断、拒绝与执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/PartialIndexedStateJvmTest.kt)

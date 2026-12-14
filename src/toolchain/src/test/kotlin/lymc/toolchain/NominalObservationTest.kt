@@ -102,6 +102,85 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun aGenericClientUsesOnlyTheTimeOfObservationPromisedByTheGetter() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Box.lym")
+        val source = """
+            package cells
+            public class Box<A: Type>(private var stored: A) {
+                public ghost val current: A = this.stored
+                public fun put(value: A): Unit #nothrow #ensures { this.current == value } { this.stored = value }
+                public fun get(): A #nothrow #ensures { result == old(this.current) } = this.stored
+            }
+        """.trimIndent()
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Client.lym")
+        client.writeText("""
+            package use
+            import cells.Box
+            public fun setThenGet<A: Type>(c: Box<A>, value: A): A #nothrow #ensures { result == value } {
+                c.put(value)
+                return c.get()
+            }
+        """.trimIndent())
+        fun publish(name: String, text: String): LogicLibraryInput {
+            val header = root.resolve("$name.lymlib")
+            provider.writeText(text)
+            val abi = CompilationSession().use { it.publishInterface(listOf(provider), listOf(providerRoot), header) }
+            Files.delete(provider)
+            return LogicLibraryInput(header, abi.sha256)
+        }
+        val entry = publish("entry", source)
+        val exitOnly = publish("exit", source.replace("old(this.current)", "this.current"))
+        val box = assertNotNull(PublishedLogicLibrary.read(entry).contents.modules.getValue("cells").surface)
+            .nominalClasses.single()
+        assertNotNull(box.opaqueConstructor)
+        assertEquals(listOf(lymc.sir.NominalStorage.ARGUMENT), box.fields.map { it.storage })
+        CompilationSession(listOf(entry)).use { compiler ->
+            val proof = compiler.check(listOf(client), listOf(clientRoot)).selectExport("use.setThenGet")
+            assertEquals(emptySet(), proof.owner.replayDependencies(proof.name).axioms)
+        }
+        CompilationSession(listOf(exitOnly)).use { compiler ->
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertContains(failure.message.orEmpty(), "#ensures")
+        }
+        assertFailsWith<LogicDiagnostic> { publish("exposed", source.replace("old(this.current)", "old(this.stored)")) }
+    }
+
+    @Test fun aSnapshotAfterACallNeedsTheCompletionContract() {
+        val file = root.resolve("sealedstate").createDirectories().resolve("Vault.lym")
+        val source = """
+            package sealedstate
+            import lym.core.*
+            public class Vault(private var stored: Nat,private var untouched: Nat) {
+                public ghost val current: Nat = this.stored
+                public ghost val next: Nat = Nat.Succ(this.stored)
+                public fun tick(): Nat #terminating #nothrow #ensures { this.current == old(this.next) }
+                    #ensures { result == this.current } {
+                    this.stored = Nat.Succ(this.stored)
+                    return this.stored
+                }
+            }
+            public fun count(c: Vault): Nat #nothrow #ensures { c.current == Nat.Succ(old(c.next)) }
+                #ensures { result == c.current } {
+                val alias = c
+                ghost val before = c.current
+                alias.tick()
+                check { c.current == Nat.Succ(before) }
+                return c.tick()
+            }
+
+            public fun main(): Nat #nothrow = count(Vault(4,17))
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(source)
+            compiler.check(listOf(file), listOf(root))
+            file.writeText(source.replace("#terminating ", ""))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "#terminating")
+        }
+    }
+
     @Test fun propertiesAreCheckedOnReplayAndChangingJustTheEquationInvalidatesClients() {
         val file = root.resolve("model").createDirectories().resolve("Box.lym")
         val source = """

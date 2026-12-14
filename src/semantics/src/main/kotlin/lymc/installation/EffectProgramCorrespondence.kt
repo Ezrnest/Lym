@@ -541,6 +541,7 @@ internal fun checkEffectProgramCorrespondence(
     slotAt: (CoreContext, NominalFieldName, LymTerm) -> NominalArraySlotOperand? = { _, _, _ -> null },
     indexedSlotAt: (CoreContext, LymTerm) -> NominalArraySlotOperand? = { _, _ -> null },
     indexedAt: (CoreContext, LymTerm) -> IndexedObjectOperand? = { _, _ -> null },
+    proofObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     entryObservationFieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = fieldAt,
     ghostParametersOf: (LName) -> Set<Int>,
     loopWorkers: List<PartialLoopWorkerCandidate> = emptyList(),
@@ -572,7 +573,7 @@ internal fun checkEffectProgramCorrespondence(
     fun reject(reason: String): Nothing =
         throw CoreKernelException("program correspondence for '${sir.name}': $reason")
 
-    val observationLayouts = HeapObservationLayouts(fieldAt, indexedAt)
+    val observationLayouts = HeapObservationLayouts(proofObservationFieldAt, indexedAt)
     val needsEntryFields = purePrograms.values.any { it.signature.observedFields.isNotEmpty() } ||
         callees.values.any { it.arguments.entryObservations.isNotEmpty() } ||
         directCalls.values.any { it.arguments.entryObservations.isNotEmpty() } ||

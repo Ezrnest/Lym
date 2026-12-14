@@ -29,6 +29,7 @@ import lymc.core.termDependencies
 import lymc.core.type
 import lymc.core.universeParam
 import lymc.core.weaken
+import lymc.signature.NominalFieldName
 import lymc.signature.preludeName
 import lymc.sir.EffectCore
 import lymc.sir.NominalClassRecipe
@@ -133,6 +134,7 @@ class CheckedNominalClass internal constructor(
     inheritedFields: List<CheckedNominalField> = emptyList(),
     val referenceProtocol: ReferenceProtocol? = null,
     observations: List<NominalObservation> = emptyList(),
+    observationLayout: List<CheckedNominalField> = fields,
 ) {
     val observations: List<NominalObservation> = java.util.List.copyOf(observations)
     val fields: List<CheckedNominalField> = java.util.List.copyOf(fields)
@@ -187,6 +189,26 @@ class CheckedNominalClass internal constructor(
             it.fields.forEach { field -> add(field.getter.name) }
         }
     }
+
+    /** Property slots never participate in source lookup, access permissions
+     * or machine field requests. The proof reads the original field key. */
+    internal fun observationName(index: Int): NominalFieldName {
+        val parameter = constructor.parameters[index]
+        val spelling = if (referenceOnly || parameter.privateToOwner) "\$observed$index" else parameter.spelling
+        return NominalFieldName(name, spelling)
+    }
+
+    internal val projectionFields: Map<NominalFieldName, CheckedNominalField> = buildMap {
+        for (property in observations) for (index in property.inputs) {
+            val parameter = constructor.parameters[index]
+            if ((referenceOnly || parameter.privateToOwner) && parameter.storage != NominalStorage.STABLE) {
+                put(observationName(index), observationLayout.single { it.spelling == parameter.spelling })
+            }
+        }
+    }
+
+    internal val publicProjectionFields: Set<NominalFieldName> = observations.asSequence()
+        .filterNot { it.privateToOwner }.flatMap { it.inputs }.map(::observationName).filter { it in projectionFields }.toSet()
 
     internal fun sourceField(spelling: String, memberOwner: CheckedNominalClass? = null): CheckedNominalField? {
         val own = fields.singleOrNull { it.spelling == spelling }
@@ -459,6 +481,9 @@ private fun installNominalLayout(
             parameters.any { it.storage != NominalStorage.ARGUMENT })) {
         reject("published constructor needs a final address-only reference")
     }
+    // For opaque observed classes replay the logical descriptor at the
+    // constructor telescope, while keeping the physical slots provider-only.
+    val reconstruct = referenceOnly && observations.any { it.inputs.isNotEmpty() }
     val mutableOnly = indexed || referenceOnly || !open && parent == null && parameters.all { it.storage == NominalStorage.MUTABLE }
     val names = parameters.map { it.spelling }
     if ((mutableOnly && names.isEmpty()) || names.distinct().size != names.size ||
@@ -524,7 +549,7 @@ private fun installNominalLayout(
         val fieldRank = sort?.level?.normalize()?.dataUniverse()
             ?: reject("field '$spelling' must have a data type")
         if (!parametric && fieldRank != level(0)) reject("field '$spelling' must have a closed data type in Type")
-        if (indexed || storage != NominalStorage.ARGUMENT) rank = rank.max(fieldRank)
+        if (indexed || reconstruct || storage != NominalStorage.ARGUMENT) rank = rank.max(fieldRank)
         if (storage == NominalStorage.STABLE) stableRank = stableRank.max(fieldRank)
     }
     if (observations.isNotEmpty()) {
@@ -547,7 +572,7 @@ private fun installNominalLayout(
         }
     }
     val immutable = parameters.filter { it.storage == NominalStorage.STABLE }
-    val mutable = parameters.indices.filter { parameters[it].storage == NominalStorage.MUTABLE }
+    val mutable = parameters.indices.filter { reconstruct || parameters[it].storage == NominalStorage.MUTABLE }
     val mutableFields = mutable.map { parameters[it] }
     val parentArguments = parentInstance?.let { applied ->
         val base = applied.layout
@@ -676,7 +701,7 @@ private fun installNominalLayout(
             NominalParentShape(false, parameters), null, generics, rank, listOf(0), emptyList(), generatedNames,
             heapRankParameter = heapRank, opaqueConstructor = opaqueConstructor, referenceNames = referenceNames, indexed = true)
     }
-    if (referenceOnly) {
+    if (referenceOnly && !reconstruct) {
         return CheckedNominalClass(name, family.constant(reference.constructorName), address, null,
             null, NominalParentShape(false, parameters), null, generics, rank, emptyList(), emptyList(),
             generatedNames, importedInterface = true, opaqueConstructor = opaqueConstructor, referenceNames = referenceNames,
@@ -818,13 +843,13 @@ private fun installNominalLayout(
     generatedNames.add(separation.name)
     val storage = CheckedNominalStorage(bodyType, constructor, descriptor, separation, accessors, bodyInitializer)
     return CheckedNominalClass(name, family.constant(reference.constructorName), address, storage,
-        stableLayout, NominalParentShape(open, parameters), parent, generics, rank, mutable,
-        ownerFields, generatedNames, parentArguments, importedInterface = importedInterface,
+        stableLayout, NominalParentShape(open, parameters), parent, generics, rank, if (reconstruct) emptyList() else mutable,
+        if (reconstruct) emptyList() else ownerFields, generatedNames, parentArguments, importedInterface = importedInterface,
         parentInitializers = parentInitializers, virtualAllocationDescriptor = virtualAllocationDescriptor,
         heapRankParameter = heapRankParameter,
         opaqueConstructor = opaqueConstructor?.takeUnless { parameters.any { kernel.isTypeBinding(context, it.type) } },
         referenceNames = referenceNames, parentType = parentType, inheritedFields = inheritedFields, referenceProtocol = referenceProtocol,
-        observations = observations)
+        observations = observations, observationLayout = ownerFields)
 }
 
 private data class StableStorage(

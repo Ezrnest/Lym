@@ -1453,7 +1453,12 @@ class InstallationTransaction internal constructor(
                 return findNominalField(field, type, checkVisibility = false, context = context)
                     ?: throw CoreKernelException("no public field '${field.owner}.${field.spelling}' in contract '$name'")
             }
-            val observationLayouts = HeapObservationLayouts(::publicField, ::findIndexedObject)
+            val observationLayouts = HeapObservationLayouts({ context, field, type ->
+                if (field.owner !in publicNames && !publicName(field.owner)) {
+                    throw CoreKernelException("public contract '$name' exposes private declaration '${field.owner}'")
+                }
+                findObservedField(context, field, type, checkVisibility = false)
+            }, ::findIndexedObject)
             val source = CheckedEffectInterface.imported(signature, kernel, errorBound, observationLayouts)
             if (constructorOwner != null) {
                 if (signature.nominalOwner != null || virtual != null) {
@@ -2146,7 +2151,7 @@ class InstallationTransaction internal constructor(
         val instance = CheckedNominalInstance.instantiate(kernel, scope, layout, receiverType) ?: return null
         val inputs = observation.inputs.map { index ->
             val parameter = layout.constructor.parameters[index]
-            val field = NominalFieldName(owner, parameter.spelling)
+            val field = layout.observationName(index)
             val getter = if (parameter.storage == NominalStorage.STABLE) {
                 val stable = checkNotNull(layout.stable).fields.single { it.spelling == parameter.spelling }
                 instance.apply(stable.getter)
@@ -2360,6 +2365,22 @@ class InstallationTransaction internal constructor(
                 owner.apply(owner.layout.referenceConstructor), stable?.type?.let(owner::apply)),
                 stable != null, projections)
         }
+    }
+
+    /** Only heap proof inputs can resolve a property projection. The
+     * executable correspondence checker still requires a genuine source field. */
+    private fun findObservedField(
+        context: CoreContext, field: NominalFieldName, type: LymTerm, memberOwner: CheckedNominalClass? = null,
+        checkVisibility: Boolean = true,
+    ): NominalFieldOperand? {
+        val instance = findNominalInstance(type, checkVisibility, context) ?: return null
+        val owner = instance.layout
+        val projected = owner.projectionFields[field] ?: return nominalField(instance, field, memberOwner)
+        if (field !in owner.publicProjectionFields && memberOwner !== owner) {
+            throw CoreKernelException("unavailable logical property of '${owner.name}'")
+        }
+        return NominalFieldOperand(field, instance.specialize(projected.type), instance.apply(owner.addressAccessor),
+            projected.key, instance.storageUniverse)
     }
 
     private fun findNominalField(
@@ -2604,7 +2625,12 @@ class InstallationTransaction internal constructor(
             is SirFieldPost -> fields.add(claim.field.field)
             is SirHeapPost -> {
                 checkPublicReferences(name, claim.proposition, component = "contract")
-                claim.observations.mapNotNullTo(fields) { (it.projection as? SirHeapProjection.Field)?.field }
+                for (observation in claim.observations) {
+                    val field = (observation.projection as? SirHeapProjection.Field)?.field ?: continue
+                    if (!publicName(field.owner) || findNominalClass(field.owner)?.publicProjectionFields?.contains(field) != true) {
+                        fields.add(field)
+                    }
+                }
             }
         }
         for (field in fields.distinct()) {
@@ -3702,8 +3728,9 @@ class InstallationTransaction internal constructor(
             argumentAccessor, purePrograms,
             slotAt = { context, field, type -> findNominalArraySlot(context, field, type, memberOwner) },
             indexedSlotAt = { context, type -> findNominalArraySlot(context, null, type) }, indexedAt = ::findIndexedObject,
+            proofObservationFieldAt = { context, field, type -> findObservedField(context, field, type, memberOwner) },
             entryObservationFieldAt = { context, field, type ->
-                findNominalField(field, type, memberOwner.takeUnless { exported }, context = context)
+                findObservedField(context, field, type, memberOwner.takeUnless { exported })
             },
             ghostParametersOf = ::findGhostParameters,
             loopWorkers = loopWorkers, peers = peers, peerArguments = group?.arguments.orEmpty(), escapingPeers = escapingPeers,
@@ -4172,7 +4199,7 @@ class InstallationTransaction internal constructor(
             completionFrameReferences).toMutableSet()
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add)
         val layouts = HeapObservationLayouts({ context, identity, type ->
-            findNominalField(identity, type, context = context)
+            findObservedField(context, identity, type)
         }, ::findIndexedObject, references::add)
         val name = sir.name.child("\$heapPost\$$index")
         val goal = effectCompletionGoal(proofKernel, linkedWorkers, effectArgumentAccessor(references), supplied, admissions,
@@ -4226,7 +4253,7 @@ class InstallationTransaction internal constructor(
         }
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, observesHeap, references::add)
         val layouts = if (observesHeap) HeapObservationLayouts({ context, identity, type ->
-            findNominalField(identity, type, context = context)
+            findObservedField(context, identity, type)
         }, ::findIndexedObject, references::add) else null
         val name = sir.name.child(if (publishesTermination) "\$termination" else "\$heapProof")
         val hasHeapProof = body.proofPoints.hasHeapProof

@@ -59,7 +59,8 @@ internal class NominalCompletionAdmissions(
         val owner = nominalTypeHead(type)?.name ?: return null
         val layout = findLayout(owner) ?: return null
         val exactVisibleLayout = !layout.constructor.open && layout.parent == null &&
-            !layout.hasVirtualSlots && !layout.exportsOpaqueReference && !layout.referenceOnly
+            !layout.hasVirtualSlots && (layout.publicProjectionFields.isNotEmpty() ||
+                !layout.exportsOpaqueReference && !layout.referenceOnly)
         return layout.takeIf { it.indexed || exactVisibleLayout }
     }
 

@@ -7,8 +7,10 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import lymc.backend.jvm.abi.providerNominalClassEntry
+import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
@@ -19,6 +21,67 @@ import org.junit.jupiter.api.io.TempDir
 
 class NominalObservationJvmTest {
     @TempDir lateinit var root: Path
+
+    @Test fun aLogicalProjectionDoesNotGrantAccessToProviderStorage() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("sealedstate").createDirectories().resolve("Vault.lym")
+        provider.writeText("""
+            package sealedstate
+            import lym.core.*
+            public class Vault(private var stored: Nat,private var untouched: Nat) {
+                public ghost val current: Nat = this.stored
+                public ghost val next: Nat = Nat.Succ(this.stored)
+                public fun tick(): Nat #terminating #nothrow #ensures { this.current == old(this.next) }
+                    #ensures { result == this.current } {
+                    this.stored = Nat.Succ(this.stored)
+                    return this.stored
+                }
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("vault.jar"),
+            listOf("sealedstate.Vault.tick"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("clients").createDirectories().resolve("Main.lym")
+        val source = """
+            package clients
+            import lym.core.*
+            import sealedstate.Vault
+
+            public fun count(c: Vault): Nat #nothrow #ensures { c.current == Nat.Succ(old(c.next)) }
+                #ensures { result == c.current } {
+                val alias = c
+                ghost val before = c.current
+                alias.tick()
+                check { c.current == Nat.Succ(before) }
+                return c.tick()
+            }
+
+            public fun main(): Nat #nothrow = count(Vault(4,17))
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            for (bad in listOf(
+                source.replace("Nat.Succ(before)", "before"),
+                source.replace("Nat.Succ(old(c.next))", "old(c.next)"),
+                source.replace("alias.tick()", "alias.stored = 3"),
+                source.replace("return c.tick()", "return c.stored"),
+                source.replace("return c.tick()", "return c.current"),
+                source.replace("result == c.current", "result == c.stored"),
+                source.replace("alias.tick()", "alias.current = 3"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("clients.main"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("6", it.display()) }
+    }
 
     @Test fun projectedStateTracksAliasWritesWithoutAllocatingFieldsOrGetters() {
         val providerRoot = root.resolve("provider")
