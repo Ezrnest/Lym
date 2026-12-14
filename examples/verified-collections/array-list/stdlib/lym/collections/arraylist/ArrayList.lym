@@ -1316,6 +1316,168 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         return acc
     }
 
+
+    public fun seekWith<S: Type,plan: TestPlan<A,S>>(state: VisitState<S>,target: Bool,
+        test: fun(x: A): Bool #nothrow #terminating
+            #reads {state.value} #modifies {state.value}
+            #ensures { state.value == plan.step(old(state.value),x) }
+            #ensures { result == plan.accept(old(state.value),x) }): Option<A> #terminating
+        #reads {this.contents,this.length,state.value} #modifies {state.value}
+        #ensures { this.contents == old(this.contents) }
+        #ensures { this.length == old(this.length) }
+        #ensures { this.at == old(this.at) }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures { searchResult(Search<A,S>(old(this.at),old(state.value),plan,target),old(this.length).toNat,result,state.value) } {
+        val count = this.count
+        val store = this.backing
+        val slots = store.slots
+        if (count <= store.capacity) {
+            val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
+            val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
+                @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
+            }
+            ghost val saved = slots.snapshot()
+            ghost val before = this.contents
+            ghost val at = { pos: Size -> liveElement(saved,count,pos) }
+            ghost val initial = state.value
+            ghost val h = Search<A,S>(at,initial,plan,target)
+            var i: Nat = Nat.Zero
+            var remaining: Nat = count.toNat
+            check { skipped<A,S>(h,Nat.Zero) } by proof { @exact(noTest(h)) }
+            check { plus(remaining,i) == count.toNat } by proof { @exact(plusZeroRight(count.toNat)) }
+            while (true)
+                #invariant { plus(remaining,i) == count.toNat }
+                #invariant { this.length == count }
+                #invariant { this.contents == before }
+                #invariant { this.at == at }
+                #invariant { slots.snapshot() == saved }
+                #invariant { state.value == tested<A,S>(h,i) }
+                #invariant { skipped<A,S>(h,i) }
+                #decreases { remaining } {
+                ghost val prior = remaining
+                val prefix = check { skipped<A,S>(h,i) } by proof { @assumption() }
+                ghost val prev = state.value
+                val stored = check { prev == tested<A,S>(h,i) } by proof { @assumption() }
+                when (remaining) {
+                    case Zero => {
+                        val end = check { plus(Nat.Zero,i) == count.toNat } by proof { @assumption() }
+                        check { searchResult<A,S>(h,count.toNat,Option.none<A>,prev) } by proof {
+                            @rewriteBack(end)
+                            @exact(And(prefix,stored))
+                        }
+                        break
+                    }
+                    case Succ(k) => {
+                        val same = check { plus(Nat.Succ(k),i) == count.toNat } by proof { @assumption() }
+                        val live = check { Lt<i,count.toNat> } by proof { @exact(pendingIndex(count.toNat,i,k,same)) }
+                        val inside = check { Lt<i,store.capacity.toNat> } by proof {
+                            @exact(natLeTransitive(Nat.Succ(i),count.toNat,store.capacity.toNat,live,fits))
+                        }
+                        val j = Index<store.capacity>(Size(i),inside)
+                        val found = slots.getIndexed(j)
+                        check { saved.getIndexed(j) == found } by proof { @assumption() }
+                        when (found) {
+                            case Option.none => throw RuntimeException("empty slot")
+                            case Option.some(item) => {
+                                val read = check { saved.getIndexed(j) == Option.some<A>(item) } by proof { @assumption() }
+                                val seen = check { at(Size(i)) == Option.some<A>(item) } by proof {
+                                    @exact(readCell(saved,count,Size(i),item)(inside)(live)(read))
+                                }
+                                val answer = test(item)
+                                val returned = check { answer == plan.accept(prev,item) } by proof { @assumption() }
+                                if (decides(target,answer)) {
+                                    val stop = check { decides(target,answer) == true } by proof { @assumption() }
+                                    ghost val finalState = state.value
+                                    val advanced = check { finalState == plan.step(prev,item) } by proof { @assumption() }
+                                    check { searchResult<A,S>(h,count.toNat,Option.some<A>(item),finalState) } by proof {
+                                        @rewrite(advanced)
+                                        @exact(firstHit(h,count.toNat,i,item,prev,answer,live,prefix,seen,stored,returned,stop))
+                                    }
+                                    return Option.some<A>(item)
+                                } else {
+                                    val proceed = check { decides(target,answer) == false } by proof { @assumption() }
+                                    check { skipped<A,S>(h,Nat.Succ(i)) } by proof {
+                                        @exact(skipNext(h,i,item,prev,answer,prefix,seen,stored,returned,proceed))
+                                    }
+                                    check { plan.step(prev,item) == tested<A,S>(h,Nat.Succ(i)) } by proof {
+                                        @exact(nextVisit<A,S>(at,initial,plan.step,i,item,prev,seen,stored))
+                                    }
+                                    check { plus(k,Nat.Succ(i)) == count.toNat } by proof { @exact(advanceIndex(count.toNat,i,k,same)) }
+                                    i = Nat.Succ(i)
+                                    remaining = k
+                                    check { Lt<remaining,prior> } by proof { @exact(ltSucc(k)) }
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return Option.none<A>
+        } else { throw RuntimeException("inconsistent capacity") }
+    }
+
+    public fun findWith<S: Type,plan: TestPlan<A,S>>(state: VisitState<S>,
+        test: fun(x: A): Bool #nothrow #terminating
+            #reads {state.value} #modifies {state.value}
+            #ensures { state.value == plan.step(old(state.value),x) }
+            #ensures { result == plan.accept(old(state.value),x) }): Option<A> #terminating
+        #reads {this.contents,this.length,state.value} #modifies {state.value}
+        #ensures { this.contents == old(this.contents) }
+        #ensures { this.length == old(this.length) }
+        #ensures { this.at == old(this.at) }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures { searchResult(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,result,state.value) } {
+        return this.seekWith<S,plan>(state,true,test)
+    }
+
+    public fun anyWith<S: Type,plan: TestPlan<A,S>>(state: VisitState<S>,
+        test: fun(x: A): Bool #nothrow #terminating
+            #reads {state.value} #modifies {state.value}
+            #ensures { state.value == plan.step(old(state.value),x) }
+            #ensures { result == plan.accept(old(state.value),x) }): Bool #terminating
+        #reads {this.contents,this.length,state.value} #modifies {state.value}
+        #ensures { this.contents == old(this.contents) }
+        #ensures { this.length == old(this.length) }
+        #ensures { this.at == old(this.at) }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures { quantified(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,result,state.value) } {
+        ghost val h = Search<A,S>(this.at,state.value,plan,true)
+        ghost val count = this.length
+        val out = this.seekWith<S,plan>(state,true,test)
+        ghost val last = state.value
+        val found = check { searchResult<A,S>(h,count.toNat,out,last) } by proof { @assumption() }
+        check { quantified<A,S>(h,count.toNat,verdict<A>(true,out),last) } by proof {
+            @exact(verdictOf(h,count.toNat,out,last,found))
+        }
+        return verdict<A>(true,out)
+    }
+
+    public fun allWith<S: Type,plan: TestPlan<A,S>>(state: VisitState<S>,
+        test: fun(x: A): Bool #nothrow #terminating
+            #reads {state.value} #modifies {state.value}
+            #ensures { state.value == plan.step(old(state.value),x) }
+            #ensures { result == plan.accept(old(state.value),x) }): Bool #terminating
+        #reads {this.contents,this.length,state.value} #modifies {state.value}
+        #ensures { this.contents == old(this.contents) }
+        #ensures { this.length == old(this.length) }
+        #ensures { this.at == old(this.at) }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures { quantified(Search<A,S>(old(this.at),old(state.value),plan,false),old(this.length).toNat,result,state.value) } {
+        ghost val h = Search<A,S>(this.at,state.value,plan,false)
+        ghost val count = this.length
+        val out = this.seekWith<S,plan>(state,false,test)
+        ghost val last = state.value
+        val found = check { searchResult<A,S>(h,count.toNat,out,last) } by proof { @assumption() }
+        check { quantified<A,S>(h,count.toNat,verdict<A>(false,out),last) } by proof {
+            @exact(verdictOf(h,count.toNat,out,last,found))
+        }
+        return verdict<A>(false,out)
+    }
     public fun fold<B: Type>(initial: B, step: fun(acc: B, item: A): B #throws Exception): B #throws Exception {
         checkWritable(this.busy)
         val n = this.count

@@ -119,6 +119,34 @@ public final class Costs {
         require(arrays == 0 && bulkCopies == 0 && wrappers == 0 && listCells == 0, "fold copied the source");
     }
 
+    private static void search(int n, int stop) {
+        var xs = $Fns.withCapacity(n);
+        for (int i = 0; i < n; i++) $Fns.add(xs, i);
+        int expected = Math.min(n, stop + 1);
+        for (int kind = 0; kind < 3; kind++) {
+            boolean target = kind != 2;
+            var state = new VisitState<Object>(0);
+            lym.abi.Fn$OZ test = item -> {
+                int k = (int) state.f0;
+                require(k == (int) item && k < expected, "search continued or read out of order");
+                state.f0 = k + 1;
+                return (k == stop) == target;
+            };
+            reset();
+            if (kind == 0) {
+                var out = $Fns.findWith(xs, state, test);
+                require(stop < n ? out instanceof Option$some x && (int) x.f0 == stop : out == Option$none.INSTANCE,
+                        "first match");
+            } else if (target) {
+                require($Fns.anyWith(xs, state, test) == (stop < n), "any verdict");
+            } else {
+                require($Fns.allWith(xs, state, test) == (stop >= n), "all verdict");
+            }
+            require((int) state.f0 == expected && reads == expected && writes == 0 && backingReads == 1, "search cost");
+            require(arrays == 0 && bulkCopies == 0 && listCells == 0 && wrappers == (stop < n ? 1 : 0), "search allocation");
+        }
+    }
+
     private static void transform(int n, int stop) {
         var xs = $Fns.withCapacity(n);
         for (int i = 0; i < n; i++) $Fns.add(xs, i);
@@ -229,6 +257,9 @@ public final class Costs {
         for (int n : new int[]{0, 1, 2, 3, 17, 257, 4096, 4097, 65537}) append(n);
         for (int n : new int[]{0, 1, 257, 4097}) appendRanges(n);
         for (int n : new int[]{0, 1, 257, 4097}) visits(n);
+        for (int n : new int[]{0, 1, 257, 4097}) {
+            for (int stop : new int[]{0, n / 2, Math.max(0, n - 1), n}) search(n, stop);
+        }
         transform(0, 0);
         for (int n : new int[]{1, 4, 257, 4097}) {
             for (int stop : new int[]{0, n / 2, n - 1, n}) transform(n, stop);

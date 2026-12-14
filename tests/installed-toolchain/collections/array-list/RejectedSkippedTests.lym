@@ -1,0 +1,17 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+import lym.math.nat.compare.*
+
+private fun record(acc: List<Nat>,item: Nat): List<Nat> #total #transparent = List.cons<Nat>(item,acc)
+
+private ghost fun plan(needle: Nat): TestPlan<Nat,List<Nat>> #transparent =
+    TestPlan<Nat,List<Nat>>(record,{ _: List<Nat>,x: Nat -> natEqual(x,needle) })
+
+public fun missesOne(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): Option<Nat> #terminating =
+    xs.findWith<List<Nat>,plan(needle)>(log,{ x -> {
+        if (natEqual(x,needle)) { log.value = record(log.value,x) }
+        natEqual(x,needle)
+    } })
+
+public fun main(): Unit = Unit.unit

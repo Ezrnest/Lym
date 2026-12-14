@@ -1,0 +1,85 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.bool.boolNot
+import lym.logic.decidable.*
+import lym.math.nat.order.*
+import lym.math.nat.compare.*
+
+public inductive class TestPlan<A: Type,S: Type>(step: (S,A) -> S,accept: (S,A) -> Bool): Type
+
+public inductive class Search<A: Type,S: Type>(at: Size -> Option<A>,initial: S,plan: TestPlan<A,S>,target: Bool): Type
+
+public fun decides(target: Bool,answer: Bool): Bool #transparent =
+    when (target) {
+        case true => answer
+        case false => boolNot(answer)
+    }
+
+public ghost fun tested<A: Type,S: Type>(h: Search<A,S>,n: Nat): S #transparent =
+    visits<A,S>(h.at,h.initial,h.plan.step,n)
+
+public ghost fun decision<A: Type,S: Type>(h: Search<A,S>,i: Nat,x: A): Bool #transparent =
+    decides(h.target,h.plan.accept(tested(h,i),x))
+
+public ghost fun skipped<A: Type,S: Type>(h: Search<A,S>,k: Nat): Prop #transparent =
+    (j: Nat) -> Lt<j,k> -> Exists<A,{ x: A -> And<h.at(Size(j)) == Option.some<A>(x),decision(h,j,x) == false> }>
+
+public ghost fun searchResult<A: Type,S: Type>(h: Search<A,S>,n: Nat,out: Option<A>,state: S): Prop #transparent =
+    when (out) {
+        case Option.none => And<skipped(h,n),state == tested(h,n)>
+        case Option.some(x) => Exists<Nat,{ i: Nat -> And<Lt<i,n>,And<skipped(h,i),
+            And<h.at(Size(i)) == Option.some<A>(x),And<decision(h,i,x) == true,state == tested(h,Nat.Succ(i))>>>> }>
+    }
+
+internal theorem noTest<A: Type,S: Type>(h: Search<A,S>): skipped(h,Nat.Zero) by proof {
+    @intro(j) @intro(live) when (live) {}
+}
+
+internal theorem skipNext<A: Type,S: Type>(h: Search<A,S>,i: Nat,x: A,s: S,answer: Bool,
+    prefix: skipped(h,i),input: h.at(Size(i)) == Option.some<A>(x),entry: s == tested(h,i),
+    returned: answer == h.plan.accept(s,x),proceed: decides(h.target,answer) == false):
+    skipped(h,Nat.Succ(i)) by proof {
+    @have(missed, decides(h.target,h.plan.accept(tested(h,i),x)) == false) {
+        @rewriteBack(entry) @rewriteBack(returned) @exact(proceed)
+    }
+    @intro(j) @intro(live)
+    when (natDecidableEq(j,i)) {
+        case Decidable.isTrue(here) => { @rewrite(here) @exact(Exists(x,And(input,missed))) }
+        case Decidable.isFalse(other) => {
+            @have(earlier, Lt<j,i>) {
+                @exact(natLeBeforeSuccessor(Nat.Succ(j),i,live,{ eq -> other(natSuccInjective(j,i,eq)) }))
+            }
+            @exact(prefix(j,earlier))
+        }
+    }
+}
+
+internal theorem firstHit<A: Type,S: Type>(h: Search<A,S>,n: Nat,i: Nat,x: A,s: S,answer: Bool,live: Lt<i,n>,
+    prefix: skipped(h,i),input: h.at(Size(i)) == Option.some<A>(x),entry: s == tested(h,i),
+    returned: answer == h.plan.accept(s,x),stop: decides(h.target,answer) == true):
+    searchResult(h,n,Option.some<A>(x),h.plan.step(s,x)) by proof {
+    @have(hit, decides(h.target,h.plan.accept(tested(h,i),x)) == true) {
+        @rewriteBack(entry) @rewriteBack(returned) @exact(stop)
+    }
+    @have(last, h.plan.step(s,x) == tested(h,Nat.Succ(i))) {
+        @exact(nextVisit<A,S>(h.at,h.initial,h.plan.step,i,x,s,input,entry))
+    }
+    @exact(Exists(i,And(live,And(prefix,And(input,And(hit,last))))))
+}
+
+public fun verdict<A: Type>(target: Bool,out: Option<A>): Bool #transparent =
+    when (out) {
+        case Option.some(x) => target
+        case Option.none => boolNot(target)
+    }
+
+public ghost fun quantified<A: Type,S: Type>(h: Search<A,S>,n: Nat,answer: Bool,state: S): Prop #transparent =
+    Exists<Option<A>,{ out: Option<A> -> And<searchResult(h,n,out,state),answer == verdict(h.target,out)> }>
+
+internal theorem verdictOf<A: Type,S: Type>(h: Search<A,S>,n: Nat,out: Option<A>,state: S,
+    found: searchResult(h,n,out,state)): quantified(h,n,verdict<A>(h.target,out),state) by proof {
+    @have(answer, verdict<A>(h.target,out) == verdict<A>(h.target,out)) { @exact(refl) }
+    @exact(Exists(out,And(found,answer)))
+}

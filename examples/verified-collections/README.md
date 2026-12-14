@@ -88,6 +88,14 @@ python3 tools/check_collections.py array-list
 
 客户 `checkBoth` 证明了用头插法处理任意输入时，这两种调用给出相同的列表。`checkedFold` 证明初值 `[9]` 和输入 `[3,2,3,7]` 得到 `[7,3,2,3,9]`，空输入保持 `[9]`。[丢掉初值的声明](../../tests/installed-toolchain/collections/array-list/RejectedFoldInitial.lym)会被拒绝。JVM 探针对每次调用核对输入元素和累计值。遍历自身每项读一次，不写入，不复制源数组。
 
+### 首个决定结果的元素
+
+`findWith` 和 `anyWith` 在第一次得到 `true` 时停止，`allWith` 在第一次得到 `false` 时停止。三者使用同一段 `seekWith` 循环。回调只读写指定的 `VisitState<S>.value`，保证终止且不抛出异常。[TestPlan](array-list/stdlib/lym/collections/arraylist/Search.lymx) 描述回调如何用本次调用前的状态和当前元素计算答案与后继状态。
+
+`searchResult` 在命中时给出一个有效下标，证明更早的下标都未命中，返回的是这个位置的元素，状态恰好推进到该次调用之后。无命中时全部元素都已测试，状态经过完整折叠。空表的 `findWith` 返回 `none`，`anyWith` 返回假，`allWith` 返回真。状态转移可以保持原值，单看最终状态无法区分这种回调的调用次数，因此还单独核对了实际调用。
+
+[客户](array-list-client/src/app/Main.lym)用公开后件和自然数判等定理证明 `locate` 返回的元素等于查询值。客户把每个输入放到日志头部，能区分重复项、首项和末项命中及查找失败。[只记录命中项](../../tests/installed-toolchain/collections/array-list/RejectedSkippedTests.lym)违反回调后件。JVM 探针核对空表及 1、257、4097 项的实际次序和读数。每次测试只读一项，得出结论后不再调用。遍历不分配数组和列表，命中时构造一个 `some`，未命中时复用 `none`。
+
 ### 原地转换与失败
 
 `mapInPlaceWith<S,plan>(state,issue,update)` 用 `#satisfies(updateContract<A,S>(plan,issue), state = state.value)` 约束每次调用。回调只读写该字段，先更新它，然后按入口状态和输入决定返回新值或抛出指定异常。列表长度和存储身份在两个出口都不变。入口有效槽已满时，出口仍然如此。

@@ -318,6 +318,85 @@ private fun checkBoth(xs: ArrayList<Nat>,state: VisitState<List<Nat>>): List<Nat
     return answer
 }
 
+private ghost fun matchPlan(needle: Nat): TestPlan<Nat,List<Nat>> #transparent =
+    TestPlan<Nat,List<Nat>>(remember,{ _: List<Nat>,x: Nat -> natEqual(x,needle) })
+
+private fun locate(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): Option<Nat> #terminating
+    #reads {xs.contents,xs.length,log.value} #modifies {log.value}
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { searchResult(Search<Nat,List<Nat>>(old(xs.at),old(log.value),matchPlan(needle),true),
+        old(xs.length).toNat,result,log.value) }
+    #ensures { (x: Nat) -> result == Option.some<Nat>(x) -> x == needle } {
+    ghost val h = Search<Nat,List<Nat>>(xs.at,log.value,matchPlan(needle),true)
+    ghost val n = xs.length
+    val answer = xs.findWith<List<Nat>,matchPlan(needle)>(log,{ x -> {
+        log.value = remember(log.value,x)
+        natEqual(x,needle)
+    } })
+    ghost val finalLog = log.value
+    check { searchResult<Nat,List<Nat>>(h,n.toNat,answer,finalLog) -> (x: Nat) -> answer == Option.some<Nat>(x) -> x == needle } by proof {
+        @intro(law) @intro(x) @intro(hit)
+        @have(first, searchResult<Nat,List<Nat>>(h,n.toNat,Option.some<Nat>(x),finalLog)) {
+            @rewriteBack(hit) @exact(law)
+        }
+        @destruct(first,Exists(i,fields))
+        @destruct(fields,And(_,rest))
+        @destruct(rest,And(_,pair))
+        @destruct(pair,And(_,matched))
+        @destruct(matched,And(accepted,_))
+        @exact(natEqualSound(x)(needle)(accepted))
+    }
+    return answer
+}
+
+private fun anyEqual(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): Bool #terminating
+    #reads {xs.contents,xs.length,log.value} #modifies {log.value}
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { quantified(Search<Nat,List<Nat>>(old(xs.at),old(log.value),matchPlan(needle),true),
+        old(xs.length).toNat,result,log.value) } =
+    xs.anyWith<List<Nat>,matchPlan(needle)>(log,{ x -> {
+        log.value = remember(log.value,x)
+        natEqual(x,needle)
+    } })
+
+private fun allEqual(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): Bool #terminating
+    #reads {xs.contents,xs.length,log.value} #modifies {log.value}
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { quantified(Search<Nat,List<Nat>>(old(xs.at),old(log.value),matchPlan(needle),false),
+        old(xs.length).toNat,result,log.value) } =
+    xs.allWith<List<Nat>,matchPlan(needle)>(log,{ x -> {
+        log.value = remember(log.value,x)
+        natEqual(x,needle)
+    } })
+
+private fun numeric(answer: Bool): Nat #total = if (answer) 1 else 0
+
+private fun exerciseSearch(xs: ArrayList<Nat>,needle: Nat): List<List<Nat>> #terminating
+    #ensures { xs.contents == old(xs.contents) } {
+    val first = VisitState<List<Nat>>([])
+    val some = VisitState<List<Nat>>([])
+    val every = VisitState<List<Nat>>([])
+    val out = locate(xs,first,needle)
+    val hit = when (out) {
+        case Option.some(x) => x
+        case Option.none => Nat.Zero
+    }
+    val one = anyEqual(xs,some,needle)
+    val all = allEqual(xs,every,needle);
+    [[hit,numeric(one),numeric(all)],first.value,some.value,every.value]
+}
+
+private fun searches(needle: Nat,n: Nat): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    if (natEqual(n,0)) {
+        exerciseSearch(xs,needle)
+    } else {
+        appendTwice(xs,3,3)
+        if (natEqual(n,4)) { appendTwice(xs,7,5) }
+        exerciseSearch(xs,needle)
+    }
+} catch { case err: Exception => [[99]] }
+
 private fun comparedFolds(): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     val initial = checkedFold(xs)
@@ -775,4 +854,9 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      bounds(),
      traversals(),
      checkedInterruption(),
-     comparedFolds()]
+     comparedFolds(),
+     searches(3,0),
+     searches(3,2),
+     searches(3,4),
+     searches(5,4),
+     searches(8,4)]
