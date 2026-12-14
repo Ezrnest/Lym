@@ -57,13 +57,24 @@ class NominalObservationJvmTest {
                 client.writeText(bad)
                 assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(client), listOf(clientRoot)) }
             }
+            for (bad in listOf(
+                source.replace("    return b.peek(i)", "    b.put(i,other)\n    return b.peek(i)")
+                    .replace("v: A): A", "v: A,other: A): A").replace("alias,i,7)", "alias,i,7,9)"),
+                source.replace("    return b.peek(i)", "    return b.peek(j)")
+                    .replace("v: A): A", "v: A,j: Index<m>): A").replace("alias,i,7)", "alias,i,7,Index<2>(0,True.intro))")
+                    .replace("b.contents[i],b.changed} #modifies", "b.contents[i],b.contents[j],b.changed} #modifies"),
+            )) {
+                client.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(client), listOf(clientRoot)) }
+                assertTrue("#ensures" in failure.message.orEmpty(), failure.message)
+            }
             checked
         }
         val entry = assertNotNull(compilation.effectExecutionEntry("bufferclient.main"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val application = root.resolve("client.jar")
         generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
-        withJvmFixture(application) { assertEquals("[4, 9]", it.display()) }
+        withJvmFixture(application) { assertEquals("[4, 9, 7]", it.display()) }
     }
 
     @Test fun anEntryDecisionReadsOnlyItsSignedProjectionAndRechecksAfterAliasWrites() {

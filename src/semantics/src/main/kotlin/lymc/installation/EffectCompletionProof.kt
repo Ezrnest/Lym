@@ -455,11 +455,17 @@ private fun linkedCompletionGoal(
         else linkedFactoryCompletionLaw(kernel, scope, reference, callObjects[signature.name], admissions, accessor,
             posts[instance].takeIf { instance in boundTargets }, runProof)
     }
-    val needsFrames = heapPosts?.first?.any { (_, claim) ->
-        claim.observations.any { it.phase == SirHeapPhase.EXIT && it.projection is SirHeapProjection.Field }
-    } == true
-    val frameAccess = if (!needsFrames) emptySet() else targets.filterTo(linkedSetOf()) { target ->
+    // A value-only conclusion can use a callee's exit observation of a
+    // field. Its frame then belongs to this invocation, even when the
+    // final goal does not mention that field.
+    fun SirHeapPost.observesField() = observations.any {
+        it.phase == SirHeapPhase.EXIT && it.projection is SirHeapProjection.Field
+    }
+    val needsFrames = heapPosts?.first?.any { it.value.observesField() } == true
+    val observingCalls = heapPosts != null || valuePosts.isNotEmpty() || body.proofPoints.hasHeapProof
+    val frameAccess = if (!observingCalls) emptySet() else targets.filterTo(linkedSetOf()) { target ->
         val callee = linkedWorkers.callee(target.target)
+        if (!needsFrames && posts[target]?.claims?.any { it.observesField() } != true) return@filterTo false
         callee.callbackPolicies.isEmpty() && callee.accessPolicy?.let { it.contract.modifies != null && it.prefixes.isEmpty() } == true
     }
     val calls = LinkedWorkerCalls.prepare(body.context, linkedWorkers, requirements, accessor, factoryCompletion = factoryLaws,
@@ -481,7 +487,7 @@ private fun linkedCompletionGoal(
             if (index !in invoked) continue
             if (runProof == RunProof.Completion && shape.bounds?.terminating != true) continue
             val frame = callbackPolicies[index]?.takeIf {
-                needsFrames && it.contract.modifies != null && it.prefixes.isEmpty()
+                (needsFrames || observingCalls && shape.observesHeap) && it.contract.modifies != null && it.prefixes.isEmpty()
             }?.let { policy ->
                 CallbackAccess(prepared, linkedWorkers, calls, index, policy).also {
                     prepared = prepared.extend("callbackAccess", it.law)
@@ -526,7 +532,7 @@ private fun linkedCompletionGoal(
     val proposition = current.completed(result, completionWorker(sir, context, added), state.value, returned)
     val demand = returned ?: CompletionDemand.Finish
     val proof = EffectCompletionProof(kernel, heapAccessors, admissions, callObjects,
-        trackProjectionChanges = heapPosts != null || valuePosts.isNotEmpty() || body.proofPoints.hasHeapProof,
+        trackProjectionChanges = observingCalls,
         callPosts = posts, argumentAccessor = accessor, callbackLaws = callbackLaws,
         heapLayouts = heapLayouts, savePoint = savePoint)
     if (valuePosts.isNotEmpty()) {
@@ -2732,7 +2738,7 @@ private class EffectCompletionProof(
             val terms = frame.policy.boundary.at(machine.levels.first(), machine.parameters.first(),
                 actual.values, emptyList(), actual.generics)
             addInvocationFrames(scope, machine, result, program, before, target, growth,
-                frame.invocation.apply(scope, actual), terms, completed, observation)
+                frame.invocation.apply(scope, actual), terms, completed, observation, actual, law?.posts)
         }
         return composeInvocationAtExit(scope, machine, result, program, before, target, completed, observation, framed = framed)
     }
@@ -2799,19 +2805,29 @@ private class EffectCompletionProof(
         val levels = call.callee.sourceInterface.universeParameters.zip(reference.instance.universeArguments).toMap()
         val terms = policy.boundary.at(universe, reference.system, arguments.values, emptyList(), arguments.generics, levels)
         return addInvocationFrames(scope, machine, result, program, before, target, growth,
-            arguments.workerOperands.fold(access, LymTerm::App), terms, completed, observation)
+            arguments.workerOperands.fold(access, LymTerm::App), terms, completed, observation, arguments, callPosts[reference.instance])
     }
 
     private fun addInvocationFrames(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm, before: CompletionState,
         target: RequiredCompletion, growth: LymTerm, access: LymTerm, terms: AccessBoundaryTerms,
-        completed: LymTerm, observation: ObservedCallExit?,
+        completed: LymTerm, observation: ObservedCallExit?, arguments: EffectCallPacketArguments, posts: CompletionCallPosts?,
     ): FramedCallCompletion? {
         val universe = machine.levels.first()
         val rank = listOf(universe)
         val entryHeap = heapAt(machine, before)
         val system = machine.parameters.first()
-        val fields = target.demand.framedReads().distinctBy { it.place.address to checkNotNull(it.nominalField).key }.mapNotNull { reader ->
+        val readers = target.demand.framedReads().toMutableList()
+        if (posts != null && observation != null) {
+            for (input in posts.claims.flatMap { it.observations }.distinct()) {
+                if (input.phase != SirHeapPhase.EXIT || input.projection !is SirHeapProjection.Field) continue
+                val index = (input.receiver as? SirHeapReceiver.Parameter)?.index ?: continue
+                val place = observation.arguments[index] ?: continue
+                readers.add(heapObservationReader(kernel, scope, system, universe, arguments.values[index], place,
+                    input.projection, posts.layouts))
+            }
+        }
+        val fields = readers.distinctBy { it.place.address to checkNotNull(it.nominalField).key }.mapNotNull { reader ->
             val actual = knownPosition(scope, before, reader.place) ?: return@mapNotNull null
             frameNominalRead(kernel, scope, system, universe, entryHeap, terms.writes, reader, actual, before.facts,
                 before.projectionChanges, before.objects)

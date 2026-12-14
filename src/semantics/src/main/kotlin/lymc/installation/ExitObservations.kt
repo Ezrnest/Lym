@@ -261,7 +261,7 @@ internal class ExitObservationProofs(
     /** Reached equalities need only agree by conversion with the operands
      * of an observation. Rebuild the common application one argument at a
      * time. Each recursive goal concerns a strict subterm of both operands. */
-    private fun applicationEquality(goal: LymTerm): LymTerm? {
+    private fun applicationEquality(goal: LymTerm, argumentProof: (LymTerm) -> LymTerm? = ::findProof): LymTerm? {
         val (equality, terms) = reduce(goal).constantApplication() ?: return null
         if (equality.name != CorePrelude.EQ || terms.size != 3 || equations().isEmpty()) return null
         val rank = equality.levels.singleOrNull() ?: return null
@@ -289,7 +289,7 @@ internal class ExitObservationProofs(
                         if (failure.missingDeclaration != null) throw failure
                         return null
                     }
-                    val same = findProof(CorePrelude.eqType(domain, from, to, level)) ?: return null
+                    val same = argumentProof(CorePrelude.eqType(domain, from, to, level)) ?: return null
                     proof = applyConstant(transport, listOf(level, level(0)),
                         listOf(domain, LymTerm.Lam(domain, body), from, to, same, proof))
                 }
@@ -484,7 +484,7 @@ internal class ExitObservationProofs(
     /** Connect reached equalities by their actual endpoints. Build a proof only for the chosen path. */
     private fun equalityChain(
         type: LymTerm, left: LymTerm, right: LymTerm, levels: List<CoreLevel>, candidates: List<Candidate>,
-        specialize: (() -> LymTerm?)?,
+        specialize: (() -> LymTerm?)?, bridgeApplications: Boolean = true,
     ): LymTerm? {
         val edges = mutableMapOf<LymTerm, MutableList<EqualityEdge>>()
         val universe = levels.single().normalize()
@@ -506,7 +506,18 @@ internal class ExitObservationProofs(
             comparisons.getOrPut(first) { IdentityHashMap() }[second] = equal
             return equal
         }
-        fun route(convert: Boolean): List<EqualityHop>? {
+        // An intermediate endpoint, such as a projection of a framed
+        // value, need not occur in the conclusion. For this extra hop use
+        // only argument equalities already connected by the original facts.
+        // This keeps the search finite even with x = f(x).
+        fun bridge(first: LymTerm, second: LymTerm): LymTerm? {
+            if (first !is LymTerm.App || second !is LymTerm.App) return null
+            return applicationEquality(CorePrelude.eqType(type, first, second, universe)) { argument ->
+                val (head, args) = checkNotNull(argument.constantApplication())
+                equalityChain(args[0], args[1], args[2], head.levels, candidates, null, bridgeApplications = false)
+            }
+        }
+        fun route(convert: Boolean, congruence: Boolean = false): List<EqualityHop>? {
             val traced = mutableMapOf<LymTerm, EqualityHop?>(left to null)
             val pending = ArrayDeque(listOf(left))
             while (pending.isNotEmpty()) {
@@ -522,13 +533,20 @@ internal class ExitObservationProofs(
                         pending.addLast(edge.to)
                     }
                 }
+                if (congruence) for (to in edges.keys.asSequence() + right) {
+                    if (to in traced || compatible(from, to)) continue
+                    val proof = bridge(from, to) ?: continue
+                    traced[to] = EqualityHop(from, EqualityEdge(from, to, proof, false))
+                    pending.addLast(to)
+                }
             }
             return null
         }
         val path = route(convert = false) ?: run {
             // Typed transport of a reached equality can close the goal without unfolding every candidate endpoint.
             specialize?.invoke()?.let { return it }
-            route(convert = true) ?: return null
+            route(convert = true) ?: (if (bridgeApplications) route(convert = true, congruence = true) else null)
+                ?: return null
         }
         var proof: LymTerm? = null
         for ((previous, edge) in path) {

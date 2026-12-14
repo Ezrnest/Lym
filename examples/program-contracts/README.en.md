@@ -25,7 +25,7 @@ Choose a project directory and run target from the table.
 | Example | Project directory | Run target | Purpose |
 | --- | --- | --- | --- |
 | [Exceptional transactions](transactions/lym.project) | `transactions` | `outcomes` or `admissions` | Checks transfer admission and observes account balances after success, an exception after debit, and explicit rollback. |
-| [Fixed-size buffer](buffer/lym.project) | `buffer` | `buffer` | Names private array slots and stamps through logical properties, updates one slot through a callback, and reads `[4, 9]` through an alias. |
+| [Fixed-size buffer](buffer/lym.project) | `buffer` | `buffer` | Names private array slots and stamps through logical properties, updates one slot through a callback, and proves read-after-write for any element type and length. The alias test prints `[4, 9, 7]`. |
 | [Generic container](containers/lym.project) | `containers` | `container` | Uses the container specification and proofs supplied by a policy to check the values written and read back. |
 | [Doubly linked circular list](ring/lym.project) | `ring` | `ring` | Inserts a node, proving that the list remains circular and the spare field keeps its original value. |
 | [Bound virtual method with a precondition](bound-slot/lym.project) | `bound-slot` | `guarded` or `slots` | Binds a virtual method through a parent type and uses the actual receiver's contract to check the result and modification range. |

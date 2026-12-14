@@ -362,6 +362,8 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 [定长缓冲区](../../examples/program-contracts/buffer/buffers/Buffer.lym)把私有数组公开为 `contents`，用 `synced` 观察两个标记是否相等。`#modifies {b.contents[i], b.changed}` 允许更新一个槽位和一个标记，`#modifies {b.synced}` 允许更新两个标记。范围使用属性定义的全部可变输入，包含只在某个分支用到的输入。没有可变输入的属性不能用来选择位置。只有直接观察单个可变字段的属性才能继续选择下标或后续路径，避免把计算结果当作原存储。[独立客户](../../examples/program-contracts/buffer/bufferclient/Main.lym)可以在函数和回调类型里使用这些名字，仍须通过公开方法执行读取和更新。
 
+以客户的 `roundTrip<A: Type,m: Size>` 为例，`put(i,v)` 保证更新后的 `contents.getIndexed(i) == v`，`peek(i)` 保证返回当前下标的值且不写入。后者的空写范围可证明两次观察到的数组相同，在相同下标应用同一读取函数，便得到 `result == v`。此时客户只需写返回值后件。若中间另写一次，或第二次访问的下标可能不同，原证明就不再适用。
+
 字段位置由对象身份和字段声明共同确定，别名或父视图可指向同一位置。因此 `copy(c, c)` 合法。每个可达执行前缀都须遵守权限，即使调用永不返回。示例中读取 `dst.spare`、写入后再恢复 `dst.spare` 都违反契约。 [对象字段与引用](09-state-heap-snapshots.md#对象字段与引用)
 
 函数直接写入字段时，检查器也可以依据实际堆请求及位置证据，证明该次写入范围外的对象字段保持。保存的字段值来自该次读取所在的堆。若先分配对象或写入其他字段，检查器可以沿执行中的保持证据证明这次读取仍等于入口时的值。 [共同执行的字段访问](../implementation/checked-core-execution.md#认证与显示)

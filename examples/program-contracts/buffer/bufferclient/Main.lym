@@ -4,18 +4,26 @@ import lym.core.*
 import lym.collections.array.*
 import buffers.*
 
-public fun write(b: Buffer,i: Index<2>,v: Nat): Unit #nothrow #reads {} #modifies { b.contents[i], b.changed } = b.put(i,v)
-public type Edit = fun(b: Buffer,i: Index<2>,v: Nat): Unit #nothrow #reads {} #modifies {b.contents[i],b.changed}
-public fun use(b: Buffer,i: Index<2>,e: Edit): Unit #nothrow #reads {} #modifies { b.contents[0..<2],b.synced } = e(b,i,9)
-public fun copy(b: Buffer,i: Index<2>): Unit #nothrow #reads {b.changed} #modifies { b.contents[0..<2], b.synced } {
+public fun write(b: Buffer<Nat,2>,i: Index<2>,v: Nat): Unit #nothrow #reads {b.changed} #modifies { b.contents[i], b.changed } = b.put(i,v)
+public type Edit = fun(b: Buffer<Nat,2>,i: Index<2>,v: Nat): Unit #nothrow #reads {b.changed} #modifies {b.contents[i],b.changed}
+public fun use(b: Buffer<Nat,2>,i: Index<2>,e: Edit): Unit #nothrow #reads {b.changed} #modifies { b.contents[0..<2],b.synced } = e(b,i,9)
+public fun copy(b: Buffer<Nat,2>,i: Index<2>): Unit #nothrow #reads {b.changed} #modifies { b.contents[0..<2], b.synced } {
     use(b,i,write)
     b.sync()
 }
 
+public fun roundTrip<A: Type, m: Size>(b: Buffer<A,m>,i: Index<m>,v: A): A #nothrow #terminating #reads {b.contents[i],b.changed} #modifies {b.contents[i],b.changed}
+    #ensures {result == v} {
+    b.put(i,v)
+    return b.peek(i)
+}
+
 public fun main(): List<Nat> #nothrow {
-    val b = Buffer(tabulate<Nat>(2,{ _: Index<2> -> 4 }), 2, 1)
+    val b = Buffer<Nat,2>(tabulate<Nat>(2,{ _: Index<2> -> 4 }), 2, 1)
     val alias = b
     val i = Index<2>(1,True.intro)
     copy(b,i)
-    return [alias.peek(Index<2>(0,True.intro)),alias.peek(i)]
+    val before = alias.peek(i)
+    val after = roundTrip<Nat,2>(alias,i,7)
+    return [alias.peek(Index<2>(0,True.intro)),before,after]
 }

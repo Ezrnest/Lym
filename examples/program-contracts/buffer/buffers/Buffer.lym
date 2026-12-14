@@ -2,21 +2,22 @@ package buffers
 
 import lym.core.*
 import lym.collections.array.*
-public class Buffer(private var items: Array<Nat,2>, private var stamp: Nat, private var mark: Nat) {
-    public ghost val contents: Array<Nat,2> = this.items
+public class Buffer<A: Type, m: Size>(private var items: Array<A,m>, private var stamp: Nat, private var mark: Nat) {
+    public ghost val contents: Array<A,m> = this.items
     public ghost val changed: Nat = this.stamp
     public ghost val synced: Prop = this.stamp == this.mark
     private ghost val hidden: Nat = this.mark
-    public fun put(i: Index<2>,n: Nat): Unit #nothrow #reads {} #modifies {this.contents[i],this.changed}
+    public fun put(i: Index<m>,n: A): Unit #nothrow #terminating #reads {this.changed} #modifies {this.contents[i],this.changed}
         #ensures { this.contents == old(this.contents).updatedIndexed(i,n) }
         #ensures { this.contents.getIndexed(i) == n }
-        #ensures { this.changed == n } {
+        #ensures { this.changed == Nat.Succ(old(this.changed)) } {
+        val next = Nat.Succ(this.stamp)
         this.items = this.items.updatedIndexed(i,n)
-        this.stamp = n
+        this.stamp = next
     }
-    public fun peek(i: Index<2>): Nat #nothrow #reads {this.contents[i]} #modifies {} #ensures {result == this.contents.getIndexed(i)} =
+    public fun peek(i: Index<m>): A #nothrow #terminating #reads {this.contents[i]} #modifies {} #ensures {result == this.contents.getIndexed(i)} =
         this.items.getIndexed(i)
-    public fun sync(): Unit #nothrow #reads {this.changed} #modifies {this.synced} #ensures { this.synced } {
+    public fun sync(): Unit #nothrow #terminating #reads {this.changed} #modifies {this.synced} #ensures { this.synced } {
         this.mark = this.stamp
     }
 }
