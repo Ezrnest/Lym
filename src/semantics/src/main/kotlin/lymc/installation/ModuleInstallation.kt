@@ -7,6 +7,7 @@ import lymc.core.CoreInterfaceRegeneration
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.CorePrelude
+import lymc.core.CoreRecursor
 import lymc.core.CoreRecursorMotivePolicy
 import lymc.core.CoreTransparency
 import lymc.core.LDeclaration
@@ -2201,7 +2202,7 @@ class InstallationTransaction internal constructor(
         }
         if (!slots) return null
         val (head, arguments) = term.constantApplication() ?: return null
-        if (head.name != NominalFieldOperand.slotFamily.child("intro") || head.levels.size != 1 || arguments.size != 6) return null
+        if (head.name != NominalFieldOperand.slotConstructor || head.levels.size != 1 || arguments.size != 6) return null
         val address = arguments[3] as? LymTerm.App ?: return null
         val (layout, inputs) = nominalAddressApplication(address) ?: return null
         val accessor = checkNotNull(address.constantApplication()).first
@@ -2465,15 +2466,20 @@ class InstallationTransaction internal constructor(
         staticCallApplications: Map<LymTerm, List<LymTerm>> = emptyMap(),
         check: (LName) -> Unit,
     ) {
-        val available = references.mapNotNull { reference ->
-            findDecision(reference)?.takeIf { decisionVisible(it) && (!publicOnly || publicName(it.program)) }
-        }.associateBy { it.program }
-        val parentViews = references.any { name ->
-            name !in compilerReferences && findNominalProjection(name)?.stable?.parentView?.name == name
+        val available = mutableMapOf<LName, CheckedDecision>()
+        val eliminators = mutableMapOf<LName, CoreRecursor>()
+        var parentViews = false
+        for (name in references) {
+            val decision = findDecision(name)
+            if (decision != null && decisionVisible(decision) && (!publicOnly || publicName(decision.program))) {
+                available[decision.program] = decision
+            }
+            if (!parentViews && name !in compilerReferences && findNominalProjection(name)?.stable?.parentView?.name == name) {
+                parentViews = true
+            }
+            if (!publicOnly) kernel.environment.lookupRecursorByName(name)?.let { eliminators[it.recursorName] = it }
         }
-        val eliminators = if (publicOnly) emptyMap() else references
-            .mapNotNull(kernel.environment::lookupRecursorByName).associateBy { it.recursorName }
-        val slots = NominalFieldOperand.slotFamily.child("intro") in references
+        val slots = NominalFieldOperand.slotConstructor in references
         val identity: ((LymTerm) -> CheckedNominalReferenceUse?)? = if (ReferenceIdentity.comparison in references || slots)
             { term -> nominalReferenceUse(term, slots) } else null
         if (available.isEmpty() && runtimeGuardEliminations.isEmpty() && checkedCallPacketTypes.isEmpty() &&
@@ -2495,12 +2501,14 @@ class InstallationTransaction internal constructor(
         throw CoreKernelException("declaration '$name' is not visible in this scope")
 
     private fun referenceVisible(name: LName): Boolean {
-        val source = sourceNameOfReference(name)
-        if (priorEnvironment.lookup(name) != null && source !in visibleNames) {
-            val owner = findPureCallBinding(source)?.nominalOwner ?: findEffectProgram(source)?.nominalOwner
-            val visibleMember = owner != null && owner in visibleNames && publicName(name)
-            val visibleLayout = nominalLayoutTheoremOwner(name)?.let { it in visibleNames } == true
-            if (!visibleMember && !visibleLayout && !visibleEliminator(name)) return false
+        if (priorEnvironment.lookup(name) != null) {
+            val source = sourceNameOfReference(name)
+            if (source !in visibleNames) {
+                val owner = findPureCallBinding(source)?.nominalOwner ?: findEffectProgram(source)?.nominalOwner
+                val visibleMember = owner != null && owner in visibleNames && publicName(name)
+                val visibleLayout = nominalLayoutTheoremOwner(name)?.let { it in visibleNames } == true
+                if (!visibleMember && !visibleLayout && !visibleEliminator(name)) return false
+            }
         }
         return outer?.referenceVisible(name) != false
     }

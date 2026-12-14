@@ -255,8 +255,9 @@ fun termDependencies(type: LymTerm, value: LymTerm?): Set<LName> =
         }
     }
 
+// Only delta capture counts distinct nodes. Dependency checks can revisit leaves without expanding subtrees.
 private fun visitConstants(
-    roots: Sequence<LymTerm>, termNodeLimit: Long = Long.MAX_VALUE,
+    roots: Sequence<LymTerm>, termNodeLimit: Long? = null,
     acceptLiteral: (CoreLiteral) -> Boolean, accept: (LName) -> Boolean,
 ): Long? {
     val terms = IdentityHashMap<LymTerm, Unit>()
@@ -264,10 +265,13 @@ private fun visitConstants(
     roots.forEach(pending::addLast)
     while (pending.isNotEmpty()) {
         val term = pending.removeLast()
-        if (terms.put(term, Unit) != null) continue
-        if (terms.size.toLong() > termNodeLimit) return null
+        val children = term.childCount
+        if (termNodeLimit != null || children != 0) {
+            if (terms.put(term, Unit) != null) continue
+            if (termNodeLimit != null && terms.size.toLong() > termNodeLimit) return null
+        }
         if (!term.visitDependency(acceptLiteral, accept)) return null
-        for (index in 0 until term.childCount) pending.addLast(term.childAt(index)!!)
+        for (index in 0 until children) pending.addLast(term.childAt(index)!!)
     }
     return terms.size.toLong()
 }
