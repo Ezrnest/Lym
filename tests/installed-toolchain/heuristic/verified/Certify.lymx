@@ -1,0 +1,21 @@
+package verified
+
+import lym.core.*
+import lym.logic.*
+
+universe u, v
+
+public theorem certify<A: Type u, B: A -> Type v, P: (i: A, B(i)) -> Prop>(
+    a: A, b: B(a), h: P(a, b)):
+    And<P(a, b), Exists<A, { i: A -> Exists<B(i), { j: B(i) -> P(i, j) }> }>> by proof {
+    @exact(And(h, Exists(a, Exists<B(a), { j: B(a) -> P(a, j) }>(b, h))))
+}
+
+// The same shape as certify, except it requires a visible successor in the first position.
+public theorem following<B: Nat -> Type v, P: (i: Nat, B(i)) -> Prop>(
+    a: Nat, b: B(Nat.Succ(a)), h: P(Nat.Succ(a), b)):
+    And<P(Nat.Succ(a), b), Exists<Nat, { i: Nat -> Exists<B(i), { j: B(i) -> P(i, j) }> }>> by proof {
+    @exact(And(h, Exists(Nat.Succ(a), Exists<B(Nat.Succ(a)), { j: B(Nat.Succ(a)) -> P(Nat.Succ(a), j) }>(b, h))))
+}
+
+public rulegroup witness { following, certify }

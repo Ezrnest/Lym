@@ -274,10 +274,17 @@ internal class RuleApplicationMatcher(
     )
 
     private val exposed = mutableMapOf<Pair<Prefix, Shape>, LymTerm>()
-    private val boundPatterns = BoundPatternScope(charge)
 
-    fun inference(count: Int, rule: RewriteRule): TelescopeInference =
-        TelescopeInference(count, rule.universeParameters, charge, boundPatterns = boundPatterns)
+    /** Retry at most once with functions learned from the very same occurrence.
+     * In particular a failed attempt cannot seed another member or rewrite site. */
+    fun matchOccurrence(count: Int, rule: RewriteRule, pattern: LymTerm, actual: LymTerm): TelescopeInference? {
+        fun attempt(scope: BoundPatternScope): TelescopeInference? {
+            val inference = TelescopeInference(count, rule.universeParameters, charge, boundPatterns = scope)
+            return inference.takeIf { it.match(pattern, actual, count) }
+        }
+        val scope = BoundPatternScope(charge)
+        return attempt(scope) ?: scope.retry()?.let(::attempt)
+    }
 
     fun open(rule: RewriteRule): Opened {
         var local = context
@@ -347,8 +354,7 @@ internal class RuleApplicationMatcher(
                     charge()
                     val prefix = rule.prefixes[count]
                     val pattern = exposed.getOrPut(prefix to shape) { shape.expose(queries, prefix.context, prefix.conclusion) }
-                    val inference = inference(count, rule.source)
-                    if (!inference.match(pattern, targetShape, count)) continue
+                    val inference = matchOccurrence(count, rule.source, pattern, targetShape) ?: continue
                     constrainKnownArguments(rule.parameters, count, inference)
                     val candidate = Candidate(rule, count, inference.arguments.toList(), inference.levels.toMap())
                     if (attempted.add(candidate)) {

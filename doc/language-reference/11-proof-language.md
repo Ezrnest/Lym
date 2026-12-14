@@ -37,6 +37,8 @@ theorem keep<A: Type>(x: A): x == x by proof {
 
 如果待推断的函数 `P` 在绑定器下写成 `P(i, x)`，其中 `i` 和 `x` 是该处引入的不同变量，匹配器可以从目标中的对应表达式抽象出 `P`。例如目标写作 `lookup(i, x) == value`，推断出的条件可以引用客户已有的 `lookup` 和 `value`。若规则只写 `P(i)`，就不能把新引入的 `x` 带到外层。独立变量可以调换次序，依赖类型所需的变量须在前。此推断不处理对任意表达式求逆。[两层存在量词的规则](../../tests/installed-toolchain/heuristic/dependent/Select.lymx) · [客户](../../tests/installed-toolchain/heuristic/client/Dependent.lymx)
 
+同一个函数还可以作用于待定实参。以 `And<P(a, b), Exists<A, { i: A -> Exists<B(i), { j: B(i) -> P(i, j) }> }>>` 为例，目标在存在量词内写 `lookup(i, j) == value`，第一项写 `lookup(k, item) == value`。匹配器先由绑定变量抽象出 `P`，再由第一项确定 `a = k` 和 `b = item`。两个位置必须使用同一条件，`item` 的类型须与 `B(k)` 相符。若目标另有一个位置直接给出完整的匿名函数，优先使用这个函数。函数体未用到的参数不能由该处确定，仍须从其他位置推断或作为子目标补齐。[重复条件的规则](../../tests/installed-toolchain/heuristic/verified/Certify.lymx) · [按预览选择规则](../../tests/installed-toolchain/heuristic/decide/Single.lymx)
+
 `@solve()` 只查找当前局部证据。列出规则时，搜索仍优先匹配局部证据。规则组在参数所在位置按声明顺序展开。单独指定、通过别名或通过多个组引入同一定理时，保留首次出现的位置。只导入规则组不会自动启用它。局部同名绑定遮蔽导入的组名。
 
 搜索按目标的头部和形状筛选候选，先尝试原目标，必要时展开目标头部或不匹配的透明子项。每次匹配都按 `@apply` 的规则推断实参，再用同一组规则递归处理前提。失败时恢复目标和候选实参，报告未解决的前提或搜索界限。

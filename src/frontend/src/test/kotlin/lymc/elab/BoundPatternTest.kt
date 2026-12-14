@@ -65,4 +65,24 @@ internal class BoundPatternTest {
         assertTrue(next.match(pattern, alreadyApplied, 1))
         assertEquals(app(c, bound(0)), next.arguments.single())
     }
+
+    @Test fun recoveredArgumentsRespectDepthMissingInputsAndPartiallyAppliedHeads() {
+        var cost = 0
+        val scope = BoundPatternScope { cost++ }
+        val function = LymTerm.Lam(a, LymTerm.Lam(b, app(app(bound(2), bound(0)), bound(0))))
+        val repeated = app(app(bound(1), bound(0)), bound(0))
+        scope.under(LymTerm.Pi(a, a)) {
+            assertEquals(listOf(null, bound(0)), scope.inputs(function, 2, 1, repeated)?.toList())
+            assertNull(scope.inputs(function, 2, 1, app(app(bound(1), bound(0)), c)))
+            assertNull(scope.inputs(function, 2, 1, app(app(bound(0), bound(0)), bound(0))))
+            val prefix = app(c, bound(0))
+            val applied = app(app(app(c, bound(1)), bound(0)), a)
+            assertEquals(listOf(bound(0), a), scope.inputs(prefix, 2, 1, applied)?.toList())
+            val partial = LymTerm.Lam(a, app(bound(1), bound(0)))
+            assertEquals(listOf(bound(0), b),
+                scope.inputs(partial, 2, 1, app(app(bound(1), bound(0)), b))?.toList())
+            true
+        }
+        assertTrue(cost > 10)
+    }
 }

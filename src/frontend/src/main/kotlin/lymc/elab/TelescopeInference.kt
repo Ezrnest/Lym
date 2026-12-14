@@ -53,7 +53,7 @@ internal class TelescopeInference(
      */
     fun match(
         pattern: LymTerm, actual: LymTerm, arity: Int, depth: Int = 0, sort: LevelRelation = LevelRelation.EQUAL,
-        source: Int = arity,
+        source: Int = arity, head: Boolean = false,
     ): Boolean {
         charge?.invoke()
         when (pattern) {
@@ -62,6 +62,7 @@ internal class TelescopeInference(
                 val slot = pattern.telescopeSlot(arity, depth)
                 if (slot < 0) return actual is LymTerm.BVar && actual.index == pattern.index - arity
                 val value = actual.withoutInnerBinders(depth) ?: return false
+                if (!head && boundPatterns != null && inferable(slot)) boundPatterns.direct(slot, value)
                 val recorded = arguments[slot]
                 if (recorded != null) return recorded == value
                 if (!inferable(slot)) return false
@@ -83,13 +84,24 @@ internal class TelescopeInference(
             is LymTerm.Proj -> if (actual !is LymTerm.Proj ||
                 pattern.structureName != actual.structureName || pattern.fieldName != actual.fieldName) return false
             is LymTerm.App -> {
-                if (actual !is LymTerm.App && (depth == 0 || boundPatterns == null)) return false
+                if (actual !is LymTerm.App && boundPatterns == null) return false
                 val (formalHead, formalArguments) = application(pattern)
-                if (depth > 0 && boundPatterns != null &&
-                    formalHead is LymTerm.BVar && formalHead.index >= depth) {
+                if (boundPatterns != null && formalHead is LymTerm.BVar && formalHead.index >= depth) {
                     val slot = formalHead.telescopeSlot(arity, depth)
                     if (slot >= 0 && inferable(slot)) {
-                        val candidate = boundPatterns.candidate(depth, formalArguments, actual)
+                        val function = boundPatterns.solution(slot)
+                        if (function != null) {
+                            if (arguments[slot] != null && arguments[slot] != function) return false
+                            val inputs = boundPatterns.inputs(function, formalArguments.size, depth, actual) ?: return false
+                            arguments[slot] = function
+                            for (i in inputs.indices) {
+                                val input = inputs[i] ?: continue
+                                if (!match(formalArguments[i], input, arity, depth, source = source)) return false
+                            }
+                            return true
+                        }
+                        val candidate = if (depth > 0) boundPatterns.candidate(depth, formalArguments, actual) else null
+                        boundPatterns.application(slot, candidate)
                         if (candidate != null) {
                             val previous = arguments[slot]
                             if (previous != null) return previous == candidate
@@ -104,7 +116,7 @@ internal class TelescopeInference(
                 val tentativeHead = (formalHead as? LymTerm.BVar)?.takeIf { it.index >= depth }
                     ?.telescopeSlot(arity, depth)?.takeIf { it >= 0 && arguments[it] == null }
                 // Only arguments to the same head describe corresponding telescope slots.
-                if (!match(formalHead, actualHead, arity, depth, source = source)) return false
+                if (!match(formalHead, actualHead, arity, depth, source = source, head = true)) return false
                 val previousArguments = tentativeHead?.let { slot -> arguments.copyOf().also { it[slot] = null } }
                 val previousLevels = tentativeHead?.let { levels.keys.toSet() }
                 val previousConstraints = constraints

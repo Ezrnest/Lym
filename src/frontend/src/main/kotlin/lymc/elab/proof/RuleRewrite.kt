@@ -88,8 +88,7 @@ internal fun rewriteByRule(
         val pattern = if (direction == RewriteDirection.FORWARD) view.left else view.right
         for (occurrence in target.outerOccurrences()) {
             execution.spend()
-            val inference = matcher.inference(arity, rule)
-            if (!inference.match(pattern, occurrence, arity)) continue
+            val inference = matcher.matchOccurrence(arity, rule, pattern, occurrence) ?: continue
             val type = queries.infer(context, occurrence)
             inference.match(view.carrier, type, arity)
             inference.match(view.carrier, queries.whnf(context, type), arity)

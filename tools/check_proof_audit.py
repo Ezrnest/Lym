@@ -15,7 +15,7 @@ from check_installed_toolchain import check_rejections
 from check_library_changes import equation_case, parent_case, premise_case, replacement_case
 from check_structure_proofs import category_case, context_case, subgroup_case, unit_rules_case
 from check_tactic_traces import (check_dependent, check_frames, check_grid, check_grouped, check_indexed, check_levels,
-                                 check_polynomial, check_retry,
+                                 check_polynomial, check_repeated, check_retry,
                                  check_schedule, check_search, check_simplification, check_transfers)
 
 
@@ -664,6 +664,11 @@ CASES = {
     "premises": premise_case,
     "category": category_case,
     "unitRules": unit_rules_case,
+    "repeated": example("verified", ["verified/Certify.lymx"],
+        "client/Certify.lymx", "verified.certify", "client.selected",
+        variants=(("manual", "client.pick"), ("auto", "client.automatic"), ("higher", "client.higher")),
+        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_repeated,
+        independent=(("decide", "decide/Single.lymx"),)),
     "privateProofs": example("laws", ["laws/Seal.lymx"], "client/Seal.lymx", "laws.returned", "client.used",
         variants=(("higher", "client.higher"),), provider_root=PRIVATE_PROOFS, client_root=PRIVATE_PROOFS),
     "witnesses": example("dependent", ["dependent/Select.lymx"],

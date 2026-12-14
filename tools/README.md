@@ -173,6 +173,8 @@ python tools/check_proof_audit.py src/toolchain/build/install/lymc-checker/bin/l
 
 `--case unitRules` 分别发布规则查询策略和范畴单位律。客户用同一组规则检查符号层级推断、重写、化简和前提选择。移走生成输入后逐份核对实际使用的定理，并拒绝同组无关附件。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#规则应用与层级)
 
+`--case repeated` 从两个位置重复使用的谓词取回一对依赖见证。核对[策略](../tests/installed-toolchain/heuristic/decide/Single.lymx)只选中符合目标的第二条规则，随后只需一个证明前提。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#从重复条件取回见证)
+
 `--case witnesses` 独立发布选择两层存在见证的规则和[源码策略](../tests/installed-toolchain/heuristic/decide/Pairs.lymx)，检查规则预览、实参依赖与错误见证回退。四条客户证明各自只需补入 `dependent.choose`。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#依赖的两层见证)
 
 ### 复核阶段的资源与会话

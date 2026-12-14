@@ -4,11 +4,81 @@ import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.outerBinders
+import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 
 /** Bindings from the target of an occurrence match. They are never themselves rule slots. */
-internal class BoundPatternScope(private val charge: () -> Unit) {
+internal class BoundPatternScope private constructor(
+    private val fixed: Map<Int, LymTerm>, private val charge: () -> Unit,
+) {
+    constructor(charge: () -> Unit) : this(emptyMap(), charge)
+
     private val domains = ArrayList<LymTerm?>()
+    private var observations: MutableMap<Int, Occurrences>? = null
+
+    private class Occurrences {
+        var direct: LymTerm? = null
+        var abstracted: LymTerm? = null
+        var needsInput = false
+
+        // A whole function fixes its actual syntax. An applied occurrence
+        // alone cannot choose between a named head and an explicit lambda.
+        fun retryWith(): LymTerm? = when {
+            needsInput -> direct ?: abstracted
+            abstracted != null -> direct
+            else -> null
+        }
+    }
+
+    private fun occurrences(slot: Int): Occurrences {
+        val seen = observations ?: mutableMapOf<Int, Occurrences>().also { observations = it }
+        return seen.getOrPut(slot, ::Occurrences)
+    }
+
+    fun direct(slot: Int, value: LymTerm) {
+        if (fixed.isEmpty() && (value is LymTerm.Lam || value is LymTerm.App)) occurrences(slot).direct = value
+    }
+
+    fun application(slot: Int, candidate: LymTerm?) {
+        if (fixed.isNotEmpty()) return
+        val seen = occurrences(slot)
+        if (candidate == null) seen.needsInput = true
+        else if (seen.abstracted == null) seen.abstracted = candidate
+    }
+
+    /** Retain only repeated function constraints. No ordinary argument or
+     * universe assignment survives a failed structural match. */
+    fun retry(): BoundPatternScope? {
+        val seen = observations ?: return null
+        val solutions = buildMap {
+            for ((slot, use) in seen) use.retryWith()?.let { put(slot, it) }
+        }
+        return if (solutions.isEmpty()) null else BoundPatternScope(solutions, charge)
+    }
+
+    fun solution(slot: Int): LymTerm? = fixed[slot]
+
+    /** Open the learned function in its own telescope. Its ambient levels
+     * and locals belong to the target, never to the rule being inferred.
+     * Only the arguments actually read by the body can be recovered. */
+    fun inputs(function: LymTerm, count: Int, depth: Int, actual: LymTerm): Array<LymTerm?>? {
+        check(depth == domains.size)
+        var body = function
+        var opened = 0
+        while (body is LymTerm.Lam && opened < count) {
+            charge()
+            body = body.body
+            opened++
+        }
+        var pattern = body.weaken(depth, under = opened).weaken(count - opened)
+        for (index in opened until count) {
+            charge()
+            pattern = LymTerm.App(pattern, bound(count - 1 - index))
+        }
+        val arguments = TelescopeInference(count, emptyList(), charge)
+        if (!arguments.match(pattern, actual, count)) return null
+        return arguments.arguments
+    }
 
     fun under(binder: LymTerm, match: () -> Boolean): Boolean {
         domains.add(when (binder) {

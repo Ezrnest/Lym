@@ -1,0 +1,40 @@
+package client
+
+import lym.core.*
+import lym.logic.*
+import verified.*
+import decide.chooseOnly
+
+universe u
+
+public inductive class Box<A: Type u, n: Nat>: Type u {
+    case at(i: Nat, value: A): Box<A, i>
+}
+
+public theorem pick<A: Type u>(a: Nat, b: Box<A, Nat.Succ(a)>, lookup: (i: Nat, Box<A, Nat.Succ(i)>) -> A,
+    value: A, h: lookup(a, b) == value):
+    And<lookup(a, b) == value, Exists<Nat, { i: Nat -> Exists<Box<A, Nat.Succ(i)>,
+        { j: Box<A, Nat.Succ(i)> -> lookup(i, j) == value }> }>> by proof {
+    @apply(certify)
+    @exact(h)
+}
+
+public theorem selected<A: Type u>(a: Nat, b: Box<A, Nat.Succ(a)>, lookup: (i: Nat, Box<A, Nat.Succ(i)>) -> A,
+    value: A, h: lookup(a, b) == value):
+    And<lookup(a, b) == value, Exists<Nat, { i: Nat -> Exists<Box<A, Nat.Succ(i)>,
+        { j: Box<A, Nat.Succ(i)> -> lookup(i, j) == value }> }>> by proof {
+    @chooseOnly(witness)
+}
+
+public theorem automatic<A: Type u>(a: Nat, b: Box<A, a>, lookup: (i: Nat, Box<A, i>) -> A,
+    value: A, h: lookup(a, b) == value):
+    And<lookup(a, b) == value, Exists<Nat, { i: Nat -> Exists<Box<A, i>,
+        { j: Box<A, i> -> lookup(i, j) == value }> }>> by proof {
+    @solve(witness)
+}
+
+public theorem higher(a: Nat, b: Box<Type, a>, lookup: (i: Nat, Box<Type, i>) -> Type, h: lookup(a, b) == Nat):
+    And<lookup(a, b) == Nat, Exists<Nat, { i: Nat -> Exists<Box<Type, i>,
+        { j: Box<Type, i> -> lookup(i, j) == Nat }> }>> by proof {
+    @chooseOnly(witness)
+}

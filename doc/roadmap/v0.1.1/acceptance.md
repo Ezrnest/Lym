@@ -235,6 +235,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 提前选择第二个目标、错用下标或上一对的值以及两处反向等式均被拒绝。移走库、策略和缓存后，手写应用、自动搜索和两次策略调用各自只需补入 5,795 字节的 `dependent.choose`。以 `client.selected` 为例，客户附件 12,701 字节，补证通过后无公理或待核项。和 `simplification`、`levels` 合跑 `--jobs 3` 时共 13 份附件，34.62 秒。和 `unitRules` 合跑 `--profile --jobs 2` 时，客户源码首次检查、会话内复查和新进程恢复为 1,088、2、1,016 毫秒，客户声明定型次数为 5、0、0。
 
+### 从重复条件取回见证
+
+`--case repeated` 分别发布[定理](../../../tests/installed-toolchain/heuristic/verified/Certify.lymx)和[策略](../../../tests/installed-toolchain/heuristic/decide/Single.lymx)。[客户](../../../tests/installed-toolchain/heuristic/client/Certify.lymx)的目标同时要求具体查询成立和存在一对满足同一条件的见证。规则 `certify` 从存在量词内的 `lookup(i, j) == value` 取得条件，再从第一项取回 `a` 与 `b: Box<A, Nat.Succ(a)>`，最后检查前提。排在前面的 `following` 要求第一项给出一个后继数，在任意 `a` 上不适用。
+
+两次跟踪中，`chooseOnly` 只收到第二条规则，预览只留一个证明前提。两次策略调用的生成、输出和执行工作量分别为 1,511、121、104 和 1,358、121、104。强用第一条规则、在一个位置对调等式两端、提交反向证据、只把高层级等式中的 `Nat` 换成 `Bool` 或只改变它的证明，均被拒绝。另有[局部回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/DependentRuleTest.kt)覆盖后出现的完整函数和重复谓词参与的重写。
+
+安装版与 `retry`、`heuristic` 合跑 `--profile --jobs 3`，共 37.58 秒。首次检查、同会话复查、新进程恢复分别耗时 1,195、4、1,121 毫秒，客户声明定型次数为 5、0、0。移走库、策略、源码和缓存后，手写应用、搜索及两次策略调用各自仅需 7,112 字节的 `verified.certify` 补证。客户 `selected` 的附件为 13,503 字节，补证后完整复核 1.64 秒，无公理或待核项。
+
 ### 规则组的安装版记录
 
 加入显式组后重新运行 [Fold 验收](../../../tools/check_installed_toolchain.py)，移走提供方源码后的客户检查用时 1.09 秒，重放 `customer.groupedAppend` 用时 1.74 秒。用 `@solve()` 去掉显式选择后，检查器在原调用行报告没有可用证据。八个反例全部按预期拒绝。
