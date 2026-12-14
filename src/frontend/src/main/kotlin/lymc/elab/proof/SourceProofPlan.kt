@@ -144,7 +144,7 @@ internal class TacticRecording(private val visibleNames: Set<LName>) {
 
 /** A source tactic computes ordinary Prelude data. Only the supported actions enter proof execution. */
 internal class SourceProofPlan(
-    private val queries: CoreTypeQueries, limits: TacticLimits, var focus: Focus, val trace: TacticRecording? = null,
+    private val queries: CoreTypeQueries, limits: TacticLimits, focus: Focus, val trace: TacticRecording? = null,
 ) {
     private class Quota(
         val generation: CoreNormalizationBudget, val generationLimit: Int, val output: ProofWorkBudget, val parent: Quota? = null,
@@ -155,6 +155,17 @@ internal class SourceProofPlan(
     // Keep only the diagnostic view of the current goal. Holding a proof tree here
     // would retain speculative branches after they have been abandoned.
     class Focus(val position: Int, val count: Int, val branch: LName?, val target: LymTerm)
+
+    // The executing frame unwinds before the outer invocation can report a failed charge.
+    // Keep the branch which owned the last goal alongside that goal until the next focus.
+    var activeRestoration: Int? = null
+    var restoredAtFocus: Int? = null
+        private set
+    var focus = focus
+        set(value) {
+            field = value
+            restoredAtFocus = activeRestoration
+        }
 
     private var active = Quota(queries.normalizationBudget(limits.generation, limits.generation), limits.generation,
         ProofWorkBudget(limits.output, "source tactic output"))

@@ -1,0 +1,25 @@
+package client
+
+import lym.core.*
+import lym.logic.Exists
+import planner.resumeBranches
+import planner.tied
+import strategies.retry
+import zero.initial
+import one.successor
+
+public theorem generous(P: Nat -> Prop, q: P(1)): Exists<Nat, P> by proof {
+    @retry(32000, 3000, 8000) { @resumeBranches(initial, successor, tied, 0, 1) }
+}
+
+public theorem limitGeneration(P: Nat -> Prop, q: P(1)): Exists<Nat, P> by proof {
+    @retry(2000, 3000, 8000) { @resumeBranches(initial, successor, tied, 0, 1) }
+}
+
+public theorem limitOutput(P: Nat -> Prop, q: P(1)): Exists<Nat, P> by proof {
+    @retry(32000, 350, 8000) { @resumeBranches(initial, successor, tied, 0, 1) }
+}
+
+public theorem limitExecution(P: Nat -> Prop, q: P(1)): Exists<Nat, P> by proof {
+    @retry(32000, 3000, 45) { @resumeBranches(initial, successor, tied, 0, 1) }
+}

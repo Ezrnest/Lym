@@ -862,7 +862,7 @@ class SourceTacticTest {
     @Test fun publishedStrategyRetriesOnlyTheExhaustedChildAllowance() {
         val producer = root.resolve("producer")
         val provider = producer.resolve("strategies").createDirectories().resolve("Retry.lymx")
-        provider.writeText(checkNotNull(javaClass.getResource("/strategies/Retry.lymx")).readText())
+        Files.copy(heuristicFixtures.resolve("strategies/Retry.lymx"), provider)
         val archive = root.resolve("strategies.lymlib")
         val input = CompilationSession().use { session ->
             val published = session.publishInterface(listOf(provider), listOf(producer), archive, "strategies")

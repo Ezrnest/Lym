@@ -135,7 +135,7 @@ class ProofAuditTest {
     }
 
     @Test fun proofAfterBudgetedRetryNeedsNoStrategyImplementation() {
-        val strategy = mathSource("provider", "strategies/Retry")
+        val strategy = source("provider/strategies/Retry.lymx", heuristicFixtures.resolve("strategies/Retry.lymx"))
         val library = root.resolve("strategies.lymlib")
         val digest = publish("strategies", listOf(strategy), library)
         Files.delete(strategy)
@@ -158,11 +158,10 @@ class ProofAuditTest {
     }
 
     @Test fun queriedRuleEvidenceRetainsOnlyTheSelectedWitnessAfterRemovingTheSolver() {
-        val paths = tests.resolve("installed-toolchain/heuristic")
         val libraries = mutableListOf<LogicLibraryInput>()
         fun issue(relative: String, target: String? = null): Proof? {
             val module = relative.substringBefore('/')
-            val file = source("provider/$relative", paths.resolve(relative))
+            val file = source("provider/$relative", heuristicFixtures.resolve(relative))
             val library = root.resolve("$module.lymlib")
             val digest = publish(module, listOf(file), library)
             libraries += LogicLibraryInput(library, digest)
@@ -173,18 +172,28 @@ class ProofAuditTest {
         issue("search/Select.lymx")
         val zero = checkNotNull(issue("zero/Choose.lymx", "zero.atZero"))
         val one = checkNotNull(issue("one/Choose.lymx", "one.atOne"))
-        val client = source("client/client/Select.lymx", paths.resolve("client/Select.lymx"))
-        val inputs = listOf("--source-root", root.resolve("client").toString(), client.toString()) +
+        fun customerInputs(client: Path) = listOf("--source-root", root.resolve("client").toString(), client.toString()) +
             libraries.flatMap { listOf("--library", it.file.toString(), it.sha256) }
+        val client = source("client/client/Select.lymx", heuristicFixtures.resolve("client/Select.lymx"))
+        val inputs = customerInputs(client)
         val tied = export("client.tied", inputs)
         val fallback = export("client.reconsider", inputs)
         Files.delete(client)
+        issue("planner/Schedule.lymx")
+        issue("strategies/Retry.lymx")
+        val budget = source("client/client/Budget.lymx", heuristicFixtures.resolve("client/Budget.lymx"))
+        val retries = listOf("limitGeneration", "limitOutput", "limitExecution").map {
+            export("client.$it", customerInputs(budget))
+        }
+        Files.delete(budget)
         libraries.forEach { Files.delete(it.file) }
         checkDependency(tied, zero)
-        checkDependency(fallback, one)
-        assertContains(verify(fallback, zero, expected = 1), "unrelated proof")
         assertNoTacticImplementations(tied)
-        assertNoTacticImplementations(fallback)
+        for (proof in listOf(fallback) + retries) {
+            checkDependency(proof, one)
+            assertContains(verify(proof, zero, expected = 1), "unrelated proof")
+            assertNoTacticImplementations(proof)
+        }
     }
 
     @Test fun derivedSubgroupEvidenceFollowsTheMembershipProofs() {

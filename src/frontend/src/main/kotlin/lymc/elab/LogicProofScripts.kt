@@ -376,8 +376,9 @@ internal class LogicProofScripts(
             if (activeEvaluator == null && (tacticExecution.exhausted || evaluator.exhaustion != null)) {
                 val focus = evaluator.focus
                 val branch = focus.branch?.takeIf { it in visibleNames }?.let { " in branch $it" }.orEmpty()
+                val restored = evaluator.restoredAtFocus?.let { " in restored branch #$it" }.orEmpty()
                 throw InvocationExhausted(action.span, "@${action.name} failed: ${error.message} " +
-                    "at goal ${focus.position}/${focus.count}$branch: ${focus.target.renderDiagnostic()}")
+                    "at goal ${focus.position}/${focus.count}$branch$restored: ${focus.target.renderDiagnostic()}")
             }
             if (error is LogicDiagnostic) throw error
             throw LogicDiagnostic(action.span, "@${action.name} failed: ${error.message}")
@@ -480,9 +481,11 @@ internal class LogicProofScripts(
                 // Only this frame can resume one of its trees. A subplan gets a separate table
                 // even when its continuation carries a handle issued by the parent.
                 val saved = hashMapOf<Int, SavedBranch>()
+                val enclosing = run.evaluator.activeRestoration
                 try {
                     executeStepping(start, plan, run, depth, reference, saved)
                 } finally {
+                    run.evaluator.activeRestoration = enclosing
                     run.evaluator.trace?.release(saved.size)
                 }
             }
@@ -626,6 +629,7 @@ internal class LogicProofScripts(
                     val branch = saved.remove(step.identity) ?: throw InvalidProofBranch(run.span)
                     branch.restoreUsage()
                     open = branch.open
+                    run.evaluator.activeRestoration = step.identity
                     run.evaluator.focus = open.diagnosticFocus()
                     run.evaluator.trace?.let {
                         it.release(1)

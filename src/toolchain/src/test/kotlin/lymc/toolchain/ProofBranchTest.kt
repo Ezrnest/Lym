@@ -74,6 +74,7 @@ internal class ProofBranchTest : ReplayCacheFixture() {
             CompilationSession(TacticLimits(execution = limit)).use { it.check(listOf(file), roots) }
         }
         assertContains(error.message.orEmpty(), "execution budget exhausted")
+        assertContains(error.message.orEmpty(), "in restored branch #2")
         assertContains(error.message.orEmpty(), "b#1")
     }
 

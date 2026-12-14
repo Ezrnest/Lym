@@ -1,9 +1,23 @@
 """Observe installed search plans independently of the final proof dependency audit."""
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 from check_installed_toolchain import run
+
+
+@contextmanager
+def only_theorem(client, name):
+    """Keep the original temporary path and package identity across budget changes."""
+    original = client.read_text()
+    header = original.split("public theorem")[0]
+    body = original.split(f"public theorem {name}", 1)[1].split("public theorem")[0]
+    try:
+        client.write_text(header + f"public theorem {name}" + body)
+        yield
+    finally:
+        client.write_text(original)
 
 
 def replay_pair(checker, inputs, issuer, environment):
@@ -79,17 +93,42 @@ def check_schedule(checker, inputs, issuer, environment, record):
                 raise RuntimeError(f"wrong witness on resume: {premise}")
 
     # Use one temporary source identity and a populated client cache for both budget decisions.
-    client = Path(inputs[-1])
-    original = client.read_text()
-    try:
-        for name, succeeds in [("longReplay", False), ("longSaved", True)]:
-            header = original.split("public theorem")[0]
-            body = original.split(f"public theorem {name}", 1)[1].split("public theorem")[0]
-            client.write_text(header + f"public theorem {name}" + body)
+    for name, succeeds in [("longReplay", False), ("longSaved", True)]:
+        with only_theorem(Path(inputs[-1]), name):
             _, elapsed[name] = run(checker, ["check", *inputs], issuer, environment)
             _, elapsed[name + "Limited"] = run(checker, [
                 "check", "--tactic-budget", "65536,4096,100", *inputs,
             ], issuer, environment, rejection=None if succeeds else ["execution budget exhausted", "@atFork", "at goal"])
-    finally:
-        client.write_text(original)
     record("schedule", searchSeconds=elapsed, tacticTrace=traces, executionLimit=100)
+
+
+def check_retry(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if len(traces) != 4 or any(t["result"] != "closed" or t["peakSavedBranches"] != 2 for t in traces):
+        raise RuntimeError(f"unclosed search or retained snapshots: {traces}")
+    baseline = traces[0]
+    for phase, trace in zip(("generation", "output", "execution"), traces[1:]):
+        events = trace["events"]
+        exhausted = [e for e in events if e["operation"].endswith("Exhausted")]
+        if [e["operation"] for e in exhausted] != [phase + "Exhausted"]:
+            raise RuntimeError(f"wrong child failure for {phase}: {events}")
+        at = events.index(exhausted[0])
+        before, after = events[:at], events[at + 1:]
+        if not any(e["operation"] == "restore" for e in before):
+            raise RuntimeError(f"{phase} exhausted before switching branches")
+        if ([dict(e, savedBranch=None) for e in after] != [dict(e, savedBranch=None) for e in baseline["events"]]
+                or any(trace[key] <= baseline[key] for key in ("generation", "output", "execution"))):
+            raise RuntimeError(f"retry lost the original goal or refunded costs: {events}")
+
+    spent = traces[-1]["execution"]
+    branch = next(e["savedBranch"] for e in reversed(traces[-1]["events"]) if e["operation"] == "restore")
+    with only_theorem(Path(inputs[-1]), "limitExecution"):
+        _, elapsed["exact"] = run(checker, [
+            "check", "--tactic-budget", f"65536,4096,{spent}", *inputs,
+        ], issuer, environment)
+        failure, elapsed["below"] = run(checker, [
+            "check", "--json", "--tactic-budget", f"65536,4096,{spent - 1}", *inputs,
+        ], issuer, environment, rejection=["@retry failed", "execution budget exhausted",
+                                          f"in restored branch #{branch}", "Nat(1)"])
+        message = json.loads("\n".join(failure))["diagnostics"][0]["message"]
+    record("retry", searchSeconds=elapsed, tacticTrace=traces, parentFailure=message)

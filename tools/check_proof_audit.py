@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 
 from check_installed_toolchain import maintenance_tool, receipt, run
-from check_heuristic_search import check_schedule, check_search
+from check_heuristic_search import check_retry, check_schedule, check_search
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
@@ -185,6 +185,11 @@ def main():
                         variants=(("saved", "client.savedFirst"), ("long", "client.longSaved")),
                         provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_schedule,
                         independent=(("planner", "planner/Schedule.lymx"), ("one", "one/Choose.lymx"))),
+            pool.submit(check_case, checker, reporter("retry"), "one", ["one/Choose.lymx"],
+                        "client/Budget.lymx", "one.atOne", "client.limitExecution",
+                        provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_retry,
+                        independent=(("planner", "planner/Schedule.lymx"), ("zero", "zero/Choose.lymx"),
+                                     ("strategies", "strategies/Retry.lymx"))),
             pool.submit(check_case, checker, reporter("multiset"), "fixture.quotient",
                         ["fixture/quotient/Multiset.lymx"], "fixture/quotient/client/Swap.lymx",
                         "fixture.quotient.swapAdjacent", "fixture.quotient.client.useSwap",

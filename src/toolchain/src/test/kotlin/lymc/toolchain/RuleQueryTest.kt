@@ -13,11 +13,12 @@ import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.frontend.TacticLimits
 
+internal val heuristicFixtures: Path = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+    .map { it.resolve("tests/installed-toolchain/heuristic") }.first { Files.isDirectory(it) }
+
 internal class RuleQueryTest : ReplayCacheFixture() {
-    private val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests/installed-toolchain/heuristic") }.first { Files.isDirectory(it) }
     private val roots get() = listOf(root.resolve("sources"))
-    private fun copy(path: String) = source(path, fixture.resolve(path).readText())
+    private fun copy(path: String) = source(path, heuristicFixtures.resolve(path).readText())
 
     private fun publish(path: String): LogicLibraryInput {
         val file = copy(path)
@@ -180,6 +181,50 @@ internal class RuleQueryTest : ReplayCacheFixture() {
         client.writeText(original.replaceFirst("p: P(0), q: P(1)", "q: P(2)"))
         val unrelated = assertFailsWith<LogicDiagnostic> { CompilationSession(inputs).use { it.check(files, roots) } }
         assertContains(unrelated.message.orEmpty(), "no premise closed")
+    }
+
+    @Test fun retriesRestoreAnEntireSearchAndDoNotReuseOldHandlesOrBudget() {
+        val inputs = listOf("planner/Schedule.lymx", "strategies/Retry.lymx", "one/Choose.lymx", "zero/Choose.lymx")
+            .map(::publish)
+        val client = copy("client/Budget.lymx")
+        val original = client.readText()
+        val files = listOf(client)
+        val observations = LogicObservations(recordTactics = true)
+        val checked = CompilationSession(inputs).use { it.inspect(files, roots, observations) }
+        val traces = checkNotNull(observations.tacticTrace)
+        assertEquals(4, traces.size)
+        assertTrue(traces.all { it.tactic == "retry" && it.result == "closed" && it.peakSavedBranches == 2 })
+        val generous = traces.first()
+        for ((i, phase) in listOf("Generation", "Output", "Execution").withIndex()) {
+            val trace = traces[i + 1]
+            val exhausted = trace.events.single { it.operation.endsWith("Exhausted") }
+            assertEquals(phase.replaceFirstChar { it.lowercase() } + "Exhausted", exhausted.operation)
+            val split = trace.events.indexOf(exhausted)
+            val before = trace.events.take(split)
+            val after = trace.events.drop(split + 1)
+            assertTrue(before.any { it.operation == "restore" })
+            assertEquals(generous.events.map { it.copy(savedBranch = null) }, after.map { it.copy(savedBranch = null) })
+            assertTrue(before.mapNotNull { it.savedBranch }.intersect(after.mapNotNull { it.savedBranch }.toSet()).isEmpty())
+            assertTrue(trace.generation > generous.generation && trace.output > generous.output && trace.execution > generous.execution)
+            val name = LName("client.limit$phase")
+            val replay = checked.selectExport(name.value).owner.replayDependencies(name)
+            assertEquals(setOf(LName("one.atOne")), replay.opaqueTheorems)
+            assertEquals(emptySet(), replay.axioms)
+        }
+        val last = traces.last()
+        client.writeText(original.substringBefore("public theorem") + "public theorem limitExecution" +
+            original.substringAfter("public theorem limitExecution"))
+        val limited = LogicObservations(recordTactics = true)
+        val error = assertFailsWith<LogicDiagnostic> {
+            CompilationSession(TacticLimits(execution = last.execution - 1), inputs).use { it.inspect(files, roots, limited) }
+        }
+        val failed = limited.tacticTrace!!.single()
+        assertEquals("executionExhausted", failed.result)
+        assertEquals(last.execution - 1, failed.execution)
+        val restore = failed.events.last { it.operation == "restore" }
+        assertContains(error.message.orEmpty(), "in restored branch #${restore.savedBranch}")
+        assertContains(error.message.orEmpty(), "Nat(1)")
+        assertEquals(failed.span, error.span)
     }
 
     @Test fun dependencyEdgesDescribeMissingSlotsAndAnExplicitArgumentRenumbersThem() {

@@ -75,7 +75,7 @@ lymc check --project . --tactic-trace --json
 
 单次调用的 `events` 按执行顺序记录动作和当时的目标。目标文字有长度限制。嵌套计划沿用外层调用的记录。对 `matchRules`，`groups` 按请求顺序列出规则组及其所有成员，`rules` 列出匹配后留下的定理。对 `apply`，`rules` 标出尝试的证据。回退保留被放弃的尝试及其开销。单条动作记录不能证明该证据被最终采用，实际依赖须查看[证明复核](../../tools/README.md#维护入口)。
 
-`save` 和 `restore` 事件的 `savedBranch` 是本次调用中的句柄编号。后者记录恢复后的目标。`peakSavedBranches` 统计调用中同时保留的未消耗句柄数量峰值，包括活动子计划。各分支可共享目标树，这个数不能直接换算成内存字节。
+`save` 和 `restore` 事件的 `savedBranch` 是本次调用中的句柄编号。后者记录恢复后的目标。在恢复的分支上耗尽外层额度时，诊断中的 `in restored branch #` 使用同一编号。`peakSavedBranches` 统计调用中同时保留的未消耗句柄数量峰值，包括活动子计划。各分支可共享目标树，这个数不能直接换算成内存字节。
 
 ## 查询当前位置的证明目标
 

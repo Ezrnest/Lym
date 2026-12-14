@@ -297,7 +297,7 @@ public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, 
 | `failed` | 普通失败后恢复的入口目标，例如没有匹配的前提 |
 | `generationExhausted`、`outputExhausted`、`executionExhausted` | 子额度耗尽后恢复的入口目标。已使用的各项额度不退还 |
 
-[重试策略](../../src/toolchain/src/test/resources/strategies/Retry.lymx)读取结果后只调整耗尽的一项，最多再尝试一次。[客户](../../src/toolchain/src/test/resources/client/Retry.lymx)用尾随证明块提供行动。过期的局部引用不能作为 `runPlanWithResult` 的普通失败恢复。直接使用两路 `runPlan` 时，原有的过期引用拒绝仍可进入其失败分支。
+[重试策略](../../tests/installed-toolchain/heuristic/strategies/Retry.lymx)读取结果后只调整耗尽的一项，最多再尝试一次。[客户](../../src/toolchain/src/test/resources/client/Retry.lymx)用尾随证明块提供行动。过期的局部引用不能作为 `runPlanWithResult` 的普通失败恢复。直接使用两路 `runPlan` 时，原有的过期引用拒绝仍可进入其失败分支。
 
 `ProofPlan.allGoals(body)` 按进入时的顺序逐个处理入口目标。每次运行隔离该目标及其后继，所以位置变化会保留原来的遍历对象。成功时可交还新产生的子目标，普通失败时恢复整个组合的入口状态。要逐个闭合，可用 `ProofPlan.allGoals(ProofPlan.complete(body))`。下面的片段假定已导入 `lym.proof.plan.*`。
 
