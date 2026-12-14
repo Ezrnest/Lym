@@ -1708,7 +1708,9 @@ class InstallationTransaction internal constructor(
         val result = generics.indices.fold(reference as LymTerm) { type, index ->
             LymTerm.App(type, bound(parameters.size + generics.lastIndex - index))
         }
-        if (name != owner.name.child("\$construct") || !source.noThrow || source.pure || source.access != null ||
+        val access = source.access
+        if (name != owner.name.child("\$construct") || !source.noThrow || !source.terminating || source.pure ||
+            access?.reads?.isEmpty() != true || access.modifies?.isEmpty() != true || access.noEscape.isNotEmpty() ||
             source.postconditions != owner.initializationPosts(source.arguments) || source.arguments.entryObservations.isNotEmpty() ||
             source.arguments.requirements.any { it.runtime != null || it.name != null } ||
             source.arguments.requirements.take(owner.invariants.size) != owner.initializationRequirements() ||
@@ -5140,9 +5142,12 @@ class InstallationTransaction internal constructor(
             val (sir, definition) = nominalConstructorWorker(
                 constructor, allocation, parameters, recipe.universeParameters, parameterSorts, owner.initializationRequirements(),
             )
-            installEffectProgram(sir, definition, exported = false, noThrow = true, access = null,
+            // Allocation initializes a fresh cell. Its checked worker does not read or
+            // write any existing place, even when an argument is itself a reference.
+            installEffectProgram(sir, definition, exported = false, noThrow = true,
+                access = SirDeclaredAccess(emptyList(), emptyList()),
                 postconditions = owner.initializationPosts(sir.arguments), supplied = null, constructorOwner = owner.name,
-                terminating = indexed || owner.invariants.isNotEmpty())
+                terminating = true)
             val source = effectPrograms.getValue(constructor).sourceInterface
             checkNominalConstructorSignature(owner, source)
             if (exported) checkPublicEffectInterface(constructor, source)

@@ -866,6 +866,45 @@ class EffectAccessTest {
         assertEquals(emptySet(), portable.owner.axiomsOf(portable.name))
     }
 
+    @Test fun anOpaqueAllocationHasAnEmptyFootprintEvenAcrossAnInstalledInterface() {
+        val provider = file("provider/fresh/Box.lym", """
+            package fresh
+            import lym.collections.array.*
+
+            public class Box<A: Type>(private var data: A) {
+                public ghost val value: A = this.data
+                public fun replace(item: A): Unit #nothrow #terminating #reads {} #modifies {this.value} {
+                    this.data = item
+                }
+            }
+
+            public fun newArray<A: Type>(n: Size, item: A): MutableArray<A,n>
+                #nothrow #terminating #reads {} #modifies {} = makeMutableArray<A>(n,item)
+        """.trimIndent())
+        val header = root.resolve("fresh.lymlib")
+        val publication = CompilationSession().use { it.publishInterface(listOf(provider), listOf(root.resolve("provider")), header) }
+        Files.delete(provider)
+        val library = LogicLibraryInput(header, publication.sha256)
+        val source = """
+            package use
+            import fresh.*
+            import lym.collections.array.MutableArray
+            public fun take<A: Type>(a: Box<A>,item: A): Box<A> #nothrow
+                #reads {} #modifies {}
+                #ensures { a.value == old(a.value) } {
+                val fresh = newArray<A>(3,item)
+                return Box<A>(item)
+            }
+        """.trimIndent()
+        val consumer = file("consumer/use/Factory.lym", source)
+        val compiled = check(consumer, library)
+        val name = compiled.declarationName("use.take")
+        assertContains(compiled.modules.single().replayDependencies(name).certificates.keys, name.child("\$dataAccess"))
+        consumer.writeText(source.replace("return Box<A>", "a.replace(item)\n    return Box<A>"))
+        val failure = assertFailsWith<LogicDiagnostic> { check(consumer, library) }
+        assertContains(failure.message.orEmpty(), "callee #modifies is not contained")
+    }
+
     @Test fun resolvesEachInstalledNameInTheActualDispatchImage() {
         val workers = file("provider/workers/Ops.lym", """
             package workers

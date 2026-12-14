@@ -68,8 +68,8 @@ public fun getOrThrow<A: Type u, n: Size>(this: MutableArray<A, n>, i: Int32): A
         }
     }
 
-public fun toMutableArray<A: Type u, n: Size>(this: Array<A, n>): MutableArray<A, n> #terminating #nothrow =
-    MutableArray<A, n>(this)
+public fun toMutableArray<A: Type u, n: Size>(this: Array<A, n>): MutableArray<A, n> #terminating #nothrow
+    #reads {} #modifies {} = MutableArray<A, n>(this)
 
-public fun makeMutableArray<A: Type u>(size: Size, value: A): MutableArray<A, size> #terminating #nothrow =
-    MutableArray<A, size>(fill(size, value))
+public fun makeMutableArray<A: Type u>(size: Size, value: A): MutableArray<A, size> #terminating #nothrow
+    #reads {} #modifies {} = MutableArray<A, size>(fill(size, value))
