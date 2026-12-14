@@ -65,6 +65,7 @@ internal class InvocationNominalFrame(
 internal fun frameNominalRead(
     kernel: LymKernel, scope: CoreContext, world: LymTerm, universe: CoreLevel, before: LymTerm, writes: LymTerm,
     reader: HeapObservationReader, actual: CompletionObject, facts: List<LymTerm>, changes: List<CompletedProjectionChange>,
+    objects: List<CompletionObject>,
 ): InvocationNominalFrame? {
     val field = checkNotNull(reader.nominalField)
     val address = applyConstant(placeAddress, emptyList(), listOf(world))
@@ -79,13 +80,20 @@ internal fun frameNominalRead(
         if (kernel.isDefEq(inner, LymTerm.Const(CorePrelude.NAT), observed, written)) return@proveFrozenInclusion null
         val added = inner.size - scope.size
         val known = ExitObservationProofs(kernel, inner, facts.map { it.weaken(added) }, includeLocalProofs = true)
+        fun separate(other: LymTerm): LymTerm? {
+            known.distinctAddresses(observed, other)?.let { return it }
+            val writer = objects.firstOrNull {
+                kernel.isDefEq(inner, LymTerm.Const(CorePrelude.NAT), other, it.address.weaken(added))
+            } ?: return null
+            return distinctAllocationAddresses(kernel, scope, universe, world, before, actual, writer)?.weaken(added)
+        }
         val member = if (added == 2) inner.frozenReceiverMember() else null
-        if (member == null) known.distinctAddresses(observed, written)
+        if (member == null) separate(written)
         else {
             // An arbitrary member of the other receiver is not definitionally
             // a concrete place. Eliminate its checked membership proof.
             val (system, other, address) = member
-            val distinct = known.distinctAddresses(observed, other) ?: return@proveFrozenInclusion null
+            val distinct = separate(other) ?: return@proveFrozenInclusion null
             applyConstant(outsideReceiver, emptyList(), listOf(system, observed, other, distinct, address, bound(0)))
         }
     } ?: return null

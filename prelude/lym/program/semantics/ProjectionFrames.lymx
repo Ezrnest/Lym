@@ -6,6 +6,10 @@ import lym.program.places.projectionLens
 import lym.program.places.Projection
 import lym.program.places.Projection.slot
 import lym.program.heap.ObjectDescription
+import lym.program.heap.ObjectClassView
+import lym.program.heap.nearestClassView
+import lym.text.textEqual
+import lym.text.textEqualSelf
 import lym.program.heap.ObjectArrayBody
 import lym.program.heap.objectArrayBody
 import lym.program.heap.arrayBodySlotLens
@@ -117,22 +121,57 @@ private theorem indexTagMatches(tag: Bool): Not<differentIndexTags(tag,tag)> by 
 public ghost fun differentAllocationKinds(first: ObjectDescription.{h,h},second: ObjectDescription.{h,h}): Prop #transparent =
     differentIndexTags(indexedAllocation(first),indexedAllocation(second))
 
+private ghost fun allocationClass(entry: ObjectDescription.{h,h}): String #transparent =
+    when (nearestClassView(entry)) {
+        case Option.none => ""
+        case Option.some(view) => view.name
+    }
+
+public ghost fun differentAllocationClasses(first: ObjectDescription.{h,h},second: ObjectDescription.{h,h}): Prop #transparent =
+    textEqual(allocationClass(first),allocationClass(second)) == false
+
+private theorem allocationClassMatches(entry: ObjectDescription.{h,h}):
+    Not<differentAllocationClasses(entry,entry)> by proof {
+    @intro(apart)
+    @have(clash,false == true) {
+        @exact(eqTrans(false,textEqual(allocationClass(entry),allocationClass(entry)),true,
+            eqSym(textEqual(allocationClass(entry),allocationClass(entry)),false,apart),textEqualSelf(allocationClass(entry))))
+    }
+    when (clash) {}
+}
+
+// Only actual allocation descriptors count. Two views of the same
+// reference cannot be separated by comparing their source type names.
+private theorem separateAllocationNumbers<S: Type,b: Heap.{h}<S>,r: Nat,t: Nat,
+    first: ObjectDescription.{h,h},second: ObjectDescription.{h,h}>(
+    rd: allocationDescription(b.origins,r) == Option.some<ObjectDescription.{h,h}>(first),
+    wd: allocationDescription(b.origins,t) == Option.some<ObjectDescription.{h,h}>(second),
+    distinguish: ObjectDescription.{h,h} -> Prop,known: distinguish(first),excluded: Not<distinguish(second)>): Not<r == t> by proof {
+    @intro(same)
+    @have(also,allocationDescription(b.origins,r) == Option.some<ObjectDescription.{h,h}>(second)) {
+        @rewrite(same)
+        @exact(wd)
+    }
+    @exact(excluded(transport(distinguish,first,second,nominalDescriptionUnique(b.origins,r,first,second,rd,also),known)))
+}
+
+public theorem distinctClassAllocationNumbers<S: Type,b: Heap.{h}<S>,r: Nat,t: Nat,
+    first: ObjectDescription.{h,h},second: ObjectDescription.{h,h}>(
+    rd: allocationDescription(b.origins,r) == Option.some<ObjectDescription.{h,h}>(first),
+    wd: allocationDescription(b.origins,t) == Option.some<ObjectDescription.{h,h}>(second),
+    apart: differentAllocationClasses(first,second)): Not<r == t> by proof {
+    @exact(separateAllocationNumbers.{h}<S,b,r,t,first,second>(rd,wd,
+        { d -> differentAllocationClasses(d,second) },apart,allocationClassMatches(second)))
+}
+
 // Each address has a unique registered description, even when the object admits several views.
 public theorem differentAllocationNumbers<S: Type,b: Heap.{h}<S>,r: Nat,t: Nat,
     first: ObjectDescription.{h,h},second: ObjectDescription.{h,h}>(
     rd: allocationDescription(b.origins,r) == Option.some<ObjectDescription.{h,h}>(first),
     wd: allocationDescription(b.origins,t) == Option.some<ObjectDescription.{h,h}>(second),
     apart: differentAllocationKinds(first,second)): Not<r == t> by proof {
-    @intro(same)
-    @have(also,allocationDescription(b.origins,r) == Option.some<ObjectDescription.{h,h}>(second)) {
-        @rewrite(same)
-        @exact(wd)
-    }
-    @exact({
-        val equal = nominalDescriptionUnique(b.origins,r,first,second,rd,also)
-        val clash = transport({ d: ObjectDescription.{h,h} -> differentAllocationKinds(d,second) },first,second,equal,apart)
-        indexTagMatches(indexedAllocation(second))(clash)
-    })
+    @exact(separateAllocationNumbers.{h}<S,b,r,t,first,second>(rd,wd,
+        { d -> differentAllocationKinds(d,second) },apart,indexTagMatches(indexedAllocation(second))))
 }
 
 // A saved field value survives a write to another allocation in the same actual heap.

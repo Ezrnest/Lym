@@ -32,6 +32,8 @@ private val readUpdatedPart = LName("lym.program.semantics.readUpdatedPart")
 private val partHoldsAt = LName("lym.program.semantics.partHoldsAt")
 private val partHoldsRead = LName("lym.program.semantics.partHoldsRead")
 private val keepReadAcrossUpdate = LName("lym.program.semantics.keepReadAcrossUpdate")
+private val distinctClassAllocationNumbers = LName("lym.program.semantics.distinctClassAllocationNumbers")
+private val differentAllocationClasses = LName("lym.program.semantics.differentAllocationClasses")
 private val differentAllocationNumbers = LName("lym.program.semantics.differentAllocationNumbers")
 private val differentAllocationKinds = LName("lym.program.semantics.differentAllocationKinds")
 private val readPartAfterAllocation = LName("lym.program.semantics.readPartAfterAllocation")
@@ -47,7 +49,7 @@ private val transport = preludeName("lym.core.transport")
 internal val readNominalFieldInEqualHeap = LName("lym.program.semantics.readNominalFieldInEqualHeap")
 
 internal val heapPostconditionReferences = setOf(heap, readPart, exists, exists.child("intro"), observedAtNominalPosition, advanceProjection,
-    keepReadAcrossUpdate, differentAllocationNumbers, differentAllocationKinds,
+    keepReadAcrossUpdate, differentAllocationNumbers, differentAllocationKinds, distinctClassAllocationNumbers, differentAllocationClasses,
     readPartAfterAllocation, readDistinctFieldAfterWrite, nominalFieldKeysApart, readUpdatedPart, partHoldsAt, partHoldsRead,
     slotLens, lensWrite, lensReadWritten, eqSym, eqTrans, transport) +
     exitObservationReferences + indexedObjectReferences + readNominalFieldAcrossAllocations + addressSeparationReferences
@@ -203,13 +205,8 @@ internal data class HeapReadProjection(
                 // the allocation directory at the write, never a comparison of source types.
                 if (nominal == null || write.nominal == null) {
                     val other = write.receiver
-                    val descriptors = listOf(known.descriptor, other.descriptor)
-                    val kinds = applyConstant(differentAllocationKinds, levels, descriptors)
-                    val apart = if (kernel.whnf(scope, kinds) == LymTerm.Const(LName("lym.core.True"))) {
-                        applyConstant(differentAllocationNumbers, levels, listOf(world, write.before, known.address,
-                            other.address) + descriptors + listOf(known.declaration, other.declaration,
-                            LymTerm.Const(LName("lym.core.True.intro"))))
-                    } else facts().distinctAddresses(known.address, other.address) ?: return null
+                    val apart = distinctAllocationAddresses(kernel, scope, rank, world, write.before, known, other)
+                        ?: facts().distinctAddresses(known.address, other.address) ?: return null
                     val prior = read(rank, write.before, position)
                     val frame = applyConstant(keepReadAcrossUpdate, levels, listOf(world, whole, type, target.cellType,
                         target.partType, write.before, reference, target.reference, path, position, target.path, write.at,
@@ -253,6 +250,26 @@ internal data class HeapReadProjection(
         }
         return follow(state, objectAt, changes.size)
     }
+}
+
+/** Separation follows from the directory in this very heap, not from
+ * the spelling of the static views used by the source. */
+internal fun distinctAllocationAddresses(
+    kernel: LymKernel, scope: CoreContext, rank: CoreLevel, world: LymTerm, heap: LymTerm,
+    first: CompletionObject, second: CompletionObject,
+): LymTerm? {
+    val levels = listOf(rank)
+    val descriptors = listOf(first.descriptor, second.descriptor)
+    val premises = listOf(world, heap, first.address, second.address) + descriptors + listOf(first.declaration, second.declaration)
+    val kinds = applyConstant(differentAllocationKinds, levels, descriptors)
+    if (kernel.whnf(scope, kinds) == LymTerm.Const(LName("lym.core.True"))) {
+        return applyConstant(differentAllocationNumbers, levels, premises + LymTerm.Const(LName("lym.core.True.intro")))
+    }
+    val distinct = applyConstant(differentAllocationClasses, levels, descriptors)
+    val no = LymTerm.Const(CorePrelude.BOOL.child("false"))
+    val bool = CorePrelude.boolType()
+    if (!kernel.isTypeDefEq(scope, distinct, CorePrelude.eqType(bool, no, no))) return null
+    return applyConstant(distinctClassAllocationNumbers, levels, premises + CorePrelude.eqRefl(bool, no))
 }
 
 internal fun distinctNominalFieldKeys(kernel: LymKernel, scope: CoreContext, first: LymTerm, second: LymTerm): LymTerm? {

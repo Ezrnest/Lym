@@ -81,6 +81,42 @@ class NominalObservationJvmTest {
         withJvmFixture(application) { assertEquals("[1, 42, 17]", it.display()) }
     }
 
+    @Test fun aSeparatedCallbackUpdatesItsCounterBetweenTwoWritesRestoringTheInvariant() {
+        val file = root.resolve("repair").createDirectories().resolve("Main.lym")
+        file.writeText("""
+            package repair
+            import lym.core.*
+            public class Counter(var calls: Nat)
+            public class PairCell(private var left: Nat, private var right: Nat) {
+                public ghost val current: Nat = this.left
+                public #invariant aligned { this.left == this.right }
+                public fun read(): Nat #nothrow = this.right
+                public fun put(other: Counter, n: Nat, f: fun(x: Counter): Nat #nothrow #terminating #reads {x} #modifies {x}): Nat #nothrow
+                    #ensures {this.current == n} {
+                    this.left = n
+                    val r = f(other)
+                    this.right = n
+                    return r
+                }
+            }
+            public fun main(): List<Nat> #nothrow {
+                val c = PairCell(0,0)
+                val d = Counter(4)
+                val r = c.put(d,7, { x -> {
+                    x.calls = Nat.Succ(x.calls)
+                    return x.calls
+                } })
+                return [r,d.calls,c.read()]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("repair.main"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("counter.jar")
+        generateJvmFixture(checked).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[5, 5, 7]", it.display()) }
+    }
+
     @Test fun constructionProofsEraseAndCleanupRestoresTheReceiverOnFailure() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("paired").createDirectories().resolve("Pair.lym")

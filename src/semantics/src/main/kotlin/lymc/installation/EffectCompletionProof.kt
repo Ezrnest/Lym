@@ -2814,7 +2814,7 @@ private class EffectCompletionProof(
         val fields = target.demand.framedReads().distinctBy { it.place.address to checkNotNull(it.nominalField).key }.mapNotNull { reader ->
             val actual = knownPosition(scope, before, reader.place) ?: return@mapNotNull null
             frameNominalRead(kernel, scope, system, universe, entryHeap, terms.writes, reader, actual, before.facts,
-                before.projectionChanges)
+                before.projectionChanges, before.objects)
         }
         if (fields.isEmpty()) return null
         val safe = listOf(before.value, growth, LymTerm.Const(truth.child("intro"))).fold(access, LymTerm::App)

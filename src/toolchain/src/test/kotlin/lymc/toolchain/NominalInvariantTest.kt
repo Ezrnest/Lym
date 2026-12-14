@@ -200,6 +200,37 @@ class NominalInvariantTest {
         }
     }
 
+    @Test fun onlyDistinctRegisteredClassesCanSeparateWritesWithoutIdentityEvidence() {
+        val file = root.resolve("classes").createDirectories().resolve("Call.lym")
+        val source = """
+            package classes
+            import lym.core.*
+            public class A(var number: Nat) {
+                public ghost val value: Nat = this.number
+            }
+            public class B(var number: Nat)
+            public fun keep(c: A,d: B,f: fun(x: B): Nat #nothrow #reads {x} #modifies {x}): Nat #nothrow
+                #ensures {c.value == old(c.value)} = f(d)
+        """.trimIndent()
+        val snapshot = root.resolve("classes.snapshot")
+        val digest = CompilationSession().use { compiler ->
+            file.writeText(source)
+            val snapshotIdentity = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            file.writeText(source.replace("public class B(var number: Nat)", "public type B = A"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "#ensures")
+            snapshotIdentity
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            val entry = "classes.keep"
+            val checked = compiler.checkLibraryFor(entry).selectExport(entry)
+            val proof = checked.owner.replayDependencies(checked.name)
+            assertEquals(emptySet(), proof.axioms)
+            assertContains(proof.certificates.keys.map { it.value }, "lym.program.semantics.distinctClassAllocationNumbers")
+        }
+    }
+
     @Test fun genericStorageCanBeRestoredWithoutKnowingItsElementType() {
         val file = root.resolve("cells").createDirectories().resolve("Duo.lym")
         file.writeText("""
