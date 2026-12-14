@@ -42,6 +42,9 @@ public inductive class CallbackBounds<E: Type, P: Prop>: Type {}
 public inductive class CallbackScope<reads: Bool, writes: Bool, terminating: Bool, locations: Prop>: Prop {}
 public inductive class CallbackLocation<R: Type u, receiver: R, write: Bool, path: Prop, rest: Prop>: Prop {}
 public inductive class CallbackMember<owner: String, key: String, rest: Prop>: Prop {}
+public inductive class CallbackOffset<I: Type, value: I>: Prop {}
+public inductive class CallbackLiteral<value: Nat>: Prop {}
+public inductive class CallbackRange<lower: Prop, upper: Prop>: Prop {}
 
 // Inspect exactly the same reply as the runtime continuation. No handler is
 // run by the predicate and no evidence is asserted about the other exit.

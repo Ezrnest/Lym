@@ -19,6 +19,78 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun indexedAccessRetainsTheActualArrayAndHalfOpenEndpoints() {
+        val file = root.resolve("slices").createDirectories().resolve("Library.lym")
+        val source = """
+            package slices
+            import lym.collections.array.*
+            import lym.core.*
+
+            public class Box(var contents: Array<Nat,2>)
+            public type Put = fun(a: MutableArray<Nat,2>, i: Index<2>): Unit #nothrow #reads {} #modifies { a[i] }
+            public fun apply(a: MutableArray<Nat,2>, i: Index<2>, put: Put): Unit
+                #nothrow #reads {} #modifies { a[i] } = put(a, i)
+            public fun change(a: MutableArray<Nat,2>, i: Index<2>, j: Index<2>): Unit
+                #nothrow #reads {} #modifies { a[i] } = apply(a, i, { xs, k -> xs.setIndexed(k,7) })
+            public fun update(b: Box, i: Index<2>, f: fun(k: Index<2>): Unit
+                #nothrow #reads { b.contents[0..<2] } #modifies { b.contents[k..<2] }): Unit
+                #nothrow #reads { b.contents[0..<2] } #modifies { b.contents[i..<2] } = f(i)
+            public fun send(b: Box, i: Index<2>): Unit
+                #nothrow #reads { b.contents[0..<2] } #modifies { b.contents[i..<2] } =
+                update(b, i, { k -> {
+                    val n = b.contents.getIndexed(k)
+                    b.contents = b.contents.updatedIndexed(k, n)
+                } })
+            public fun write(b: Box, i: Index<2>, j: Index<2>): Unit #nothrow #reads {} #modifies { b.contents[i] } {
+                val set: fun(n: Nat): Unit #nothrow #reads {} #modifies { b.contents[i] } =
+                    { n -> { b.contents = b.contents.updatedIndexed(i, n) } }
+                return set(3)
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.check(listOf(file), listOf(root))
+            for (name in listOf("slices.change", "slices.send", "slices.write")) {
+                val selected = checked.selectExport(name)
+                assertEquals(emptySet(), selected.owner.linkedEffectAccessOf(selected.name).axioms)
+            }
+            for (bad in listOf(
+                source.replace("apply(a, i, {", "apply(a, j, {"),
+                source.replace("updatedIndexed(i, n)", "updatedIndexed(j, n)"),
+                source.replace("b.contents[k..<2]", "b.contents[k..<3]"),
+                source.replace("b.contents[k..<2]", "b.contents[0..<1]"),
+                source.replace("a[i] } = put", "a[0..<1] } = put"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#reads/#modifies")
+            }
+            file.writeText(source)
+            val header = root.resolve("slices.lymlib")
+            val published = session.publishInterface(listOf(file), listOf(root), header)
+            Files.delete(file)
+            val client = root.resolve("client").createDirectories().resolve("Use.lym")
+            val use = """
+                package client
+                import lym.collections.array.*
+                import lym.core.*
+                import slices.Put
+                import slices.apply
+                public fun put(a: MutableArray<Nat,2>, i: Index<2>, j: Index<2>): Unit
+                    #nothrow #reads {} #modifies { a[i] } = apply(a, i, { xs, k -> xs.setIndexed(k,9) })
+            """.trimIndent()
+            CompilationSession(listOf(LogicLibraryInput(header, published.sha256))).use { consumer ->
+                client.writeText(use)
+                val entry = consumer.check(listOf(client), listOf(root)).selectExport("client.put")
+                assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+                client.writeText(use.replace("setIndexed(k,", "setIndexed(j,"))
+                assertContains(assertFailsWith<LogicDiagnostic> {
+                    consumer.check(listOf(client), listOf(root))
+                }.message.orEmpty(), "#reads/#modifies")
+            }
+        }
+    }
+
     @Test fun localAccessFollowsSelectedCapturesThroughFurtherRegistrations() {
         val file = root.resolve("frames").createDirectories().resolve("Library.lym")
         val source = """

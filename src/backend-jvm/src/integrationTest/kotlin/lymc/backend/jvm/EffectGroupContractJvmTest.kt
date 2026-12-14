@@ -37,6 +37,42 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals("[17, 2]", runtime.display(17)) }
     }
 
+    @Test fun publishedIndexBoundUsesTheSelectedSlotOfTheSameArray() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("slots").createDirectories().resolve("Library.lym")
+        provider.writeText("""
+            package slots
+            import lym.collections.array.*
+            import lym.core.*
+            public type Put = fun(a: MutableArray<Nat,2>, i: Index<2>): Unit #nothrow #reads {} #modifies { a[i] }
+            public fun apply(a: MutableArray<Nat,2>, i: Index<2>, put: Put): Unit
+                #nothrow #reads {} #modifies { a[i] } = put(a, i)
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("slots.jar"), listOf("slots.apply"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        client.writeText("""
+            package use
+            import lym.collections.array.*
+            import lym.core.*
+            import slots.*
+            public fun entry(n: Nat): List<Nat> #nothrow {
+                val xs = makeMutableArray<Nat>(2,3)
+                val alias = xs
+                val i = Index<2>(1,True.intro)
+                apply(xs, i, { a, k -> a.setIndexed(k,n) })
+                return [alias.getIndexed(Index<2>(0,True.intro)), alias.getIndexed(i)]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("[3, 17]", runtime.display(17)) }
+    }
+
     @Test fun terminatingCallbackUsesThePublishedWorkerOnEachInvocation() {
         checkPublishedTwice("#terminating", "#reads {c.value} #modifies {c.value}")
     }

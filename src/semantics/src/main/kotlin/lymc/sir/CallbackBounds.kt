@@ -17,15 +17,34 @@ class CallbackBounds private constructor(
     private val reads: List<Location>?, private val writes: List<Location>?,
     val terminating: Boolean, private val arguments: Int,
 ) {
-    private data class Location(val receiver: LymTerm, val fields: List<NominalFieldName>)
+    private data class Location(val receiver: LymTerm, val fields: List<NominalFieldName>, val selection: Selection?)
+
+    private sealed interface Selection {
+        data class Index(val value: LymTerm) : Selection
+        data class Range(val lower: Limit, val upper: Limit) : Selection
+    }
+
+    private sealed interface Limit {
+        data class Argument(val value: LymTerm) : Limit
+        data class Literal(val bound: SirAccessBound.Constant) : Limit
+    }
 
     fun access(prefix: List<LymTerm>): SirDeclaredAccess? {
         if (reads == null && writes == null) return null
         val operands = prefix.map { it.weaken(arguments) } + (arguments - 1 downTo 0).map(::bound)
+        fun position(term: LymTerm): Int = operands.indexOf(term).takeIf { it >= 0 }
+            ?: throw CoreKernelException("callback access needs an actual captured or supplied receiver or index")
+        fun limit(bound: Limit): SirAccessBound = when (bound) {
+            is Limit.Argument -> SirAccessBound.Parameter(position(bound.value))
+            is Limit.Literal -> bound.bound
+        }
         fun paths(locations: List<Location>?) = locations?.map { location ->
-            val receiver = operands.indexOf(location.receiver)
-            if (receiver < 0) throw CoreKernelException("callback access needs an actual captured or supplied receiver")
-            SirAccessPath(receiver, location.fields)
+            val selector = when (val item = location.selection) {
+                is Selection.Index -> SirAccessSelector.Index(position(item.value))
+                is Selection.Range -> SirAccessSelector.Range(limit(item.lower), limit(item.upper))
+                null -> null
+            }
+            SirAccessPath(position(location.receiver), location.fields, selector)
         }
         return SirDeclaredAccess(paths(reads), paths(writes))
     }
@@ -42,14 +61,30 @@ class CallbackBounds private constructor(
         val scope = LName("lym.program.computation.CallbackScope")
         val location = LName("lym.program.computation.CallbackLocation")
         val member = LName("lym.program.computation.CallbackMember")
+        val offset = LName("lym.program.computation.CallbackOffset")
+        val literal = LName("lym.program.computation.CallbackLiteral")
+        val range = LName("lym.program.computation.CallbackRange")
         val end = LymTerm.Const(LName("lym.core.True"))
         private fun flag(value: Boolean) = LymTerm.Const(CorePrelude.BOOL.child(value.toString()))
 
         fun place(
             universe: CoreLevel, domain: LymTerm, receiver: LymTerm, write: Boolean,
-            fields: List<NominalFieldName>, tail: LymTerm,
+            access: SirAccessPath, tail: LymTerm, argument: (Int) -> Pair<LymTerm, LymTerm>,
         ): LymTerm {
-            val path = fields.foldRight(end as LymTerm) { field, rest ->
+            fun index(position: Int): LymTerm {
+                val (type, value) = argument(position)
+                return LymTerm.App(LymTerm.App(LymTerm.Const(offset), type), value)
+            }
+            fun limit(bound: SirAccessBound): LymTerm = when (bound) {
+                is SirAccessBound.Parameter -> index(bound.position)
+                is SirAccessBound.Constant -> LymTerm.App(LymTerm.Const(literal), CorePrelude.natLiteral(bound.value))
+            }
+            val selection = when (val selector = access.selector) {
+                is SirAccessSelector.Index -> index(selector.parameter)
+                is SirAccessSelector.Range -> LymTerm.App(LymTerm.App(LymTerm.Const(range), limit(selector.lower)), limit(selector.upper))
+                null -> end
+            }
+            val path = access.fields.foldRight(selection) { field, rest ->
                 listOf(CorePrelude.textLiteral(field.owner.value), CorePrelude.textLiteral(field.spelling), rest)
                     .fold(LymTerm.Const(member) as LymTerm, LymTerm::App)
             }
@@ -82,6 +117,20 @@ class CallbackBounds private constructor(
                 if ((head as? LymTerm.Const)?.name != constructor) reject()
                 return fields
             }
+            fun head(term: LymTerm): LName? {
+                var operator = term
+                while (operator is LymTerm.App) operator = operator.function
+                return (operator as? LymTerm.Const)?.name
+            }
+            fun limit(term: LymTerm): Limit = when (head(term)) {
+                offset -> Limit.Argument(unpack(term, offset, 2).last())
+                literal -> {
+                    val raw = unpack(term, literal, 1).single() as? LymTerm.Literal ?: reject()
+                    val number = (raw.value as? CoreLiteral.NatValue)?.value ?: reject()
+                    Limit.Literal(SirAccessBound.Constant(number))
+                }
+                else -> reject()
+            }
             var body = clause
             for (domain in domains) {
                 val pi = body as? LymTerm.Pi ?: reject()
@@ -99,12 +148,20 @@ class CallbackBounds private constructor(
                 val target = (if (value(write)) writes else reads) ?: reject()
                 val keys = mutableListOf<NominalFieldName>()
                 var cursor = path
-                while (cursor != end) {
+                while (head(cursor) == member) {
                     val (owner, key, next) = unpack(cursor, member, 3)
                     keys.add(NominalFieldName(LName(text(owner)), text(key)))
                     cursor = next
                 }
-                target.add(Location(receiver, keys))
+                val selection = when (head(cursor)) {
+                    offset -> Selection.Index(unpack(cursor, offset, 2).last())
+                    range -> {
+                        val (lower, upper) = unpack(cursor, range, 2)
+                        Selection.Range(limit(lower), limit(upper))
+                    }
+                    else -> if (cursor == end) null else reject()
+                }
+                target.add(Location(receiver, keys, selection))
                 rest = tail
             }
             return CallbackBounds(reads, writes, terminating, domains.size)

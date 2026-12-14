@@ -38,6 +38,7 @@ import lymc.sir.EffectCore
 import lymc.sir.EffectRequirement
 import lymc.sir.EffectValueRefinement
 import lymc.sir.NominalAllocationOperand
+import lymc.sir.NominalArraySlotOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.NominalStableFieldOperand
 import lymc.sir.NominalUpcast
@@ -263,6 +264,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, EffectCallbackType.ensures, CorePrelude.NOTHING,
     CallbackBounds.family, CallbackBounds.scope, CallbackBounds.location, CallbackBounds.member,
+    CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
     preludeName("lym.program.semantics.contractEntry"), preludeName("lym.program.semantics.contractResult"),
     preludeName("lym.program.semantics.fragmentResult"), preludeName("lym.core.eqTrans"),
@@ -329,6 +331,7 @@ internal class LogicTerms(
     private val purePostcondition: (LName) -> LName? = { null },
     private val referenceIdentity: (CoreContext, LymTerm, LymTerm) -> ReferenceIdentity? = { _, _, _ -> null },
     private val nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
+    private val nominalArraySlot: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand? = { _, _, _ -> null },
     private val linkedEntry: (LName) -> LName? = { null },
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     private val parameterGroups: Map<LName, ApplicationGroups>,
@@ -2360,24 +2363,14 @@ internal class LogicTerms(
         val terminating = FunModifier.TERMINATING in ast.modifiers
         val index = if (!ast.hasAccessBound && !terminating) contract else {
             fun location(place: Expr, write: Boolean, tail: LymTerm): LymTerm {
-                val keyword = if (write) "#modifies" else "#reads"
-                val segments = ArrayDeque<Expr.Field>()
-                var root = place
-                while (root is Expr.Field) {
-                    segments.addFirst(root)
-                    root = root.target
-                }
-                val receiver = (root as? Expr.Name)?.let { authored.local(it.value) }
-                    ?: throw LogicDiagnostic(place.span, "$keyword needs a captured receiver or a callback argument")
+                val path = declaredAccessPath(place, if (write) "modifies" else "reads", authored, authored.bindings.indices,
+                    kernel, nominalField, nominalArraySlot)
+                val receiver = authored.valueAt(path.parameter)
                 val domain = kernel.infer(authored.context, receiver)
-                var type = domain
-                val fields = segments.map { segment ->
-                    val member = resolveNominalField(authored.context, kernel.whnf(authored.context, type), segment.name, nominalField)
-                        ?: throw LogicDiagnostic(segment.span, "no checked mutable field '${segment.name}' for $keyword")
-                    type = member.type
-                    member.field
+                return CallbackBounds.place(rank(authored.context, domain, place.span), domain, receiver, write, path, tail) {
+                    val value = authored.valueAt(it)
+                    kernel.infer(authored.context, value) to value
                 }
-                return CallbackBounds.place(rank(authored.context, domain, place.span), domain, receiver, write, fields, tail)
             }
             val writes = ast.modifies?.places.orEmpty().foldRight(CallbackBounds.end as LymTerm) { place, tail ->
                 location(place, true, tail)

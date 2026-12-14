@@ -283,7 +283,16 @@ public fun use(c: Cell): Nat #nothrow =
 
 给 `run` 声明 `#reads {c.value} #modifies {c.value}` 时，`op(c)` 的读写上界恰好满足这两项约束。若再以另一个参数 `d` 调用 `op(d)`，外层也须许可 `d.value`，或证明这些访问已在现有范围内。调用前保存的 `val alias = c` 仍指向同一对象。没有调用的参数无需提供访问证明。
 
-这种证明以实际传入的句柄满足其公开范围为条件。单独检查一个开放入口，没有已登记的回调实参时，无法得到无条件的链接证明。局部创建回调时，登记本身保持程序堆，回调体的访问在实际调用时核验。即使中间登记了其他闭包，调用仍须使用选中闭包的捕获。把回调传给另一个声明了访问范围的函数时，链接证明在当前登记表中核验该回调的范围。再次转发仍保留同一份要求。回调类型中的索引区间仍待接通。[创建与调用证明](../../prelude/lym/program/semantics/callable/LinkedNativeFactoryAccess.lymx)
+这种证明以实际传入的句柄满足其公开范围为条件。单独检查一个开放入口，没有已登记的回调实参时，无法得到无条件的链接证明。局部创建回调时，登记本身保持程序堆，回调体的访问在实际调用时核验。即使中间登记了其他闭包，调用仍须使用选中闭包的捕获。把回调传给另一个声明了访问范围的函数时，链接证明在当前登记表中核验该回调的范围。再次转发仍保留同一份要求。[创建与调用证明](../../prelude/lym/program/semantics/callable/LinkedNativeFactoryAccess.lymx)
+
+下标和半开区间也可以写在回调类型中。下面的回调只能改动这次传入的数组中下标为 `i` 的槽。把 `put(a, i)` 改为 `put(a, j)` 时，需重新证明 `a[j]` 在调用方的许可范围内。对数组字段声明 `#modifies { b.contents[i..<2] }` 时，`b` 和下界 `i` 可以来自捕获或本次实参。绑定的工作体要证明区间有序且上界不超过实际长度，写入时仍须证明槽位在区间内。
+
+```lym
+public type Put = fun(a: MutableArray<Nat,2>, i: Index<2>): Unit
+    #nothrow #reads {} #modifies { a[i] }
+public fun apply(a: MutableArray<Nat,2>, i: Index<2>, put: Put): Unit
+    #nothrow #reads {} #modifies { a[i] } = put(a, i)
+```
 
 ### 部分应用作为程序回调
 
