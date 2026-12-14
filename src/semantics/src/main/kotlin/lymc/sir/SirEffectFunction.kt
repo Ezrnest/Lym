@@ -169,9 +169,12 @@ class NominalArraySlotOperand internal constructor(
 
 internal data class IndexedBackingProjection(
     val type: LymTerm, val length: LymTerm, val path: LymTerm, val operations: LymTerm, val index: LymTerm,
+    /** Present exactly when the parent projection is a registered nominal field. */
+    val fieldKey: LymTerm? = null,
 ) {
     fun map(transform: (LymTerm) -> LymTerm): IndexedBackingProjection =
-        IndexedBackingProjection(transform(type), transform(length), transform(path), transform(operations), transform(index))
+        IndexedBackingProjection(transform(type), transform(length), transform(path), transform(operations), transform(index),
+            fieldKey?.let(transform))
 }
 
 internal class NominalArraySlotProjection(

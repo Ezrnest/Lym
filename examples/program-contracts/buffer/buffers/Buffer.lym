@@ -11,9 +11,8 @@ public class Buffer<A: Type, m: Size>(private var items: Array<A,m>, private var
         #ensures { this.contents == old(this.contents).updatedIndexed(i,n) }
         #ensures { this.contents.getIndexed(i) == n }
         #ensures { this.changed == Nat.Succ(old(this.changed)) } {
-        val next = Nat.Succ(this.stamp)
         this.items = this.items.updatedIndexed(i,n)
-        this.stamp = next
+        this.stamp = Nat.Succ(this.stamp)
     }
     public fun peek(i: Index<m>): A #nothrow #terminating #reads {this.contents[i]} #modifies {} #ensures {result == this.contents.getIndexed(i)} =
         this.items.getIndexed(i)

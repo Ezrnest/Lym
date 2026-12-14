@@ -29,6 +29,51 @@ import org.junit.jupiter.api.io.TempDir
 class IndexedEffectProgramTest {
     @TempDir lateinit var root: Path
 
+    @Test fun slotUpdatesFrameSiblingArraysAndAnInterleavedScalarOnTheActualObject() {
+        val source = root.resolve("indexed/Twins.lym")
+        source.parent.createDirectories()
+        val program = """
+            package indexed
+            import lym.core.*
+            import lym.collections.array.*
+
+            public class PairBuffers<A: Type,m: Size>(private var x: Array<A,m>,private var y: Array<A,m>,private var count: Nat) {
+                public ghost val first: Array<A,m> = this.x
+                public ghost val second: Array<A,m> = this.y
+                public ghost val calls: Nat = this.count
+                public fun edit(i: Index<m>,a: A,b: A): Unit #nothrow #terminating
+                    #reads {this.calls} #modifies {this.first[i],this.second[i],this.calls}
+                    #ensures { this.first == old(this.first).updatedIndexed(i,a) }
+                    #ensures { this.second == old(this.second).updatedIndexed(i,b) }
+                    #ensures { this.calls == Nat.Succ(old(this.calls)) } {
+                    this.x = this.x.updatedIndexed(i,a)
+                    this.count = Nat.Succ(this.count)
+                    this.y = this.y.updatedIndexed(i,b)
+                }
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            fun check(text: String): CheckedCompilation {
+                Files.writeString(source, text)
+                return compiler.check(listOf(source), listOf(root))
+            }
+            val method = check(program).selectExport("indexed.PairBuffers.edit")
+            method.owner.replay(method.name)
+            val proof = method.owner.replayDependencies(method.name)
+            assertTrue(proof.axioms.isEmpty())
+            assertTrue(proof.certificates.keys.any { it.value == "lym.program.semantics.readDistinctFieldAfterWrite" })
+            for (bad in listOf(
+                program.replace("old(this.first).updatedIndexed(i,a)", "old(this.second).updatedIndexed(i,a)"),
+                program.replace("old(this.second).updatedIndexed(i,b)", "old(this.second)"),
+                program.replace("this.count = Nat.Succ(this.count)", "this.count = this.count"),
+                program.replace("this.y = this.y.updatedIndexed(i,b)", "this.x = this.x.updatedIndexed(i,b)"),
+            )) {
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { check(bad) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+        }
+    }
+
     @Test fun polymorphicCallsKeepTheActualPrecedingValueInLaterOperandTypes() {
         val providerRoot = root.resolve("provider")
         val source = providerRoot.resolve("indexed/Captured.lym")

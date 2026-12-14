@@ -15,6 +15,7 @@ import lymc.core.termDependencies
 import lymc.core.weaken
 import lymc.signature.NominalFieldName
 import lymc.signature.preludeName
+import lymc.sir.IndexedBackingProjection
 import lymc.sir.IndexedObjectOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.SirHeapPhase
@@ -150,6 +151,26 @@ internal fun proveWithHeapObservations(
     return proof
 }
 
+private fun IndexedBackingProjection.slot(rank: CoreLevel, element: LymTerm) =
+    applyConstant(slotLens, listOf(rank), listOf(type, element, length, operations, index))
+
+/** For a sibling observation, the composed request is definitionally a
+ * write of the whole new parent. Take its registered key and read its
+ * previous value in the heap immediately before this very request. */
+private fun CompletedProjectionChange.Write.parentWrite(
+    world: LymTerm, rank: CoreLevel, value: LymTerm,
+): Pair<CompletedNominalWrite, LymTerm>? {
+    nominal?.let { return it to value }
+    val backing = target.backing ?: return null
+    val key = backing.fieldKey ?: return null
+    val layout = receiver.place.separatedLayout ?: return null
+    val field = CompletionField(world, rank, backing.type, target.receiverAddress, key, receiver.descriptor)
+    val old = field.projection().read(rank, before, at)
+    val updated = applyConstant(lensWrite, listOf(rank, rank),
+        listOf(backing.type, target.partType, backing.slot(rank, target.partType), old, value))
+    return CompletedNominalWrite(field, field.at(before, receiver), layout) to updated
+}
+
 internal data class HeapReadProjection(
     val world: LymTerm, val whole: LymTerm, val type: LymTerm, val reference: LymTerm, val path: LymTerm,
     val nominal: CompletionField? = null,
@@ -203,7 +224,8 @@ internal data class HeapReadProjection(
             if (!sameProjection) {
                 // Indexed storage and ordinary fields can coexist in the same heap. Use
                 // the allocation directory at the write, never a comparison of source types.
-                if (nominal == null || write.nominal == null) {
+                val parent = if (nominal != null) write.parentWrite(world, rank, value) else null
+                if (nominal == null || parent == null) {
                     val other = write.receiver
                     val apart = distinctAllocationAddresses(kernel, scope, rank, world, write.before, known, other)
                         ?: facts().distinctAddresses(known.address, other.address) ?: return null
@@ -214,17 +236,17 @@ internal data class HeapReadProjection(
                     return preserve(read(rank, at, position), prior, frame, follow(write.before, known, slot))
                 }
                 val reader = nominal
-                val writer = write.nominal
+                val (writer, replacement) = parent
                 val field = writer.field
                 val keys = if (reader.key == field.key) null else distinctNominalFieldKeys(kernel, scope, reader.key, field.key)
                 val frame = if (keys != null) {
                     applyConstant(readDistinctFieldAfterWrite, levels, listOf(world, write.before, reader.address, field.address,
-                        reader.view, reader.key, field.view, field.key, reader.at(write.before, known), writer.witnessed, value,
+                        reader.view, reader.key, field.view, field.key, reader.at(write.before, known), writer.witnessed, replacement,
                         writer.layout, keys))
                 } else {
                     val apart = facts().distinctAddresses(reader.address, field.address) ?: return null
                     applyConstant(readNominalFieldAcrossAllocations, levels, listOf(world, write.before, reader.address, reader.view,
-                        reader.key, field.address, field.view, field.key, reader.at(write.before, known), writer.witnessed, value, apart))
+                        reader.key, field.address, field.view, field.key, reader.at(write.before, known), writer.witnessed, replacement, apart))
                 }
                 return preserve(read(rank, at, position), read(rank, write.before, position), frame, follow(write.before, known, slot))
             }
@@ -240,7 +262,7 @@ internal data class HeapReadProjection(
             val prior = follow(write.before, known, slot)
             val saved = prior?.value ?: read(rank, write.before, position)
             val known = prior?.proof ?: CorePrelude.eqRefl(type, saved, rank.succ())
-            val lens = applyConstant(slotLens, levels, listOf(type, target.partType, backing.length, backing.operations, backing.index))
+            val lens = backing.slot(rank, target.partType)
             val lensArguments = listOf(type, target.partType, lens, saved, value)
             val updated = applyConstant(lensWrite, listOf(rank, rank), lensArguments)
             val readBack = applyConstant(lensReadWritten, listOf(rank, rank), lensArguments)

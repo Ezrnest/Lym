@@ -149,7 +149,7 @@ internal fun nominalArraySlot(
         val address = LymTerm.App(member.addressAccessor.weaken(added), receiver)
         val ref = applyConstant(reference, listOf(level(0), universe), listOf(system, whole, address))
         NominalArraySlotProjection(listOf(system, whole, elementType, ref, raw), address, projected,
-            IndexedBackingProjection(backing, lengthValue, field, operations, offset))
+            IndexedBackingProjection(backing, lengthValue, field, operations, offset, key))
     }
 }
 
