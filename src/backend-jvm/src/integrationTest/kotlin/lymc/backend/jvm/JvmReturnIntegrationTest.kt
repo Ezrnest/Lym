@@ -291,6 +291,28 @@ class JvmReturnIntegrationTest {
         }
     }
 
+    @Test fun immutableAliasesInARecursiveBranchKeepTheSelectedTail() {
+        val source = Files.writeString(output.resolve("Aliases.lymx"), """
+            import lym.core.*
+            public fun size(xs: List<Nat>): Nat #transparent = when (xs) {
+                case List.nil => 0
+                case List.cons(x, tail) => {
+                    val rest = tail
+                    val next = rest
+                    Nat.Succ(size(next))
+                }
+            }
+            public fun length(n: Nat): Pair<Nat, Nat> #transparent =
+                Pair(size([]), size([n, n, 3]))
+            public theorem result(): length(7) == Pair(0, 3) by proof { @exact(refl) }
+        """.trimIndent())
+        val entry = CompilationSession().use { it.check(listOf(source)).program("length").prepare() }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("aliases.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(0, 3)", runtime.display(7)) }
+    }
+
     @Test fun anErasedRecursiveCallbackWaitsForProofAndUsesTheSuppliedIndex() {
         val source = Files.writeString(output.resolve("Entry.lymx"), """
             package recursion

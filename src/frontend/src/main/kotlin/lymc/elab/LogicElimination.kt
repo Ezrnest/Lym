@@ -1572,7 +1572,7 @@ internal class LogicElimination(
             val fields = ArrayList<Int>(constructor.fieldCount)
             val fieldNames = mutableSetOf<String>()
             val nested = mutableListOf<NestedPattern>()
-            val hypotheses = mutableMapOf<Int, Int>()
+            val hypotheses = mutableMapOf<Int, StructuralCall.Hypothesis>()
             val hypothesisPositions = mutableListOf<Int>()
             val recursiveFields = constructor.recursiveFields.associateBy { it.fieldOffset }
             val ghostParameters = ghostParametersOf(constructor.constructorName)
@@ -1596,8 +1596,8 @@ internal class LogicElimination(
                 if (hiddenField) scope = scope.hideBindings(listOf(fieldPosition))
                 else if (selection.mode.generated) scope = scope.withAnonymousProofBinding(fieldPosition)
                 val recursive = recursiveFields[offset] ?: continue
-                if (recursive.inductiveName == family.name && recursive.higherOrderBinders.isEmpty()) {
-                    hypotheses[fieldPosition] = scope.bindings.size
+                if (structural != null && recursive.inductiveName == family.name && recursive.nestedSpineIndex == null) {
+                    hypotheses[fieldPosition] = StructuralCall.Hypothesis(scope.bindings.size, recursive.higherOrderBinders.size)
                 }
                 val hypothesisName = hypothesisNames.getOrNull(hypothesisIndex++)
                 if (hypothesisName != null) fieldNames.add(hypothesisName)

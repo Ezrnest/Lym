@@ -504,6 +504,32 @@ def recursion_case(checker, record, *, profile=False):
         audit.verify("withProvider", target, [decrease, unfold], verified={unfold})
 
 
+def edges_case(checker, record, *, profile=False):
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
+        audit = ProofAudit(checker, record, Path(temporary), profile=profile)
+        equation = "edges.descendStep"
+        with audit.issue() as issuer:
+            provider, owner = issuer.publish("edges", RECURSION, ["edges/Descend.lymx"])
+            check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, [
+                ("partial", "below(y, edge)", "below(y)", ["recursive field needs all 2 arguments"]),
+                ("wrongEdge", "below(y, edge)", "below(at, edge)", ["type mismatch"]),
+                ("wrongIndex", "B, y>(below", "B, at>(below", ["index does not match the smaller field"]),
+                ("rebuilt", "below(y, edge)", "AccessibilityTree.step<A, r, at>(below)", ["direct smaller constructor field"]),
+            ])
+            issuer.export(equation, provider, owner)
+            shutil.rmtree(issuer.directory / "provider")
+            client = issuer.sources(RECURSION, "client", ["client/Descend.lymx"], issuer.libraries)
+            check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, [
+                ("noInduction", "ih(y, edge)", "eqRefl(descend<A, r, B, y>(below(y, edge), step))", ["type mismatch"]),
+                ("wrongValue", "height(3) == 5", "height(3) == 4", ["type mismatch"]),
+            ])
+            issuer.export("client.agrees", client)
+            issuer.export("client.three", client)
+        audit.verify("concrete", "client.three")
+        audit.verify("clientOnly", "client.agrees", pending={equation: owner})
+        audit.verify("withProvider", "client.agrees", [equation], verified={equation})
+
+
 def series_case(checker, record, *, profile=False):
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
         audit = ProofAudit(checker, record, Path(temporary), profile=profile)
@@ -793,6 +819,7 @@ CASES = {
         provider_root=HEURISTIC, client_root=HEURISTIC, inspect_client=check_dependent,
         independent=(("decide", "decide/Pairs.lymx"),)),
     "recursion": recursion_case,
+    "edges": edges_case,
     "series": series_case,
     "trail": trail_case,
     "blocks": blocks_case,

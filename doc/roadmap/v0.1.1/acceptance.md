@@ -358,6 +358,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 扩充后的 `--case recursion --profile` 共 46.03 秒。客户 12 条声明，首次检查 944 毫秒，同会话复查与独立恢复分别 3 和 960 毫秒，均未重新定型客户。`client.explicitSame` 附件 22,372 字节，移走源码、库和缓存后用时 1.77 秒独立复核，无外部补证或公理。JVM 上两种调用都按长度 0、1、2、5、10 逐项核对，输入 5 时得到 `[5, 4, 3, 2, 1]`。
 
+### 沿函数字段取得子树
+
+[提供方](../../../tests/installed-toolchain/recursion/edges/Descend.lymx)把 `below(y, edge)` 得到的子树直接传回 `descend`。结果族 `B: A -> Sort v` 可依赖节点，展开方程由 `refl` 得到。[客户](../../../tests/installed-toolchain/recursion/client/Descend.lymx)在步骤函数保持逐点相等的前提下，证明对任意树的结果都等于 `wellFoundedRec`。客户还在具体自然数上计算，每次下降一步，在零处返回 2，输入 3 时得到 5。
+
+安装版 `--case edges --case history --case blocks --profile --jobs 3` 共 33.42 秒。移走源码、库和缓存后，`client.agrees` 的 16,431 字节附件只缺提供方的 `edges.descendStep`，补入 8,847 字节后用时 1.80 秒。`client.three` 的 12,966 字节附件可独立复核。两项均无公理依赖。漏传边、将边用于另一个节点、沿用旧索引、把整棵树重建后递归、用反身性冒充归纳假设、把结果写成 4，均被拒绝。
+
+[前端回归](../../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)另用 `Flag.left` 和 `Flag.right` 选择子树，区分字段函数与外部函数，核验别名、字段实参和返回值。上述函数字段下降只用于逻辑定义。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmReturnIntegrationTest.kt)核对普通列表尾部经过两次不可变绑定后仍能直接递归，空表与三元素列表分别得到 0 和 3。
+
 ### 自定义关系与直接递归
 
 [单步前驱](../../../tests/fixtures/language/checked-well-founded-recursion.lym)定义自己的关系和可达性见证。手写库调用及源码 `#decreases` 都以反身性核对具体值。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/WellFoundedRecursionTest.kt)还使用任意层级的载体、关系和见证检查程序里的自调用，以及局部证明里的同一调用。更换入口见证、用原参数递归、传入不满足前提的值和让同名形参遮蔽全局关系都被拒绝。

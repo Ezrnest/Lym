@@ -62,33 +62,66 @@ internal class StructuralCall(
     private val signature: StructuralSignature,
     override val arity: Int,
     val match: Int,
-    private val hypotheses: Map<Int, Int>,
+    private val hypotheses: Map<Int, Hypothesis>,
 ) : RecursiveTarget {
+    class Hypothesis(val position: Int, val parameterCount: Int)
+    class Descent(val field: Int, val hypothesis: LymTerm, val arguments: List<LymTerm>) {
+        fun result(): LymTerm = arguments.fold(hypothesis, LymTerm::App)
+    }
+
     val target get() = signature.function
     override val genericParameterCount get() = signature.genericParameterCount
     val subjectOperand get() = signature.subjectOperand
 
-    fun smallerField(
+    /** Follow only value aliases and application operands, never unfold a
+     * helper or reduce a lambda to manufacture a smaller argument. */
+    private fun fieldApplication(scope: LogicScope, term: LymTerm): Pair<Int, List<LymTerm>>? {
+        var target = term
+        val arguments = ArrayDeque<LymTerm>()
+        while (true) {
+            when (target) {
+                is LymTerm.App -> {
+                    arguments.addFirst(target.argument)
+                    target = target.function
+                }
+                is LymTerm.Let -> {
+                    if (target.body == bound(0)) {
+                        target = target.value
+                    } else {
+                        val position = scope.localPosition(target) ?: return null
+                        val definition = scope.programLocalDefinition(position) ?: return null
+                        target = definition.initializer.weaken(scope.bindings.size - position)
+                    }
+                }
+                is LymTerm.BVar -> return scope.localPosition(target)?.let { it to arguments }
+                else -> return null
+            }
+        }
+    }
+
+    fun descent(
         kernel: CoreTypeQueries, scope: LogicScope, operand: LymTerm?, generics: List<LogicArgument>, where: SourceSpan,
-    ): Int {
-        val local = operand as? LymTerm.BVar
-            ?: throw LogicDiagnostic(where, "recursive call needs a direct smaller constructor field")
-        val field = scope.bindings.lastIndex - local.index
-        if (field !in hypotheses) throw LogicDiagnostic(where, "recursive call needs a direct smaller constructor field")
+    ): Descent {
+        fun missing(): Nothing = throw LogicDiagnostic(where, "recursive call needs a direct smaller constructor field")
+        val (field, supplied) = fieldApplication(scope, operand ?: missing()) ?: missing()
+        val hypothesis = hypotheses[field] ?: missing()
+        if (supplied.size != hypothesis.parameterCount) {
+            throw LogicDiagnostic(where, "recursive field needs all ${hypothesis.parameterCount} arguments")
+        }
         val indices = if (signature.indexArguments.isEmpty()) emptyMap() else {
-            val (_, arguments) = familyApplication(kernel.whnf(scope.context, kernel.infer(scope.context, local)))
+            val (_, arguments) = familyApplication(kernel.whnf(scope.context, kernel.infer(scope.context, operand)))
             signature.indexArguments.mapValues { (_, offset) -> arguments[offset] }
         }
         val actuals = staticArguments(kernel, scope, generics, where, indices)
         // The recursor has a hypothesis at every index. A function declared
         // only on e.g. Chain<Succ(n)> cannot consume every such hypothesis.
-        kernel.checkArgument(scope.context, local, signature.subjectType.instantiateArguments(actuals), where) {
+        kernel.checkArgument(scope.context, operand, signature.subjectType.instantiateArguments(actuals), where) {
             "recursive field does not match the declared subject indices"
         }
-        return field
+        // The recursor binds one hypothesis for a functional field. It takes
+        // the field's own arguments before the generalized function arguments.
+        return Descent(field, bound(scope.bindings.lastIndex - hypothesis.position), supplied)
     }
-
-    fun hypothesis(scope: LogicScope, field: Int): LymTerm = bound(scope.bindings.lastIndex - hypotheses.getValue(field))
 }
 
 /** Both structural and well-founded recursion abstract the same dependent telescope. */

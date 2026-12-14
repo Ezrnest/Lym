@@ -1,0 +1,37 @@
+package client
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.wellfounded.*
+import lym.math.nat.order.*
+import lym.math.nat.recursion.natAccessibility
+import edges.*
+
+universe u, v
+
+public theorem agrees<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
+    step: (at: A, call: (y: A, r(y, at)) -> B(y)) -> B(at),
+    respects: RespectsCalls<A, r, B, step>, tree: AccessibilityTree<A, r, x>):
+    descend<A, r, B, x>(tree, step) == wellFoundedRec<A, r, B>(x, tree, step) by proof {
+    @induct(tree) {
+        case AccessibilityTree.step(at, below) with ih => {
+            @rewrite(descendStep<A, r, B, at>(below, step))
+            @exact(respects(at,
+                { y, edge -> descend<A, r, B, y>(below(y, edge), step) },
+                { y, edge -> wellFoundedRec<A, r, B>(y, below(y, edge), step) },
+                { y, edge -> ih(y, edge) }))
+        }
+    }
+}
+
+private type Value(n: Nat) = Nat
+
+private ghost fun advance(n: Nat, call: (k: Nat, Lt(k, n)) -> Nat): Nat #transparent = when (n) {
+    case Zero => 2
+    case Succ(k) => Succ(call(k, ltSucc(k)))
+}
+
+public ghost fun height(n: Nat): Nat #transparent = descend<Nat, Lt, Value, n>(natAccessibility(n), advance)
+
+public theorem three(): height(3) == 5 by proof { @exact(refl) }

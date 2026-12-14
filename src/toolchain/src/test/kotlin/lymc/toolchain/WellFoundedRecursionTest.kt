@@ -198,6 +198,45 @@ internal class WellFoundedRecursionTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun aFunctionalFieldConsumesItsFullDependentArgumentsBeforeTheGeneralizedStep() {
+        val name = "edges/Descend.lymx"
+        val text = fixtures.resolve(name).readText()
+        val file = source(name, text)
+        val archive = root.resolve("edges.lymlib")
+        val published = CompilationSession().use { session ->
+            fun reject(before: String, after: String, message: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), message)
+            }
+            reject("below(y, edge)", "below(y)", "recursive field needs all 2 arguments")
+            reject("below(y, edge)", "below(at, edge)", "type mismatch")
+            reject("B, y>(below", "B, at>(below", "index does not match the smaller field")
+            reject("below(y, edge)", "AccessibilityTree.step<A, r, at>(below)", "direct smaller constructor field")
+            for (call in listOf("descend(below(y, edge), step)", "descend(below(y)(edge), step)",
+                "{ val smaller = below(y, edge); descend(smaller, step) }")) {
+                file.writeText(text.replaceFirst("descend<A, r, B, y>(below(y, edge), step)", call))
+                session.check(listOf(file), roots)
+            }
+            file.writeText(text)
+            session.publishInterface(listOf(file), roots, archive, "edges")
+        }
+        Files.delete(file)
+        val consumer = "client/Descend.lymx"
+        val original = fixtures.resolve(consumer).readText()
+        val client = source(consumer, original)
+        CompilationSession(listOf(LogicLibraryInput(archive, published.sha256))).use { session ->
+            val checked = session.check(listOf(client), roots)
+            val theorem = LName("client.agrees")
+            val report = checked.selectExport(theorem.value).owner.replayDependencies(theorem)
+            assertEquals(emptySet(), report.axioms)
+            assertEquals(setOf(LName("edges.descendStep")), report.opaqueTheorems)
+            client.writeText(original.replace("ih(y, edge)", "eqRefl(descend<A, r, B, y>(below(y, edge), step))"))
+            assertContains(assertFailsWith<LogicDiagnostic> { session.check(listOf(client), roots) }.message.orEmpty(),
+                "type mismatch")
+        }
+    }
+
     @Test fun changingOneRecursiveArgumentChecksBothTheEdgeAndItsReturnFamily() {
         val path = "stride/Countdown.lymx"
         val text = fixtures.resolve(path).readText()

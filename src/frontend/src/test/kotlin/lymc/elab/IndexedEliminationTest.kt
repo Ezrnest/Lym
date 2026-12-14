@@ -506,6 +506,65 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun higherOrderDescentKeepsArgumentsAndOnlyAcceptsActualFieldApplications() {
+        val source = """
+            public inductive class Flag: Type {
+                case left: Flag
+                case right: Flag
+            }
+            public inductive class Tree: Type {
+                case leaf(value: Flag): Tree
+                case branch(child: Flag -> Tree): Tree
+            }
+            private ghost fun keep(tree: Tree): Tree #transparent = tree
+            public ghost fun read(tree: Tree, selector: Flag, other: Flag -> Tree): Flag #transparent = when (tree) {
+                case Tree.leaf(value) => value
+                case Tree.branch(child) => read(child(selector), selector, other)
+            }
+            public ghost fun selected(): Flag #transparent =
+                read(Tree.branch({ x -> Tree.leaf(x) }), Flag.right, { _ -> Tree.leaf(Flag.left) })
+        """
+        val direct = "read(child(selector), selector, other)"
+        for (next in listOf(direct,
+            "{ val choose = child; val picked = choose(selector); read(picked, selector, other) }")) {
+            val kernel = check(source.replace(direct, next))
+            assertTrue(kernel.isDefEq(CoreContext.empty, LymTerm.Const(LName("selected")), LymTerm.Const(LName("Flag.right"))))
+        }
+        for (invalid in listOf("other(selector)", "keep(child(selector))", "tree",
+            "{ val choose = other; choose(selector) }")) {
+            val failure = assertFailsWith<LogicDiagnostic> { check(source.replace("child(selector)", invalid)) }
+            assertContains(failure.message.orEmpty(), "recursive call needs a direct smaller constructor field")
+        }
+        val program = assertFailsWith<LogicDiagnostic> { check(source.replace("ghost fun read", "fun read")) }
+        assertContains(program.message.orEmpty(), "function field requires a logical position")
+    }
+
+    @Test
+    fun dataAliasesPreserveTheOriginalFieldInProgramAndLogicalRecursion() {
+        val source = """
+            public inductive class Count: Type {
+                case zero: Count
+                case next(k: Count): Count
+            }
+            public fun copy(n: Count, another: Count): Count = when (n) {
+                case Count.zero => Count.zero
+                case Count.next(k) => {
+                    val tail = k
+                    val alias = tail
+                    Count.next(copy(alias, another))
+                }
+            }
+        """
+        for (text in listOf(source, source.replace("fun copy", "ghost fun copy"))) {
+            installMatches("Alias.lymx", text)
+            for (other in listOf("n", "another", "Count.next(k)")) {
+                val wrong = assertFailsWith<LogicDiagnostic> { check(text.replace("tail = k", "tail = $other")) }
+                assertContains(wrong.message.orEmpty(), "recursive call needs a direct smaller constructor field")
+            }
+        }
+    }
+
+    @Test
     fun aRecursiveHypothesisDoesNotBroadenTheDeclaredSubject() {
         val source = """
             public inductive class Length: Type {

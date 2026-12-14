@@ -1795,9 +1795,9 @@ internal class LogicTerms(
                 throw LogicDiagnostic(where, "structural recursion requires a smaller value argument")
             }
             val smaller = operands[recursion.subjectOperand]
-            val field = recursion.smallerField(kernel, scope, smaller.build?.invoke(null), generics, smaller.span)
+            val descent = recursion.descent(kernel, scope, smaller.build?.invoke(null), generics, smaller.span)
             val others = operands.filterIndexed { index, _ -> index != recursion.subjectOperand }
-            return applyChecked(kernel, scope.context, recursion.hypothesis(scope, field), others + requirements)
+            return applyChecked(kernel, scope.context, descent.result(), others + requirements)
         }
         val family = provisional[global]
         if (!postcondition && family != null) {
@@ -3702,10 +3702,13 @@ internal class LogicTerms(
                 throw LogicDiagnostic(span, "structural recursion requires a smaller value argument")
             }
             val smaller = arguments[recursion.subjectOperand]
-            val field = recursion.smallerField(kernel, scope, smaller.build(null).term, generics, smaller.span)
+            val descent = recursion.descent(kernel, scope, smaller.build(null).term, generics, smaller.span)
+            if (descent.arguments.isNotEmpty()) {
+                throw LogicDiagnostic(smaller.span, "recursion through a function field requires a logical position")
+            }
             val others = arguments.filterIndexed { index, _ -> index != recursion.subjectOperand }
-            return applyProgram(recursion.hypothesis(scope, field), others + requirements, scope) { appliedArguments ->
-                SirValue.RecursiveCall(recursion.match, field, appliedArguments)
+            return applyProgram(descent.hypothesis, others + requirements, scope) { appliedArguments ->
+                SirValue.RecursiveCall(recursion.match, descent.field, appliedArguments)
             }
         }
         val callable = if (field == null) checkedCallable(target) else null
