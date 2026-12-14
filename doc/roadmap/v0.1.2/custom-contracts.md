@@ -39,7 +39,7 @@ public fun keep<A>(xs: List<A>, ys: List<A>): List<A> #total
 
 ### 片段和协议
 
-[现行值契约](../../language-reference/10-contracts.md#自定义值契约)已支持 `#name(args)`、`#satisfies(C)`、`onReturn`、`bothFragments` 和 `complete(accepts,post)`。[状态契约](../../language-reference/10-contracts.md#有状态的自定义契约)通过 `#satisfies(C, state = v)` 选择一项静态前提和两个出口关系，已核验具名函数、方法、程序回调和独立发布。读写限制和终止要求可以另外声明。下文展示更一般的目标写法。包含动态判定和效果条款的任意片段组合尚未交付。两种规格值都按**一次应用的签名** `Σ` 索引。签名保留接收者、泛型及其层级、分组、按顺序依赖的参数、结果类型族和可观察状态。当前组要建立的契约不参与自身索引。下文以 `Unary<A,B>` 简写无接收者、单参数、固定返回类型的一组签名。
+[现行值契约](../../language-reference/10-contracts.md#自定义值契约)已支持 `#name(args)`、`#satisfies(C)`、`onReturn`、`bothFragments` 和 `complete(accepts,post)`。[状态契约](../../language-reference/10-contracts.md#有状态的自定义契约)通过 `#satisfies(C, state = v)` 选择一项前提和两个出口关系，已核验具名函数、方法、程序回调和独立发布。读写限制和终止要求可以另外声明。下文展示更一般的目标写法。[具名入口片段](../../language-reference/10-contracts.md#具名入口片段)已可绑定证据，公开静态前提或运行判定，并与手写前提按顺序组合。完整协议也可为原前提指定判定失败的载荷。两种规格值都按**一次应用的签名** `Σ` 索引。签名保留接收者、泛型及其层级、分组、按顺序依赖的参数、结果类型族和可观察状态。当前组要建立的契约不参与自身索引。下文以 `Unary<A,B>` 简写无接收者、单参数、固定返回类型的一组签名。
 
 | 构造器的结果 | 用法 | 调用方得到什么 |
 | --- | --- | --- |

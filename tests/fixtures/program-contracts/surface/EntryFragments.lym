@@ -1,0 +1,42 @@
+package guards
+
+import lym.core.*
+import lym.program.computation.Signature
+import lym.program.semantics.*
+
+public class Failed(var code: Nat): RuntimeException("guard")
+public type Args = Sigma<Nat,{ _: Nat -> Nat }>
+public ghost fun leftZero(): EntryFragment<Args> #transparent =
+    onEntry<Args>({ pair -> pair.first == 0 })
+public ghost fun rightZero(): EntryFragment<Args> #transparent =
+    onEntry<Args>({ pair -> pair.second == 0 })
+
+public fun guarded(x: Nat, y: Nat): Nat #nothrow
+    #leftZero() as first else throw Failed(41)
+    #rightZero() as second else throw Failed(y) = 8
+public fun same(x: Nat, y: Nat): Nat #nothrow
+    #requires { first: x == 0 } else throw Failed(41)
+    #requires { second: y == 0 } else throw Failed(y) = 8
+public type Guarded = fun(x: Nat, y: Nat): Nat #nothrow
+    #leftZero() as first else throw Failed(41)
+    #rightZero() as second else throw Failed(y)
+public fun run(f: Guarded, x: Nat, y: Nat): Nat #nothrow =
+    try { f(x,y) } catch { case caught: Failed => caught.code }
+public fun known(f: Guarded): Nat #nothrow = f(0,0)
+
+public class Counter(var value: Nat)
+public ghost fun tickSig(): Signature.{0} #transparent = Signature.{0}(Counter,{ _ -> Nat })
+public ghost fun idle(v: Nat): StateContract<tickSig(),Nat,RuntimeException> #transparent =
+    StateContract<tickSig(),Nat,RuntimeException>(
+        { _ -> v == 0 },
+        { _,before,y,after -> (after == Nat.Succ(before)) ∧ (y == after) },
+        { _,_,_,_ -> False })
+public fun tick(c: Counter): Nat #nothrow
+    #satisfies(idle(c.value), state = c.value) as ready else throw Failed(29) {
+    c.value = Nat.Succ(c.value)
+    return c.value
+}
+public type Tick = fun(x: Counter): Nat #satisfies(idle(x.value), state = x.value) as ready else throw Failed(42) #nothrow
+public fun apply(c: Counter, f: Tick): Nat #nothrow = try { f(c) } catch { case caught: Failed => caught.code }
+
+public fun directTick(c: Counter): Nat #nothrow = try { tick(c) } catch { case caught: Failed => caught.code }

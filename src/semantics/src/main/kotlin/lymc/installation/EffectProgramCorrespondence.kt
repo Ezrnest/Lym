@@ -795,7 +795,9 @@ internal fun checkEffectProgramCorrespondence(
         val arguments = when {
             ordinaryInstance && instance.target in virtualBySlot -> virtualBySlot.getValue(instance.target).sourceArguments
             ordinaryInstance && instance.target in recursiveSlots -> peerTelescope(instance.target)
-            instance in registeredCalls -> callees[instance.target]?.arguments
+            // Static leaves also have a checked direct signature and an entry
+            // telescope, although their execution needs no registry slot.
+            instance in directCalls -> callees[instance.target]?.arguments
             ordinaryInstance -> boundSignatures[instance.target]?.takeIf { it.allocationSlot == null }?.signature?.arguments
             else -> null
         }

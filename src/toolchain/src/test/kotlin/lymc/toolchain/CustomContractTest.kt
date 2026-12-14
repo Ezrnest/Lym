@@ -7,11 +7,77 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
+import lymc.signature.CallableSignature
 import org.junit.jupiter.api.io.TempDir
 
 class CustomContractTest {
     @TempDir lateinit var root: Path
+
+    @Test fun namedAdmissionsCheckTheActualInputAndRequireExecutableDecisionOperands() {
+        val file = root.resolve("demo").createDirectories().resolve("Contracts.lym")
+        val source = """
+            package demo
+            import lym.core.*
+            import lym.program.semantics.*
+            public ghost fun exact(expected:Nat):EntryFragment<Nat> #transparent =
+                onEntry<Nat>({ x -> x == expected })
+            public class Failed(var code: Nat): RuntimeException("guard")
+            public fun keep(x: Nat): Nat #nothrow #exact(0) as first else throw Failed(x)
+                #ensures { result == 0 } by proof { @exact(first) } = x
+            public fun known(): Nat #nothrow = keep(0)
+            public fun tryIt(x: Nat): Nat #nothrow =
+                try { keep(x) } catch { case caught: Failed => caught.code }
+            public fun frozen(n:Nat): Nat #nothrow #exact(0) as static valid
+                #requires static { stable: valid == valid } = n
+            public fun cold(n:Nat): Nat #nothrow #requires static { ok: n == 0 } =
+                frozen(n) using (valid = ok)
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            session.check(listOf(file), listOf(root))
+            for (bad in listOf(
+                source.replace("as first", "as static first"),
+                source.replace("as first", "as x"),
+                source.replace("valid = ok", "privateName = ok"),
+                source.replace("frozen(n) using", "frozen(1) using"),
+                source.replace("keep(x: Nat)", "keep(x: Bool)"),
+                source.replace("keep(x: Nat)", "keep(x: Nat, ghost limit: Nat)")
+                    .replace("#exact(0) as first", "#exact(limit) as first")
+                    .replace("keep(0)", "keep(0,0)").replace("keep(x)", "keep(x,0)"),
+                source.replace("stable: valid", "valid: valid"),
+                source.replace("as static valid", "as static valid by proof { @exact(Eq.refl(n)) }"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
+    @Test fun runtimeSourcesOfProjectedArgumentsAgreeWithHandwrittenGuardsAfterReplay() {
+        val file = root.resolve("guards").createDirectories().resolve("Guards.lym")
+        Files.copy(Path.of("../../tests/fixtures/program-contracts/surface/EntryFragments.lym"), file)
+        val snapshot = root.resolve("guards.snapshot")
+        CompilationSession().use { session ->
+            val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            Files.delete(file)
+            val valid = LogicLibraryInput.localSnapshot(snapshot, digest)
+            session.replaceLibraries(listOf(valid))
+            val checked = session.checkLibraryFor("guards.directTick")
+            val call = assertNotNull(checked.effectExecutionEntry("guards.directTick")).sir
+            val module = PublishedLogicLibrary.read(valid).contents.modules.getValue("guards")
+            fun signature(name: String): CallableSignature {
+                val function = module.functionName("guards.$name")
+                val step = module.steps.single { it.candidate.replayName == function }
+                return assertIs<DeclarationCandidate.EffectProgram>(step.candidate).sir.arguments.callSignature
+            }
+            assertEquals(signature("same").requirements, signature("guarded").requirements)
+            assertEquals(setOf(module.functionName("guards.tick")), call.staticCalls)
+        }
+    }
 
     @Test fun stateProtocolsCheckTheOriginalSelectionEveryApplicationAndTheActualPayload() {
         val file = root.resolve("step").createDirectories().resolve("Contracts.lym")

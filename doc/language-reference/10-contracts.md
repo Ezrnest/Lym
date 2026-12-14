@@ -139,7 +139,7 @@ fun approved(x: Nat, y: Nat): Nat
 
 ### 自定义值契约
 
-[契约库](../../prelude/lym/program/semantics/ValueContract.lymx)用 `Signature` 的参数类型和依赖结果类型标记一组调用。返回 `ContractFragment<sig>` 的函数可写成 `#name(args)`，加入一个正常后件。返回 `Contract<sig>` 的表达式可写成 `#satisfies(C)`，为这组应用声明全函数保证、一个静态前提和一个正常后件。这里的 `Contract` 是 `ValueContract` 的别名，同一份定义可以直接用于 `ValueSatisfies` 和精化定理。
+[契约库](../../prelude/lym/program/semantics/ValueContract.lymx)用 `Signature` 的参数类型和依赖结果类型标记一组调用。返回 `ContractFragment<sig>` 的函数可写成 `#name(args)`，加入一个正常后件。返回 `Contract<sig>` 的表达式可写成 `#satisfies(C)`，为这组应用声明全函数保证、一个默认静态的前提和一个正常后件。这里的 `Contract` 是 `ValueContract` 的别名，同一份定义可以直接用于 `ValueSatisfies` 和精化定理。
 
 ```lym
 import lym.core.*
@@ -172,9 +172,30 @@ public fun run(x: Nat): Nat #total #ensures { result == x } = twice(same,x)
 
 例如第三行可用 `{ a -> Tag<a.first> }` 作为结果族，用 `{ a,y -> y == a.second }` 约束结果。多参数从右向左组合，后面的类型可以依赖前面的参数。每个参数都要具名，不含隐式上下文参数和 `ghost` 参数。零参数和单个 `Unit` 参数可以使用同一个值关系，调用时仍须按原签名提供实参。
 
-片段名可以是导入别名或限定名。每组至多一份完整协议，不能再加前提。完整协议的静态条件可由上下文提供，也可以用 `using (proof)` 显式传证。分组调用保留先前已求值的实参与其证书，改变捕获的值需要重新证明。契约表达式只在逻辑中使用。需要关联调用前后状态或观察异常出口时，可用下节的状态契约。
+片段名可以是导入别名或限定名。每组至多一份完整协议，不能再加前提。完整协议的静态条件可由上下文提供，也可以用 `using (proof)` 显式传证。分组调用保留先前已求值的实参与其证书，改变捕获的值需要重新证明。契约表达式只在逻辑中使用。需要关联调用前后状态或观察异常出口时，可用[状态契约](#有状态的自定义契约)。
 
 [泛型、协议冲突与部分应用](../../src/toolchain/src/test/kotlin/lymc/toolchain/CustomContractTest.kt) · [独立客户和擦除](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)
+
+### 具名入口片段
+
+[入口片段](../../prelude/lym/program/semantics/ValueContract.lymx)只取决于本组的输入类型。同一个条件可以用于不同的结果类型。`#name(args) as h` 将片段的命题放在这一条前提的位置，`h` 是通过检查后的证据名。`as static h` 要求调用者在编译时提供证据。可用 `_` 省略证据名。只写 `else throw ...` 时也表示无名的运行前提。省掉这两部分的 `#name(args)` 仍表示正常后件片段。
+
+```lym
+import lym.core.*
+import lym.program.semantics.*
+public ghost fun exact(expected:Nat):EntryFragment<Nat> #transparent =
+    onEntry<Nat>({ x -> x == expected })
+public class Failed(var code: Nat): RuntimeException("guard")
+public fun keep(x: Nat): Nat #nothrow #exact(0) as first else throw Failed(x)
+    #ensures { result == 0 } by proof { @exact(first) } = x
+public fun known(): Nat #nothrow = keep(0)
+public fun tryIt(x: Nat): Nat #nothrow =
+    try { keep(x) } catch { case caught: Failed => caught.code }
+```
+
+`known` 可以直接证明入口条件。`tryIt` 需要在缺证时判定实际输入，失败时保留该值作为异常载荷。后续条件可使用 `first`，调用者也可写 `using (first = proof)`。判定器及其输入遵守普通 `#requires` 的规则。组合多个参数只为检查命题，选择出的运行输入须有可执行来源。
+
+[双参数示例](../../tests/fixtures/program-contracts/surface/EntryFragments.lym)中，`guarded` 和手写的 `same` 发布相同的判定器、实参位置和失败描述。[独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)用两个均为 17 的输入验证了次序。先检查左侧抛出 41，先检查右侧抛出 17。两个实参在判定之前各求值一次，失败时不进入函数体。
 
 ### 有状态的自定义契约
 
@@ -204,14 +225,14 @@ public fun twice(c: Counter, f: Tick): Nat #nothrow
 public fun entry(): Nat #nothrow = twice(Counter(0),tick)
 ```
 
-`StateContract<sig,St,E>` 的三个分量分别指定一项静态前提、正常关系和异常关系。参数组按照[值契约](#自定义值契约)的规则组成 `x`。每次调用都在入口选定 `C`，以 `C.accepts(x)` 为前提。若入口条件依赖当前字段，可把该字段作为构造契约的实参。出口使用入口选定的契约和同一个观察式 `v` 在两个时点的值。
+`StateContract<sig,St,E>` 的三个分量分别指定一项前提、正常关系和异常关系。参数组按照[值契约](#自定义值契约)的规则组成 `x`。每次调用都在入口选定 `C`，以 `C.accepts(x)` 为前提。若入口条件依赖当前字段，可把该字段作为构造契约的实参。出口使用入口选定的契约和同一个观察式 `v` 在两个时点的值。
 
 | 出口 | 需要证明的命题 |
 | --- | --- |
 | 返回 | `old(C).returned(x,old(v),result,v)` |
 | 抛出 | `old(C).raised(x,old(v),error,v)` |
 
-观察必须在入口与出口都有定义且同为 `St` 类型。异常关系接收公开异常的共同类型 `E`，其中包括默认的 `RuntimeException`。`#nothrow` 要求单独排除异常出口。协议不自动承诺终止或限制读写，可以另外声明并验证这些保证。每组只能有一份协议，不能追加前提。当前状态协议只提供静态入口，不能在协议中加入新的运行判定。
+观察必须在入口与出口都有定义且同为 `St` 类型。异常关系接收公开异常的共同类型 `E`，其中包括默认的 `RuntimeException`。`#nothrow` 要求单独排除异常出口。协议不自动承诺终止或限制读写，可以另外声明并验证这些保证。每组只能有一份协议，不能追加前提。完整协议默认要求静态证据。给 `#satisfies(C, state = v)` 加上 [`as h` 或 `else throw ...`](#具名入口片段) 可以为原前提指定运行判定和失败行为。例如回调类型和实现都要求 `c.value == 0`，经回调调用只执行回调签名上的判定，直接调用按实现的入口检查。
 
 [独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)把一个计数器和异常对象交给两次调用。第二次先更新计数器再抛出。客户核对了第一次的返回值、两个别名看到的最终计数和异常对象的身份。删去更新、在第一次调用时抛出，或改抛相同消息的新对象均无法通过。[方法、签名冲突和证明重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/CustomContractTest.kt)
 

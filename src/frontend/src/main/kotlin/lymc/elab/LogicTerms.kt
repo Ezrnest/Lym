@@ -270,7 +270,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     CallbackBounds.projection, CallbackBounds.member, CallbackBounds.dereference,
     CallbackBounds.offset, CallbackBounds.literal, CallbackBounds.range,
     CallbackHeapContract.state, CallbackHeapContract.field, CallbackHeapContract.fact, CallbackOutcome.predicate, CallbackOutcome.truth,
-    preludeName("lym.program.semantics.contractArgument"),
+    preludeName("lym.program.semantics.contractArgument"), preludeName("lym.program.semantics.fragmentEntry"),
     preludeName("lym.program.semantics.stateEntry"), preludeName("lym.program.semantics.stateReturned"),
     preludeName("lym.program.semantics.stateRaised"),
     preludeName("lym.program.semantics.contractEntry"), preludeName("lym.program.semantics.contractResult"),
@@ -1901,7 +1901,21 @@ internal class LogicTerms(
         recordDecision: ((LogicScope, LymTerm, LymTerm, RuntimeRequirement) -> Unit)?,
     ): RuntimeRequirement {
         val decision = defaultDecision(premise, decisionType(premise), scope, clause.expr.span)
-        val call = decision.call
+        // Selecting an input from a fragment's logical argument group can leave
+        // projections of a freshly constructed pair in the decision operands.
+        // Reduce those selections, then check the actual runtime sources as usual.
+        val call = if (!clause.projectedEntry) decision.call else {
+            val actuals = decision.call.arguments.mapIndexed { index, value ->
+                if (index < decision.genericCount || value !is LymTerm.App ||
+                    runtimeRequirementLiteral(value, kernel.environment) != null) value
+                else kernel.whnf(scope.context, value).takeIf {
+                    it is LymTerm.BVar || runtimeRequirementLiteral(it, kernel.environment) != null
+                } ?: value
+            }
+            decision.call.copy(arguments = actuals).also {
+                kernel.checkTerm(scope.context, it.term(), decisionType(premise))
+            }
+        }
         fun isRuntimeOperand(position: Int): Boolean = position in firstValueParameter..scope.bindings.lastIndex &&
             !scope.isGhostBinding(position) &&
             !kernel.isTypeBinding(scope.context, kernel.infer(scope.context, bound(scope.bindings.lastIndex - position)))

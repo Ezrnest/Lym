@@ -2581,9 +2581,20 @@ class Parser private constructor(
             val arguments = parseCallArguments()
             Expr.Call(callee, arguments.values, SourceSpan(start, previousOrCurrent().span.end), argumentNames = arguments.names)
         }
+        val admission = if (checkKeyword("as") || checkKeyword("else")) {
+            val labelled = matchKeyword("as")
+            val isStatic = labelled && current().text == "static" && check(TokenKind.IDENT)
+            if (isStatic) advance()
+            val label = if (labelled) expectIdentifier("precondition proof name").takeUnless { it == "_" } else null
+            val error = if (matchKeyword("else")) {
+                expectKeyword("throw")
+                parseExpression()
+            } else null
+            ContractProtocol.Admission(label, isStatic, error)
+        } else null
         val span = SourceSpan(start, previousOrCurrent().span.end)
         val proof = if (allowProof && matchKeyword("by")) parseProofBlock() else null
-        return protocol.instantiate(complete, parameters, value, state, span, proof, contractImports)
+        return protocol.instantiate(complete, parameters, value, state, admission, span, proof, contractImports)
     }
 
     private fun parseQualifiedName(allowStar: Boolean = false, stopAtUniverseArguments: Boolean = false): String {

@@ -374,6 +374,57 @@ class EffectGroupContractJvmTest {
         withJvmFixture(jar) { assertEquals("[1, 41, 1, 42, 0, 1, 29]", it.display()) }
     }
 
+    @Test fun publishedEntryFragmentsKeepTheOrderAndTheFailureOfTheSelectedView() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("guards").createDirectories().resolve("Library.lym")
+        Files.copy(Path.of("../../tests/fixtures/program-contracts/surface/EntryFragments.lym"), provider)
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("guards.jar"),
+            listOf("guards.guarded", "guards.same", "guards.run", "guards.known", "guards.tick", "guards.apply"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Entry.lym")
+        client.writeText("""
+            package use
+            import lym.core.*
+            import guards.*
+            public class Count(var calls: Nat)
+            private fun bump(c: Count): Nat #nothrow {
+                c.calls = Nat.Succ(c.calls)
+                return c.calls
+            }
+            private fun direct(x: Nat, y: Nat): Nat #nothrow =
+                try { guarded(x,y) } catch { case caught: Failed => caught.code }
+            private fun manual(x: Nat, y: Nat): Nat #nothrow =
+                try { same(x,y) } catch { case caught: Failed => caught.code }
+            private fun reversed(x: Nat, y: Nat): Nat #nothrow
+                #rightZero() as second else throw Failed(y)
+                #leftZero() as first else throw Failed(41) = 8
+            public fun entry(n: Nat): List<Nat> #nothrow {
+                val count = Count(0)
+                val f: Guarded = { x, y -> bump(count) }
+                val a = try { guarded(bump(count),bump(count)) } catch { case caught: Failed => caught.code }
+                val b = try { reversed(n,n) } catch { case caught: Failed => caught.code }
+                val c = Counter(0)
+                val alias = c
+                val op: Tick = tick
+                val d = apply(c, op)
+                val e = apply(alias, op)
+                val g = try { tick(c) } catch { case caught: Failed => caught.code }
+                return [a,count.calls,b,d,e,g,c.value,direct(n,n),manual(n,n),direct(0,n),manual(0,n),
+                    direct(0,0),manual(0,0),run(f,n,n),run(f,0,n),count.calls,run(f,0,0),known(f),count.calls]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            // The second tick is rejected by the callback view (42); the direct call uses its own guard (29).
+            assertEquals("[41, 2, 17, 1, 42, 29, 1, 41, 41, 17, 17, 8, 8, 41, 17, 2, 3, 4, 4]", runtime.display(17))
+        }
+    }
+
     @Test fun publishedCallbackGuardsRunInOrderBeforeBodyEntry() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("guards").createDirectories().resolve("Library.lym")
