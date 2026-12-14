@@ -897,6 +897,7 @@ internal data class LogicScope(
     private val facts: PersistentList<LocalFact> = persistentListOf(),
     private val contextBindings: PersistentMap<Int, Int> = persistentMapOf(),
     private val contextDepth: Int = 0,
+    val instanceRules: List<ScopedInstanceRule> = emptyList(),
     private val scopedCoercions: Map<CoercionRole, List<LName>> = emptyMap(),
     private val boundMethods: PersistentMap<Int, LocalBoundEffectMethod> = persistentHashMapOf(),
     private val ghostBindings: PersistentSet<Int> = persistentHashSetOf(),
@@ -974,6 +975,11 @@ internal data class LogicScope(
     fun contextDepthOf(position: Int): Int? = contextBindings[position]
 
     fun hasContextBindings(): Boolean = contextBindings.isNotEmpty() || contextDepth > 0
+
+    fun activateInstance(rule: InstanceRule): LogicScope {
+        if (instanceRules.any { it.depth == contextDepth && it.rule.name == rule.name }) return this
+        return copy(instanceRules = instanceRules + ScopedInstanceRule(rule, contextDepth))
+    }
 
     fun activatedCoercions(role: CoercionRole): List<LName> = scopedCoercions[role].orEmpty()
 
@@ -1142,6 +1148,7 @@ internal data class LogicScope(
         heapFacts = outer.heapFacts,
         contextBindings = outer.contextBindings,
         contextDepth = outer.contextDepth,
+        instanceRules = outer.instanceRules,
         scopedCoercions = outer.scopedCoercions,
         unavailableProofNames = outer.unavailableProofNames,
     )
@@ -1205,6 +1212,7 @@ internal data class LogicScope(
             heapFacts = (capturedHeapFacts - suppressedNames).toPersistentMap(),
             contextBindings = captured.contextBindings.filterKeys { it < shared }.toPersistentMap(),
             contextDepth = captured.contextDepth,
+            instanceRules = captured.instanceRules,
             scopedCoercions = captured.scopedCoercions,
             unavailableProofNames = unavailable,
         )

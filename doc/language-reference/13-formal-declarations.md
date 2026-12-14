@@ -175,7 +175,7 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 `context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。参数所需的类型先根据接收者、已写实参和适用的结果约束求解。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
 
-对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑经受检类的父视图转换可取得所需类型的对象引用。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
+对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑经受检类的父视图转换可取得所需类型的对象引用，最后考虑本层显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
 
 ### 13.8.2 Formal interface 与 formal object
 
@@ -222,7 +222,20 @@ public interface Monoid<A: Type>: Semigroup<A> {
 
 ### 13.8.5 字典实参的解析
 
-接口值可以显式传给 `context` 形参，也可以从调用点的词法上下文取得。省略一组 `context` 实参时，从调用的接收者、已写实参和预期类型确定所需接口，并按[词法查找规则](#1381-context-参数)选择候选。所需类型无法推断、缺少候选或存在歧义时须显式给出相应实参。`withContext(instance …)` 不参与字典合成。 [隐式参数与受控转换](16-elaboration.md#1621-隐式参数与受控转换)
+接口值可以显式传给 `context` 形参，也可以从调用点的词法上下文取得。省略一组 `context` 实参时，从调用的接收者、已写实参和预期类型确定所需接口，并按[词法查找规则](#1381-context-参数)选择候选。所需类型无法推断、缺少候选或存在歧义时须显式给出相应实参。显式实参跳过查找。
+
+`withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，包含所有泛型参数。匹配时先从所需记录推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
+
+例如，下列[半环与加法群的投影函数](../../src/toolchain/src/test/resources/algebra/Ring.lymx)都能提供所需的加法幺半群。
+
+```lym source=../../src/toolchain/src/test/resources/algebra/Ring.lymx
+public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
+public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.parent
+```
+
+[客户](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)写下 `withContext(r, instance ringSemiring, instance ringGroup, instance semiringAddition, instance groupAddition) { withUnit(x) }`。从 `r` 构造的两条加法路径定义相等，可以合并。若将 `groupAddition` 改为 `semiringProduct`，则报出两条不同路径。同层直接提供的值优先于规则，内层可用的规则优先于外层直接值。只有缺少匹配结果或前提时，才继续尝试其他规则或外层。
+
+一次省略实参的查找最多同时保留 32 个目标，最多试探 256 次结果记录族相符的规则。重复活动目标按类型定义相等判定。循环和超出额度均中止查找。离开块后恢复原有规则。单独为命题条件选择 `Decidable` 仍按原有判定规则处理。 [隐式参数与受控转换](16-elaboration.md#1621-隐式参数与受控转换)
 
 ## 13.9 Operator
 

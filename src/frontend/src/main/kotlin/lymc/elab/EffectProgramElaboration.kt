@@ -1498,9 +1498,8 @@ internal fun elaborateEffectBody(
             return inValueScope {
                 scope = scope.enterContextFrame()
                 for (entry in expression.entries) {
-                    val role = entry.coercionRole()
-                    if (role != null) {
-                        scope = terms.activateCoercion(scope, entry, role)
+                    if (entry.rule != null) {
+                        scope = terms.activateContextRule(scope, entry)
                         continue
                     }
                     val value = valueOperand(entry.value, null)
@@ -2883,34 +2882,22 @@ internal fun elaborateEffectBody(
 
         fun invocationContexts(written: WrittenEffectCall, span: SourceSpan): EffectCallContexts {
             var rank = ContextOverloadRank()
-            val queries = kernel.typeQueries()
             val contexts = buildMap {
                 for ((slot, actual) in written.operands.withIndex()) {
                     if (actual != null) continue
                     val type = written.parameters[slot]
-                    val context = resolveLexicalContext(scope, type, queries,
-                        { source, target -> terms.contextProjection(scope.context, source, target) })
-                    val selected = when (context) {
-                        is LexicalContextResolution.Selected -> context
-                        is LexicalContextResolution.Ambiguous -> context.representative
-                        LexicalContextResolution.Missing -> throw LogicDiagnostic(span, "missing lexical context for ${type.render()}")
-                    }
+                    val context = terms.resolveContext(scope, type, span)
+                    val selected = context.requireCandidate(type, span)
                     val receiver = written.invocation is EffectInvocation.Bound || written.invocation is EffectInvocation.Virtual
-                    written.inputGroups?.context(if (receiver) slot + 1 else slot, selected.position, scope, span)
-                    val ambiguity = (context as? LexicalContextResolution.Ambiguous)?.let {
-                        LogicDiagnostic(span, "ambiguous lexical context for ${type.render()} from ${it.names.joinToString()}")
-                    }
-                    rank = rank.withContext(selected.depth, selected.projected, ambiguity)
+                    written.inputGroups?.context(if (receiver) slot + 1 else slot, selected.evidence.shape, span)
+                    rank = rank.withContext(selected, context.ambiguity(type, span))
                     put(slot, selected)
                 }
             }
             val coercion = written.expected?.let { expected ->
                 val invocation = written.invocation
                 fun actuals() = written.operands.mapIndexed { slot, actual ->
-                    actual?.term ?: contexts.getValue(slot).let { selected ->
-                        val context = scope.valueAt(selected.position)
-                        selected.upcast?.apply(context) ?: context
-                    }
+                    actual?.term ?: contexts.getValue(slot).evidence.term
                 }
                 val result = when (invocation) {
                     is EffectInvocation.Named -> invocation.signatureAt(scope).let { signature ->
@@ -2939,14 +2926,11 @@ internal fun elaborateEffectBody(
             val trialDepth = scope.bindings.size
             val supplied = written.operands.mapIndexed { slot, actual ->
                 if (actual != null) return@mapIndexed actual to trialDepth
-                val selection = contexts.arguments.getValue(slot)
-                val value = PureValue(SirValue.Local(selection.position), scope.valueAt(selection.position))
-                val projection = selection.upcast ?: return@mapIndexed value to scope.bindings.size
-                val type = written.parameters[slot].weaken(scope.bindings.size - trialDepth)
-                val actualType = kernel.whnf(scope.context, kernel.infer(scope.context, value.term))
-                val projected = recordEvaluation(PureValue(SirValue.NominalUpcast(value.sir, actualType, type),
-                    projection.apply(value.term)), type, call.span)
-                val argument = if (invocation.usesLogicalArgument(slot)) projected.pureArgument() else projected.value()
+                val evidence = contexts.arguments.getValue(slot).evidence
+                val argument = evidence.materialize({ scope.bindings.size - trialDepth }) { value ->
+                    val evaluated = recordEvaluation(value, kernel.infer(scope.context, value.term), call.span)
+                    if (invocation.usesLogicalArgument(slot)) evaluated.pureArgument() else evaluated.value()
+                }
                 argument to scope.bindings.size
             }
             val operands = supplied.map { (value, depth) -> value.weakenOperand(scope.bindings.size - depth) }
@@ -3067,6 +3051,7 @@ internal fun elaborateEffectBody(
                     } catch (pending: LogicPendingDeclaration) {
                         throw pending
                     } catch (problem: LogicDiagnostic) {
+                        if (problem is IncompleteInstanceSearch) throw problem
                         if (failure == null) failure = problem
                     } catch (problem: CoreKernelException) {
                         if (failure == null) failure = LogicDiagnostic(call.span, problem.message.orEmpty())

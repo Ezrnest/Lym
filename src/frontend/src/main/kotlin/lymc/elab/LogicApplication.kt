@@ -141,15 +141,15 @@ internal class LogicApplication(
     fun resolvePrefix(
         expected: LymTerm?, replyContext: (() -> CoreContext)? = null,
         ordered: Map<Int, (LymTerm?) -> LymTerm?> = emptyMap(),
-        deferredProofs: Int = 0,
+        deferredBinders: Int = 0,
         evaluationOrder: List<Int>? = null,
     ): ResolvedApplication {
         if (expected != null && domains.size == arguments.size) {
             var returned = result
-            repeat(deferredProofs) { returned = (returned as LymTerm.Pi).codomain }
-            val independent = returned.withoutInnerBinders(deferredProofs)
+            repeat(deferredBinders) { returned = (returned as LymTerm.Pi).codomain }
+            val independent = returned.withoutInnerBinders(deferredBinders)
             if (independent != null) constrainType(independent, expected, domains.size, LevelRelation.AT_MOST)
-            else inference.match(returned, expected.weaken(deferredProofs), domains.size, depth = deferredProofs, sort = LevelRelation.AT_MOST)
+            else inference.match(returned, expected.weaken(deferredBinders), domains.size, depth = deferredBinders, sort = LevelRelation.AT_MOST)
         }
         // Named operands execute in source order while their terms retain declaration positions.
         val pending = evaluationOrder?.toMutableSet()?.apply { addAll(domains.indices) } ?: domains.indices.toMutableSet()

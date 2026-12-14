@@ -3,23 +3,14 @@ package lymc.elab
 import lymc.core.CoreTypeQueries
 import lymc.core.LymTerm
 import lymc.core.PROP_SORT_LEVEL
-import lymc.core.bound
 import lymc.core.equivalentTo
-import lymc.core.render
+import lymc.core.renderDiagnostic
+import lymc.core.weaken
+import lymc.frontend.SourceShape
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.ContextEntry
-import lymc.frontend.ast.CoercionRole
-import lymc.frontend.ast.ScopedContextRule
 import lymc.signature.CallableSignature
-import lymc.sir.NominalUpcast
-
-internal fun ContextEntry.coercionRole(): CoercionRole? = when (rule) {
-    ScopedContextRule.VALUE_COERCION -> CoercionRole.VALUE
-    ScopedContextRule.TYPE_COERCION -> CoercionRole.TYPE
-    ScopedContextRule.FUNCTION_COERCION -> CoercionRole.CALL
-    ScopedContextRule.INSTANCE -> throw LogicDiagnostic(span, "scoped instance rules are not supported yet")
-    null -> null
-}
+import lymc.sir.SirValue
 
 /** Anonymous entries have a name for candidate visibility, outside the source identifier grammar. */
 internal fun contextEntryName(entry: ContextEntry): String =
@@ -56,67 +47,57 @@ internal fun contextArgumentPlan(
 
 internal data class LexicalContextBinding(val name: String, val position: Int, val depth: Int)
 
+/** The chosen term is the same one used for comparison, logical application and executable lowering.
+ * Only materialize intermediate calls once the caller has selected this candidate. */
+internal sealed class ContextEvidence(val term: LymTerm, val shape: SourceShape?, val match: ContextMatch) {
+    class Local(val position: Int, term: LymTerm, shape: SourceShape?) :
+        ContextEvidence(term, shape, ContextMatch.EXACT)
+
+    class Parent(val position: Int, val source: LymTerm, val target: LymTerm, term: LymTerm, shape: SourceShape?) :
+        ContextEvidence(term, shape, ContextMatch.PARENT)
+
+    class Instance(
+        val prefix: ResolvedApplication, val premises: List<ContextEvidence>, shape: SourceShape?,
+    ) : ContextEvidence(premises.fold(prefix.term()) { head, input -> LymTerm.App(head, input.term) },
+        shape, ContextMatch.INSTANCE)
+
+    /** Emitting an effect-region temporary extends the live telescope. Local positions stay fixed. */
+    fun materialize(added: () -> Int = { 0 }, retain: ((PureValue) -> PureValue)? = null): PureValue {
+        val value = when (this) {
+            is Local -> return PureValue(SirValue.Local(position), term.weaken(added()))
+            is Parent -> PureValue(SirValue.NominalUpcast(SirValue.Local(position), source.weaken(added()), target.weaken(added())),
+                term.weaken(added()))
+            is Instance -> {
+                val inputs = premises.map { it.materialize(added, retain) to added() }
+                val depth = added()
+                val head = prefix.callee
+                val static = prefix.arguments.map { it.weaken(depth) }
+                val call = SirValue.Call(head.name, head.levels, static, inputs.map { it.first.sir })
+                // A retained child is now a local in both representations. Later children may have
+                // introduced more binders, so use the position at which each result was obtained.
+                val applied = if (retain == null) term else inputs.fold(static.fold(head as LymTerm, LymTerm::App)) {
+                    function, (input, at) -> LymTerm.App(function, input.term.weaken(depth - at))
+                }
+                PureValue(call, applied)
+            }
+        }
+        return retain?.invoke(value) ?: value
+    }
+}
+
 internal sealed interface LexicalContextResolution {
-    data class Selected(val position: Int, val depth: Int, val upcast: NominalUpcast?) : LexicalContextResolution {
-        val projected: Boolean get() = upcast != null
+    data class Selected(val name: String, val depth: Int, val evidence: ContextEvidence) : LexicalContextResolution
+    data class Ambiguous(val names: List<String>, val representative: Selected) : LexicalContextResolution
+    data class Missing(val premise: String? = null) : LexicalContextResolution
+
+    fun requireCandidate(type: LymTerm, span: SourceSpan): Selected = when (this) {
+        is Selected -> this
+        is Ambiguous -> representative
+        is Missing -> throw LogicDiagnostic(span, "missing lexical context for ${type.renderDiagnostic()}" +
+            (premise?.let { " (required by $it)" } ?: ""))
     }
 
-    data class Ambiguous(val names: List<String>, val representative: Selected) : LexicalContextResolution {
-        val depth: Int get() = representative.depth
-        val projected: Boolean get() = representative.projected
-    }
-
-    data object Missing : LexicalContextResolution
+    fun ambiguity(type: LymTerm, span: SourceSpan): LogicDiagnostic? =
+        if (this is Ambiguous) LogicDiagnostic(span, "ambiguous lexical context for ${type.renderDiagnostic()} from ${names.joinToString()}")
+        else null
 }
-
-private data class ContextCandidate(val binding: LexicalContextBinding, val value: LymTerm, val upcast: NominalUpcast?)
-
-/** Use the nearest participating frame. Direct type matches take precedence within that frame. */
-internal fun resolveLexicalContext(
-    scope: LogicScope, expected: LymTerm, kernel: CoreTypeQueries,
-    project: (LymTerm, LymTerm) -> NominalUpcast? = { _, _ -> null },
-    includeGhostValues: Boolean = false,
-): LexicalContextResolution {
-    fun resolve(frame: List<ContextCandidate>): LexicalContextResolution? {
-        if (frame.isEmpty()) return null
-        val distinct = ArrayList<ContextCandidate>(frame.size)
-        for (candidate in frame) {
-            if (distinct.none { kernel.isDefEq(scope.context, expected, candidate.value, it.value) }) distinct += candidate
-        }
-        val first = distinct.first()
-        val representative = LexicalContextResolution.Selected(first.binding.position, first.binding.depth, first.upcast)
-        return if (distinct.size == 1) representative else LexicalContextResolution.Ambiguous(distinct.map { it.binding.name }, representative)
-    }
-
-    val frames = scope.visibleContextBindings()
-        .filter { includeGhostValues || !scope.isGhostBinding(it.position) }
-        .groupBy { it.depth }
-    for (bindings in frames.values) {
-        val typed = bindings.map { binding ->
-            val slot = bound(scope.bindings.lastIndex - binding.position)
-            binding to kernel.infer(scope.context, slot)
-        }
-        val exact = typed.mapNotNull { (binding, type) ->
-            if (!kernel.isTypeDefEq(scope.context, type, expected)) null
-            else ContextCandidate(binding, scope.valueAt(binding.position), null)
-        }
-        resolve(exact)?.let { return it }
-        val projected = typed.mapNotNull { (binding, type) ->
-            val upcast = project(type, expected) ?: return@mapNotNull null
-            ContextCandidate(binding, upcast.apply(scope.valueAt(binding.position)), upcast)
-        }
-        resolve(projected)?.let { return it }
-    }
-    return LexicalContextResolution.Missing
-}
-
-internal fun findLexicalContext(
-    scope: LogicScope, expected: LymTerm, kernel: CoreTypeQueries, span: SourceSpan, description: String,
-): Int? = resolveLexicalContext(scope, expected, kernel).requireUnambiguous(span, description)?.position
-
-private fun LexicalContextResolution.requireUnambiguous(span: SourceSpan, description: String): LexicalContextResolution.Selected? =
-    when (this) {
-        is LexicalContextResolution.Selected -> this
-        is LexicalContextResolution.Ambiguous -> throw LogicDiagnostic(span, "ambiguous lexical $description from ${names.joinToString()}")
-        LexicalContextResolution.Missing -> null
-    }

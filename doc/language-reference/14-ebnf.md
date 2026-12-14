@@ -169,7 +169,7 @@ Gives         ::= "gives" "(" Ident (":" Expression)? ")"
 Check         ::= "check" "{" Expression "}" ProofBody?
 WithContext   ::= "withContext" "(" ContextEntry ("," ContextEntry)* ")" Block
 ContextEntry  ::= (Ident "=")? Expression
-                | ("coercion" | "typeCoercion" | "functionCoercion") QualifiedName
+                | ("instance" | "coercion" | "typeCoercion" | "functionCoercion") QualifiedName
 ```
 
 显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。连续应用从左到右结合，`f(x)(y, z)` 的第二组作用于 `f(x)` 的返回值。位置实参在具名实参之前，每个标签至多出现一次。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [分组调用](07-expressions-statements.md#分组调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)

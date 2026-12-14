@@ -141,9 +141,9 @@ internal class FunctionGrouping(private val names: Map<String, List<List<LogicNa
             unify(formal, shape(actual, scope), actual.span, arguments)
         }
 
-        fun context(slot: Int, position: Int, scope: LogicScope, span: SourceSpan) {
+        fun context(slot: Int, shape: SourceShape?, span: SourceSpan) {
             val formal = function.parameters.getOrNull(slot) ?: return
-            unify(formal, scope.groupedParameters[position]?.shape, span, arguments)
+            unify(formal, shape, span, arguments)
         }
 
         fun result() = function.result.substitute(arguments)

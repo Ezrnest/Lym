@@ -861,6 +861,7 @@ internal class LogicTerms(
             } catch (problem: LogicPendingDeclaration) {
                 if (pending == null) pending = problem
             } catch (problem: LogicDiagnostic) {
+                if (problem is IncompleteInstanceSearch) throw problem
                 if (failure == null || preserveLiteralRange && problem is FixedWidthLiteralOutOfRange) failure = problem
             } catch (problem: CoreKernelException) {
                 if (failure == null) failure = LogicDiagnostic(span, problem.message.orEmpty())
@@ -936,39 +937,34 @@ internal class LogicTerms(
     private fun decisionType(proposition: LymTerm) = LymTerm.App(LymTerm.Const(decisionFamily), proposition)
 
     private fun lexicalDecision(expected: LymTerm, scope: LogicScope, span: SourceSpan): Int? =
-        findLexicalContext(scope, expected, kernel, span, "Decidable for proposition condition")
+        when (val result = LexicalContextSearch(scope, kernel, span, grouping, { _, _ -> null }, false, emptyList()).resolve(expected)) {
+            is LexicalContextResolution.Selected -> (result.evidence as ContextEvidence.Local).position
+            is LexicalContextResolution.Ambiguous -> throw LogicDiagnostic(span,
+                "ambiguous lexical Decidable for proposition condition from ${result.names.joinToString()}")
+            is LexicalContextResolution.Missing -> null
+        }
+
+    fun resolveContext(scope: LogicScope, type: LymTerm, span: SourceSpan, ghost: Boolean = false): LexicalContextResolution =
+        LexicalContextSearch(scope, kernel, span, grouping, { source, target -> nominalUpcast(scope.context, source, target) },
+            ghost, scope.instanceRules).resolve(type)
 
     private fun contextValue(
         scope: LogicScope, expected: LymTerm?, span: SourceSpan, trial: CallTrial?, ghost: Boolean,
-        inputs: FunctionGrouping.Inputs?, slot: Int,
+        inputs: FunctionGrouping.Inputs?, slot: Int, evaluation: ProgramCallEvaluation? = null,
     ): PureValue {
         val type = expected ?: throw LogicUnsolved(span, "cannot infer the type of the lexical context argument")
-        val resolved = resolveLexicalContext(scope, type, kernel,
-            { source, target -> contextProjection(scope.context, source, target) }, includeGhostValues = ghost)
-        var ambiguity: LogicDiagnostic? = null
-        val selected = when (resolved) {
-            is LexicalContextResolution.Selected -> resolved
-            is LexicalContextResolution.Ambiguous -> {
-                val diagnostic = LogicDiagnostic(span, "ambiguous lexical context for ${type.render()} from ${resolved.names.joinToString()}")
-                if (trial == null) throw diagnostic
-                ambiguity = diagnostic
-                resolved.representative
-            }
-            LexicalContextResolution.Missing -> throw LogicDiagnostic(span, "missing lexical context for ${type.render()}")
+        val resolved = resolveContext(scope, type, span, ghost)
+        val selected = resolved.requireCandidate(type, span)
+        val ambiguity = resolved.ambiguity(type, span)
+        if (trial != null) trial.context = trial.context.withContext(selected, ambiguity)
+        else if (ambiguity != null) throw ambiguity
+        val evidence = selected.evidence
+        inputs?.context(slot, evidence.shape, span)
+        if (ghost) return PureValue(SirValue.Ghost(evidence.term), evidence.term)
+        if (evaluation == null) return evidence.materialize()
+        return evidence.materialize({ evaluation.scope().bindings.size - scope.bindings.size }) {
+            evaluation.retain(it, span)
         }
-        if (trial != null) trial.context = trial.context.withContext(selected.depth, selected.projected, ambiguity)
-        val position = selected.position
-        inputs?.context(slot, position, scope, span)
-        val term = scope.valueAt(position)
-        val view = selected.upcast
-        if (ghost) {
-            val value = view?.apply(term) ?: term
-            return PureValue(SirValue.Ghost(value), value)
-        }
-        val operand = SirValue.Local(position)
-        if (view == null) return PureValue(operand, term)
-        val actual = kernel.whnf(scope.context, kernel.infer(scope.context, term))
-        return PureValue(SirValue.NominalUpcast(operand, actual, type), view.apply(term))
     }
 
     private fun findDefaultDecision(proposition: LymTerm, expected: LymTerm, scope: LogicScope, span: SourceSpan): DefaultDecision? {
@@ -1273,16 +1269,27 @@ internal class LogicTerms(
             PureValue(SirValue.NominalUpcast(value.sir, view.sourceType, view.targetType), view.term)
         }
 
-    fun activateCoercion(scope: LogicScope, entry: ContextEntry, role: CoercionRole): LogicScope {
-        fun invalid(): Nothing = throw LogicDiagnostic(entry.span,
-            "${checkNotNull(entry.rule).keyword} requires a visible checked total function with one ordinary value parameter")
+    fun activateContextRule(scope: LogicScope, entry: ContextEntry): LogicScope {
+        val rule = checkNotNull(entry.rule)
+        fun invalid(): Nothing = throw LogicDiagnostic(entry.span, if (rule == ScopedContextRule.INSTANCE)
+            "instance requires a visible, unambiguous total function with only context parameters"
+            else "${rule.keyword} requires a visible checked total function with one ordinary value parameter")
         val (spelling, name) = directCallee(entry.value, scope) ?: invalid()
         val declaration = kernel.environment.lookup(name) ?: throw LogicPendingDeclaration(name, entry.span)
         val signature = checkedCallable(name) ?: invalid()
+        onLookup(spelling, entry.span, listOf(name))
+        val role = when (rule) {
+            ScopedContextRule.INSTANCE -> {
+                if (hasParameterGroups(name)) invalid()
+                return scope.activateInstance(InstanceRule(declaration, signature, sourceBindings[name]?.functionShape, kernel, entry.span))
+            }
+            ScopedContextRule.VALUE_COERCION -> CoercionRole.VALUE
+            ScopedContextRule.TYPE_COERCION -> CoercionRole.TYPE
+            ScopedContextRule.FUNCTION_COERCION -> CoercionRole.CALL
+        }
         if (!declaration.kind.definition ||
             signature.phase == CallPhase.EFFECTFUL || signature.explicitParameterCount - signature.genericParameterCount != 1 ||
             signature.contextParameters.isNotEmpty() || signature.ghostParameters.isNotEmpty()) invalid()
-        onLookup(spelling, entry.span, listOf(name))
         return scope.activateCoercion(role, name)
     }
 
@@ -1299,7 +1306,7 @@ internal class LogicTerms(
         val arguments = domains + LogicArgument(span) { operand ?: bound(0) }
         val resolved = try {
             LogicApplication(kernel, context, declaration, null, arguments, span)
-                .resolvePrefix(expected?.weaken(added), deferredProofs = signature.requirements.size)
+                .resolvePrefix(expected?.weaken(added), deferredBinders = signature.requirements.size)
         } catch (_: LogicDiagnostic) {
             return null // This activated declaration does not match the operand at this use.
         }
@@ -1732,7 +1739,7 @@ internal class LogicTerms(
             val universeArguments = levels?.map(::levelTerm)
             if (signature != null && signature.observedFields.isNotEmpty()) {
                 val checked = LogicApplication(kernel, scope.context, decl, universeArguments, prefix, where)
-                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredProofs = signature.observedFields.size + requirements.size)
+                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredBinders = signature.observedFields.size + requirements.size)
                 fun finish(): LymTerm {
                     val observations = signature.observedFields.map { path ->
                         val field = path.field
@@ -1749,7 +1756,7 @@ internal class LogicTerms(
             }
             if (trial != null && (requirements.isNotEmpty() || using.isNotEmpty())) {
                 val checked = LogicApplication(kernel, scope.context, decl, universeArguments, prefix, where)
-                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredProofs = requirements.size)
+                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredBinders = requirements.size)
                 throw SelectedCallContinuation {
                     val actual = premises() + remaining
                     applyChecked(kernel, scope.context, checked.term(), actual).also {
@@ -2861,9 +2868,8 @@ internal class LogicTerms(
         var local = scope.enterContextFrame()
         val bindings = mutableListOf<BlockBinding<T>>()
         for (entry in ast.entries) {
-            val role = entry.coercionRole()
-            if (role != null) {
-                local = activateCoercion(local, entry, role)
+            if (entry.rule != null) {
+                local = activateContextRule(local, entry)
                 continue
             }
             val name = contextEntryName(entry)
@@ -3681,7 +3687,7 @@ internal class LogicTerms(
                 return PureValue(SirValue.Proof(term), term)
             }
             if (deferContracts) {
-                val prefix = application.resolvePrefix(expected, deferredProofs = declaredRequirements.size)
+                val prefix = application.resolvePrefix(expected, deferredBinders = declaredRequirements.size)
                 throw SelectedCallContinuation {
                     proofValue(applyChecked(kernel, scope.context, prefix.term(),
                         requirementArguments(spelling, declaredRequirements, using, scope, span)))
@@ -3701,12 +3707,8 @@ internal class LogicTerms(
             LogicArgument(input?.span ?: span) { type ->
                 val authoredIndex = if (contextPlan == null) i else contextPlan[i]
                 val value = when {
-                    input == null -> {
-                        val contextual = contextValue(currentScope(), type, span, trial, binder in ghosts, inputGroups, i)
-                        if (orderedCall != null && contextual.sir is SirValue.NominalUpcast) {
-                            orderedCall.evaluation.retain(contextual, span)
-                        } else contextual
-                    }
+                    input == null -> contextValue(currentScope(), type, span, trial, binder in ghosts, inputGroups, i,
+                        orderedCall?.evaluation)
                     binder in ghosts -> {
                         val authored = orderedCall?.arguments?.get(checkNotNull(authoredIndex))
                         val logical = if (authored == null) input else programOperand(authored, currentScope(), 0)
@@ -3738,7 +3740,7 @@ internal class LogicTerms(
         val deferred = if (runtimeProofs != null || deferContracts || observedFields.isNotEmpty())
             declaredRequirements.size + observedFields.size else 0
         val expectedResult = expected.takeIf { !deferContracts || callOperands.size == directCount }
-        val checked = if (orderedCall == null) application.resolvePrefix(expectedResult, deferredProofs = deferred) else {
+        val checked = if (orderedCall == null) application.resolvePrefix(expectedResult, deferredBinders = deferred) else {
             val constraints = buildMap {
                 for (slot in callOperands.indices) {
                     val i = if (contextPlan == null) slot else contextPlan[slot] ?: continue
@@ -3751,7 +3753,7 @@ internal class LogicTerms(
                 }
             }
             val order = writtenSlots?.let { slots -> (0 until staticCount).toList() + slots.map { staticCount + it } }
-            application.resolvePrefix(expectedResult, { currentScope().context }, constraints, deferredProofs = deferred,
+            application.resolvePrefix(expectedResult, { currentScope().context }, constraints, deferredBinders = deferred,
                 evaluationOrder = order)
         }
         val finalScope = currentScope()

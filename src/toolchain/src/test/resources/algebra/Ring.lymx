@@ -67,3 +67,9 @@ public theorem squareSum<A: Type u>(s: CommSemiring<A>, x: A, y: A):
     @rewrite(s.mulComm(y, x))
     @exact(refl)
 }
+
+public fun ringSemiring<A: Type u>(context r: Ring<A>): Semiring<A> #transparent = asSemiring(r)
+public fun ringGroup<A: Type u>(context r: Ring<A>): AddGroup<A> #transparent = asAddGroup(r)
+public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
+public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.parent
+public fun semiringProduct<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.multiplication

@@ -112,7 +112,8 @@ internal class DiagnosticTermText private constructor() {
     }
 }
 
-internal fun LymTerm.renderDiagnostic(): String = DiagnosticTermText.render { term(this@renderDiagnostic) }
+/** Bounded rendering for diagnostics, including terms constructed by recursive searches. */
+fun LymTerm.renderDiagnostic(): String = DiagnosticTermText.render { term(this@renderDiagnostic) }
 
 private fun DiagnosticTermText.term(value: LymTerm): Unit = node {
     when (value) {

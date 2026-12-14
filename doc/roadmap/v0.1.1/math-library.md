@@ -6,7 +6,7 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 - 普通 `interface` 已定型为依赖记录。可以声明一个父记录、`context val` 和依赖前序字段的规律。`.parent` 读取构造时提供的实际值。[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)仍拒绝多个父记录。[语言参考](../../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
 - [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已用 `Semigroup` 父记录、单位元和实际运算的单位律定义 `Monoid`。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)在同一词法层显式选择两个实例，折叠 `[2,3]` 分别得到 `5` 和 `6`。省略实参应报告歧义。v0.1.0 在父记录和 `context val` 上的旧报错仅说明当时的限制。
-- 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口父字段可以显式传递，参数化的实例规则、共享父路径和输出参数仍待实现。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
+- 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口父字段可以显式传递，也可以通过本层启用的受检函数取得。自动接口父投影和输出参数仍待实现。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
 
 ## 代数库的下一步
 
@@ -28,6 +28,12 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 4. 同型字段只有在声明指定时共享。半环的加法和乘法各自保留角色，即使两者的载体与字典类型相同。构造冲突与调用时有多个等优候选须在不同位置报告。
 
 ## 从词法上下文构造实例
+
+[实例查找](../../../src/frontend/src/main/kotlin/lymc/elab/InstanceSearch.kt)支持 `withContext(instance f)`。规则为本层显式启用的纯全函数，结果记录决定泛型和层级，前提为普通记录上下文参数。函数的前置条件、输出参数和结果对前提值的依赖都不在这一范围。[语言参考](../../language-reference/13-formal-declarations.md#1385-字典实参的解析)
+
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)从同一抽象环沿两条规则链构造加法字典。客户只写 `withUnit(x)`，证明用另一条路径取得的单位律。换成乘法规则后，调用处列出两条冲突路径。另在同一会话中修改透明投影，把原来定义相等的两个候选改成不同值，歧义诊断与干净重建一致。取消启用或恢复原投影后重新通过。
+
+[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)先从可变计数器读取并递增一次。两个构造前提都使用已保存的值，一个保留它，一个取其后继。纯调用与带效果调用分别使用这两部分，输入 `7` 和 `0` 时得到 `(14, 16)` 和 `(0, 2)`。临时绑定经程序对应检查和擦除核验。
 
 以下是扩展现有词法查找的目标次序。规则是调用方显式启用的受检函数或构造器，前提和结果都是普通类型。最终选中的值作为显式核心实参进入类型检查。
 
