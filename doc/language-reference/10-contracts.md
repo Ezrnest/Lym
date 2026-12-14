@@ -137,6 +137,30 @@ fun approved(x: Nat, y: Nat): Nat
 - 每组传齐位置实参。只有最后一组可附 `using`，暂不支持 `gives`。
 - 用不写类型标注的局部 `val` 保存、复制和重复调用部分应用时，仍按每次的实际参数检查前提。前几组确定的泛型实参和依赖索引也保留下来。
 
+### 全函数回调的静态前提与后件
+
+显式写出 `#total` 的回调类型可以声明静态前提和一条正常后置条件。下面的 `twice` 只依赖 `Positive`，无需知道 `f` 怎样计算。
+
+```lym
+import lym.core.*
+import lym.math.nat.order.*
+
+public type Positive = fun(x: Nat): Nat #total
+    #requires static { valid: Lt<0,x> }
+    #ensures { Lt<0,result> }
+
+public fun twice(f: Positive, x: Nat): Nat #total
+    #requires static { start: Lt<0,x> }
+    #ensures { Lt<0,result> }
+= f(f(x) using (valid = start))
+```
+
+内层调用用 `start` 证明输入为正，`valid` 是回调类型公开的前提名。外层调用用内层结果为正的证明满足自己的前提，再把本次结果为正的证明交给 `twice`。如果回调只保证结果非负，就缺少第二次调用的依据。
+
+绑定具名全函数或 lambda 时，检查器在目标前提下检查函数体或转发调用，并要求证明目标后件。只接受大于 10 的输入的函数不能传给 `twice`，即使某次传给 `twice` 的数恰好是 11。
+
+带契约的全函数回调使用普通值参数，每组非空。连续分组时，末尾的前提和后件在最后一组生效。前提只接受 `#requires static`，可省略前提或后件。调用时擦除证据，保留实际的函数应用。 [泛型、分组和跨库调用](../../src/toolchain/src/test/kotlin/lymc/toolchain/TotalCallbackContractTest.kt) · [擦除和 JVM 执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/TotalCallbackContractJvmTest.kt)
+
 ### 程序回调的静态前提
 
 程序回调类型可以声明 `#requires static`。每次调用都要用本次实参建立证据。以 `Wrap` 为例，调用者要证明两个下标相等，正常返回的类型由第一个下标决定。

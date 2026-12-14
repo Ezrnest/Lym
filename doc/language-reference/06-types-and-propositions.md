@@ -88,6 +88,8 @@ public fun typeIdentity(): Type 0 #total = identity.{1}<Type 0>(Bool)
 
 箭头类型和显式标注 `#total` 的函数类型都要求[纯性、终止和无异常](08-effects-purity-termination.md#函数效果速查)。每次应用须传齐一组实参，可以在组与组之间保存返回的函数。
 
+要在类型中声明[全函数回调的静态前提与后件](10-contracts.md#全函数回调的静态前提与后件)，使用带形参名的 `fun` 写法，在 `#total` 之后写契约。
+
 | 箭头写法 | 显式全函数类型 | 调用 |
 | --- | --- | --- |
 | `A -> B` | `fun(A): B #total` | `f(a)` |

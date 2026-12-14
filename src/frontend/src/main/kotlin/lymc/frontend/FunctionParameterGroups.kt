@@ -89,6 +89,10 @@ internal fun totalFunctionType(
     groups: List<ParameterGroup>, result: TypeAst, diagnostics: DiagnosticBag,
 ): TypeAst {
     checkGroupNames(groups, diagnostics, result)
+    return groupedPi(groups, result, diagnostics)
+}
+
+private fun groupedPi(groups: List<ParameterGroup>, result: TypeAst, diagnostics: DiagnosticBag): TypeAst {
     val type = groups.foldRight(result) { group, tail -> group.returning(tail, true, diagnostics) }
     if (type !is TypeAst.Pi) return type
     val widths = totalParameterWidths(groups.map { it.params.size }, result)
@@ -102,6 +106,7 @@ internal fun TypeAst.Callable.withParameterGroups(groups: List<ParameterGroup>, 
     checkGroupNames(groups, diagnostics)
     if (groups.size == 1) return this
     // Specifications after the result belong to the innermost application.
+    if (isTotal) return groupedPi(groups.dropLast(1), this, diagnostics)
     return groups.dropLast(1).foldRight<ParameterGroup, TypeAst>(this) { group, tail ->
         group.returning(tail, false, diagnostics)
     }

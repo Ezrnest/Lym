@@ -141,6 +141,12 @@ class ModuleReplayCodecTest {
         assertTrue(!archive(symbol).contentEquals(archive(other)))
         val alias = symbol.copy(sourceShape = DeclarationShape.Alias(pair))
         assertEquals(alias, roundTrip(alias))
+        fun contracted(vararg labels: String?) = alias.copy(sourceShape = DeclarationShape.Alias(
+            pair.copy(totalContract = SourceShape.TotalContract(labels.toList(), hasPostcondition = true))))
+        val guarded = contracted(null, "valid")
+        assertEquals(guarded, roundTrip(guarded))
+        assertTrue(!archive(guarded).contentEquals(archive(contracted(null, "ready"))))
+        assertFailsWith<IOException> { roundTrip(contracted("same", "same")) }
         assertFailsWith<IOException> { roundTrip(alias.copy(sourceShape = DeclarationShape.Alias(SourceShape.Parameter(1)))) }
         assertFailsWith<IOException> { roundTrip(alias.copy(sourceShape = DeclarationShape.Alias(SourceShape.Applied(listOf(null))))) }
         assertFailsWith<IOException> {

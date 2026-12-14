@@ -254,7 +254,8 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, CorePrelude.NOTHING,
-    EffectValueRefinement.family, EffectValueRefinement.family.child("property"), EffectValueRefinement.family.child("value"),
+    EffectValueRefinement.family, EffectValueRefinement.intro.name,
+    EffectValueRefinement.family.child("property"), EffectValueRefinement.family.child("value"),
     EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
     textFamily, textConstructor, characterFamily, characterConstructor, CorePrelude.INT, nonNegativeInteger, negativeSuccessorInteger,
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.UINT16),
@@ -405,8 +406,11 @@ internal class LogicTerms(
         var proofs = emptyList<LogicArgument>()
         fun check(name: String, groups: ApplicationGroups, index: Int) {
             checkGroup(name, groups, supplied, span, index)
-            if (index == groups.sizes.lastIndex && groups.finalRequirements.isNotEmpty()) {
-                proofs = requirementArguments(name, groups.finalRequirements, using, scope, span,
+            val requirements = if (index == 0 && groups.totalContract != null)
+                checkNotNull(groups.totalContract).requirements.map { CallRequirement(it, isStatic = true) }
+            else if (index == groups.sizes.lastIndex) groups.finalRequirements else emptyList()
+            if (requirements.isNotEmpty()) {
+                proofs = requirementArguments(name, requirements, using, scope, span,
                     scopeOf = currentScope ?: { scope })
             }
         }
@@ -440,7 +444,7 @@ internal class LogicTerms(
             val callable = declaration?.let(checkedCallable)
             skip -= callable?.observedFields.orEmpty().size +
                 maxOf(groups.finalRequirements.size, callable?.requirements.orEmpty().size)
-            val returned = ApplicationGroups(groups.resultSizes)
+            val returned = groups.drop(groups.sizes.size) ?: return
             for ((index, width) in returned.sizes.withIndex()) {
                 if (skip == 0) return found(name, returned, index)
                 skip -= width
@@ -1467,7 +1471,12 @@ internal class LogicTerms(
         return resolveCoercion(scope, CoercionRole.CALL, actual, null, span, runtime, head)
     }
 
-    private fun logicalCallable(scope: LogicScope, head: LymTerm, span: SourceSpan): LymTerm {
+    private fun logicalCallable(scope: LogicScope, head: LymTerm, span: SourceSpan, groups: ApplicationGroups? = null): LymTerm {
+        if (groups?.totalContract?.hasPostcondition == true) {
+            val contract = checkNotNull(groups.totalContract)
+            val packet = checkNotNull(contract.refinement(kernel, scope, kernel.infer(scope.context, head), span))
+            return packet.value(head) { effectArgumentAccessor(it, span) }
+        }
         val selected = callableCoercion(scope, head, span, runtime = false) ?: return head
         return applyLogicalCoercion(scope, selected, head, span)
     }
@@ -1646,9 +1655,10 @@ internal class LogicTerms(
                 if (!valueCall) rejectUsing(using)
                 if (!levels.isNullOrEmpty()) throw LogicDiagnostic(where, "local '$first' has no universe parameters")
                 return withinCall {
-                    val callable = if (valueCall && operands.isNotEmpty()) logicalCallable(scope, local, where) else local
+                    val groups = scope.localGroups(first)
+                    val callable = if (valueCall && operands.isNotEmpty()) logicalCallable(scope, local, where, groups) else local
                     val proofs = if (valueCall) returnedRequirements(callable, scope, operands.size, where,
-                        scope.aliasGroups(first), using) else emptyList()
+                        groups, using) else emptyList()
                     applyChecked(kernel, scope.context, callable, generics + operands + proofs)
                 }
             }
@@ -1799,7 +1809,7 @@ internal class LogicTerms(
     ): BoundCallRequirements = bindRequirements(declaration.contracts.filterIsInstance<Requires>(), parameters,
         declaration.params.size, declaration.isGhost, runtimeFailure, entryObservationCount)
 
-    private fun bindRequirements(
+    internal fun bindRequirements(
         clauses: List<Requires>, parameters: LogicScope, parameterCount: Int, ghost: Boolean,
         runtimeFailure: ((Requires, LogicScope) -> RuntimeRequirementFailure)? = null,
         entryObservationCount: Int = 0,
@@ -2125,9 +2135,12 @@ internal class LogicTerms(
                 if (ast.universeArgs != null) throw LogicDiagnostic(ast.span, "universe arguments require a named declaration")
                 withinCall {
                     val function = typeTerm(ast.callee, scope)
-                    val proofs = if (ast.isValueApplication) returnedRequirements(function, scope, args.size, ast.span)
-                        else emptyList()
-                    applyChecked(kernel, scope.context, function, args + proofs)
+                    val groups = if (ast.isValueApplication) remainingGroups(function, scope, scope.bindings.size) else null
+                    val proofs = if (groups == null) emptyList()
+                        else returnedRequirements(function, scope, args.size, ast.span, groups)
+                    val callable = if (groups?.totalContract?.hasPostcondition == true)
+                        logicalCallable(scope, function, ast.span, groups) else function
+                    applyChecked(kernel, scope.context, callable, args + proofs)
                 }
             }
         }
@@ -2187,7 +2200,7 @@ internal class LogicTerms(
             }
             type
         }
-        is TypeAst.Callable -> effectCallableType(ast, scope)
+        is TypeAst.Callable -> if (ast.isTotal) totalCallbackType(ast, scope, kernel) else effectCallableType(ast, scope)
         is TypeAst.Equality -> expr(ast.operatorExpression(), scope, expected ?: prop())
         is TypeAst.Operator -> {
             val hint = expected ?: when (ast.op) {
@@ -2501,8 +2514,9 @@ internal class LogicTerms(
         if (applied != null) throw LogicDiagnostic(span, "type arguments require a named logical function")
         return withinCall {
             val function = expr(head, scope)
-            val proofs = returnedRequirements(function, scope, args.size, span, expressionGroups(head, scope), using)
-            val term = applyChecked(kernel, scope.context, logicalCallable(scope, function, span), args + proofs)
+            val groups = expressionGroups(head, scope)
+            val proofs = returnedRequirements(function, scope, args.size, span, groups, using)
+            val term = applyChecked(kernel, scope.context, logicalCallable(scope, function, span, groups), args + proofs)
             conditionApplications?.let { applications ->
                 applications[function]?.let { arguments -> applications[term] = arguments + args + proofs }
             }
@@ -2530,6 +2544,16 @@ internal class LogicTerms(
             if (isProofType(scope, expected)) {
                 val evidence = staticExpression()
                 return PureValue(SirValue.Proof(evidence), evidence)
+            }
+            val target = grouping.expectedFunction(ast)
+            if (target?.totalContract != null && (ast is Expr.Name || ast is Expr.TypeApply || ast is Expr.Field)) {
+                val reference = (ast as? Expr.TypeApply)?.callee ?: ast
+                val declaration = directCallee(reference, scope)?.second?.let(checkedCallable)
+                if (declaration?.phase == CallPhase.PROGRAM && !declaration.isValue) {
+                    val literal = callbackForwarder(ast, target.parameters.size)
+                    grouping.expect(literal, target)
+                    return programLambda(literal, scope, expected, genericCount)
+                }
             }
         }
 
@@ -3294,7 +3318,20 @@ internal class LogicTerms(
         using: List<RequireArgument> = emptyList(),
     ): PureValue {
         if (operands.isEmpty()) return function
-        val proofs = returnedRequirements(function.term, scope, operands.size, operands.first().span, alias, using, currentScope)
+        val span = operands.first().span
+        val contract = alias?.totalContract
+        val packet = if (contract?.hasPostcondition == true)
+            contract.refinement(kernel, scope, kernel.infer(scope.context, function.term), span) else null
+        val selected = if (packet == null) function else {
+            val field = EffectValueRefinement.family.child("value")
+            val projection = checkedAccessor(field) ?: throw LogicPendingDeclaration(field, span)
+            ResolvedProjection(projection, packet.constructor.levels, listOf(packet.data, packet.predicate)).programValue(function)
+        }
+        val evidence = contract?.let {
+            CallbackEvidence(scope, currentScope, packet?.property(function.term) { effectArgumentAccessor(it, span) })
+        }
+        val proofs = returnedRequirements(selected.term, scope, operands.size, span, alias, using,
+            if (evidence == null) currentScope else evidence::atEntry)
         if (function.sir is SirValue.Proof) {
             val arguments = operands.map { LogicArgument(it.span, it::logicalTerm) } + proofs
             val term = applyChecked(kernel, scope.context, function.term, arguments)
@@ -3309,7 +3346,25 @@ internal class LogicTerms(
                 PureValue(SirValue.Proof(term), term)
             }
         }
-        return applyProgram(function.term, inputs, scope, currentScope) { arguments -> SirValue.Apply(function.sir, arguments) }
+        val (term, arguments) = applyOperands(selected.term, inputs, scope, currentScope, evidence)
+        return PureValue(SirValue.Apply(selected.sir, arguments), term, evidence?.postcondition)
+    }
+
+    /** Facts are scoped to this application. Each operand is evaluated once, before
+     * the erased proof slots; its term also instantiates the selected function's law. */
+    private class CallbackEvidence(
+        private val initial: LogicScope, private val current: (() -> LogicScope)?, var postcondition: LymTerm?,
+    ) {
+        private val facts = mutableListOf<Pair<Int, LymTerm>>()
+        fun accept(argument: PureValue, added: Int, depth: Int) {
+            argument.postconditionProof?.let { facts.add(depth to it) }
+            postcondition = postcondition?.let { LymTerm.App(it.weaken(added), argument.term) }
+        }
+
+        fun atEntry(): LogicScope {
+            val entry = current?.invoke() ?: initial
+            return facts.fold(entry) { local, (depth, proof) -> local.withFact(proof.weaken(entry.bindings.size - depth)) }
+        }
     }
 
     private fun applyProgram(
@@ -3325,6 +3380,7 @@ internal class LogicTerms(
 
     private fun applyOperands(
         function: LymTerm, operands: List<ProgramOperand>, scope: LogicScope, currentScope: (() -> LogicScope)?,
+        evidence: CallbackEvidence? = null,
     ): Pair<LymTerm, List<SirValue>> {
         if (operands.isEmpty()) return function to emptyList()
         var term = function
@@ -3341,6 +3397,7 @@ internal class LogicTerms(
             term = term.weaken(added)
             context = extended
             kernel.checkTerm(context, argument.term, currentBinder.domain)
+            evidence?.accept(argument, added, context.size)
             term = LymTerm.App(term, argument.term)
             signature = currentBinder.codomain.instantiateArguments(listOf(argument.term))
             depths?.set(i, context.size)
@@ -4004,11 +4061,16 @@ internal class LogicTerms(
     private fun programLambda(
         ast: Expr.Lambda, scope: LogicScope, expected: LymTerm?, genericCount: Int, ghostParameter: Int? = null,
     ): PureValue {
-        val (bodyScope, result) = bindLambda(ast, scope, expected, ghostParameter)
+        val contract = expected?.let { grouping.expectedFunction(ast)?.totalContract }
+        val packet = contract?.refinement(kernel, scope, checkNotNull(expected), ast.span)
+        val bound = bindLambda(ast, scope, packet?.data ?: expected, ghostParameter)
+        val (bodyScope, result) = if (contract == null) bound
+            else bound.first.openFinalRequirements(bound.second, contract.requirements, ast.span)
         val body = programValue(ast.body, bodyScope, result, genericCount, tailPosition = ast.isParameterGroup)
         val binders = bodyScope.bindings.drop(scope.bindings.size).map { it.type }
         if (binders.isEmpty()) throw LogicDiagnostic(ast.span, "a program lambda needs a parameter")
-        return PureValue(SirValue.Lambda(binders, body.sir), bodyScope.lambda(body.term, scope.bindings.size))
+        val lambda = PureValue(SirValue.Lambda(binders, body.sir), bodyScope.lambda(body.term, scope.bindings.size))
+        return if (packet == null) lambda else certifyTotalCallback(kernel, scope, bodyScope, body, lambda, packet, ast.span)
     }
 
     private fun bindLambda(

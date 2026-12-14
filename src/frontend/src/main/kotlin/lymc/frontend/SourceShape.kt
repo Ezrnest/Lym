@@ -12,8 +12,11 @@ import lymc.frontend.ast.TypeAst
 sealed interface SourceShape {
     data class Parameter(val index: Int) : SourceShape
     data class Applied(val arguments: List<SourceShape?>) : SourceShape
+    /** The checked type owns the propositions. Source calls also need the ordered public proof labels. */
+    data class TotalContract(val requirements: List<String?>, val hasPostcondition: Boolean)
     data class Function(
         val parameters: List<SourceShape?>, val result: SourceShape?, val isProgram: Boolean = false,
+        val totalContract: TotalContract? = null,
     ) : SourceShape
 }
 
@@ -67,9 +70,11 @@ private class ShapeReader(private val lookup: (String) -> SourceShape?) {
         if (name != null && name != "_" && bound.add(name)) added.add(name)
     }
 
-    fun function(params: List<Param>, result: TypeAst, program: Boolean): SourceShape.Function = scope { added ->
+    fun function(
+        params: List<Param>, result: TypeAst, program: Boolean, contract: SourceShape.TotalContract? = null,
+    ): SourceShape.Function = scope { added ->
         val domains = params.map { parameter -> read(parameter.type).also { bind(parameter.name, added) } }
-        SourceShape.Function(domains, read(result), program)
+        SourceShape.Function(domains, read(result), program, contract)
     }
 
     fun read(ast: TypeAst): SourceShape? = when (ast) {
@@ -82,7 +87,12 @@ private class ShapeReader(private val lookup: (String) -> SourceShape?) {
             }
         }
         is TypeAst.Pi -> arrows(ast)
-        is TypeAst.Callable -> function(ast.params, ast.result, true)
+        is TypeAst.Callable -> {
+            val contract = if (ast.isTotal && (ast.requirements.isNotEmpty() || ast.ensures.isNotEmpty())) {
+                SourceShape.TotalContract(ast.requirements.map { it.proofName }, ast.ensures.isNotEmpty())
+            } else null
+            function(ast.params, ast.result, !ast.isTotal, contract)
+        }
         else -> null
     }
 

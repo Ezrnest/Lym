@@ -201,12 +201,21 @@ internal object LogicLibraryCodec {
 }
 
 private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE }
-private enum class ShapeTag { NONE, PARAMETER, APPLIED, FUNCTION, PROGRAM }
+private enum class ShapeTag { NONE, PARAMETER, APPLIED, FUNCTION, PROGRAM, CONTRACTED_TOTAL }
 private const val maxShapeDepth = 256
 private const val maxShapeChildren = 1_000_000
 
+private fun SourceShape.TotalContract.validate() {
+    format(requirements.size <= maxShapeChildren && (requirements.isNotEmpty() || hasPostcondition),
+        "invalid total callback contract")
+    val labels = hashSetOf<String>()
+    for (name in requirements) if (name != null) {
+        format(name.isNotBlank() && labels.add(name), "invalid total callback precondition label")
+    }
+}
+
 /** Library publication and proof replay must agree on every source-level type distinction. */
-internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> Unit) {
+internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> Unit, label: (String?) -> Unit) {
     fun write(type: SourceShape?, depth: Int) {
         format(depth <= maxShapeDepth, "source type exceeds the module replay depth limit")
         fun children(types: List<SourceShape?>) {
@@ -225,7 +234,17 @@ internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> U
                 children(type.arguments)
             }
             is SourceShape.Function -> {
-                tag(if (type.isProgram) ShapeTag.PROGRAM.ordinal else ShapeTag.FUNCTION.ordinal)
+                val contract = type.totalContract
+                if (contract == null) {
+                    tag(if (type.isProgram) ShapeTag.PROGRAM.ordinal else ShapeTag.FUNCTION.ordinal)
+                } else {
+                    format(!type.isProgram && type.parameters.isNotEmpty(), "invalid total callback group")
+                    contract.validate()
+                    tag(ShapeTag.CONTRACTED_TOTAL.ordinal)
+                    number(contract.requirements.size)
+                    contract.requirements.forEach(label)
+                    tag(if (contract.hasPostcondition) 1 else 0)
+                }
                 children(type.parameters)
                 write(type.result, depth + 1)
             }
@@ -250,7 +269,7 @@ internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> U
 }
 
 private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape? {
-    fun read(depth: Int, declaration: Boolean = false): SourceShape? {
+    fun read(depth: Int, declarationGroups: Int = 0): SourceShape? {
         format(depth <= maxShapeDepth, "source type exceeds the module replay depth limit")
         fun children() = List(readCount(minOf(maxShapeChildren, available()))) { read(depth + 1) }
         return when (val tag = readTag(ShapeTag.entries)) {
@@ -259,11 +278,16 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
             ShapeTag.APPLIED -> SourceShape.Applied(children()).also {
                 format(it.arguments.any { argument -> argument != null }, "empty type application shape for '$name'")
             }
-            ShapeTag.FUNCTION, ShapeTag.PROGRAM -> {
+            ShapeTag.FUNCTION, ShapeTag.PROGRAM, ShapeTag.CONTRACTED_TOTAL -> {
+                val contract = if (tag == ShapeTag.CONTRACTED_TOTAL) {
+                    format(declarationGroups == 0, "unexpected callback contract on declaration '$name'")
+                    val labels = List(readCount(minOf(maxShapeChildren, available() / Int.SIZE_BYTES))) { readString() }
+                    SourceShape.TotalContract(labels, flag()).also { it.validate() }
+                } else null
                 val parameters = children()
                 val program = tag == ShapeTag.PROGRAM
-                format(declaration || program || parameters.isNotEmpty(), "invalid function groups for '$name'")
-                SourceShape.Function(parameters, read(depth + 1), program)
+                format(depth == 0 && declarationGroups > 0 || program || parameters.isNotEmpty(), "invalid function groups for '$name'")
+                SourceShape.Function(parameters, read(depth + 1, (declarationGroups - 1).coerceAtLeast(0)), program, contract)
             }
         }
     }
@@ -274,7 +298,7 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
         DeclarationTag.VALUE -> DeclarationShape.Value(type())
         DeclarationTag.FUNCTION -> {
             val groups = index()
-            val function = read(0, declaration = true) as? SourceShape.Function
+            val function = read(0, groups) as? SourceShape.Function
                 ?: throw java.io.IOException("missing function shape for '$name'")
             format(groups in 1..function.groupWidths().size, "invalid parameter groups for '$name'")
             DeclarationShape.Function(function, groups)
@@ -295,7 +319,7 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     }
     writeString(symbol.operatorName)
     optional(symbol.parameterNames) { values(it, ::writeString) }
-    symbol.sourceShape.writeShape(::writeByte, ::writeInt)
+    symbol.sourceShape.writeShape(::writeByte, ::writeInt, ::writeString)
     values(symbol.finalRequirementNames, ::writeString)
     writeBoolean(symbol.effectGroupWorker)
 }

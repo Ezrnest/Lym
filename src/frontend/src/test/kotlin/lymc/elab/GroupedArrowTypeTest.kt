@@ -128,7 +128,8 @@ class GroupedArrowTypeTest {
     }
 
     @Test fun groupsRejectDuplicateNamesAndMalformedArrows() {
-        for (text in listOf("(x: A, x: B) -> C", "fun(x: A)(x: B): C #total", "(x: A) -> (x: B, y: C) -> D")) {
+        for (text in listOf("(x: A, x: B) -> C", "fun(x: A)(x: B): C #total",
+            "fun(x: A)(x: B): C #total #ensures { result == result }", "(x: A) -> (x: B, y: C) -> D")) {
             val error = assertFailsWith<LogicDiagnostic> { type(text) }
             assertContains(error.message.orEmpty(), "duplicate parameter")
         }

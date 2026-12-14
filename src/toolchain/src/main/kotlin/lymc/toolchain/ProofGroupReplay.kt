@@ -243,7 +243,7 @@ private fun proofGroupReadIdentity(
                     count(it.size)
                     it.forEach(::text)
                 }
-                binding.sourceShape.writeShape(::count, ::count)
+                binding.sourceShape.writeShape(::count, ::count, ::optionalText)
                 count(binding.finalRequirementNames.size)
                 binding.finalRequirementNames.forEach(::optionalText)
                 flag(binding.effectGroupWorker)

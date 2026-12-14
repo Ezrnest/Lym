@@ -149,7 +149,7 @@ Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 
 程序回调类型可省略异常声明，也可写 `#nothrow` 或 `#throws`。连续多组形参共用一个结果类型时，末尾的异常上界只约束最后一组。返回带规格的函数时，用括号界定各层的规格。以 `fun make(): (fun(): Nat #throws Missing) #nothrow` 为例，`#nothrow` 属于 `make`，`#throws Missing` 属于返回的函数。
 
-可调用类型的语法包含 `#requires` 和 `#ensures`，不包括证明块。当前检查器对程序回调类型只接受[静态前提](10-contracts.md#程序回调的静态前提)，尚不接受后置条件。其他限制见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
+可调用类型的语法包含 `#requires` 和 `#ensures`，不包括证明块。检查器对 [`#total` 回调类型](10-contracts.md#全函数回调的静态前提与后件)接受静态前提和至多一条正常后件。对程序回调类型只接受[静态前提](10-contracts.md#程序回调的静态前提)，尚不接受后置条件。其他限制见[回调签名与异常上界](08-effects-purity-termination.md#回调签名与异常上界)。 [函数类型](06-types-and-propositions.md#64-函数类型) · [异常规则](08-effects-purity-termination.md#83-错误类型与调用)
 
 ## 调用与证据
 

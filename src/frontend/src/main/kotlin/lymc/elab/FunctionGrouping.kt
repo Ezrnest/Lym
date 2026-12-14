@@ -57,6 +57,8 @@ internal class FunctionGrouping(private val names: Map<String, List<List<LogicNa
     fun lambdaInput(lambda: Expr.Lambda, index: Int): SourceShape? =
         (expected[lambda] as? SourceShape.Function)?.parameters?.getOrNull(index)
 
+    fun expectedFunction(expression: Expr): SourceShape.Function? = expected[expression] as? SourceShape.Function
+
     fun check(value: Expr, scope: LogicScope) {
         if (value !is Expr.Call && value !in expected) return
         val actual = shape(value, scope)
