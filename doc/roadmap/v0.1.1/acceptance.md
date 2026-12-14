@@ -1014,3 +1014,17 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 把两个伴随动机交换后，手写证明仍回放，`@simplifyBoth` 在第 38 行拒绝错误的列表动机。单独隐藏 `Chain.stop` 则第 10 行的 `@induct` 已无法使用 `Tree.nestedRec`。同会话换库、独立进程和干净重建都在相同位置拒绝。客户的 `branching.rebuilt` 单独复核时待补 `shapes.joinEquation`，补齐后完整复核用时 1.63 秒，无公理依赖。
 
 [声明级回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedProofReplayTest.kt)还在 `@have` 和尾随证明块里分别改动前一个失败分支。将原先不适用的定理改成匹配当前类型，或者发布原来找不到的定理，都会使相应的 `@first` 重新选择证明。后一个分支的旧证书虽然仍然有效，不能据此跳过首次成功分支的选择。
+
+## 局部证据与策略配置
+
+[策略库](../../../tests/installed-toolchain/library-changes/plans/Choose.lymx)的 `choose` 同时接收当前证明项、尾随证明块和上下文中的 `Switch`。[客户](../../../tests/installed-toolchain/library-changes/client/Local.lymx)分别使用普通局部证据、显式的开关、以及在 `check` 里经由实例取得的开关。安装版 `--case planReads --profile --jobs 1` 用时 42.65 秒。
+
+| 对同一份客户变更策略库 | 实际重新定型 | `client.configured` 的结果 |
+| --- | --- | --- |
+| 只将没有执行的尾随块所用的 `fallback` 改为接收布尔量 | 无 | 仍引用 `plans.direct` |
+| 默认开关从真改为假 | `configured` | 转而引用 `plans.fallback` |
+| 关闭默认开关后再改 `fallback` 的参数类型 | `configured` | 第 22 行第 34 列的 `@apply` 拒绝，其他两条定理回放成功 |
+
+同会话换库、独立进程恢复与干净重建的结论一致。原客户与新客户各自发布，证明分别为 9,531 与 9,534 字节。移走生成材料，分别补入对应发布的 `direct` 或 `fallback`，完整复核用时 1.62 和 1.64 秒，均无公理依赖。另有[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedProofReplayTest.kt)检验缺失的实例构造函数后来出现时，先前失败的备选分支能被重新选中。
+
+`--case ringReads` 现将[手写平方展开](../../../tests/installed-toolchain/polynomial/client/Checked.lymx)与[六条自动证明](../../../tests/installed-toolchain/polynomial/client/Basic.lymx)放在同一模块，逐份核对源文件摘要。只增加未用的策略时七条全部回放。把正规化深度由 16 改为 12 时，六条自动证明重查，只有用局部值逐步构造多项式的 `checkedSquare` 回放。深度为零仍在第一条自动证明处失败。此次自动平方展开的附件为 70,708 字节，补证后完整复核用时 1.95 秒。[早期的六条定理记录](#多项式策略的替换)采用单文件输入。

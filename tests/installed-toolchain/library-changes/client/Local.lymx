@@ -1,0 +1,26 @@
+package client
+
+import lym.core.*
+import plans.*
+
+public theorem ordinary(n: Nat): n == n by proof {
+    @exact({
+        val (left, right) = (n, n)
+        val same = check { left == right } by proof { @exact(refl) }
+        same
+    })
+}
+
+public theorem explicit(n: Nat): n == n by proof {
+    @choose(direct(n), Switch(true)) { @apply(fallback) }
+}
+
+public theorem configured(n: Nat): n == n by proof {
+    @exact(withContext(instance defaultSwitch) {
+        val x: Nat = n
+        val same = check { x == n } by proof {
+            @choose(direct(x)) { @apply(fallback) }
+        }
+        same
+    })
+}

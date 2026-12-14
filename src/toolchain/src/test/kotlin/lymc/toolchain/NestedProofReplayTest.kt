@@ -121,4 +121,87 @@ internal class NestedProofReplayTest : ReplayCacheFixture() {
         val hidden = assertFailsWith<LogicDiagnostic> { check(client, listOf(closed, tactics)) }
         assertContains(hidden.message.orEmpty(), "inaccessible eliminator 'shapes.Tree.nestedRec'")
     }
+
+    @Test fun aLocalCheckReadsTheContextThatActuallyConfiguredItsPlan() {
+        val changes = formal.resolveSibling("library-changes")
+        val plans = changes.resolve("plans/Choose.lymx").readText()
+        val client = source("client/Local.lymx", changes.resolve("client/Local.lymx").readText())
+        fun run(provider: String, vararg reused: String) = check(client, listOf(publish("plans", provider)), *reused)
+        val initial = run(plans)
+        assertEquals(setOf("plans.direct"), initial.used("client.configured"))
+        val spare = plans.replace("fallback(n: Nat)", "fallback(n: Bool)")
+        val same = run(spare, "ordinary", "explicit", "configured")
+        assertEquals(setOf("plans.direct"), same.used("client.explicit"))
+        val off = plans.replace("Switch(true)", "Switch(false)")
+        val changed = run(off, "ordinary", "explicit")
+        assertEquals(setOf("plans.fallback"), changed.used("client.configured"))
+        assertEquals(setOf("plans.direct"), changed.used("client.explicit"))
+        val wrong = assertFailsWith<LogicDiagnostic> { run(off.replace("fallback(n: Nat)", "fallback(n: Bool)")) }
+        assertContains(wrong.message.orEmpty(), "does not match")
+        assertContains(assertFailsWith<LogicDiagnostic> {
+            run(plans.replace("context setting: Switch", "setting: Switch"))
+        }.message.orEmpty(), "ProofPlan")
+    }
+
+    @Test fun anUnavailableBuilderInAnEarlierAlternativeMayBecomeUsable() {
+        val changes = formal.resolveSibling("library-changes")
+        val plans = changes.resolve("plans/Choose.lymx").readText()
+        val without = plans.replace("fun defaultSwitch", "fun other")
+        val client = source("client/Local.lymx", """
+            package client
+            import plans.*
+            public theorem pick(n: Nat): n == n by proof {
+                @first() {
+                    @try() {
+                        @exact(withContext(instance defaultSwitch) {
+                            check { n == n } by proof { @choose(direct(n)) { @apply(fallback) } }
+                        })
+                    }
+                    @try() { @exact(refl) }
+                }
+            }
+        """)
+        val original = check(client, listOf(publish("plans", without)))
+        assertEquals(emptySet(), original.used("client.pick"))
+        check(client, listOf(publish("plans", without + "\npublic fun extra(): Bool = false")), "pick")
+        val after = check(client, listOf(publish("plans", plans)))
+        assertEquals(setOf("plans.direct"), after.used("client.pick"))
+    }
+
+    @Test fun localBranchesAndCalculatedLinksRememberSeparateReads() {
+        val initial = """
+            package data
+            public fun current(n: Nat): Nat #transparent = n
+            public fun test(b: Bool): Bool #transparent = b
+            public theorem equation(n: Nat): current(n) == n by proof { @exact(refl) }
+        """
+        val client = source("client/Computed.lymx", """
+            package client
+            import data.*
+            public theorem chosen(b: Bool, n: Nat): n == n by proof {
+                @exact({
+                    val flag: Bool = if (test(b)) b else false
+                    val value: Nat = when (flag) { case true => n case false => n }
+                    check { n == n } by proof { @exact(refl) }
+                })
+            }
+            public theorem rewritten(n: Nat): current(n) == n by proof {
+                @rewrite(equation(n)) @exact(refl)
+            }
+            public theorem linked(n: Nat): n == n by proof {
+                @calc(Nat, n, current(n), n) @exact(refl) @exact(refl)
+            }
+        """)
+        fun run(data: String, vararg reused: String) = check(client, listOf(publish("data", data)), *reused)
+        val checked = run(initial)
+        assertEquals(setOf("data.equation"), checked.used("client.rewritten"))
+        val extra = initial + "\npublic fun spare(): Bool = false"
+        run(extra, "chosen", "rewritten", "linked")
+        val changed = extra.replace("test(b: Bool)", "test(b: Nat)").replace("transparent = b", "transparent = false")
+        val condition = assertFailsWith<LogicDiagnostic> { run(changed) }
+        assertEquals(5, condition.span.start.line)
+        val sealed = extra.replace("Nat #transparent = n", "Nat = n")
+        val chain = assertFailsWith<LogicDiagnostic> { run(sealed) }
+        assertEquals(14, chain.span.start.line)
+    }
 }

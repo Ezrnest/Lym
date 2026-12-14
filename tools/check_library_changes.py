@@ -40,11 +40,16 @@ class Customer:
 
     def __init__(self, issuer, inputs, target, declarations, label="customer"):
         self.issuer, self.inputs, self.target = issuer, inputs, target
-        self.source = Path(inputs[-1])
-        self.digest = digest_of(self.source)
+        self.digests = {Path(path): digest_of(Path(path)) for path in inputs if Path(path).suffix in (".lym", ".lymx")}
+        self.source = next(iter(self.digests))
+        self.digest = self.digests[self.source]
         self.module = target.rsplit(".", 1)[0]
         self.names = {f'{self.module}.{declaration}' for declaration in declarations}
         issuer.audit.record(label, **{label + "Sha256": self.digest})
+        if len(self.digests) > 1:
+            issuer.audit.record(label + "Inputs", **{label + "Inputs": [
+                {"file": path.name, "sha256": pin} for path, pin in self.digests.items()
+            ]})
 
     def session(self, stage, env, initial, replacement=(), reject=None):
         audit = self.issuer.audit
@@ -101,7 +106,7 @@ class Customer:
                     raise RuntimeError("the failed edit damaged the original selection")
         with tempfile.TemporaryDirectory(prefix="lym-clean-") as directory:
             clean = self.session(stage + ".clean", isolated_environment(Path(directory)), after, reject=reason)
-        if digest_of(self.source) != self.digest:
+        if any(digest_of(path) != digest for path, digest in self.digests.items()):
             raise RuntimeError("the customer changed across library selections")
         if reason:
             self.check_failure(stage, rejection[1], edit["replaced"], restore, clean)
@@ -192,7 +197,7 @@ def replacement_case(checker, record, *, profile=False):
 
 
 def ring_reads_case(checker, record, *, profile=False):
-    """Run the original six abstract identities after changing only the normalizer's publication."""
+    """Keep the hand-written certificate in the same module as the six strategy proofs."""
     root = FIXTURES / "polynomial"
     source = "strategy/Ring.lymx"
     strategy = (root / source).read_text()
@@ -213,18 +218,51 @@ def ring_reads_case(checker, record, *, profile=False):
             spare, _ = publish_version(issuer, "spare", source, extra)
             shorter, _ = publish_version(issuer, "shorter", source, strategy.replace("normalize(16,", "normalize(12,"))
             empty, _ = publish_version(issuer, "empty", source, strategy.replace("normalize(16,", "normalize(0,"))
-            client = issuer.sources(root, "client", ["client/Basic.lymx"])
+            client = issuer.sources(root, "client", ["client/Basic.lymx", "client/Checked.lymx"])
             customer = Customer(issuer, client, "client.automatedSquare", [
-                "addZeroRight", "mulOneRight", "mulZeroRight", "commute", "automatedSquare", "distribute",
+                "addZeroRight", "mulOneRight", "mulZeroRight", "commute", "automatedSquare", "distribute", "checkedSquare",
             ])
             before = [algebra, original]
             issuer.export(customer.target, [*selection(before), *client])
             customer.exercise("unused", before, [algebra, spare], initial=laws, replayed=customer.names)
-            customer.exercise("depth", before, [algebra, shorter], initial=laws)
+            customer.exercise("depth", before, [algebra, shorter], initial=laws, replayed=["client.checkedSquare"])
             customer.exercise("exhausted", before, [algebra, empty], initial=laws,
                               rejection=(["ring: expression depth exceeded"], "@ring"), attempted=["client.addZeroRight"])
         audit.verify("clientOnly", customer.target, pending=dict.fromkeys(laws, pin))
         audit.verify("completeEvidence", customer.target, laws, verified=[*laws, *shared])
+
+
+def plan_reads_case(checker, record, *, profile=False):
+    """Implicit and explicit choices share one strategy. Its tail is read only when reached."""
+    source = "plans/Choose.lymx"
+    text = (CASES_ROOT / source).read_text()
+    off = text.replace("Switch(true)", "Switch(false)")
+    changed = "fallback(n: Nat)"
+    direct, fallback = "plans.direct", "plans.fallback"
+    with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
+        audit = ProofAudit(checker, record, Path(directory), profile=profile)
+        with audit.issue() as issuer:
+            original, pin = publish_version(issuer, "initial", source, text, direct)
+            other, other_pin = publish_version(issuer, "other", source, off, fallback)
+            ignored, _ = publish_version(issuer, "ignored", source, text.replace(changed, "fallback(n: Bool)"))
+            wrong, _ = publish_version(issuer, "wrong", source, off.replace(changed, "fallback(n: Bool)"))
+            client = issuer.sources(CASES_ROOT, "client", ["client/Local.lymx"])
+            customer = Customer(issuer, client, "client.configured", ["ordinary", "explicit", "configured"])
+            issuer.export(customer.target, [*selection([original]), *client])
+            updated = ["--module", "client", *selection([other]), *client]
+            updated_pin = issuer.publish_inputs("updated", updated, "updated")
+            if updated_pin == audit.files[customer.target]["publication"]:
+                raise RuntimeError("changing the default setting did not change the customer publication")
+            issuer.export(customer.target, updated, updated_pin, label="alternate")
+            stable = ["client.ordinary", "client.explicit"]
+            customer.exercise("unusedTail", [original], [ignored], initial=[direct], replayed=customer.names)
+            customer.exercise("setting", [original], [other], initial=[direct], changed=[fallback], replayed=stable)
+            customer.exercise("reachedTail", [other], [wrong], initial=[fallback], replayed=stable,
+                              rejection=(["does not match"], "@apply(fallback) }\n        }"))
+        audit.verify("clientOnly", customer.target, pending={direct: pin})
+        audit.verify("alternateOnly", "alternate", pending={fallback: other_pin})
+        audit.verify("completeEvidence", customer.target, [direct], verified=[direct])
+        audit.verify("alternateComplete", "alternate", [fallback], verified=[fallback])
 
 
 def family_case(checker, record, *, profile=False):

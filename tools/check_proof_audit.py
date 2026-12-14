@@ -13,7 +13,7 @@ from threading import Lock
 from proof_attachments import ProofAudit
 from check_installed_toolchain import check_rejections
 from check_library_changes import (
-    branch_reads_case, equation_case, family_case, parent_case, premise_case, replacement_case, rewrite_case,
+    branch_reads_case, equation_case, family_case, parent_case, plan_reads_case, premise_case, replacement_case, rewrite_case,
     ring_reads_case, solve_case,
 )
 from check_structure_proofs import category_case, context_case, subgroup_case, unit_rules_case
@@ -753,6 +753,7 @@ CASES = {
     "familyReads": family_case,
     "branchReads": branch_reads_case,
     "ringReads": ring_reads_case,
+    "planReads": plan_reads_case,
     "solve": solve_case,
     "rewrite": rewrite_case,
     "equations": equation_case,

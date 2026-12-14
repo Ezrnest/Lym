@@ -2461,6 +2461,9 @@ internal class LogicTerms(
 
     private fun directCallee(callee: Expr, scope: LogicScope): Pair<String, LName>? {
         val head = logicName(callee)?.let { lexicalCallHead(it, scope, callee.span) } ?: return null
+        // A failed attempt can become usable when a missing or ambiguous
+        // instance is resolved. Record the choices before requiring uniqueness.
+        if (!head.shadowed) reads?.lookup(BindingQuery.Direct(head.spelling), head.candidates.map { it.name })
         val target = head.directTarget() ?: return null
         return head.spelling to target
     }

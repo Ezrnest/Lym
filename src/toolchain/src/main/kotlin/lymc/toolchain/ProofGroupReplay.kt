@@ -27,7 +27,9 @@ import lymc.elab.usesEffectWorker
 import lymc.frontend.SourceFile
 import lymc.frontend.SourceOperators
 import lymc.frontend.ast.Decl
+import lymc.frontend.ast.DestructureValStmt
 import lymc.frontend.ast.Expr
+import lymc.frontend.ast.ExprStmt
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ast.Param
 import lymc.frontend.ast.Pattern
@@ -36,10 +38,13 @@ import lymc.frontend.ast.ProofBlock
 import lymc.frontend.ast.ProofCaseBranch
 import lymc.frontend.ast.ProofDecl
 import lymc.frontend.ast.ProofStmt
+import lymc.frontend.ast.ReturnStmt
 import lymc.frontend.ast.ScopedContextRule
+import lymc.frontend.ast.Stmt
 import lymc.frontend.ast.TopValDecl
 import lymc.frontend.ast.TypeAliasDecl
 import lymc.frontend.ast.TypeAst
+import lymc.frontend.ast.ValStmt
 import lymc.installation.CheckedModule
 import lymc.installation.InstallationTransaction
 
@@ -136,14 +141,9 @@ private fun ProofBlock.directProof(): Boolean {
         is ProofStmt.Action -> {
             step.body?.let(blocks::addLast)
             if (step.caseBlock?.let(::cases) == false) return false
-            val supported = when (step.name) {
-                "solve", "apply", "assumption", "rewrite", "rewriteBack", "simp", "simpOnly" ->
-                    step.args.all { it is Expr.Name && it.directLogicalTerm() }
-                "exact", "intro", "have", "induct", "destruct", "first", "try", "sequence", "onGoal" ->
-                    step.args.all { it.directLogicalTerm(proof = true) }
-                else -> !step.isBuiltin && step.call.directLogicalTerm(proof = true)
-            }
-            if (!supported) return false
+            // Both built-in actions and published plans elaborate their arguments
+            // in the proof's lexical scope, including fully applied rewrite rules.
+            if (!step.call.directLogicalTerm(proof = true)) return false
         }
     }
     return true
@@ -159,6 +159,14 @@ private fun Pattern.directPattern(): Boolean = when (this) {
 private fun Param.directBinder(): Boolean = !isContext && coercionRoles.isEmpty() &&
     (type is TypeAst.Hole || type.directLogicalType(proof = true))
 
+private fun Stmt.directLogicalStatement(): Boolean = when (this) {
+    is ValStmt -> type?.directLogicalType(proof = true) != false && value.directLogicalTerm(proof = true)
+    is DestructureValStmt -> value.directLogicalTerm(proof = true)
+    is ExprStmt -> expr.directLogicalTerm(proof = true)
+    is ReturnStmt -> value?.directLogicalTerm(proof = true) != false
+    else -> false
+}
+
 private fun Expr.directLogicalTerm(proof: Boolean = false): Boolean = when (this) {
     is Expr.Name -> resolution == null && '.' !in value
     is Expr.IntLiteral, is Expr.BoolLiteral, is Expr.UnitLiteral -> true
@@ -166,7 +174,14 @@ private fun Expr.directLogicalTerm(proof: Boolean = false): Boolean = when (this
     is Expr.TypeOperand -> proof && type.directLogicalType(proof)
     is Expr.Pi -> proof && param.directBinder() && body.directLogicalTerm(proof)
     is Expr.Lambda -> proof && params.all { it.directBinder() } && body.directLogicalTerm(proof)
-    is Expr.Block -> proof && statements.isEmpty() && result?.directLogicalTerm(proof) == true
+    is Expr.Block -> proof && statements.all { it.directLogicalStatement() } && result?.directLogicalTerm(proof) != false
+    is Expr.Check -> proof && proposition.directLogicalTerm(proof) && this.proof?.directProof() != false
+    is Expr.If -> proof && condition.directLogicalTerm(proof) && thenBranch.directLogicalTerm(proof) && elseBranch.directLogicalTerm(proof)
+    is Expr.When -> proof && subject.directLogicalTerm(proof) && motive?.result?.directLogicalType(proof) != false &&
+        cases.all { branch ->
+            branch.pattern.directPattern() && branch.alternatives.all { it.directPattern() } &&
+                branch.guard?.directLogicalTerm(proof) != false && branch.body.directLogicalTerm(proof)
+        }
     is Expr.ListLiteral -> proof && elements.all { it.directLogicalTerm(proof) }
     is Expr.PairLiteral -> proof && first.directLogicalTerm(proof) && second.directLogicalTerm(proof)
     is Expr.Unary -> proof && expr.directLogicalTerm(proof)
@@ -392,7 +407,6 @@ private fun ProofGroupQueries.readIdentity(
         pending.addAll(axioms)
         val callable = transaction.queryCallable(name)
         val tactic = if (callable?.tacticReferenceParameters != null) {
-            if (callable.contextParameters.isNotEmpty()) return null
             val implementation = transaction.queryTacticImplementation(name) ?: return null
             pending.addAll(implementation.externalReferences.sorted())
             inputs.tactic(name) ?: return null

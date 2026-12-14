@@ -1,0 +1,14 @@
+package plans
+
+import lym.core.*
+import lym.proof.plan.*
+
+public inductive class Switch(enabled: Bool): Type
+
+public fun defaultSwitch(): Switch #transparent = Switch(true)
+
+public theorem direct(n: Nat): n == n by proof { @exact(refl) }
+public theorem fallback(n: Nat): n == n by proof { @exact(refl) }
+
+@tactic public fun choose(h: ProofRef, tail: ProofPlan, context setting: Switch): ProofPlan =
+    if (setting.enabled) ProofPlan.sequence([ProofAction.exact(h)]) else tail

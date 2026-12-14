@@ -103,7 +103,9 @@ provider=examples/program-contracts/user-proofs/provider
 
 通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改未调用的策略入口、改变私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
 
-通过 `--case ringReads` 在[六条半环等式](../tests/installed-toolchain/polynomial/client/Basic.lymx)上替换纯 Lym 策略包，连续检查未调用入口、较小深度、零深度和恢复原库。移走生成材料后，给平方展开式补齐三份证明。[回放范围与拒绝位置](../doc/roadmap/v0.1.1/acceptance.md#多项式策略的替换)
+通过 `--case ringReads` 在[六条半环等式](../tests/installed-toolchain/polynomial/client/Basic.lymx)和[手写证明](../tests/installed-toolchain/polynomial/client/Checked.lymx)所在的同一模块中替换纯 Lym 策略包，连续检查未调用入口、较小深度、零深度和恢复原库。移走生成材料后，给平方展开式补齐三份证明。[回放范围与拒绝位置](../doc/roadmap/v0.1.1/acceptance.md#多项式策略的替换)
+
+通过 `--case planReads` 在[局部证明](../tests/installed-toolchain/library-changes/client/Local.lymx)中核对[策略参数和尾随证明块](../doc/roadmap/v0.1.1/acceptance.md#局部证据与策略配置)，分别复核两次发布所用的不同引理。
 
 通过 `--case branchReads` 对[原始混合容器客户](../tests/installed-toolchain/formalization/client/branching/Shapes.lymx)替换归纳库和策略库，分别核对四条定理和一个逻辑函数的[检查记录](../doc/roadmap/v0.1.1/acceptance.md#嵌套证明块的声明依赖)。
 
