@@ -13,6 +13,7 @@ import lymc.core.instantiateArguments
 import lymc.core.prop
 import lymc.core.universeParam
 import lymc.core.weaken
+import lymc.frontend.SourceSpan
 import lymc.frontend.ast.Ensures
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.FunDecl
@@ -32,6 +33,17 @@ import lymc.sir.SirHeapPhase
 import lymc.sir.NominalFieldOperand
 import lymc.sir.purePostconditionName
 import lymc.sir.runtimeRequirementLiteral
+
+/** A named, checked nullary computation, read without an application in source. */
+internal fun programValueCandidate(
+    name: LName, type: LymTerm, value: PureValue, terms: LogicTerms, span: SourceSpan,
+    exported: Boolean, exportEquation: Boolean,
+): DeclarationCandidate.Program {
+    val universes = terms.usedUniverses()
+    val sir = SirFunction(name, universes, emptyList(), type, value.sir, 0, isValue = true)
+    val definition = UncheckedDeclaration(name, type, value.term, universeParameters = universes)
+    return DeclarationCandidate.Program(definition, sir, null, span, exported, exportEquation, intrinsic = null, decision = null)
+}
 
 internal fun elaboratePureProgram(
     declaration: FunDecl,

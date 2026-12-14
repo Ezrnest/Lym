@@ -19,6 +19,8 @@
 
 客户用可信渠道取得的摘要选择薄接口，随附 Prelude 由所选工具链固定。两者在导入时核对发布身份、依赖和类型，按签名使用定理和契约。薄接口省去定理证明项。查询纯函数的公理依赖会计入其后件使用的公理，隐藏声明仍不可由客户直接访问。需要独立复核时，另用 `lym-maintenance verify-proof` 检查与该次逻辑发布匹配的证明附件。[独立发布](logical-bootstrap.md#独立发布与无源码导入) · [证明附件示例](../../tools/README.md#独立复核普通定理) · [安装测试](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
 
+顶层数据值的声明组保存受检定义及其无参程序。回放时核对依赖的阶段、值或函数的调用形式和已读取的等式，并重新检查程序对应关系。依赖改为幽灵计算后，客户的普通函数不能继续读取旧值。[值的恢复与失效](../../src/toolchain/src/test/kotlin/lymc/toolchain/TopLevelValueTest.kt)
+
 ## 冷检查与复用记录
 
 - `lymc check --cold` 从源码检查，关闭随包发布物和本机持久工件的复用。测量安装版首次启动时，使用新进程和空用户缓存，保留默认导入。

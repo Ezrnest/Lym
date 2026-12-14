@@ -55,6 +55,9 @@ import lymc.sir.SirValue
 
 open class LogicDiagnostic(val span: SourceSpan, message: String) : IllegalArgumentException(message)
 
+/** A logical expression whose value has no executable source in this scope. */
+internal class StaticValueRequired(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+
 /** A visible default program and the proposition arguments it accepts in callable order. */
 data class DefaultDecisionCandidate(val program: LName, val parameterPositions: List<Int>)
 
@@ -745,10 +748,16 @@ class SourceElaborator(
                 is TopValDecl -> {
                     val declared = declaration.type?.let { terms.typeTerm(it, root) }
                     terms.grouping.expect(declaration.value, terms.grouping.type(declaration.type))
-                    val value = terms.expr(declaration.value, root, declared)
+                    val runtime = terms.valueInitializer(declaration.value, root, declared)
+                    val value = runtime?.term ?: terms.expr(declaration.value, root, declared)
                     val type = declared ?: kernel.infer(root.context, value)
-                    DeclarationCandidate.Definition(candidate(declaration.name, root, type, value), exported,
-                        exportEquation = declaration.transparent)
+                    if (runtime != null && !kernel.isTypeBinding(root.context, type) && !terms.isProofType(root, type)) {
+                        programValueCandidate(qualified(declaration.name), type, runtime, terms, declaration.span,
+                            exported, declaration.transparent)
+                    } else {
+                        DeclarationCandidate.Definition(candidate(declaration.name, root, type, value), exported,
+                            exportEquation = declaration.transparent)
+                    }
                 }
                 is FunDecl -> {
                     if (!bundledPrelude) declaration.intrinsic?.let {
@@ -1308,7 +1317,7 @@ internal data class LogicScope(
             throw LogicDiagnostic(span, "ghost heap binding '$name' cannot be used as a runtime value")
         }
         return lookupLocal(name) {
-            throw LogicDiagnostic(span, "ghost binding '$name' cannot be used as a runtime value")
+            throw StaticValueRequired(span, "ghost binding '$name' cannot be used as a runtime value")
         }
     }
 

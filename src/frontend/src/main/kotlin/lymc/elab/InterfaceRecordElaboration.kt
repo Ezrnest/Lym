@@ -6,7 +6,6 @@ import lymc.core.LRecordClass
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.UncheckedConstructor
-import lymc.core.UncheckedDeclaration
 import lymc.core.UncheckedRecordClass
 import lymc.core.bound
 import lymc.core.instantiateArguments
@@ -29,7 +28,6 @@ import lymc.frontend.ast.UnsupportedFormalMember
 import lymc.frontend.ast.Visibility
 import lymc.frontend.ast.declaredName
 import lymc.frontend.ast.recordMembers
-import lymc.sir.SirFunction
 import lymc.sir.SirValue
 import lymc.sir.NominalClassRecipe
 import lymc.sir.ReferenceProtocol
@@ -189,11 +187,8 @@ internal fun elaborateInterfaceObject(
     val construction = PureValue(SirValue.Constructor(record.name, constructor.name, owner.levels, static, fields),
         (static + values).fold(constructor as LymTerm, LymTerm::App))
     val value = frame.bindings.foldRight(construction, terms::programLet)
-    val universes = terms.usedUniverses()
-    val sir = SirFunction(name, universes, emptyList(), result, value.sir, 0, isValue = true)
-    val definition = UncheckedDeclaration(name, result, value.term, universeParameters = universes)
-    return DeclarationCandidate.Program(definition, sir, null, declaration.span,
-        declaration.visibility == Visibility.PUBLIC, exportEquation = false, intrinsic = null, decision = null)
+    return programValueCandidate(name, result, value, terms, declaration.span,
+        declaration.visibility == Visibility.PUBLIC, exportEquation = false)
 }
 
 private fun elaborateObjectMember(

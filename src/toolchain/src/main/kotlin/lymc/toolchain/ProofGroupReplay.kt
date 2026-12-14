@@ -13,6 +13,7 @@ import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
 import lymc.core.LDeclarationOrigin
 import lymc.core.LName
+import lymc.core.UncheckedDeclaration
 import lymc.core.termDependencies
 import lymc.core.trustedAxiomsOf
 import lymc.elab.DeclarationCandidate
@@ -143,15 +144,21 @@ internal fun ProofGroupDependencies.matches(
 
 private val groupTerms = CoreTermCodec(CoreTermLimits(bytes = ModuleReplayCodec.maxBytes))
 
+/** Only direct declarations with no separate contract or implementation obligations. */
+private fun DeclarationCandidate.groupDeclaration(): UncheckedDeclaration? = when (this) {
+    is DeclarationCandidate.Theorem -> declaration
+    is DeclarationCandidate.Definition -> declaration
+    is DeclarationCandidate.Program -> definition.takeIf {
+        sir.callSignature.isValue && sir.parameterTypes.isEmpty() && certificate == null && decision == null && intrinsic == null
+    }
+    else -> null
+}
+
 private fun proofGroupReadIdentity(
     transaction: InstallationTransaction, elaborator: SourceElaborator, step: ModuleReplayStep,
     lookups: List<String>, equations: List<LName>, inPrelude: (LName) -> Boolean,
 ): ArtifactIdentity? {
-    val declaration = when (val item = step.candidate) {
-        is DeclarationCandidate.Theorem -> item.declaration
-        is DeclarationCandidate.Definition -> item.declaration
-        else -> return null
-    }
+    val declaration = step.candidate.groupDeclaration() ?: return null
     val kernel = transaction.queryKernel()
     val environment = kernel.environment
     val unfolded = equations.toSet()
@@ -191,6 +198,7 @@ private fun proofGroupReadIdentity(
             axioms.forEach { text(it.value) }
             optionalText(callable?.phase?.name)
             if (callable != null) {
+                flag(callable.isValue)
                 count(callable.genericParameterCount)
                 count(callable.explicitParameterCount)
                 count(callable.contextParameters.size)
@@ -254,7 +262,7 @@ private fun proofGroupReadIdentity(
 }
 
 internal object ProofGroupReplayCodec {
-    private const val formatVersion = 6
+    private const val formatVersion = 7
 
     fun encode(groups: List<ProofGroupReplay>): ByteArray {
         val steps = ModuleReplayCodec.encodeLocal(groups.map { it.step })
@@ -285,8 +293,7 @@ internal object ProofGroupReplayCodec {
             val source = ArtifactIdentity.parse(readRequiredString())
             format(sources.add(source) && step.recursiveMemberCount == 0, "invalid declaration replay group")
             if (step.candidate is DeclarationCandidate.EffectProgram) return@map ProofGroupReplay(source, step)
-            format(step.candidate is DeclarationCandidate.Theorem || step.candidate is DeclarationCandidate.Definition,
-                "unsupported declaration replay group")
+            format(step.candidate.groupDeclaration() != null, "unsupported declaration replay group")
             val lookups = List(readCount(available() / Int.SIZE_BYTES)) { readRequiredString() }
             val equations = List(readCount(available() / Int.SIZE_BYTES)) { LName(readRequiredString()) }
             ProofGroupReplay(source, step, ProofGroupDependencies(lookups, equations, ArtifactIdentity.parse(readRequiredString())))

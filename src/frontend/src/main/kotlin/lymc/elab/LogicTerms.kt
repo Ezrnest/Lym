@@ -2605,6 +2605,19 @@ internal class LogicTerms(
         }
     }
 
+    /** A top-level val can also denote a purely logical term. Only a phase boundary permits
+     * rechecking its initializer as such. Pending declarations and typing errors propagate. */
+    fun valueInitializer(ast: Expr, scope: LogicScope, expected: LymTerm?): PureValue? {
+        if (ast is Expr.Sort || ast is Expr.Pi || ast is Expr.TypeOperand || ast is Expr.Binary && ast.op == "->") return null
+        val before = elaborationUsage()
+        return try {
+            programValue(ast, scope, expected, genericCount = 0)
+        } catch (_: StaticValueRequired) {
+            restoreUsage(before)
+            null
+        }
+    }
+
     fun programValue(
         ast: Expr,
         scope: LogicScope,
@@ -2856,7 +2869,7 @@ internal class LogicTerms(
     }
 
     private fun localValue(scope: LogicScope, position: Int, name: String, span: SourceSpan, genericCount: Int): SirValue {
-        if (scope.isGhostBinding(position)) throw LogicDiagnostic(span, "ghost binding '$name' cannot be used as a runtime value")
+        if (scope.isGhostBinding(position)) throw StaticValueRequired(span, "ghost binding '$name' cannot be used as a runtime value")
         if (position >= genericCount) return SirValue.Local(position)
         val point = span.start
         return SirValue.IndexUse(position, name, SirSourcePoint(point.sourcePath, point.line, point.column))
@@ -3678,7 +3691,7 @@ internal class LogicTerms(
         }
         val callable = if (field == null) checkedCallable(target) else null
         if (callable?.phase == CallPhase.EFFECTFUL) {
-            throw LogicDiagnostic(span, "effectful function '$spelling' needs a checked computation call")
+            throw StaticValueRequired(span, "effectful function '$spelling' needs a checked computation call")
         }
         val declaration = kernel.environment.lookup(target) ?: throw LogicPendingDeclaration(target, span)
         val projectionParameters = field?.let {
@@ -3721,8 +3734,11 @@ internal class LogicTerms(
             logicalCall -> (signature?.authoredParameterCount ?: telescopeSize) to
                 (signature?.genericParameterCount ?: implicitParameters[target] ?: 0)
             else -> {
-                if (signature == null || !explicitCall && !signature.isValue) {
-                    throw LogicDiagnostic(span, "'$spelling' is not a constructor, field access or checked total program call")
+                if (signature == null) {
+                    if (declaration.kind.definition) {
+                        throw StaticValueRequired(span, "compile-time value '$spelling' cannot be used as a runtime value")
+                    }
+                    throw StaticValueRequired(span, "'$spelling' is not a constructor, field access or checked total program call")
                 }
                 signature.authoredParameterCount to signature.genericParameterCount
             }
@@ -3762,6 +3778,10 @@ internal class LogicTerms(
         val callOperands = contextPlan?.map { position -> position?.let(arguments::get) } ?: arguments
         if (explicitCall) parameterGroups[target]?.let { checkGroup(spelling, it, callOperands.size, span) }
         val mayApplyResult = field != null || signature?.phase == CallPhase.PROGRAM
+        if (family != null && callOperands.size < directCount) {
+            // Partially applied constructors can denote logical functions.
+            throw StaticValueRequired(span, "wrong number of arguments for '$spelling'")
+        }
         val wrongValueArity = (callOperands.size < directCount && !partial) ||
             (!mayApplyResult && callOperands.size > directCount)
         if (explicit.size + inferredOwnerArguments > staticCount || (labels.isEmpty() && !theorem && wrongValueArity)) {
@@ -3813,7 +3833,7 @@ internal class LogicTerms(
             val application = LogicApplication(kernel, universeParams, scope.context, declaration, levels, inputs + requirements, span)
             fun proofValue(term: LymTerm): PureValue {
                 if (!isProofType(scope, kernel.infer(scope.context, term))) {
-                    throw LogicDiagnostic(span, "compile-time function '$spelling' cannot be used as a runtime value")
+                    throw StaticValueRequired(span, "compile-time function '$spelling' cannot be used as a runtime value")
                 }
                 return PureValue(SirValue.Proof(term), term)
             }
@@ -4089,15 +4109,19 @@ internal class LogicTerms(
             positions.map { caseOperand(local, it, span, scope.bindings.size) }
         val body = if (field == null) SirValue.Call(resolved.callee.name, resolved.callee.levels, arguments, operands)
         else SirValue.Projection(field, resolved.callee.levels, arguments, operands.single())
-        val application = positions.fold(head.weaken(valueCount)) { term, position ->
-            LymTerm.App(term, bound(local.bindings.lastIndex - position))
+        // A named reference retains its authored head in logic. Only a group carrying
+        // already evaluated operands needs the explicit closure over that prefix.
+        val term = if (captured.isEmpty()) head else {
+            val application = positions.fold(head.weaken(valueCount)) { term, position ->
+                LymTerm.App(term, bound(local.bindings.lastIndex - position))
+            }
+            local.lambda(application, scope.bindings.size)
         }
-        val term = local.lambda(application, scope.bindings.size)
         return PureValue(SirValue.Lambda(positions.map { local.bindings[it].type }, body), term)
     }
 
     private fun checkRuntimeField(field: RecordFieldBinding, span: SourceSpan) {
-        if (field.isGhost) throw LogicDiagnostic(span, "ghost field '${field.projection}' cannot be used as a runtime value")
+        if (field.isGhost) throw StaticValueRequired(span, "ghost field '${field.projection}' cannot be used as a runtime value")
     }
 
     private fun boolean(ast: Expr.BoolLiteral): LymTerm.Const =

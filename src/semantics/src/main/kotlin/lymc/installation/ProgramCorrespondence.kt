@@ -424,6 +424,29 @@ private fun checkProgramValueBody(
         return body to scope
     }
 
+    // A named function is represented by a closure at runtime. Check its application to
+    // each fresh argument, without introducing an eta equation in the checked definition.
+    fun bindReference(term: LymTerm, value: SirValue.Lambda, outer: ValueScope): Pair<LymTerm, CoreContext> {
+        val arity = when (val call = value.body) {
+            is SirValue.Call -> call.arguments.size
+            is SirValue.Projection -> 1
+            else -> reject("function reference requires a direct call or projection")
+        }
+        if (arity != value.binders.size) reject("function reference changes its argument count")
+        var local = outer.context
+        var type = kernel.infer(local, term)
+        for (authored in value.binders) {
+            val binder = kernel.whnf(local, type) as? LymTerm.Pi ?: reject("function reference is missing a binder")
+            if (binder.domain != outer.sourceTerm(authored, local.size)) reject("function reference changes a binder type")
+            local = local.extend(binder.nameHint, binder.domain)
+            type = binder.codomain
+        }
+        val application = (arity - 1 downTo 0).fold(term.weaken(arity)) { function, position ->
+            LymTerm.App(function, bound(position))
+        }
+        return application to local
+    }
+
     fun isDataOperand(context: CoreContext, term: LymTerm): Boolean {
         val type = kernel.infer(context, term)
         return !kernel.isProposition(context, type) && !kernel.isTypeBinding(context, type)
@@ -730,7 +753,8 @@ private fun checkProgramValueBody(
                 }
             }
             is SirValue.Lambda -> {
-                val (body, local) = bindBody(term, value.binders, scope, "lambda")
+                val (body, local) = if (term is LymTerm.Lam) bindBody(term, value.binders, scope, "lambda")
+                    else bindReference(term, value, scope)
                 valueTypes[RuntimeValueSite(value, scope.runtimeBindings)] =
                     rootType?.takeIf { value === returned && scope === root } ?: kernel.infer(scope.context, term)
                 val slot = scope.sourceDepth

@@ -31,6 +31,33 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class ProgramInstallationTest {
+    @Test fun functionReferenceRequiresTheCheckedHeadDomainsAndArgumentOrder() {
+        val tag = LymTerm.Const(LName("ops.Tag"))
+        val first = LName("ops.first")
+        val second = LName("ops.second")
+        val signature = LymTerm.Pi(tag, LymTerm.Pi(tag, tag))
+        val store = ModuleInstallation()
+        val provider = store.install("ops") {
+            inductive(UncheckedInductive(tag.name, type(0), listOf(UncheckedConstructor(tag.name.child("one"), tag))))
+            for ((slot, function) in listOf(first, second).withIndex()) {
+                program(SirFunction(function, emptyList(), listOf(tag, tag), tag, SirValue.Local(slot), 0),
+                    UncheckedDeclaration(function, signature, LymTerm.Lam(tag, LymTerm.Lam(tag, bound(1 - slot)))))
+            }
+        }
+        fun install(owner: String, target: LName = first, order: List<Int> = listOf(0, 1),
+                    domains: List<LymTerm> = listOf(tag, tag)) = store.install(owner, listOf(provider)) {
+            val name = LName("$owner.op")
+            val closure = SirValue.Lambda(domains, SirValue.Call(target, emptyList(), emptyList(), order.map { SirValue.Local(it) }))
+            program(SirFunction(name, emptyList(), emptyList(), signature, closure, 0, isValue = true),
+                UncheckedDeclaration(name, signature, LymTerm.Const(first)))
+        }
+        assertNotNull(install("original").programOf(LName("original.op"))).prepare()
+        assertFailsWith<CoreKernelException> { install("changed", second) }
+        assertFailsWith<CoreKernelException> { install("reversed", order = listOf(1, 0)) }
+        assertFailsWith<CoreKernelException> { install("missing", order = listOf(0)) }
+        assertFailsWith<CoreKernelException> { install("wrong", domains = listOf(tag, type(0))) }
+    }
+
     @Test fun anImportedPureCallCarriesItsErasedSignatureWithoutAProgramBody() {
         val tag = LymTerm.Const(LName("library.Tag"))
         val target = LName("library.keep")

@@ -20,6 +20,8 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 ## 表达式、调用和控制流
 
+纯程序中的函数引用在逻辑定义中保留原声明和静态实参。例如 `val op = plus` 的定义体仍是 `plus`，依赖展开后头部的策略可以识别该运算。运行时用闭包表示引用。安装器逐个核对函数类型和闭包绑定器，给原引用依次应用新引入的变量，用普通调用或投影规则检查闭包体。更换目标、交换实参或改变绑定类型均会被拒绝。已经求值的分组前缀继续使用带捕获的显式闭包。[程序对应回归](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
+
 ### 局部作用域与共享
 
 `LogicScope` 保存局部绑定、别名、事实、上下文候选和递归来源。对应的 `CoreContext` 供 kernel 按 de Bruijn 索引查询类型。`LexicalBindings` 以持久列表保存源码槽位，并用持久映射记录每个名字最后绑定的位置。进入绑定时与已有作用域共享未修改的结构。离开值块时 `leaveValueBlock` 复用外层的名字索引和事实，后续核心项需要的新增槽位以匿名形式保留。分支精化要同步处理依赖被消去值的绑定和证据。
