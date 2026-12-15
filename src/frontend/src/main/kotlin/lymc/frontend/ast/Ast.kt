@@ -188,7 +188,7 @@ data class FormalInterfaceDecl(
 ) : Decl
 
 internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> =
-    parents.map { FormalContextValMember(it.role ?: "parent", it.type, null, it.span) } + members
+    parents.map { FormalContextValMember(it.role ?: "super", it.type, null, it.span) } + members
 
 data class FormalObjectDecl(
     val name: String,

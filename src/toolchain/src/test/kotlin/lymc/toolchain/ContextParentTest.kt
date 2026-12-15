@@ -59,6 +59,27 @@ internal class ContextParentTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun implicitReadsAndArgumentsRespectTheVisibilityOfEveryPublishedEdge() {
+        val input = publish()
+        val path = source("client/Read.lymx", "")
+        clientSession(listOf(input)).use { session ->
+            val imports = listOf("api.Child.chosen", "api.Wrapper.super", "api.Tag.key")
+            fun check(names: List<String>, expression: String) {
+                val visible = names.joinToString("\n") { "import $it" }
+                path.writeText("package client\nimport api.fetch\nimport api.read\n$visible\n" +
+                    "public theorem projected(): $expression == 5 by proof { @exact(refl) }")
+                session.check(listOf(path), roots).selectExport("client.projected").owner.replay(LName("client.projected"))
+            }
+            for (expression in listOf("fetch().key", "read(fetch())")) {
+                check(imports, expression)
+                for (missing in imports.take(if (expression == "fetch().key") 3 else 2)) {
+                    assertFailsWith<LogicDiagnostic> { check(imports - missing, expression) }
+                }
+                check(imports, expression)
+            }
+        }
+    }
+
     @Test fun exactThenParentsThenBuildersAtEachDepthAndAllPathsHaveEqualRank() {
         val input = publish()
         val path = source("client/Check.lymx", "")

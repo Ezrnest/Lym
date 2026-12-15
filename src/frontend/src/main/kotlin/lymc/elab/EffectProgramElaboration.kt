@@ -1784,7 +1784,7 @@ internal fun elaborateEffectBody(
         }
 
         fun checkedView(value: CheckedLocal, expected: LymTerm, span: SourceSpan, binding: String? = null): CheckedLocal {
-            val view = terms.programNominalUpcast(scope, value.value(), expected)
+            val view = terms.programView(scope, value.value(), expected, span)
             if (view != null) return recordEvaluation(view, expected, span, binding)
             return try {
                 kernel.checkTerm(scope.context, value.term, expected)
@@ -1846,6 +1846,7 @@ internal fun elaborateEffectBody(
             try {
                 kernel.checkTerm(scope.context, value.term, hint)
             } catch (failure: CoreKernelException) {
+                terms.programView(scope, value, hint, span)?.let { return emitEvaluation(it, hint, span, binding) }
                 if (!scope.hasContextBindings()) throw failure
                 val actual = kernel.infer(scope.context, value.term)
                 val conversion = terms.resolveValueCoercion(scope, actual, hint, span, runtime = true, operand = value.term)

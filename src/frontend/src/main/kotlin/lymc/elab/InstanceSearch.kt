@@ -88,12 +88,7 @@ internal class LexicalContextSearch(
     private val active = mutableListOf<ContextGoal>()
     private val path = mutableListOf<String>()
     private val visibleParents = mutableMapOf<LName, List<RecordFieldBinding>>()
-    private var remaining = MAX_ATTEMPTS
-
-    private companion object {
-        const val MAX_ATTEMPTS = 256
-        const val MAX_DEPTH = 32
-    }
+    private var remaining = MAX_SEARCH_ATTEMPTS
 
     fun resolve(type: LymTerm): LexicalContextResolution {
         val inputs = if (outputs.isEmpty()) null else
@@ -139,7 +134,7 @@ internal class LexicalContextSearch(
     private fun resolveGoal(expected: ContextGoal, visits: MutableList<ContextTrace.Scope>?): LexicalContextResolution {
         if (builders.isEmpty()) return search(expected, visits)
         if (active.any { it.sameKey(kernel, scope.context, expected) }) fail(expected)
-        if (active.size >= MAX_DEPTH) fail(expected, "depth $MAX_DEPTH")
+        if (active.size >= MAX_SEARCH_DEPTH) fail(expected, "depth $MAX_SEARCH_DEPTH")
         active.add(expected)
         try {
             return search(expected, visits)
@@ -157,7 +152,7 @@ internal class LexicalContextSearch(
     }
 
     private fun spend(expected: ContextGoal, role: String? = null) {
-        if (--remaining < 0) fail(expected, "$MAX_ATTEMPTS attempts", role)
+        if (--remaining < 0) fail(expected, "$MAX_SEARCH_ATTEMPTS attempts", role)
     }
 
     private fun record(head: LymTerm.Const): LRecordClass? =
@@ -167,22 +162,18 @@ internal class LexicalContextSearch(
      * same record family. Only the resulting dictionary terms determine whether paths coincide. */
     private fun collectParents(
         receiver: Selected, type: LymTerm, expected: ContextGoal, candidates: MutableList<Selected>,
-        visit: ContextTrace.Scope?, length: Int = 0,
+        visit: ContextTrace.Scope?,
     ) {
-        val (head, arguments) = familyApplication(type)
-        val family = record(head ?: return) ?: return
-        val fields = visibleParents.getOrPut(head.name) { checkNotNull(parents)(family) }
-        for (binding in fields) {
-            val name = "${receiver.name}.${binding.projection.value.substringAfterLast('.')}"
-            if (length >= MAX_DEPTH) fail(expected, "parent depth $MAX_DEPTH", name)
-            spend(expected, name)
-            visit?.let { it.parentEdges++ }
-            val field = ResolvedProjection(binding, head.levels, arguments)
-            val value = ContextEvidence.Projected(receiver.evidence, field)
-            val selected = Selected(name, receiver.depth, value)
-            val result = kernel.infer(scope.context, value.term)
-            if (expected.matches(kernel, scope.context, result)) candidates.add(selected)
-            else collectParents(selected, kernel.whnf(scope.context, result), expected, candidates, visit, length + 1)
+        walkRecordParents(kernel, scope, receiver, type,
+            { family -> visibleParents.getOrPut(family.name) { checkNotNull(parents)(family) } },
+            { it.evidence.term }, { current, field, length ->
+                val name = current.name + "." + field.field.projection.value.substringAfterLast('.')
+                if (length >= MAX_SEARCH_DEPTH) fail(expected, "parent depth $MAX_SEARCH_DEPTH", name)
+                spend(expected, name)
+                visit?.let { it.parentEdges++ }
+                Selected(name, current.depth, ContextEvidence.Projected(current.evidence, field))
+            }) { selected, result ->
+            expected.matches(kernel, scope.context, result).also { if (it) candidates.add(selected) }
         }
     }
 

@@ -996,6 +996,8 @@ internal data class LogicScope(
     val entryFieldSlots: Map<Pair<Int, NominalFieldName>, Int> = emptyMap(),
     private val heapValues: PersistentMap<String, ScopedHeapValue> = persistentHashMapOf(),
     private val heapFacts: PersistentMap<String, ScopedHeapFact> = persistentHashMapOf(),
+    /** Slots of the declared parents currently in scope inside an interface telescope. */
+    val interfaceParents: IntRange? = null,
     // Keep an expired capture's spelling reserved until a new local shadows it.
     private val unavailableProofNames: Map<String, SourceSpan> = emptyMap(),
 ) {
