@@ -897,7 +897,7 @@ class SourceElaborator(
                             terms.checkDecisionMember(it, returnType, parameters, declaration.params.size - 1)
                         }
                         declaration.operatorSpec?.let {
-                            if (it.token in logicalOperatorTokens || it.token == "==")
+                            if (it.isLogicalOperator || it.token == "==")
                                 throw LogicDiagnostic(it.span, "reserved operator cannot be a derived member")
                         }
                     }

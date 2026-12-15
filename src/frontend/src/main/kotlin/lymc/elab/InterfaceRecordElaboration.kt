@@ -16,6 +16,8 @@ import lymc.core.prop
 import lymc.core.sort
 import lymc.core.universeParam
 import lymc.core.weaken
+import lymc.frontend.SourceOperatorFixity
+import lymc.frontend.SourceOperatorSpec
 import lymc.frontend.SourceOperators
 import lymc.frontend.ast.FormalValMember
 import lymc.frontend.ast.FormalFunMember
@@ -252,8 +254,12 @@ private fun elaborateObjectMember(
 /** Logical connectives and core equality cannot be replaced by a dictionary. */
 fun interfaceOperatorArity(canonicalName: String): Int? = (1..2).firstOrNull { arity ->
     val token = SourceOperators.tokenForCanonicalName(canonicalName, arity)
-    token != null && token !in logicalOperatorTokens && token != "=="
+    token != null && token != "==" &&
+        (token !in logicalOperatorTokens || canonicalName == SourceOperators.canonicalNameForToken(token, arity, postfix = true))
 }
+
+internal val SourceOperatorSpec.isLogicalOperator: Boolean
+    get() = fixity != SourceOperatorFixity.POSTFIX && token in logicalOperatorTokens
 
 private fun checkInterfaceMethod(method: FunDecl, operatorAllowed: Boolean = false) {
     val modifiers = if (operatorAllowed) method.modifiers - FunModifier.OPERATOR else method.modifiers
@@ -263,7 +269,7 @@ private fun checkInterfaceMethod(method: FunDecl, operatorAllowed: Boolean = fal
         if (!operatorAllowed || method.typeParams.isNotEmpty()) {
             throw LogicDiagnostic(spec.span, "operator field requires an ordinary interface signature without method type parameters")
         }
-        if (spec.token in logicalOperatorTokens) {
+        if (spec.isLogicalOperator) {
             throw LogicDiagnostic(spec.span, "operator '${spec.token}' requires boolean or logical expression elaboration")
         }
         if (spec.token.isBlank()) throw LogicDiagnostic(spec.span, "operator field requires a nonempty symbol")

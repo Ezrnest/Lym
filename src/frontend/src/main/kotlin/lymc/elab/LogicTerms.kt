@@ -165,9 +165,12 @@ private class OrderedCall(
 private class FixedWidthLiteralOutOfRange(span: SourceSpan, kind: FixedWidthInteger) :
     LogicDiagnostic(span, "integer literal is out of range for ${kind.sourceName}")
 
+private val Expr.Unary.isNegation: Boolean
+    get() = !postfix && (op == "!" || op == "¬")
+
 /** Use the same conditional evaluation order in pure and effectful expressions. */
 internal fun Expr.shortCircuitConditional(): Expr.If? = when (this) {
-    is Expr.Unary if op == "!" || op == "¬" -> Expr.If(expr, Expr.BoolLiteral(false, span), Expr.BoolLiteral(true, span), span)
+    is Expr.Unary if isNegation -> Expr.If(expr, Expr.BoolLiteral(false, span), Expr.BoolLiteral(true, span), span)
     is Expr.Binary -> when (op) {
         "!=" -> Expr.If(copy(op = "=="), Expr.BoolLiteral(false, span), Expr.BoolLiteral(true, span), span)
         "&&", "∧" -> Expr.If(left, right, Expr.BoolLiteral(false, span), span)
@@ -1068,7 +1071,7 @@ internal class LogicTerms(
 
     private fun integerLiteral(ast: Expr): BigInteger? = when (ast) {
         is Expr.IntLiteral -> ast.value
-        is Expr.Unary if ast.op == "-" -> (ast.expr as? Expr.IntLiteral)?.value?.negate()
+        is Expr.Unary if !ast.postfix && ast.op == "-" -> (ast.expr as? Expr.IntLiteral)?.value?.negate()
         else -> null
     }
 
@@ -1080,7 +1083,7 @@ internal class LogicTerms(
             val operands = if (retainOperands) listOf(null, ast.left, ast.right) else emptyList()
             return negateCondition(PropositionCondition(propositionEquality(ast, scope), operands))
         }
-        if (ast is Expr.Unary && ast.op in setOf("!", "¬")) {
+        if (ast is Expr.Unary && ast.isNegation) {
             return conditionProposition(ast.expr, scope, retainOperands)?.let(::negateCondition)
         }
         val before = elaborationUsage()
@@ -1461,11 +1464,11 @@ internal class LogicTerms(
     }
 
     private fun operatorInput(
-        name: LName, projection: CallableSignature?, digit: Int, peer: LymTerm?, scope: LogicScope, span: SourceSpan,
+        name: LName, projection: CallableSignature?, arity: Int, digit: Int, peer: LymTerm?, scope: LogicScope, span: SourceSpan,
     ): LymTerm? {
         val signature = projection ?: checkedCallable(name) ?: return null
         val declaration = kernel.environment.lookup(checkedAccessor(name)?.accessor ?: name) ?: return null
-        return operatorLiteralInput(kernel, scope, declaration, signature, dictionaryOutputs, digit, peer) { goal ->
+        return operatorLiteralInput(kernel, scope, declaration, signature, dictionaryOutputs, arity, digit, peer) { goal ->
             // Inference sees only available values and parent records. No builder is
             // allowed to manufacture a missing operand type through a speculative call.
             val ghost = signature.contextParameters.any { it in signature.ghostParameters }
@@ -1482,29 +1485,36 @@ internal class LogicTerms(
         expected: LymTerm?,
         termOf: (T) -> LymTerm,
         evaluation: ProgramCallEvaluation? = null,
+        postfix: Boolean = false,
         apply: (LName, List<LymTerm>, CallableSignature?) -> T,
     ): T {
-        if (token in logicalOperatorTokens) {
+        if (!postfix && token in logicalOperatorTokens) {
             throw LogicDiagnostic(span, "operator '$token' requires boolean or logical expression elaboration")
         }
-        val canonical = SourceOperators.canonicalNameForToken(token, operands.size)
+        val canonical = SourceOperators.canonicalNameForToken(token, operands.size, postfix)
         val candidates = canonical?.let(operators::get).orEmpty()
         if (canonical != null) reads?.lookup(BindingQuery.Operator(canonical), candidates) else reads?.unsupported()
         observeLookup(token, span, candidates)
         val literalType = literalOperandType(token, operands, scope, expected, evaluation)
         val result = overload(token, span, candidates, evaluation = evaluation, preserveLiteralRange = literalType != null) { name ->
             val projection = projectedOperator(name, operands.size, span)
+            fun input(digit: Int, peer: LymTerm?) =
+                operatorInput(name, projection, operands.size, digit, peer, scope, span)
             val targets = when {
                 literalType == null -> emptyList()
+                // In e.g. 5! or 48 gcd 18 there is no typed peer. A notation's
+                // fixed argument domains constrain the literals just as in a named call.
+                literalType.positionWithPeer == null && (postfix || SourceOperators.forToken(token, operands.size) == null) ->
+                    operands.indices.map { input(it, null) ?: literalType.type }
                 token == "^" && literalType.positionWithPeer == null && integerLiteral(operands[0]) != null -> {
-                    val base = operatorInput(name, projection, 0, null, scope, span) ?: literalType.type
+                    val base = input(0, null) ?: literalType.type
                     val exponent = if (integerLiteral(operands[1]) == null) base
-                        else operatorInput(name, projection, 1, base, scope, span) ?: base
+                        else input(1, base) ?: base
                     listOf(base, exponent)
                 }
                 else -> {
                     val target = literalType.positionWithPeer?.let { digit ->
-                        operatorInput(name, projection, digit, literalType.type, scope, span)
+                        input(digit, literalType.type)
                     } ?: literalType.type
                     List(operands.size) { target }
                 }
@@ -1544,7 +1554,8 @@ internal class LogicTerms(
 
     private fun logicalOperator(
         token: String, operands: List<Expr>, span: SourceSpan, scope: LogicScope, expected: LymTerm?,
-    ): LymTerm = operatorCall(token, operands, span, scope, expected, { it }) { name, literalType, projection ->
+        postfix: Boolean = false,
+    ): LymTerm = operatorCall(token, operands, span, scope, expected, { it }, postfix = postfix) { name, literalType, projection ->
         scope.interfaceOperators[name]?.let { slot ->
             // Interface fields are bound in the outer frame alongside context val
             // entries. An explicit withContext inside the law still takes priority.
@@ -1571,7 +1582,8 @@ internal class LogicTerms(
     private fun programOperator(
         token: String, operands: List<Expr>, span: SourceSpan, scope: LogicScope, expected: LymTerm?,
         genericCount: Int, evaluation: ProgramCallEvaluation?,
-    ): PureValue = operatorCall(token, operands, span, scope, expected, PureValue::term, evaluation) { name, literalType, projection ->
+        postfix: Boolean = false,
+    ): PureValue = operatorCall(token, operands, span, scope, expected, PureValue::term, evaluation, postfix) { name, literalType, projection ->
         if (returnsProposition(name)) {
             // An effectful argument has no logical spelling until its result is bound.
             // Overload trials retain the chosen evaluation and discard every other one.
@@ -2888,7 +2900,7 @@ internal class LogicTerms(
     // Expose the operator tree to the same expected-type and overload rules as a term.
     // Keep typed leaves intact: they can contain dependent binders and explicit universe arguments.
     private fun TypeAst.operatorExpression(): Expr = when (this) {
-        is TypeAst.Operator -> if (left == null) Expr.Unary(op, right.operatorExpression(), span)
+        is TypeAst.Operator -> if (left == null) Expr.Unary(op, right.operatorExpression(), span, postfix)
             else Expr.Binary(left.operatorExpression(), op, right.operatorExpression(), span)
         is TypeAst.Equality -> Expr.Binary(left.operatorExpression(), "==", right.operatorExpression(), span)
         is TypeAst.Literal -> Expr.IntLiteral(value, span)
@@ -2930,9 +2942,8 @@ internal class LogicTerms(
         is TypeAst.Callable -> if (ast.isTotal) totalCallbackType(ast, scope, kernel) else effectCallableType(ast, scope)
         is TypeAst.Equality -> expr(ast.operatorExpression(), scope, expected ?: prop())
         is TypeAst.Operator -> {
-            val hint = expected ?: when (ast.op) {
-                "!", "¬", "!=", "&&", "∧", "||", "∨", "↔", "<", ">", "≤", "≥", "<=", ">=" -> prop()
-                else -> null
+            val hint = expected ?: prop().takeIf {
+                !ast.postfix && (ast.op in logicalOperatorTokens || ast.op in orderOperators)
             }
             expr(ast.operatorExpression(), scope, hint)
         }
@@ -3498,7 +3509,7 @@ internal class LogicTerms(
             is Expr.Unary -> ast.shortCircuitConditional()?.let {
                 programConditional(it, scope, CorePrelude.boolType(), genericCount, tailPosition, negation = true)
             } ?: integerLiteral(ast)?.let { builtInInteger(it, ast.span, scope, expected) }
-                ?: programOperator(ast.op, listOf(ast.expr), ast.span, scope, expected, genericCount, callEvaluation)
+                ?: programOperator(ast.op, listOf(ast.expr), ast.span, scope, expected, genericCount, callEvaluation, ast.postfix)
             is Expr.Binary -> ast.shortCircuitConditional()?.let conditionalValue@{ conditional ->
                 val bool = CorePrelude.boolType()
                 val subject = programValue(conditional.condition, scope, bool, genericCount)
@@ -5370,7 +5381,7 @@ internal class LogicTerms(
             }
             logicalConnective(name, listOf(ast.left, ast.right), ast.span, scope)
         }
-        ast is Expr.Unary && ast.op in setOf("!", "¬") -> logicalConnective("Not", listOf(ast.expr), ast.span, scope)
+        ast is Expr.Unary && ast.isNegation -> logicalConnective("Not", listOf(ast.expr), ast.span, scope)
         else -> {
             val hint = prop().takeUnless { ast is Expr.Binary || ast is Expr.Unary }
             val value = valueExpression(ast, scope, hint)
@@ -5435,7 +5446,7 @@ internal class LogicTerms(
         is Expr.TypeOperand -> typeTerm(ast.type, scope, expected)
         is Expr.Unary -> ast.shortCircuitConditional()?.let { elimination.conditional(it, scope, CorePrelude.boolType()) }
             ?: integerLiteral(ast)?.let { builtInInteger(it, ast.span, scope, expected)?.term }
-            ?: logicalOperator(ast.op, listOf(ast.expr), ast.span, scope, expected)
+            ?: logicalOperator(ast.op, listOf(ast.expr), ast.span, scope, expected, ast.postfix)
         is Expr.Binary if ast.op == "->" -> {
             val domain = proposition(ast.left, scope)
             LymTerm.Pi(domain, proposition(ast.right, scope.extend(null, domain)))

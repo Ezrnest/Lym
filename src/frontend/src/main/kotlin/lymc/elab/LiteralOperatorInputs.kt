@@ -17,24 +17,24 @@ import lymc.signature.CallableSignature
  */
 internal fun operatorLiteralInput(
     kernel: CoreTypeQueries, scope: LogicScope, declaration: LDeclaration, signature: CallableSignature,
-    outputs: Map<LName, Set<Int>>, digit: Int, peer: LymTerm?,
+    outputs: Map<LName, Set<Int>>, arity: Int, digit: Int, peer: LymTerm?,
     search: (ContextGoal.Inputs) -> LexicalContextResolution,
 ): LymTerm? {
     val first = signature.genericParameterCount
     val slots = first until signature.authoredParameterCount
-    val operands = if (slots.count() == 2) slots.toList() else slots.filterNot { it in signature.contextParameters }
-    if (operands.size != 2) return null
+    val operands = if (slots.count() == arity) slots.toList() else slots.filterNot { it in signature.contextParameters }
+    if (operands.size != arity) return null
     var rest = declaration.type
     val domains = List(signature.authoredParameterCount) {
         val binder = rest as LymTerm.Pi
         rest = binder.codomain
         binder.domain
     }
-    val known = operands[1 - digit]
     val unknown = operands[digit]
     fun constant(term: LymTerm, depth: Int) =
         term.withoutInnerBinders(depth)?.takeIf { it.universeParameterIds().isEmpty() }
-    if (peer == null) return constant(domains[unknown], unknown)
+    if (peer == null || arity == 1) return constant(domains[unknown], unknown)
+    val known = operands[1 - digit]
     val peerDomain = constant(domains[known], known)
     if (peerDomain != null && !kernel.isTypeDefEq(scope.context, peerDomain, peer)) return null
     constant(domains[unknown], unknown)?.let { return it }
