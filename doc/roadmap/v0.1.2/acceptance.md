@@ -2,7 +2,7 @@
 
 [版本计划](README.md) · [语言参考](../../language-reference/README.md) · [安装版验证](../../../tools/README.md)
 
-本文汇总当前分支的受检范围和执行记录。两个容器均由独立客户通过公开接口使用，源码在[独立发布示例](../../../examples/verified-collections/README.md)中。测试将它们安装到隔离的扩展目录。工具链的[版本清单](../../../lym-toolchain.properties)仍为 0.1.0，本文不代表已经发布了新版工具链或外部标准库。
+以下记录对应列表优化前的验收。[本版新增的优化要求](array-list-optimization.md)另行核验。两个容器均由独立客户通过公开接口使用，源码在[独立发布示例](../../../examples/verified-collections/README.md)中。测试将它们安装到隔离的扩展目录。工具链的[版本清单](../../../lym-toolchain.properties)仍为 0.1.0，本文不代表已经发布了新版工具链或外部标准库。
 
 ## 七个阶段的核验范围
 
