@@ -28,9 +28,11 @@ python3 tools/check_collections.py array-list
 
 [实现](array-list/stdlib/lym/collections/arraylist/ArrayList.lym) · [客户](array-list-client/src/app/Main.lym) · [逐组预期](../../tests/installed-toolchain/collections/array-list/Expected.json)
 
-`empty<A>()` 和 `withCapacity<A>(n)` 都承诺终止、无异常且不读写已有存储。两者都保证长度为零、逻辑内容为 `List.nil<A>`，容量分别为零和 `n`。独立客户的 `fresh` 仅用接口重建这些保证。底层记录把容量和等长可变数组存放在一起。扩容先复制有效前缀，再一次替换记录。每个有效槽都保存 `some`，因此合法的 `none` 元素与空槽有别。删除和清空释放空闲槽的引用。自身追加只读入口时的前缀。
+`empty<A>()` 和 `withCapacity<A>(n)` 都承诺终止、无异常且不读写已有存储。两者都保证长度为零、逻辑内容为 `List.nil<A>`，容量分别为零和 `n`。独立客户的 `fresh` 仅用接口重建这些保证。依赖记录 `Storage` 中的 `ghost capacity` 约束可变数组长度。扩容先复制有效前缀，再一次替换整份记录。JVM 上列表直接保存数组引用，从数组读取容量，无需为这份记录另建对象。每个有效槽都保存 `some`，因此合法的 `none` 元素与空槽有别。删除和清空释放空闲槽的引用。自身追加只读入口时的前缀。
 
 [扩容与计费定理](array-list/stdlib/lym/collections/arraylist/Growth.lymx)和 `reserve` 使用同一个 `expandedCapacity`。它选取请求值与原容量两倍中的较大值。正常返回的 `reserve`、`add` 给出入口容量、请求值和实际出口容量间的 `Reserved` 证据，构造器私有。客户的 `appendOne` 在任意已证前缀上经别名尾插，凭此证据延长 `AppendTrace`，并用 `appendCosts` 证明从空表成功尾插 `n` 项的累计搬移量至多为 `2n`，初始化量至多为 `4n`。显式预留另计。`measuredAdds` 从空表验证两次连续尾插。将请求值[错写成原长度](../../tests/installed-toolchain/collections/array-list/RejectedGrowthTrace.lym)会在客户的后件处失败。把策略改成只增加一格会使增长规律证明失败。
+
+客户 `reserveExtra` 在 `Nat` 上计算所需长度和可能的倍增量。已有容量够用时无需倍增。需要增长时，客户用 `reservationBound` 和本次 `Reserved` 证据证明新容量不超过业务限额。成功和失败都保持长度和内容，失败还保留原存储。当前容量为 2 时，申请 3 个槽可能得到 4 个。只检查[原容量与请求均不超限](../../tests/installed-toolchain/collections/array-list/RejectedQuota.lym)无法证明这条后件。`quotas` 用 1 到 5 的小限额核对拒绝时的异常身份。JVM 资源耗尽另行处理。
 
 [前缀复制](array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)的 `Copied` 同时记录复制区间、实际读值、写后数组及已计搬移步数。每步从一端扩大区间一项，`copyLength` 证明步数等于区间长度。倒序和[正序](../../tests/installed-toolchain/collections/array-list/ForwardBody.txt)的循环后件都要求步数等于入口有效长度。每次扩容按新容量计初始化量。证明中的计数和历史全部擦除。JVM 探针另行核对真实指令次数，捕获实现中可能多出的读写。
 
@@ -84,6 +86,10 @@ python3 tools/check_collections.py array-list
 
 独立客户用同一遍历证明了两件事。`countAll` 的计数等于任意初值加列表长度。`trace` 每次把当前元素放到记录头部，保留重复项。运行用例从 7 开始，空表返回 7，访问四项后通过别名读到 11。[写另一个计数器](../../tests/installed-toolchain/collections/array-list/RejectedVisitor.lym)和[每次加二](../../tests/installed-toolchain/collections/array-list/RejectedStep.lym)都无法提交逐次加一的证明。
 
+`forEachUntil<S,plan>` 允许回调更新指定状态后抛出给定的异常。入口满足 `dense` 时，[逐步证明](array-list/stdlib/lym/collections/arraylist/Search.lymx)确定第一次要求中断的位置。抛出时保留该次写入和原异常，后续元素不再访问。正常返回时状态等于对整个入口序列的折叠。两种出口都保持列表内容。
+
+独立客户调用 `recordUntil`，从日志 `[9]` 出发，依次将 `[3,2,3,7]` 中的元素放到日志头部。遇到 3 时在第一项停止，得到 `[3,9]`。遇到 7 时在末项抛出，找 8 时正常结束，二者的日志相同，客户另查异常身份以区分两条路径。[抛出前漏记最后一次访问](../../tests/installed-toolchain/collections/array-list/RejectedVisitStop.lym)和[经别名读取列表](../../tests/installed-toolchain/collections/array-list/RejectedVisitRead.lym)都无法通过检查。
+
 ### 按公开序列折叠
 
 `foldTotal(initial,step)` 接收一个全函数，按下标递增使用上次的累计值和本次取出的元素。空表返回初值。正常返回时结果等于 [`foldValues`](array-list/stdlib/lym/collections/arraylist/Folding.lymx) 对入口序列的左折叠，`forEachWith` 的最终状态也满足同一个公式。`visitFold` 按前缀长度归纳，证明逐槽转移等于按序列折叠。
@@ -114,6 +120,8 @@ python3 tools/check_collections.py array-list
 
 [客户](array-list-client/src/app/Main.lym)用公开后件和自然数判等定理证明 `locate` 返回的元素等于查询值。客户把每个输入放到日志头部，能区分重复项、首项和末项命中及查找失败。[只记录命中项](../../tests/installed-toolchain/collections/array-list/RejectedSkippedTests.lym)违反回调后件。JVM 探针核对空表及 1、257、4097 项的实际次序和读数。每次测试只读一项，得出结论后不再调用。遍历不分配数组和列表，命中时构造一个 `some`，未命中时复用 `none`。
 
+在 `dense` 前提下，这三个查询都排除了内部异常。`get` 还要求先通过逻辑下标判定。`appendTwice` 证明两次尾插无论正常返回还是抛出，都保持入口的 `dense`。客户 `mappedSum` 从空表构造 `[10,20,30]`，逐项加一再折叠求和，证明结果为 63。
+
 ### 原地转换与失败
 
 `mapInPlaceWith<S,plan>(state,issue,update)` 用 `#satisfies(updateContract<A,S>(plan,issue), state = state.value)` 约束每次调用。回调只读写该字段，先更新它，然后按入口状态和输入决定返回新值或抛出指定异常。列表长度和存储身份在两个出口都不变。入口有效槽已满时，出口仍然如此。
@@ -121,6 +129,8 @@ python3 tools/check_collections.py array-list
 [前缀证明](array-list/stdlib/lym/collections/arraylist/InPlace.lymx)从入口的每个槽和初始状态计算第 `k` 次成功后的状态。正常返回时全部替换完成。若入口允许写入且有效槽已满，抛错时有某个 `k < length`，前 `k` 项已按顺序替换，从下标 `k` 起保持原值。回调状态包含失败这一次的写入，异常与 `issue` 相同。若入口正在进行受保护的遍历，方法可能在调用回调前就拒绝写入。
 
 [客户](array-list-client/src/app/Main.lym)证明输入 `[10,20,30,40]` 从零计数、第三次失败时不能正常返回。`recover` 捕获原异常后证明计数为 3，内容为 `[11,21,30,40]`，别名在执行时读到相同结果。改成[抛出新异常](../../tests/installed-toolchain/collections/array-list/RejectedExceptionIdentity.lym)、[漏掉失败写入](../../tests/installed-toolchain/collections/array-list/RejectedFailedWrite.lym)、[写第二个计数器](../../tests/installed-toolchain/collections/array-list/RejectedOtherState.lym)、[多计一次](../../tests/installed-toolchain/collections/array-list/RejectedFailureCount.lym)或[声称失败槽已经提交](../../tests/installed-toolchain/collections/array-list/RejectedFailedSlot.lym)都无法通过检查。
+
+[三方发布测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/ArrayListCallbackJvmTest.kt)把更新函数单独发布。移走列表和更新函数的源码后，客户再次证明第三次失败的结果，随后链接执行。更换中断次数、错误对象或状态对象，或额外写入另一字段，都会使检查失败。
 
 JVM 探针检查空表及 1、4、257、4097 项的首次、中间、末次失败和全部成功。每次回调读取一项，每次成功写入一项，不复制数组，不构造列表。静态方案和历史不出现在生成的方法参数里。
 
@@ -161,6 +171,8 @@ python3 tools/check_collections.py tree-map
 `TreeMap.forEach` 以键、值为实参，回调不能读写可变存储。`forEachWith<S,plan>(state,issue,visit)` 可以读写指定的 `state.value`，一次传给回调一个完整条目。`walkContract` 约束每次调用使用的旧状态、这次条目和两种出口。`walk` 从入口序列按顺序累积状态，遇到第一次停止请求时先保留该次写入，再报告失败。方法的两种后件把该结果与实际状态、出口和原异常关联。两个方法都保持条目序列。
 
 每个游标栈帧保存一个尚未访问的条目及右子树。栈的类型索引是所有剩余条目。`advance` 取出首项，沿右子树最左路径补充栈帧。剩余序列的长度严格下降，不需要运行时的额外计数器。完整遍历压入且消费每个绑定恰好一次。探针对每次调用检查已压入而未消费的帧数不超过树高上界，另测首项、中途和末项失败。两种遍历均不分配列表或新树节点。
+
+[游标证明](tree-map/stdlib/lym/collections/treemap/Ranked.lymx)将两种遍历的循环不变式 `cursorBound` 与实际入栈操作相连。若入口有 `n` 个绑定，黑高为 `h`，则 `2^h ≤ n+1`。任一前缀累计入栈至多 `n` 次，当前栈深至多 `2h`，包括回调中断的情形。完整遍历累计入栈恰好 `n` 次。客户 `traceAll` 证明在任意初始日志上恰好增加 `n` 条记录。回调成本和物理分配另计。
 
 客户的 `stopFirst` 从两项入口证明返回原异常、日志只新增键 1、整个映射保持。`loggedFirst` 从空树和空日志构造该输入并证明返回 `[1]`。将值误记作键，或试图从回调经别名删除下一项，都在绑定时失败。
 

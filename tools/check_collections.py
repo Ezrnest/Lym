@@ -292,12 +292,22 @@ def check_cache(name, compiler, directory, locations, original, identity):
     env = {**os.environ, "JAVA_OPTS": f'{os.environ.get("JAVA_OPTS", "")} "-Dlymc.home={home}"'}
     consumer = isolated_home(env, work / "state")
     client = shutil.copytree(EXAMPLES / f"{name}-client", work / "consumer")
+    # The full list client uses the capacity observation in its quota proof
+    # before it needs it in a result postcondition. Exercise both failures.
+    clients = [(client, ["could not establish #ensures"])]
+    if name == "array-list":
+        query = work / "capacity"
+        (query / "src/app").mkdir(parents=True)
+        shutil.copyfile(client / "lym.project", query / "lym.project")
+        shutil.copyfile(TESTS / name / "Capacity.lym", query / "src/app/Main.lym")
+        clients = [(client, ["reserveExtra", "could not establish #terminating: prove the heap assertion"]),
+                   (query, ["capacityOfFresh", "could not establish #ensures"])]
     release = home / "extensions/LymStdlib" / original["version"]
     variants = {key: shutil.copytree(root, release if key == "original" else work / key)
                 for key, root in locations.items()}
 
-    def check():
-        lines, elapsed = run(compiler, ["check", "--project", str(client), "--json"], client, consumer,
+    def check(project):
+        lines, elapsed = run(compiler, ["check", "--project", str(project), "--json"], project, consumer,
                              timeout=FULL_INPUT_TIMEOUT)
         report = json.loads("\n".join(lines))
         selected = [{"module": "LymStdlib", "sha256": original["interface.sha256"], "interfaceSha256": identity}]
@@ -308,19 +318,22 @@ def check_cache(name, compiler, directory, locations, original, identity):
 
     # Same path, same dependency version, same user home and same client bytes.
     # Neither a stale result nor a JVM signature can supply the missing guarantee.
-    primed = check()
+    primed = sum(check(project) for project, _ in clients)
     installed = release.with_name("original")
     release.rename(installed)
     try:
         variants["weaker"].rename(release)
         try:
-            _, rejected = run(compiler, ["check", "--project", str(client)], client, consumer,
-                              rejection=["could not establish #ensures"], timeout=FULL_INPUT_TIMEOUT)
+            rejected = 0.0
+            for project, reason in clients:
+                _, elapsed = run(compiler, ["check", "--project", str(project)], project, consumer,
+                                 rejection=reason, timeout=FULL_INPUT_TIMEOUT)
+                rejected += elapsed
         finally:
             release.rename(variants["weaker"])
         variants["compatible"].rename(release)
         try:
-            accepted = check()
+            accepted = sum(check(project) for project, _ in clients)
         finally:
             release.rename(variants["compatible"])
     finally:

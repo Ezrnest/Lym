@@ -16,7 +16,7 @@ v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue
 
 `./gradlew checkInstalledToolchain` 核对安装库内容和实际入口，属于 `releaseCheck`。Gradle 先按[安装版清单](../tests/suites/installed.txt)准备共享源码，再将资源目录传给验收脚本。脚本核对发行 JAR 内的全部 Lym 源码与两份 Prelude 清单，拒绝误入发行包的测试源码。随后在临时目录重放泛型恒等函数的后件，发布库的薄接口与 JVM JAR，移走提供方源码，再按证明选定客户入口、编译并独立链接。独立运行器核对结果中的 `(7, false)` 和原样传入的字符串列表。
 
-[集合库独立验收](../examples/verified-collections/README.md)使用安装版 `lymc` 和 `lym`。运行 `python3 tools/check_collections.py array-list` 或 `python3 tools/check_collections.py tree-map`，检查移除源码后的链接、私有实现替换、摘要错配、相同 JVM 签名下的契约变化和缓存失效。两项验收在隔离目录里各建一套示例扩展。每个集合的三份提供方并行冷发布，分别使用独立源码和缓存。完整发布、客户构建和整份客户检查遵守[完整输入的 180 秒预算](../doc/implementation/performance-validation.md)，脚本另报整组墙钟时间。安装版冒烟测试仍保留每条命令 30 秒的上限。脚本使用 JDK 28 的 `javac` 和 `java` 在发布物的临时副本上[核对运行成本](../examples/verified-collections/README.md#运行成本)，分别报告探针编译、字节码变换和执行时间。
+[集合库独立验收](../examples/verified-collections/README.md)使用安装版 `lymc` 和 `lym`。运行 `python3 tools/check_collections.py array-list` 或 `python3 tools/check_collections.py tree-map`，检查移除源码后的链接、私有实现替换、摘要错配、相同 JVM 签名下的契约变化和缓存失效。同时验证两项时运行 `python3 tools/check_collections.py array-list tree-map`。列表的完整客户在扩容限额证明中依赖容量查询，另用[单独的容量客户](../tests/installed-toolchain/collections/array-list/Capacity.lym)检查返回值后件。两个客户分别经历原接口、削弱接口和兼容接口的缓存检查。树的验收还会删除右子树的入栈计费，检查遍历证明失效。两项验收在隔离目录里各建一套示例扩展。每个集合的三份提供方并行冷发布，分别使用独立源码和缓存。完整发布、客户构建和整份客户检查遵守[完整输入的 180 秒预算](../doc/implementation/performance-validation.md)，脚本另报整组墙钟时间。安装版冒烟测试仍保留每条命令 30 秒的上限。脚本使用 JDK 28 的 `javac` 和 `java` 在发布物的临时副本上[核对运行成本](../examples/verified-collections/README.md#运行成本)，分别报告探针编译、字节码变换和执行时间。
 
 扩展加载使用随测试创建的 `0.1.0-fixture`。验收核对版本选择、签发接口、独立客户和配套 JVM 实现，并检查错误版本、接口摘要、JVM 摘要及不匹配的 JVM 归档。LymStdlib 的实际算法和定理由库仓库验收。
 
