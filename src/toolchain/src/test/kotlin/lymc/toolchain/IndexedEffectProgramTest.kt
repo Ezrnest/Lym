@@ -29,6 +29,58 @@ import org.junit.jupiter.api.io.TempDir
 class IndexedEffectProgramTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aProjectedReplySuppliesAnExitPositionButDoesNotGuaranteeTermination() {
+        val file = root.resolve("located").createDirectories().resolve("Store.lym")
+        val source = """
+            package located
+            import lym.core.*
+            import lym.collections.array.*
+            public fun put<A: Type,n: Size>(a: MutableArray<A,n>, other: MutableArray<A,n>, i: Index<n>, j: Index<n>, v: A, wrong: A): A
+                #nothrow #ensures { result == v } {
+                val alias = a
+                alias.setIndexed(i,wrong)
+                a.setIndexed(i,v)
+                return alias.getIndexed(i)
+            }
+            public inductive class Box<A: Type,n: Size>(data: MutableArray<A,n>): Type
+            public fun nested<A: Type,n: Size>(box: Box<A,n>, i: Index<n>, v: A): A
+                #nothrow #ensures { result == v } {
+                val a = box.data
+                a.setIndexed(i,v)
+                return a.getIndexed(i)
+            }
+        """.trimIndent()
+        val archive = root.resolve("positions.snapshot")
+        val digest = CompilationSession().use { compiler ->
+            Files.writeString(file, source)
+            val snapshot = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), archive)
+            for (bad in listOf(
+                source.replace("alias.getIndexed(i)", "alias.getIndexed(j)"),
+                source.replace("alias.getIndexed(i)", "other.getIndexed(i)"),
+                source.replace("a.setIndexed(i,v)", "a.setIndexed(i,wrong)"),
+                source.replace("return alias.getIndexed(i)", "other.setIndexed(j,wrong)\n    return alias.getIndexed(i)"),
+            )) {
+                Files.writeString(file, bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+            Files.writeString(file, source.replace("#nothrow", "#nothrow #terminating"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "#terminating")
+            assertContains(failure.message.orEmpty(), "no witnessed allocation")
+            snapshot
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(archive, digest))).use { compiler ->
+            for (entry in listOf("located.put", "located.nested")) {
+                val restored = compiler.checkLibraryFor(entry).selectExport(entry)
+                val deps = restored.owner.replayDependencies(restored.name)
+                assertTrue(deps.axioms.isEmpty())
+                assertTrue(deps.certificates.keys.any { it.value.endsWith(".withProjectedRequestExit") })
+            }
+        }
+    }
+
     @Test fun anExitUsesOnlyTheIndependentFrameWhenNestedStorageLacksAnEntryPosition() {
         val file = root.resolve("moved/Transfer.lym")
         file.parent.createDirectories()

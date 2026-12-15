@@ -515,6 +515,15 @@ internal class CheckedEffectPoints(
     val hasPackedFailureReply: Boolean
         get() = points.values.any { it is EffectProofStep.Bind && it.replyFlow?.exceptional != null }
 
+    val hasProjectedRead: Boolean
+        get() = points.values.any { step ->
+            when (step) {
+                is EffectProofStep.Request -> step.projection?.let { it.written == null } == true
+                is EffectProofStep.Bind -> step.staticCall?.worker?.hasProjectedRead == true
+                else -> false
+            }
+        }
+
     val hasNominalHeapRequests: Boolean
         get() = points.values.any { step ->
             when (step) {

@@ -4132,10 +4132,11 @@ class InstallationTransaction internal constructor(
                         val projected = completedValues[index]?.let { projection ->
                             projectCompletedValuePost(sir, index, checkNotNull(completion), projection, saved)
                         }
-                        val fromHandle = if (observesReturned && projected == null) {
-                            certifyReturnedValuePost(kernel, linkedWorkers, index, claim, certificateReferences, saved, source.contract, callbackPolicies)
+                        val observesHeapRead = observationName == null && valuePostLink == null && body.proofPoints.hasProjectedRead
+                        val fromRun = if ((observesReturned || observesHeapRead) && projected == null) {
+                            certifyRunValuePost(kernel, linkedWorkers, index, claim, certificateReferences, saved, source.contract, callbackPolicies)
                         } else null
-                        (projected ?: fromHandle ?: certifyValuePost(kernel, linkedWorkers, index, claim, certificateReferences, saved, valuePostLink))
+                        (projected ?: fromRun ?: certifyValuePost(kernel, linkedWorkers, index, claim, certificateReferences, saved, valuePostLink))
                             .also(valuePosts::add).certificate.proof
                     }
                     is SirHeapPost -> {
@@ -5001,9 +5002,9 @@ class InstallationTransaction internal constructor(
         return PreparedValuePostLink(calls, references)
     }
 
-    /** A run certificate is needed when the claim uses the handle
-     * actually issued by a preceding call. Keep the public value law. */
-    private fun certifyReturnedValuePost(
+    /** Receipts of returned handles and reads of updated storage both
+     * need the actual run. Keep the public conclusion a value law. */
+    private fun certifyRunValuePost(
         proofKernel: LymKernel, workers: CheckedLinkedWorkers, index: Int, claim: SirValuePost, compilerReferences: Set<LName>,
         supplied: LymTerm?, contract: CallableContract, callbackPolicies: Map<Int, CheckedAccessPolicy>,
     ): EffectValueCertificate? {

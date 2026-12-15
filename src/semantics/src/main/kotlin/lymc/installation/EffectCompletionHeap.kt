@@ -41,15 +41,27 @@ internal data class CompletionObjectPlace(val descriptor: LymTerm, val address: 
         CompletionObjectPlace(transform(descriptor), transform(address), separatedLayout?.let(transform))
 }
 
+/** A position is sufficient for a typed projection. Only a nominal
+ * allocation witness also grants a layout and a directory entry. */
+internal sealed interface HeapPosition {
+    val position: LymTerm
+    val address: LymTerm
+    fun map(transform: (LymTerm) -> LymTerm): HeapPosition
+}
+
+internal data class ProjectedPosition(override val address: LymTerm, override val position: LymTerm) : HeapPosition {
+    override fun map(transform: (LymTerm) -> LymTerm) = ProjectedPosition(transform(address), transform(position))
+}
+
 internal data class CompletionObject(
-    val place: CompletionObjectPlace, val position: LymTerm, val declaration: LymTerm,
+    val place: CompletionObjectPlace, override val position: LymTerm, val declaration: LymTerm,
     val slots: List<EffectProofVirtualSlot> = emptyList(),
     val borrowed: CompletionBorrowedField? = null,
-) {
+) : HeapPosition {
     val descriptor: LymTerm get() = place.descriptor
-    val address: LymTerm get() = place.address
+    override val address: LymTerm get() = place.address
 
-    fun map(transform: (LymTerm) -> LymTerm): CompletionObject =
+    override fun map(transform: (LymTerm) -> LymTerm): CompletionObject =
         CompletionObject(place.map(transform), transform(position), transform(declaration),
             slots.map { it.copy(handle = transform(it.handle)) }, borrowed?.map(transform))
 }
@@ -105,7 +117,7 @@ internal data class CompletionHeapStep(
     val read: CompletedHeapRead? = null,
 )
 
-internal data class CompletedHeapRead(val projection: HeapReadProjection, val receiver: CompletionObject)
+internal data class CompletedHeapRead(val projection: HeapReadProjection, val receiver: HeapPosition)
 
 /** Checked heap changes that can be used to carry projection evidence to the next heap. */
 internal sealed interface CompletedProjectionChange {
@@ -115,7 +127,7 @@ internal sealed interface CompletedProjectionChange {
 
     data class Write(
         override val before: LymTerm, override val after: LymTerm, val target: EffectProofProjection,
-        val receiver: CompletionObject, val nominal: CompletedNominalWrite? = null,
+        val receiver: HeapPosition, val nominal: CompletedNominalWrite? = null,
     ) : CompletedProjectionChange {
         val at get() = receiver.position
         override fun map(transform: (LymTerm) -> LymTerm): Write = Write(
@@ -291,14 +303,22 @@ internal fun transportCompletionObjects(
     }
 }
 
+internal fun EffectProofProjection.allocation(
+    kernel: LymKernel, scope: CoreContext, rank: CoreLevel, objects: List<CompletionObject>,
+): CompletionObject? = objects.firstOrNull {
+    kernel.isDefEq(scope, LymTerm.Const(CorePrelude.NAT), receiverAddress, it.address) &&
+        kernel.isTypeDefEq(scope, cellType, applyConstant(EffectCore.objectValue, listOf(rank), listOf(it.descriptor)))
+}
+
 internal fun completeHeapRequest(
     kernel: LymKernel, scope: CoreContext, world: LymTerm, rank: CoreLevel, heap: LymTerm, request: EffectProofStep.Request,
     objects: List<CompletionObject>, trackProjectionChanges: Boolean, accessor: (LName) -> LName,
+    projected: HeapPosition?,
 ): CompletionHeapStep {
     val proof = CompletionHeap(kernel, scope, world, heap, rank, trackProjectionChanges, accessor)
     request.allocation?.let { return proof.allocate(it, objects) }
     request.field?.let { return proof.field(it, objects) }
-    request.projection?.let { return proof.project(it, objects) }
+    request.projection?.let { return proof.project(it, objects, projected) }
     unsupported("the request has no supported heap input evidence")
 }
 
@@ -386,12 +406,9 @@ private class CompletionHeap(
         return CompletionHeapStep(LymTerm.Const(unit), after, applyConstant(writeFieldStep, levels, inputs + written), objects, change)
     }
 
-    fun project(operation: EffectProofProjection, objects: List<CompletionObject>): CompletionHeapStep {
-        val (cell, part, address, ref, path, written) = operation
-        val known = objects.firstOrNull {
-            kernel.isDefEq(scope, LymTerm.Const(CorePrelude.NAT), address, it.address) &&
-                kernel.isTypeDefEq(scope, cell, term(EffectCore.objectValue, it.descriptor))
-        } ?: unsupported("the projected receiver has no witnessed allocation of its checked cell type in the current heap")
+    fun project(operation: EffectProofProjection, objects: List<CompletionObject>, position: HeapPosition?): CompletionHeapStep {
+        val (cell, part, _, ref, path, written) = operation
+        val known = position ?: unsupported("the projected receiver has no witnessed allocation of its checked cell type in the current heap")
         val inputs = listOf(world, cell, part, heap, ref, path, known.position)
         if (written == null) {
             val read = if (trackProjectionChanges) CompletedHeapRead(HeapReadProjection(world, cell, part, ref, path), known) else null

@@ -188,6 +188,7 @@ private fun CompletedProjectionChange.Write.parentWrite(
     nominal?.let { return it to value }
     val backing = target.backing ?: return null
     val key = backing.fieldKey ?: return null
+    val receiver = receiver as? CompletionObject ?: return null
     val layout = receiver.place.separatedLayout ?: return null
     val field = CompletionField(world, rank, backing.type, target.receiverAddress, key, receiver.descriptor)
     val old = field.projection().read(rank, before, at)
@@ -213,7 +214,7 @@ internal data class HeapReadProjection(
         applyConstant(partHoldsRead, listOf(rank), listOf(world, whole, type, reference, path, saved, state, held, position))
 
     fun afterWrites(
-        kernel: LymKernel, scope: CoreContext, rank: CoreLevel, state: LymTerm, objectAt: CompletionObject,
+        kernel: LymKernel, scope: CoreContext, rank: CoreLevel, state: LymTerm, objectAt: HeapPosition,
         changes: List<CompletedProjectionChange>, facts: () -> ExitObservationProofs,
     ): ObservedHeapEquality? {
         if (changes.isEmpty()) return null
@@ -226,7 +227,7 @@ internal data class HeapReadProjection(
             val proof = applyConstant(eqTrans, listOf(rank.succ()), listOf(type, actual, prior.actual, prior.value, frame, prior.proof))
             return prior.copy(actual = actual, proof = proof)
         }
-        fun follow(at: LymTerm, known: CompletionObject, before: Int): ObservedHeapEquality? {
+        fun follow(at: LymTerm, known: HeapPosition, before: Int): ObservedHeapEquality? {
             val position = known.position
             val slot = (before - 1 downTo 0).firstOrNull { kernel.isDefEq(scope, heapType, at, changes[it].after) } ?: return null
             val write = when (val change = changes[slot]) {
@@ -238,12 +239,14 @@ internal data class HeapReadProjection(
                     }?.copy(actual = actual)
                 }
                 is CompletedProjectionChange.Allocate -> {
+                    if (known !is CompletionObject) return null
                     val old = findCompletionObject(kernel, scope, known.place, change.previousObjects) ?: return null
                     val frame = applyConstant(readPartAfterAllocation, levels, listOf(world, whole, type, change.cell,
                         change.before, reference, path, old.position, change.origin, change.value, position))
                     return preserve(read(rank, at, position), read(rank, change.before, old.position), frame, follow(change.before, old, slot))
                 }
                 is CompletedProjectionChange.SameHeap -> {
+                    if (known !is CompletionObject) return null
                     val reader = nominal ?: return null
                     val old = findCompletionObject(kernel, scope, known.place, change.previousObjects) ?: return null
                     val frame = applyConstant(readNominalFieldInEqualHeap, levels, listOf(world, type, change.before, at,
@@ -252,26 +255,32 @@ internal data class HeapReadProjection(
                 }
             }
             val target = write.target
-            val backing = target.backing
             val value = checkNotNull(target.written)
-            val sameProjection = kernel.isTypeDefEq(scope, whole, target.cellType) &&
-                kernel.isDefEq(scope, refType, reference, target.reference) &&
-                kernel.isTypeDefEq(scope, type, backing?.type ?: target.partType) &&
-                kernel.isDefEq(scope, pathType, path, backing?.path ?: target.path)
-            if (!sameProjection) {
+            val sameReceiver = kernel.isTypeDefEq(scope, whole, target.cellType) &&
+                kernel.isDefEq(scope, refType, reference, target.reference)
+            val samePart = sameReceiver && kernel.isTypeDefEq(scope, type, target.partType) &&
+                kernel.isDefEq(scope, pathType, path, target.path)
+            // An indexed update supports a direct read of that exact part
+            // as well as a read of the reconstructed parent array.
+            val backing = target.backing?.takeIf {
+                !samePart && sameReceiver && kernel.isTypeDefEq(scope, type, it.type) && kernel.isDefEq(scope, pathType, path, it.path)
+            }
+            if (!samePart && backing == null) {
                 // Indexed storage and ordinary fields can coexist in the same heap. Use
                 // the allocation directory at the write, never a comparison of source types.
                 val parent = if (nominal != null) write.parentWrite(world, rank, value) else null
                 if (nominal == null || parent == null) {
                     val other = write.receiver
-                    val apart = distinctAllocationAddresses(kernel, scope, rank, world, write.before, known, other)
-                        ?: facts().distinctAddresses(known.address, other.address) ?: return null
+                    val separated = if (known is CompletionObject && other is CompletionObject)
+                        distinctAllocationAddresses(kernel, scope, rank, world, write.before, known, other) else null
+                    val apart = separated ?: facts().distinctAddresses(known.address, other.address) ?: return null
                     val prior = read(rank, write.before, position)
                     val frame = applyConstant(keepReadAcrossUpdate, levels, listOf(world, whole, type, target.cellType,
                         target.partType, write.before, reference, target.reference, path, position, target.path, write.at,
                         value, prior, CorePrelude.eqRefl(type, prior, rank.succ()), apart))
                     return preserve(read(rank, at, position), prior, frame, follow(write.before, known, slot))
                 }
+                if (known !is CompletionObject) return null
                 val reader = nominal
                 val (writer, replacement) = parent
                 val field = writer.field

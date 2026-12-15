@@ -134,6 +134,7 @@ private val liveState = semantics.child("LiveState")
 private val liveRegistryProjection = liveState.child("table")
 private val entryMachine = semantics.child("entryMachine")
 private val entryHeapRequestCompletion = semantics.child("entryHeapRequestCompletion")
+private val withProjectedRequestExit = semantics.child("withProjectedRequestExit")
 private val entryHeapRequestExitPost = semantics.child("entryHeapRequestExitPost")
 private val withEntryHeap = semantics.child("withEntryHeap")
 private val codeKey = LName("lym.program.linking.CodeKey")
@@ -163,6 +164,7 @@ internal val effectCompletionReferences = setOf(codeSpec, machineType, hasComple
 
 internal val effectExitReferences = setOf(selectedClosureExitPostAt, exitPost, unconstrainedExitPost, returnedExitPost, raisedExitPost, invokeExit, bindFactoryExit,
     linkedAllocatedExitPostWithGrowth, linkedAllocatedCaptureExitPostWithGrowth,
+    withProjectedRequestExit, semantics.child("requestLocation"), semantics.child("RefAt"),
     linkedAllocatedExitPost, linkedAllocatedCaptureExitPost, entryHeapRequestExitPost, bindKnownDoneExitPost, bindObservedDoneExitPost,
     cleanupObservedExitCondition, continueAfterCleanupExitPost, measuredStateExitPost) +
     CompletionEdge.entries.flatMap { listOf(it.exitPost, it.exitRule) }
@@ -2088,7 +2090,7 @@ private class EffectCompletionProof(
     private fun proveRequest(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, code: EffectProofCode,
         before: CompletionState, target: RequiredCompletion, step: EffectProofStep.Request,
-        selected: Pair<LymTerm, LymTerm>? = null,
+        selected: Pair<LymTerm, LymTerm>? = null, located: ProjectedPosition? = null,
     ): LymTerm {
         val link = machine.linked ?: reject("a heap request needs a checked entry machine")
         val rank = machine.levels.first()
@@ -2144,8 +2146,27 @@ private class EffectCompletionProof(
                 return LymTerm.App(open, binders.foldRight(proof, LymTerm::Lam))
             }
         }
+        val projection = step.projection
+        val position = located ?: projection?.allocation(kernel, scope, rank, before.objects)
+        if (projection != null && position == null && machine.runProof == RunProof.Exit) {
+            // A run through this request has a typed position, even when
+            // the caller supplied no allocation witness for termination.
+            val open = applyConstant(withProjectedRequestExit, levels,
+                listOf(world, machine.errorType, step.reply, result, projection.cellType, link.table,
+                    step.operation, step.next, before.value, target.predicate, projection.reference))
+            val locate = (kernel.whnf(scope, kernel.infer(scope, open)) as LymTerm.Pi).domain as LymTerm.Pi
+            val prefix = LymTerm.App(open, LymTerm.Lam(locate.domain, bound(0)))
+            val use = (kernel.whnf(scope, kernel.infer(scope, prefix)) as LymTerm.Pi).domain as LymTerm.Pi
+            val inner = scope.extend("position", use.domain)
+            val shifted = code.weaken(1)
+            val tail = proveRequest(inner, machine.map { it.weaken(1) }, result.weaken(1), shifted,
+                before.map { it.weaken(1) }, target.map { it.weaken(1) }, shifted.checkedStep() as EffectProofStep.Request,
+                located = ProjectedPosition(projection.receiverAddress.weaken(1), bound(0)))
+            return LymTerm.App(prefix, LymTerm.Lam(use.domain, tail))
+        }
         val completed = if (binding == null) {
-            completeHeapRequest(kernel, scope, world, rank, heap, step, before.objects, trackProjectionChanges, heapAccessors::getValue)
+            completeHeapRequest(kernel, scope, world, rank, heap, step, before.objects, trackProjectionChanges,
+                heapAccessors::getValue, position)
         } else {
             val (handle, declared) = selected ?: virtualSlotAt(scope, machine, before, binding.call, binding.address)
                 .let { (slot, proof) -> slot.handle to proof }
