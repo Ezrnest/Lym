@@ -264,6 +264,7 @@ internal fun lowerPureBody(
                 MirValue.NominalUpcast(checked.source.mirIdentity(), checked.target.mirIdentity(), operand(checked.receiver))
             }
             is SirValue.Call -> {
+                function.forwardedOperand(value, scope)?.let { return operand(it) }
                 function.arrayLength(value, scope)?.let { return length(it) }
                 function.arrayTabulation(value, scope)?.let {
                     return MirValue.Tabulate(it.type.toMirType(), it.lengthType.toMirType(), operand(it.length),

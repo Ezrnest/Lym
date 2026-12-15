@@ -14,6 +14,56 @@ import lymc.elab.LogicDiagnostic
 internal class NaturalLiteralTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
 
+    @Test fun constructorPatternsInferPredecessorsOfCompactIndicesWithoutGuessing() {
+        val index = BigInteger.ONE.shiftLeft(8193)
+        val declarations = """
+            package client
+            import lym.core.*
+            public inductive class Box<n: Nat>(payload: Nat): Type
+            public fun peel<n: Nat>(x: Box<Nat.Succ(n)>): Box<n> #transparent = Box<n>(x.payload)
+            public fun first<n: Nat>(x: Box<Nat.Succ(Nat.Succ(n))>): Nat #transparent = x.payload
+            public fun same<n: Nat>(x: Box<Nat.Succ(n)>, y: Box<n>): Nat #transparent = y.payload
+            public fun constant(n: Nat): Nat #transparent = 2
+            public fun opaque<n: Nat>(x: Box<constant(n)>): Nat = x.payload
+        """.trimIndent()
+        val file = source("client/Indices.lymx", declarations + "\n" + """
+            public fun step(x: Box<$index>): Nat #transparent {
+                val before = peel(x)
+                return same(x, before)
+            }
+            public theorem exact(x: Box<$index>): peel(x) == Box<${index - BigInteger.ONE}>(x.payload) by proof {
+                @exact(refl)
+            }
+            public theorem two(x: Box<2>): first(x) == x.payload by proof { @exact(refl) }
+            public fun build<n: Nat>(x: Nat): Box<Nat.Succ(n)> = Box<Nat.Succ(n)>(x)
+            public fun viaResult(): Box<2> = build(9)
+        """.trimIndent())
+        clientSession().use { compiler ->
+            val checked = compiler.check(listOf(file), roots)
+            for (name in listOf("exact", "two")) checked.selectExport("client.$name").owner.replay(LName("client.$name"))
+            fun reject(definition: String, diagnostic: String) {
+                file.writeText(declarations + "\npublic fun bad" + definition)
+                assertContains(assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), roots) }.message.orEmpty(), diagnostic)
+            }
+            reject("(x: Box<1>): Nat = first(x)", "unresolved argument")
+            reject("(x: Box<0>): Nat { val before = peel(x); return before.payload }", "unresolved argument")
+            reject("(x: Box<2>, y: Box<2>): Nat = same(x, y)", "type mismatch")
+            reject("(x: Box<2>): Nat = opaque(x)", "unresolved argument")
+        }
+    }
+
+    @Test fun effectCallsCanInferAnIndexFromACompactSuccessor() {
+        val file = source("client/Indexed.lym", """
+            package client
+            import lym.core.*
+            public inductive class Box<n: Nat>(payload: Nat): Type
+            private fun extract<n: Nat>(x: Box<Nat.Succ(n)>): Nat #nothrow { return x.payload }
+            public fun entry(x: Box<2>): Nat #nothrow { return extract(x) }
+        """)
+        val checked = compileClient(file)
+        assertNotNull(checked.effectExecutionEntry("client.entry"))
+    }
+
     @Test fun aLongDecimalIndexMatchesItsExactValueThroughReplay() {
         val digits = BigInteger.ONE.shiftLeft(8193).add(BigInteger.ONE).toString()
         val file = source("client/Large.lymx", """

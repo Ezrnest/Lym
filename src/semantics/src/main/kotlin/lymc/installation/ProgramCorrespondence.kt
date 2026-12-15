@@ -56,6 +56,7 @@ private data class ScopedCase(
 
 private data class ValueScope(
     val context: CoreContext,
+    val erased: Boolean = false,
     val cases: List<ScopedCase> = emptyList(),
     val localBinders: Set<Int> = emptySet(),
     val localDefinitions: Map<Int, ProgramLocalDefinition> = emptyMap(),
@@ -124,6 +125,7 @@ internal class CheckedCallSite(
     val scopedArguments: ScopedRuntimeArguments? = null,
     val quotient: CheckedQuotientCall? = null,
     val importedApplication: CheckedImportedPureApplication? = null,
+    val forwardedOperand: SirValue? = null,
 )
 
 /** An ordinary argument may carry the same checked value as a captured static index. */
@@ -201,6 +203,7 @@ internal class CheckedProgramBody(
     caseFields: Map<SirCase, List<Int>>,
     indexUses: List<SirValue.IndexUse>,
     val structuralReturn: CheckedStructuralReturn?,
+    val proofProjection: Int?,
 ) {
     val calls: List<CheckedCallSite> = java.util.List.copyOf(calls)
     val runtimeCalls: Map<RuntimeValueSite<SirValue.Call>, CheckedCallSite> by lazy {
@@ -214,6 +217,29 @@ internal class CheckedProgramBody(
     val loops: Map<RuntimeValueSite<SirValue.Let>, CheckedPureLoop> = java.util.Map.copyOf(loops)
     val caseFields: Map<SirCase, List<Int>> = java.util.Map.copyOf(caseFields)
     val indexUses: List<SirValue.IndexUse> = java.util.List.copyOf(indexUses)
+}
+
+/**
+ * After checking the whole match against Core, recognize a single proof branch
+ * returning a parameter unchanged. Dependent matching can abstract a suffix of
+ * the telescope and apply the match to that suffix again. Follow only a direct
+ * parameter forwarding, never a constructor field or a computed branch.
+ */
+private fun SirFunction.proofProjection(kernel: LymKernel, context: CoreContext): Int? {
+    val applied = returned as? SirValue.Apply
+    val match = (applied?.function ?: returned) as? SirValue.Match ?: return null
+    val subject = (match.subject as? SirValue.Local)?.index ?: return null
+    val branch = match.cases.singleOrNull() ?: return null
+    val source = if (applied == null) branch.body else {
+        val function = branch.body as? SirValue.Lambda ?: return null
+        if (function.binders.size != applied.arguments.size || applied.arguments.any { it !is SirValue.Local }) return null
+        val selected = (function.body as? SirValue.Local)?.index ?: return null
+        applied.arguments.getOrNull(selected - parameterTypes.size - branch.binders.size) ?: return null
+    }
+    val index = (source as? SirValue.Local)?.index ?: return null
+    if (index !in genericParameterCount until parameterTypes.size || index in ghostParameters) return null
+    if (!kernel.isProposition(context, parameterTypes[subject].weaken(context.size - subject))) return null
+    return index - genericParameterCount
 }
 
 internal fun applicationOperands(
@@ -530,7 +556,7 @@ private fun checkProgramValueBody(
             val index = scope.sourceSlot(context.size - 1 - local.index) ?: return null
             if (index in scope.ghostBinders || index in scope.loopBinders) return null
             if (index !in 0 until root.sourceDepth && index !in scope.localBinders) return null
-            capture(index)
+            if (!scope.erased) capture(index)
             val value = if (index < genericCount) {
                 SirValue.IndexUse(index, context.lookup(local.index)?.nameHint ?: (index + 1).toString())
             } else {
@@ -566,7 +592,7 @@ private fun checkProgramValueBody(
                 if (scope.cases.any { value.index in it.hypotheses.values }) {
                     reject("SIR induction hypothesis needs its recursive field binding")
                 }
-                capture(value.index)
+                if (!scope.erased) capture(value.index)
             }
             is SirValue.IndexUse -> {
                 if (value.index !in 0 until genericCount ||
@@ -577,7 +603,7 @@ private fun checkProgramValueBody(
                 if (kernel.isErasedRuntimeBinding(scope.context, type)) {
                     reject("SIR type index used as data does not have a data type")
                 }
-                indexUses.add(value)
+                if (!scope.erased) indexUses.add(value)
             }
             is SirValue.MatchedValue -> {
                 val case = scope.cases.getOrNull(value.match)
@@ -732,10 +758,26 @@ private fun checkProgramValueBody(
                 val importedApplication = (target as? ImportedPureCall)?.let {
                     CheckedImportedPureApplication(it, scope.context, genericArguments + arguments)
                 }
-                calls.add(CheckedCallSite(value, target, scope.context.size, scope.runtimeBindings, reused, aliases,
-                    quotient = quotient, importedApplication = importedApplication))
-                for ((operand, checkedOperand) in value.arguments.zip(arguments)) {
-                    if (operand !is SirValue.Ghost) checkValue(operand, checkedOperand, scope)
+                // Preserve evaluation of every computed data operand. A bare index in an
+                // unselected position needs no runtime source, even inside a proof argument.
+                val projection = local?.body?.proofProjection?.takeIf { selected ->
+                    value.arguments.indices.all { position ->
+                        position == selected || when (value.arguments[position]) {
+                            is SirValue.Local, is SirValue.IndexUse, is SirValue.Natural, is SirValue.MatchedValue,
+                            is SirValue.TypeValue, is SirValue.Ghost, is SirValue.Proof -> true
+                            else -> !isDataOperand(scope.context, arguments[position])
+                        }
+                    }
+                }
+                if (!scope.erased) {
+                    if (projection != null) valueTypes[RuntimeValueSite(value, scope.runtimeBindings)] = kernel.infer(scope.context, term)
+                    calls.add(CheckedCallSite(value, target, scope.context.size, scope.runtimeBindings, reused, aliases,
+                        quotient = quotient, importedApplication = importedApplication, forwardedOperand = projection?.let(value.arguments::get)))
+                }
+                for ((position, operand) in value.arguments.withIndex()) {
+                    if (operand is SirValue.Ghost) continue
+                    val at = if (projection != null && position != projection) scope.copy(erased = true) else scope
+                    checkValue(operand, arguments[position], at)
                 }
             }
             is SirValue.RecursorCall -> {
@@ -914,7 +956,7 @@ private fun checkProgramValueBody(
         CheckedStructuralReturn(it, checkNotNull(subjectParameter), otherParameters, recursiveCalls, varyingIndices)
     }
     return CheckedProgramBody(calls, valueTypes, stableFields, nominalUpcasts,
-        emptyEliminationSubjects, erasedRecursions, loops, caseFields, indexUses, structural)
+        emptyEliminationSubjects, erasedRecursions, loops, caseFields, indexUses, structural, sir?.proofProjection(kernel, root.context))
 }
 
 /** Check the real callee and arguments before conversion can erase the result binding. */

@@ -515,6 +515,7 @@ class CheckedPureBodies private constructor(
                         checkValue(source, checked.receiver, actual.receiver, scope)
                     }
                     is SirValue.Call -> {
+                        source.forwardedOperand(expected, scope)?.let { return checkValue(source, it, actual, scope) }
                         source.arrayLength(expected, scope)?.let { return checkLength(it) }
                         source.arrayTabulation(expected, scope)?.let {
                             verifyType(it.callable, context)

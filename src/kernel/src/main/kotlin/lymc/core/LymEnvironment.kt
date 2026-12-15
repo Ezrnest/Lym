@@ -53,6 +53,8 @@ class LymEnvironment private constructor(
 
     fun isRegisteredInteger(inductive: LInductiveClass): Boolean = intPrimitives?.owns(inductive.recursor) == true
 
+    fun naturalConstructorForm(literal: CoreLiteral.NatValue): LymTerm? = natPrimitives?.constructorView(literal)?.rebuild()
+
     fun integerConstructorForm(literal: CoreLiteral.IntValue): LymTerm? = intPrimitives?.constructorView(literal)?.rebuild()
 
     fun registeredTextType(): LymTerm.Const? = textPrimitives?.type
