@@ -90,7 +90,9 @@ internal fun renderKotlin(
     if (convertsSize) writeSizeConversion(sharesCapacityError)
     val values = KotlinValues(owner, valueAbi, target.layouts, nominalAbi = nominalAbi, groupedEntries = groupedEntries,
         shared = shared)
-    val publicEntries = if (exportRoots) target.roots.mapTo(mutableSetOf()) { target.localAt(it).method } else emptySet()
+    val publicEntries = if (exportRoots) (target.roots + target.superExports).mapTo(mutableSetOf()) {
+        target.localAt(it).method
+    } else emptySet()
     val names = if (exportedNames.isEmpty()) null else LibraryMethodNames(values, target, groupedEntries, exportedNames)
     writeJvmMethods(target, values, nominalAbi, publicEntries, exportsLibrary = exportRoots, names = names,
         sharedHelpers = nominalAbi?.implementationMethods.orEmpty(), hasExpressionWorker = { index ->

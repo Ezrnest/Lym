@@ -501,6 +501,8 @@ Prelude 同批核验了半开窗口权限、写后读取、调用方授权与快
 
 类方法里的 `super.method(...)` 从词法父类查找方法，并以声明该方法的父类视图传递 `this`。安装时根据所属类重选允许直接调用的虚方法，再从 Core 的实参和局部定义复核接收者确实是原 `this` 的父视图。已签发的成员名用于登记和关联契约，私有工作体保留自己的名字。普通方法可以直接登记父虚方法。闭合 Core 追踪在分配虚槽时仍要求槽实现不依赖其他登记句柄，因此带 `super` 调用的非叶覆写暂不能通过该追踪入口部署。[调用登记](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramLinking.kt)
 
+JVM 发布独立库时，MIR 核验器从公开、可继承的类布局中记录本地虚方法的声明名和已核验的实现位置。发布器为这些实现生成直接调用入口，按声明名核对物理签名和库标识。实例方法与直接调用入口复用同一个方法体。调用方的 `super` 可使用该入口，普通调用仍经过虚方法表。应用程序不能把这些私有实现选为启动入口。[跨库运行回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt)
+
 MIR 在共用函数图中保留类拥有的虚槽工作体，公开静态入口仍由模块接口决定。JVM 将受检工作体生成实例方法，把本次调用的 `this` 绑定到受检接收者，并用 `invokevirtual` 调用规范槽。同一编译单元中，若虚方法同时被直接调用，JVM 生成一个静态实现，实例方法转交原接收者，直接调用也进入同一实现。库的类 ABI 记录虚方法的签名和开放性。跨 JVM 类调用所需的本库辅助方法随实现交付。 [MIR 对应核验](../../src/compiler/src/main/kotlin/lymc/translation/validation/CheckedEffectMir.kt) · [JVM 类 ABI](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/abi/JvmNominalClassSignature.kt)
 
 `val saved = view.choose` 在绑定点保留实际接收者。Core 当场选择登记句柄，调用 `saved(...)` 时使用该句柄和原接收者地址。相应的 MIR 局部槽保存对象引用，JVM 调用该对象的实例槽。对象的虚槽随分配确定，因此 JVM 局部绑定只需保存该引用。给 `view` 重新赋值后，`saved` 仍调用原对象。 [绑定对应核验](../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramCorrespondence.kt) · [捕获接收者的 MIR 核验](../../src/compiler/src/main/kotlin/lymc/translation/validation/CheckedEffectMir.kt)

@@ -107,7 +107,7 @@ public class Counter(start: Nat): Base(start) {
 }
 ```
 
-调用 `Counter(4).bump()` 时，`Base.bump` 把同一对象的 `value` 改为 5，覆写的方法返回 6。即使通过 `Base` 类型的引用调用，结果也相同。[多层覆写与父类前提回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SuperMethodJvmTest.kt)
+调用 `Counter(4).bump()` 时，`Base.bump` 把同一对象的 `value` 改为 5，覆写的方法返回 6。即使通过 `Base` 类型的引用调用，结果也相同。父类从单独发布的 JVM 库导入时，也可以这样调用。[多层覆写与父类前提回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SuperMethodJvmTest.kt)
 
 类方法中的 `super` 仅用于直接调用，不能单独作为值，也不能绑定 `super.method`。名义对象的 `as?` 动态下转不在支持范围内。见[虚方法的递归限制](08-effects-purity-termination.md#虚方法的递归限制)。
 

@@ -74,8 +74,11 @@ fun publishJvmInterfaceLibrary(
     recordJvmNames: (Map<String, Pair<String, String?>>) -> Unit = {},
 ): String {
     val identity = ArtifactIdentity.parse(interfaceSha256)
-    val symbols = input.roots.associateWith { input.program.functions[it].name }
-    val aliases = kotlinLibraryMethods(symbols.values, memberSymbols)
+    // A client subclass can call the base implementation without dispatching through its own slot.
+    // Bind that implementation to the same checked physical contract as any other direct effect call.
+    val parents = (input as? CheckedEffectMir)?.superImplementations.orEmpty().toSortedMap()
+    val symbols = input.roots.associateWith { input.program.functions[it].name } + parents
+    val aliases = kotlinLibraryMethods(symbols.values, memberSymbols + parents.values)
     val methods = symbols.mapValues { (_, symbol) -> aliases.getValue(symbol) }
     val method = methods.values.firstOrNull() ?: input.program.functions.firstOrNull()?.let {
         val owner = input.publicClasses.firstOrNull()?.owner ?: it.name
@@ -98,11 +101,11 @@ fun publishJvmInterfaceLibrary(
     }
     val target = checked.target
     val boundary = ArrayList<JvmPhysicalMethodSignature>(target.roots.size + target.externalSignatures.size)
-    val contracts = target.roots.map { index ->
+    val contracts = symbols.map { (index, symbol) ->
         val function = target.localAt(index)
         val signature = function.physicalSignature()
         boundary.add(signature)
-        physicalContract(signature, target.layouts, identity, function.sourceName, callableGroups[function.sourceName])
+        physicalContract(signature, target.layouts, identity, symbol, callableGroups[symbol])
     }
     boundary.addAll(target.externalSignatures)
     val names = exportNames(contracts.map { it.receipt })

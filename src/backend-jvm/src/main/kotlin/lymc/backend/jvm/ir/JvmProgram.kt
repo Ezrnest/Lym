@@ -15,8 +15,10 @@ internal sealed interface JvmFunctionSlot {
 class JvmProgram internal constructor(
     roots: List<Int>, slots: Map<Int, JvmFunctionSlot>, layouts: List<JvmNominalLayout> = emptyList(),
     nominalTemplates: List<JvmNominalClassTemplate> = emptyList(),
+    superExports: Set<Int> = emptySet(),
 ) {
     val roots: List<Int> = java.util.List.copyOf(roots)
+    internal val superExports: Set<Int> = java.util.Set.copyOf(superExports)
     internal val slots: Map<Int, JvmFunctionSlot> = java.util.Collections.unmodifiableMap(slots.toSortedMap().mapValues { (_, value) ->
         when (val slot: JvmFunctionSlot = value) {
             is JvmFunctionSlot.PureImport ->
@@ -37,6 +39,7 @@ class JvmProgram internal constructor(
     internal val directVirtualWorkers: Set<Int> = if (virtualWorkers.isEmpty()) emptySet() else {
         val virtualByMethod = virtualWorkers.associateBy { localAt(it).method }
         buildSet {
+            addAll(this@JvmProgram.superExports)
             for (slot in this@JvmProgram.slots.values) {
                 val function = (slot as? JvmFunctionSlot.Local)?.body ?: continue
                 for (block in function.blocks) for (instruction in block.instructions) {

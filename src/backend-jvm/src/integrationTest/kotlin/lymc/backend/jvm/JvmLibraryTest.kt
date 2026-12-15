@@ -622,6 +622,46 @@ class JvmLibraryTest {
         }
     }
 
+    @Test fun subclassCallsTheSeparatelyPublishedParentOnTheSameReceiver() {
+        val providerRoot = root.resolve("provider")
+        val provider = Files.createDirectories(providerRoot.resolve("api")).resolve("Counter.lym")
+        Files.writeString(provider, """
+            package api
+            public open class Counter(var value: Nat) {
+                public open fun bump(): Nat #nothrow {
+                    this.value = Nat.Succ(this.value)
+                    return this.value
+                }
+            }
+            public fun initial(): Nat #total = 4
+        """.trimIndent())
+        val (logic, jvm) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("api.jar"), emptyList())
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = Files.createDirectories(clientRoot.resolve("use")).resolve("Entry.lym")
+        Files.writeString(client, """
+            package use
+            import api.Counter
+            import api.initial
+            public class Child(n: Nat): Counter(n) {
+                public override fun bump(): Nat #nothrow = Nat.Succ(super.bump())
+            }
+            public fun entry(): Pair<Nat,Nat> #nothrow {
+                val receiver: Counter = Child(initial())
+                val result = receiver.bump()
+                return (result, receiver.value)
+            }
+        """.trimIndent())
+        val output = root.resolve("client.jar")
+        CompilationSession(listOf(logic)).use { compiler ->
+            val compilation = compiler.check(listOf(client), listOf(clientRoot))
+            val entry = assertNotNull(compilation.effectExecutionEntry("use.entry"))
+            val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+            compileJvmFixtureLinkInput(checked, compilation.libraryOrigins).link(listOf(jvm)).writeJar(output)
+        }
+        withJvmFixture(output) { assertEquals("(6, 5)", it.display()) }
+    }
+
     @Test fun dispatchesPublishedVirtualMethodsAfterCheckingTheirHeapPremises() {
         val providerRoot = root.resolve("provider")
         val source = Files.createDirectories(providerRoot.resolve("api")).resolve("Counter.lym")

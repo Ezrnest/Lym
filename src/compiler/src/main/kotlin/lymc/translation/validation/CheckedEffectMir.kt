@@ -77,9 +77,13 @@ class CheckedEffectMir private constructor(
     val pureBodies: CheckedPureBodies?,
     private val entryKind: EffectMirEntryKind,
     publicClasses: Set<MirNominalType> = emptySet(),
+    superImplementations: Map<Int, String> = emptyMap(),
 ) : CheckedExecutableMir {
     override val roots: List<Int> get() = program.roots
     override val publicClasses: Set<MirNominalType> = java.util.Set.copyOf(publicClasses)
+    /** Direct parent calls use the public declaration, even when the implementing worker is private.
+     * These are verified virtual bodies, never application roots or additional source declarations. */
+    val superImplementations: Map<Int, String> = java.util.Map.copyOf(superImplementations)
     val entry: MirFunction get() = program.functions[checkNotNull(roots.firstOrNull()) { "checked MIR has no callable entry" }]
 
     fun requireApplicationEntry() = require(entryKind == EffectMirEntryKind.APPLICATION) {
@@ -138,10 +142,16 @@ class CheckedEffectMir private constructor(
             val usedFunctions = mutableMapOf<String, CheckedEffectTarget>()
             val pending = ArrayDeque<CheckedEffectTarget>(effectRoots)
             val usedLayouts = mutableMapOf<MirNominalType, RuntimeNominalType>()
+            val publicOwners = publicClasses.mapTo(linkedSetOf(), RuntimeNominalType::mirIdentity)
+            val superImplementations = linkedMapOf<Int, String>()
             fun checkLayout(type: RuntimeNominalType, rejectLayout: (String) -> Nothing) {
-                checkNominalLayout(type, layouts, usedLayouts, followVirtual = { index, worker ->
+                checkNominalLayout(type, layouts, usedLayouts, followVirtual = { index, worker, member ->
                     if (candidate.functions.getOrNull(index)?.name != worker.sir.name.value) {
                         rejectLayout("changed worker for virtual slot of '${type.name}'")
+                    }
+                    val owner = member.owner.mirIdentity()
+                    if (owner in publicOwners && layouts.getValue(owner).open) {
+                        superImplementations[index] = member.method.value
                     }
                     pending.addLast(worker)
                 }, reject = rejectLayout)
@@ -168,7 +178,7 @@ class CheckedEffectMir private constructor(
             }
             if (layouts.keys != usedLayouts.keys) reject("added unused nominal layouts")
             return CheckedEffectMir(candidate.projectEffectState(), pure.takeIf { pureFunctions.isNotEmpty() }, kind,
-                publicClasses.mapTo(linkedSetOf(), RuntimeNominalType::mirIdentity))
+                publicOwners, superImplementations)
         }
 
         private fun verifyFunction(
