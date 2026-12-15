@@ -22,7 +22,7 @@ class LogicPendingDeclaration(val dependency: LName, span: SourceSpan) :
 
 enum class ReceiverMemberKind {
     NOMINAL_METHOD, EXTENSION_FUNCTION, EXTENSION_PROPERTY,
-    DERIVED_FUNCTION, DERIVED_PROPERTY, DERIVED_THEOREM,
+    DERIVED_FUNCTION, DERIVED_PROPERTY, DERIVED_THEOREM, NOMINAL_PROPERTY,
 }
 
 data class ReceiverMember(
@@ -30,7 +30,9 @@ data class ReceiverMember(
 ) {
     val derived get() = kind == ReceiverMemberKind.DERIVED_FUNCTION || kind == ReceiverMemberKind.DERIVED_PROPERTY ||
         kind == ReceiverMemberKind.DERIVED_THEOREM
-    val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY || kind == ReceiverMemberKind.DERIVED_PROPERTY
+    val nominal get() = kind == ReceiverMemberKind.NOMINAL_METHOD || kind == ReceiverMemberKind.NOMINAL_PROPERTY
+    val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY || kind == ReceiverMemberKind.DERIVED_PROPERTY ||
+        kind == ReceiverMemberKind.NOMINAL_PROPERTY
 }
 
 /** Separate the source namespaces even if a token, member and lexical name are spelled alike. */
@@ -427,7 +429,9 @@ private fun logicSymbols(
                 val function = nominalMethodDeclaration(decl, method)
                 add(LogicSymbol(function.name, name.child(method.name), function.visibility,
                     implicitParameters = function.typeParams.size,
-                    member = ReceiverMember(method.declaration.params.size, ReceiverMemberKind.NOMINAL_METHOD, method.nominalKind()),
+                    member = ReceiverMember(method.declaration.params.size,
+                        if (method.isGetter) ReceiverMemberKind.NOMINAL_PROPERTY else ReceiverMemberKind.NOMINAL_METHOD,
+                        method.nominalKind()),
                     parameterNames = function.typeParams.map { it.name } + function.params.map { it.name },
                     sourceShape = function.declarationShape(scope, program), finalRequirementNames = function.finalRequirementNames))
             }

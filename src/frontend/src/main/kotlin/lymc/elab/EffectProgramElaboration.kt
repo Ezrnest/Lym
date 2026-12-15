@@ -1449,7 +1449,11 @@ internal fun elaborateEffectBody(
             terms.virtualEffectMember(member, receiver, scope.context)?.let {
                 EffectInvocation.Virtual(it, member.target, call.args)
             } ?: terms.nominalEffectMember(member, receiver, scope.context, pendingCalls)?.let {
-                EffectInvocation.Named(it, listOf(member.target) + call.args)
+                if (terms.isGetter(it.name)) {
+                    if (call.args.isEmpty()) throw LogicDiagnostic(member.span,
+                        "read computed property '${member.name}' without parentheses")
+                    null // Application consumes the selected value, not the getter worker.
+                } else EffectInvocation.Named(it, listOf(member.target) + call.args)
             }
 
         fun callCandidates(expression: Expr): List<CallCandidate> {
@@ -3328,6 +3332,16 @@ internal fun elaborateEffectBody(
                 return reply()
             }
             val hinted = expected?.weaken(scope.bindings.size - depth)
+            if (terms.hasGetter(selection.name)) {
+                val getter = terms.nominalEffectMember(selection, receiverType, scope.context, pendingCalls)
+                if (getter != null && terms.isGetter(getter.name)) {
+                    // Reuse the evaluated receiver, including its identity and current heap version.
+                    val alias = Expr.Name("\$memberReceiver${receiver.operand.index}", selection.target.span)
+                    scope = scope.withAlias(alias.value, receiver.term)
+                    val read = Expr.Call(selection.copy(target = alias), emptyList(), selection.span)
+                    return invoke(read, listOf(EffectInvocation.Named(getter, listOf(alias))), hinted, binding)
+                }
+            }
             val receiverContext = scope.context
             val property = terms.programEvaluatedRead(
                 selection, receiver.value(), receiverType, receiver.pureArgument(), scope, hinted, callEvaluation,
@@ -3689,7 +3703,8 @@ internal fun elaborateEffectBody(
             fun target(type: LymTerm): EffectCallSignature? {
                 if (terms.virtualEffectMember(selection, type, scope.context) != null) return null
                 val signature = terms.nominalEffectMember(selection, type, scope.context, pendingCalls) ?: return null
-                return signature.takeIf { it.returnType.maxLooseBVarIndex >= 0 && it.arguments.typeParameters.isEmpty() }
+                return signature.takeIf { !terms.isGetter(it.name) && it.returnType.maxLooseBVarIndex >= 0 &&
+                    it.arguments.typeParameters.isEmpty() }
             }
             val known = declaredResult(selection.target, ::callCandidates)
             val selected = if (known == null) null else target(known) ?: return null
@@ -5552,8 +5567,16 @@ internal fun elaborateEffectBody(
                     if (call?.let { arraySlotRequest(it, statement.target) } == null) {
                         val target = statement.target
                         val receiver = evaluateOperand(target.target, null)
-                        val member = checkedField(scope, receiver.term, target.name)
-                            ?: throw LogicDiagnostic(target.span, "no checked nominal field '${target.name}' on the receiver type")
+                        val member = checkedField(scope, receiver.term, target.name) ?: run {
+                            if (terms.hasGetter(target.name)) {
+                                val type = kernel.infer(scope.context, receiver.term)
+                                if (terms.nominalEffectMember(target, type, scope.context, pendingCalls)?.let { terms.isGetter(it.name) } == true ||
+                                    terms.hasOrdinaryNominalMember(target, type, scope)) {
+                                    throw LogicDiagnostic(target.span, "computed property '${target.name}' is read-only")
+                                }
+                            }
+                            throw LogicDiagnostic(target.span, "no checked nominal field '${target.name}' on the receiver type")
+                        }
                         val before = scope.bindings.size
                         val value = valueOperand(statement.value, member.type, CheckedLocal::pureArgument)
                         val added = scope.bindings.size - before

@@ -915,6 +915,18 @@ internal class LogicTerms(
         return names
     }
 
+    /** Receiver syntax is a source contract, independent of the worker's zero-argument ABI. */
+    fun isGetter(name: LName): Boolean {
+        val member = sourceBindings[name]?.member ?: return false
+        if (!member.nominal) return false
+        // Changing a method into a getter invalidates cached access even if the worker type is unchanged.
+        if (reads != null) receiverCandidates(name.value.substringAfterLast('.'), 0, property = true)
+        return member.property
+    }
+
+    fun hasGetter(spelling: String): Boolean =
+        receiverNames[spelling].orEmpty().any { it.member?.kind == ReceiverMemberKind.NOMINAL_PROPERTY }
+
     private fun rejectVirtualCall(name: LName, span: SourceSpan): Nothing =
         throw LogicDiagnostic(span, "virtual member '$name' needs checked receiver dispatch")
 
@@ -2031,6 +2043,15 @@ internal class LogicTerms(
                 return applyChecked(kernel, scope.context, LymTerm.App(stable.accessor, value), generics)
             }
             nominalTypeHead(receiverType)?.let { checkNominalCall(it.name, field, span) }
+            if (hasGetter(field)) lookupPureNominalMember(scope, receiverType, field, span)?.takeIf { isGetter(it.name) }?.let {
+                observeLookup(field, span, listOf(it.name))
+                val owner = List(it.ownerParameterCount) { LogicArgument(span, null) }
+                val argument = receiver.copy(build = { type -> logicalView(scope, value, type, span) })
+                return withinCall {
+                    namedApplication(it.name, field, levels, owner + generics, listOf(argument), scope, span, expected,
+                        valueCall = true)
+                }
+            }
         }
         val candidates = receiverCandidates(field, 0, property = true)
         observeLookup(field, span, candidates)
@@ -2065,6 +2086,12 @@ internal class LogicTerms(
             }
         }?.let { (value, method) ->
             rejectNamedArguments(labels, span)
+            if (isGetter(method.name)) {
+                rejectUsing(using)
+                if (args.isEmpty()) throw LogicDiagnostic(span, "read computed property '$member' without parentheses")
+                val getter = logicalRead(receiver.copy(build = { value }), member, scope, span, levels = levels, generics = generics)
+                return applyChecked(kernel, scope.context, logicalCallable(scope, getter, span), args)
+            }
             onLookup(member, span, listOf(method.name))
             val ownerArguments = List(method.ownerParameterCount) { LogicArgument(span, null) }
             val argument = receiver.copy(build = { type -> logicalView(scope, value, type, span) })
@@ -4179,9 +4206,21 @@ internal class LogicTerms(
     private fun programStoredProperty(
         scope: LogicScope, field: Expr.Field, receiver: PureValue, receiverType: LymTerm, logicalReceiver: PureValue,
         expected: LymTerm?, evaluation: ProgramCallEvaluation? = null,
-    ): Pair<PureValue, LymTerm?>? =
-        programRecordField(scope, logicalReceiver, receiverType, field, expected, evaluation)?.let { it to null }
-            ?: programStableField(scope, receiver, receiverType, field)
+    ): Pair<PureValue, LymTerm?>? {
+        programRecordField(scope, logicalReceiver, receiverType, field, expected, evaluation)?.let { return it to null }
+        programStableField(scope, receiver, receiverType, field)?.let { return it }
+        if (!hasGetter(field.name)) return null
+        val getter = lookupPureNominalMember(scope, receiverType, field.name, field.span)?.takeIf { isGetter(it.name) } ?: return null
+        onLookup(field.name, field.span, listOf(getter.name))
+        val argument = ProgramOperand(field.target.span) { type ->
+            val view = programView(scope, receiver, type, field.target.span, evaluation)
+            if (view == null) logicalReceiver else evaluation?.retain?.invoke(view, field.target.span) ?: view
+        }
+        return withinCall {
+            programNamedApplication(getter.name, field.name, null, listOf(argument), field.span, scope, expected,
+                explicitCall = true, inferredOwnerArguments = getter.ownerParameterCount)
+        } to null
+    }
 
     private fun programExtensionProperty(
         field: Expr.Field, applied: Expr.TypeApply?, scope: LogicScope, expected: LymTerm?, argument: ProgramOperand,
@@ -4484,6 +4523,11 @@ internal class LogicTerms(
             }
             if (method != null) {
                 rejectNamedArguments(labels, span)
+                if (isGetter(method.name)) {
+                    rejectUsing(using)
+                    if (operands.isEmpty()) throw LogicDiagnostic(span, "read computed property '${base.name}' without parentheses")
+                    return programApply(Expr.Call(callee, arguments, span), scope, genericCount, callEvaluation)
+                }
                 onLookup(base.name, span, listOf(method.name))
                 val receiver = nominal?.first?.let { value ->
                     ProgramOperand(argument.span, source = target) { type -> programView(scope, value, type, argument.span) ?: value }

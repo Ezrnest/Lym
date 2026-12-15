@@ -213,6 +213,18 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, 
                 "context parameters of '${symbol.name}' differ from its theorem signature")
         }
         val signature = module.effectInterfaceOf(symbol.name) ?: module.localEffectDeclarationInterface(symbol.name)
+        if (symbol.member?.kind == ReceiverMemberKind.NOMINAL_PROPERTY) {
+            val owner = symbol.name.value.substringBeforeLast('.', "")
+            val checked = signature?.callSignature ?: module.programSignatureOf(symbol.name)
+            format(owner.isNotEmpty() && symbol.member == ReceiverMember(0, ReceiverMemberKind.NOMINAL_PROPERTY) &&
+                symbol.parameterGroupSizes.isEmpty() && symbol.parameterNames?.size == symbol.implicitParameters + 1 &&
+                (signature == null || signature.access?.modifies?.isEmpty() == true) &&
+                (surface == null || checked != null &&
+                    checked.genericParameterCount == symbol.implicitParameters &&
+                    checked.authoredParameterCount == symbol.implicitParameters + 1 &&
+                    module.nominalClassOf(LName(owner))?.typeParameters?.size == symbol.implicitParameters),
+                "invalid read-only computed property '${symbol.name}'")
+        }
         if (signature == null) {
             format(!symbol.effectGroupWorker, "missing checked effect worker for '${symbol.name}'")
             continue
@@ -286,7 +298,11 @@ internal fun matchesNominalMembers(candidate: DeclarationCandidate, slot: List<L
             member.exported == (symbol.visibility == Visibility.PUBLIC) &&
                 symbol.visibility <= owner.visibility && symbol.visibility != Visibility.PROTECTED &&
                 (symbol.visibility != Visibility.PRIVATE || owner.visibility == Visibility.PRIVATE) &&
-                symbol.member == ReceiverMember(member.valueParameterCount - 1, ReceiverMemberKind.NOMINAL_METHOD, candidateMember.kind) &&
+                (symbol.member == ReceiverMember(member.valueParameterCount - 1, ReceiverMemberKind.NOMINAL_METHOD, candidateMember.kind) ||
+                    symbol.member == ReceiverMember(0, ReceiverMemberKind.NOMINAL_PROPERTY) &&
+                    !candidateMember.kind.virtual && member.valueParameterCount == 1 &&
+                    member.genericParameterCount == owner.implicitParameters &&
+                    (member !is DeclarationCandidate.EffectProgram || member.access?.modifies?.isEmpty() == true)) &&
                 symbol.implicitParameters == member.genericParameterCount
         }
 }
