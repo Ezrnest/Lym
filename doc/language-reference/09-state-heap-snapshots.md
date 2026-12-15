@@ -89,7 +89,9 @@ public class Vault(private var value: Nat) {
 
 取值器的结果类型写在属性名后。唯一的参数组 `get()` 必须为空。其后可写与方法相同的读集、前后条件、终止和异常保证。程序取值器缺省带有 `#modifies {}`，不能声明非空写集、`#modifies *` 或 `#effects`。读取方仍须满足取值器的读权限和前提。依赖可变状态时，可在规格中使用下面的逻辑属性描述观察结果。满足 `#total` 的取值器也可用于逻辑表达式。
 
-属性名不能与本类的字段重名。属性不能赋值，也不能通过给 `var` 或 `ghost val` 添加取值器来声明。普通方法依然需要按原来的参数组调用。若 `box.current` 的值是自然数，`box.current()` 会报错。若 `box.transform` 是函数值，`box.transform(x)` 将其应用于 `x`。[跨库访问、只读边界和单次求值测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ComputedPropertyTest.kt)
+属性名不能与本类的字段重名。属性不能赋值，也不能通过给 `var` 或 `ghost val` 添加取值器来声明。普通方法依然需要按原来的参数组调用。若 `box.current` 的值是自然数，`box.current()` 会报错。若 `box.transform` 是函数值，`box.transform(x)` 会先读取属性，再求值 `x`，最后应用刚取得的函数。
+
+取值器返回[程序回调](08-effects-purity-termination.md#回调签名与异常上界)时，调用方还需要该次返回所携带的回调证据。例如，取值器可以转发已核验工厂创建的零参数回调。`box.next()` 此时调用的是读到的回调。直接返回从构造参数保存的函数值，虽然可以读取，但仅凭字段类型不能为取值器建立返回回调的证据。先把属性值存入局部变量也须满足同一要求。[跨库访问、只读边界和单次求值测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ComputedPropertyTest.kt)
 
 ### 随堆变化的逻辑属性
 
@@ -303,7 +305,9 @@ public class Counter(start: Nat): Base(start) {
 
 调用 `Counter(4).bump()` 时，`Base.bump` 把同一对象的 `value` 改为 5，覆写的方法返回 6。即使通过 `Base` 类型的引用调用，结果也相同。父类从单独发布的 JVM 库导入时，也可以这样调用。[多层覆写与父类前提回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SuperMethodJvmTest.kt)
 
-类方法中的 `super` 仅用于直接调用，不能单独作为值，也不能绑定 `super.method`。名义对象的 `as?` 动态下转不在支持范围内。见[虚方法的递归限制](08-effects-purity-termination.md#虚方法的递归限制)。
+`super.size` 按同一查找规则读取父类的计算属性。若取得的是数值，写成 `super.size()` 会报错。若取得的是函数，`super.transform(x)` 调用取得的函数。两种写法都保留当前对象的身份和取值器的契约。
+
+类方法中的 `super` 仅用于直接调用父类方法和读取父类计算属性，不能单独作为值，也不能绑定普通方法 `super.method`。名义对象的 `as?` 动态下转不在支持范围内。见[虚方法的递归限制](08-effects-purity-termination.md#虚方法的递归限制)。
 
 ### 引用协议与身份
 
