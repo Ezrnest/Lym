@@ -72,18 +72,103 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
         }
     }
 
-    @Test fun indexedMotiveSubstitutionKeepsTheRecursiveCallForRuleInference() {
-        val provider = listOf("Frame", "Transfer", "History").map { file ->
+    private fun frameWith(extra: String): LogicLibraryInput {
+        val provider = listOf("Frame", "Transfer", extra).map { file ->
             val name = "frame/$file.lymx"
             source(name, indexed.resolve(name).readText())
         }
         val archive = root.resolve("frame.lymlib")
         val issued = CompilationSession().use { it.publishInterface(provider, roots, archive, "frame") }
         provider.forEach(Files::delete)
+        return LogicLibraryInput(archive, issued.sha256)
+    }
+
+    @Test fun mutualInductionAbstractsBothCompoundIndicesBeforeRemovingTheFields() {
+        val tactics = "companions/Induct.lymx"
+        val inputs = listOf(publish(tactics, formal.resolve("provider/$tactics").readText()), frameWith("Conversation"))
+        val path = "client/Conversation.lymx"
+        val text = indexed.resolve(path).readText()
+        val file = source(path, text)
+        CompilationSession(inputs).use { session ->
+            val log = LogicObservations(recordTactics = true)
+            val checked = session.inspect(listOf(file), roots, log)
+            for (name in listOf("restored", "planned", "selected", "higher")) {
+                val target = LName("client.$name")
+                val proof = checked.selectExport(target.value).owner.replayDependencies(target)
+                assertEquals(emptySet(), proof.axioms)
+                val pending = if (name == "restored") setOf(LName("frame.mapAppend"), LName("frame.mapReply")) else emptySet()
+                assertEquals(pending, proof.opaqueTheorems)
+            }
+            val trace = checkNotNull(log.tacticTrace).single { it.tactic == "simplifyInduction" }
+            assertEquals(listOf("frame.Conversation.append", "frame.Message.reply"),
+                trace.events.filter { it.operation == "simp" }.map { it.branch })
+            assertEquals(5, trace.events.count { it.operation == "refl" })
+            val selected = checkNotNull(log.tacticTrace).single { it.tactic == "selectCases" }
+            assertEquals(listOf("frame.Message.reply"),
+                selected.events.filter { it.operation == "refl" }.map { it.branch })
+            fun reject(before: String, after: String, reason: String) {
+                file.writeText(text.replaceFirst(before, after))
+                val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+                assertContains(error.message.orEmpty(), reason)
+            }
+            val hypothesis = "mapMessage(keep<A>, entry) == entry"
+            for (captured in listOf("prior", "k", "i", "j")) {
+                reject(hypothesis, "$captured == $captured", "depends on a different constructor field")
+            }
+            reject("@rewrite(incoming)", "@rewrite(earlier)", "pattern did not match")
+            reject("case Message.sent(i, j, x, y) => @exact(refl)", "", "missing constructor case 'frame.Message.sent'")
+            reject("Header.pair(left, right), Direction.receive(left, right)>): Piece",
+                "Header.pair(left, right), Direction.send(left, right)>): Piece", "missing constructor case 'frame.Message.sent'")
+            reject("y, quoted) => y", "y, quoted) => x", "type mismatch")
+            file.writeText(text)
+            session.check(listOf(file), roots)
+        }
+    }
+
+    @Test fun abstractingAnIndexUnderABinderDoesNotPickBetweenIdenticalSlots() {
+        val text = """
+            package slots
+            import lym.core.*
+
+            mutual {
+                public inductive class Box: Type {
+                    case wrap<k: Nat>(item: Cell<Nat.Succ(k), 0>): Box
+                }
+                public inductive class Cell<i: Nat, j: Nat>: Type {
+                    case stop: Cell<1, 0>
+                    case next(box: Box): Cell<0, 1>
+                }
+            }
+
+            public theorem enclosed(box: Box, P: Prop, ok: P): P by proof {
+                @induct(box) {
+                    case Box.wrap(k, item) with inside: (other: Nat) -> item == item => @exact(ok)
+                    case Cell.stop => {
+                        @intro(n)
+                        @exact(refl)
+                    }
+                    case Cell.next(b) with earlier => {
+                        @intro(n)
+                        @exact(refl)
+                    }
+                }
+            }
+        """.trimIndent()
+        val file = source("slots/Types.lymx", text)
+        clientSession().use { session ->
+            session.check(listOf(file), roots)
+            file.writeText(text.replace("Cell<Nat.Succ(k), 0>", "Cell<Nat.Succ(k), Nat.Succ(k)>"))
+            val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), roots) }
+            assertContains(error.message.orEmpty(), "depends on a different constructor field")
+        }
+    }
+
+    @Test fun indexedMotiveSubstitutionKeepsTheRecursiveCallForRuleInference() {
+        val library = frameWith("History")
         val name = "client/History.lymx"
         val text = indexed.resolve(name).readText()
         val file = source(name, text)
-        CompilationSession(listOf(LogicLibraryInput(archive, issued.sha256))).use { session ->
+        CompilationSession(listOf(library)).use { session ->
             fun checkRule(rule: String) {
                 file.writeText(text.replace("recordMap(f, event, prior)", rule))
                 val checked = session.check(listOf(file), roots)

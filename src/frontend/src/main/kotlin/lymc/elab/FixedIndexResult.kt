@@ -19,6 +19,12 @@ import lymc.core.weaken
 
 internal data class FixedIndexResult(val body: LymTerm, val proofs: List<LymTerm>)
 
+/** An occurrence shared by two slots cannot determine which fresh index it denotes. */
+internal fun List<LymTerm>.uniqueIndexSlots(generalized: Collection<Int>): List<Int> =
+    indices.filter { i ->
+        (this[i] !is LymTerm.BVar || i in generalized) && indices.none { j -> i != j && this[i].sameStructure(this[j]) }
+    }
+
 /** The result is checked in the telescope of fresh indices followed by the subject.
  * Each extra premise has a reflexive witness at the original call site. */
 internal class FixedIndexMotive(
@@ -31,10 +37,7 @@ internal class FixedIndexMotive(
     private val visible: (LName) -> Boolean,
 ) {
     private val arity = written.size + 1
-    private val unique = written.indices.filter { i ->
-        (written[i] !is LymTerm.BVar || i in generalized) &&
-            written.indices.none { j -> i != j && written[i].sameStructure(written[j]) }
-    }
+    private val unique = written.uniqueIndexSlots(generalized)
 
     fun build(scope: CoreContext, binders: List<CoreBinding>): FixedIndexResult? {
         check(scope.size == outer.size + arity && binders.size == arity)

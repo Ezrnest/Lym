@@ -74,11 +74,15 @@ internal fun LymTerm.substitute(index: Int, replacement: LymTerm, depth: Int = 0
 }
 
 /** Strengthen a term to the enclosing scope if it does not depend on any removed binder. */
-fun LymTerm.withoutInnerBinders(count: Int): LymTerm? {
-    require(count >= 0)
-    if (count == 0 || maxLooseBVarIndex < 0) return this
-    if ((0 until minOf(count, maxLooseBVarIndex + 1)).any { usesOuterBinder(it) }) return null
-    return shift(-count, count)
+fun LymTerm.withoutInnerBinders(count: Int): LymTerm? = withoutBinders(count, under = 0)
+
+/** Undo weakening beneath retained binders, only if no removed variable occurs. */
+fun LymTerm.withoutBinders(count: Int, under: Int): LymTerm? {
+    require(count >= 0 && under >= 0 && count <= Int.MAX_VALUE - under)
+    if (count == 0 || maxLooseBVarIndex < under) return this
+    val end = under + count
+    if ((under..minOf(end - 1, maxLooseBVarIndex)).any { usesOuterBinder(it) }) return null
+    return shift(-count, end)
 }
 
 /** Drop unused let binders while keeping shared subterms and original nodes wherever possible. */

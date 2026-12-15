@@ -393,6 +393,16 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [程序核对](../../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)拒绝换族、改成同类型的另一构造器、交换两个同类型字段和漏字段。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/TopLevelValueTest.kt)覆盖私有构造器和逻辑字段的限制。[JVM 执行](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)把带固定索引的构造器、列表构造器和后继分别存为函数值。两个字段实参依次将同一计数器加一，后一个值再取后继。初值 0 和 7 分别得到 `([1, 3], 2)` 和 `([8, 10], 9)`。
 
+客户后来还直接调用了提供方未标类型的 `tagPiece = Piece.at<Nat>`。分别将客户自有的 `numbered` 和导入的 `tagPiece` 拆成两次调用，安装版都报告第一组需要两个实参。此时运行历史程序需要同一发布的 `relabel` 和 `tagPiece`。只提供一项时链接指出缺少的另一项，同一逻辑接口的两份独立实现包也不能拼接。提供一份同时导出这两项的实现包，移走所有输入文件后，两例输出与上文相同。
+
+### 对话与消息的互归纳
+
+[提供方](../../../tests/installed-toolchain/indexed/frame/Conversation.lymx)用 `Conversation<A, n>` 保存恰好 `n` 条收到的消息。一条回复可以引用另一段对话。消息的阶段决定帧头类型，阶段和帧头共同决定方向类型。两个映射函数把数据从 `A : Type u` 换为 `B : Type v`，映射每个分片时保留它的编号。提供方用两族共用的消去器和反身性证明追加对话和引用对话的展开方程。这两项是逻辑计算。
+
+[客户](../../../tests/installed-toolchain/indexed/client/Conversation.lymx)用手写归纳证明恒等映射还原整段对话。`append` 同时取得先前对话和当前消息的假设，后者涉及[完整的帧头与方向](../../implementation/dependent-constructor-indices.md#互归纳中的伴随动机)。`reply` 的假设回到引用的对话。[独立策略](../../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)显式传入消息动机，生成五个分支，在追加时改写两次、回复时一次。另对固定接收方向的消息证明先映射再取第二片等于先取第二片再映射，分类只生成回复分支。只取编号代替完整索引、使用另一条假设、遗漏发送分支、调换方向和取错分片均被拒绝。
+
+安装版 `--case conversation --case shapes --case transfers --profile --jobs 3` 共 53.67 秒。移走源码、接口和缓存后，35,368 字节的 `client.restored` 仅缺 `frame.mapAppend` 和 `frame.mapReply`。补入前一份 17,372 字节的证明后只缺后一份，再补入 17,387 字节的证明，完整复核用时 2.36 秒。`client.planned` 的 37,113 字节附件可独立复核，用时 2.35 秒。选取分片和以 `Type` 为载荷的两个证明均单独复核，六份附件均无公理依赖。
+
 ### 良基递归的展开方程
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。

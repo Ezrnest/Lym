@@ -4,6 +4,7 @@ import lymc.core.CoreBinding
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
+import lymc.core.CoreOccurrenceSpecialization
 import lymc.core.CorePrelude
 import lymc.core.CoreRecursor
 import lymc.core.CoreRecursorCase
@@ -20,6 +21,7 @@ import lymc.core.normalize
 import lymc.core.prop
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
+import lymc.core.withoutBinders
 import lymc.core.withoutInnerBinders
 import lymc.elab.proof.Equality
 import lymc.elab.proof.ProofGoal
@@ -578,26 +580,33 @@ internal class LogicElimination(
         val indices = arguments.drop(family.family.parameterCount)
         val actual = family.copy(parameters = params, indices = indices)
         val motiveScope = bindMotive(outer, family, List(family.family.indexCount + 1) { null }, annotation.span)
-        val replacements = actual.indexBinders(local.bindings.size, local::localPosition)
-            .mapValuesTo(mutableMapOf()) { (_, offset) -> outerDepth + offset }
-        replacements[fieldPosition] = motiveScope.bindings.lastIndex
         val stated = elaborate(annotation, local, prop())
-        val argumentsInMotive = List(local.bindings.size) { position ->
-            val destination = replacements[position] ?: position.takeIf { it < outerDepth }
-            if (destination == null && stated.usesOuterBinder(local.bindings.lastIndex - position)) {
-                throw LogicDiagnostic(annotation.span, "induction hypothesis depends on a different constructor field")
+        val arity = indices.size + 1
+        val fields = local.bindings.size - outerDepth
+        // Preserve an already well-typed motive that only generalizes individual variables.
+        // Otherwise abstract complete index expressions together, before dropping the
+        // constructor fields. A later index may mention fields of an earlier one.
+        val direct = actual.indexBinders(local.bindings.size, local::localPosition).values.toList()
+        val telescope = motiveScope.bindings.drop(outerDepth)
+        val generalized = actual.indexBinders(local.bindings.size, local::localPosition, telescope)
+        val joint = indices.uniqueIndexSlots(generalized.values)
+        for (slots in listOf(direct, joint).distinct()) {
+            val replacements = buildList {
+                add(field to bound(0))
+                for (offset in slots) add(indices[offset] to bound(indices.size - offset))
             }
-            bound(destination?.let { motiveScope.bindings.lastIndex - it } ?: 0)
+            val abstracted = CoreOccurrenceSpecialization(replacements, arity)(stated)
+            val result = abstracted.withoutBinders(fields, under = arity) ?: continue
+            try {
+                kernel.checkTerm(motiveScope.context, result, prop())
+                return motiveScope.lambda(result, outerDepth)
+            } catch (error: CoreKernelException) {
+                if (error.missingDeclaration != null) throw error
+                if (slots == joint) throw LogicDiagnostic(annotation.span,
+                    "cannot abstract a motive over the recursive field and its indices: ${error.message}")
+            }
         }
-        val result = stated.instantiateArguments(argumentsInMotive)
-        try {
-            kernel.checkTerm(motiveScope.context, result, prop())
-        } catch (error: CoreKernelException) {
-            if (error.missingDeclaration != null) throw error
-            throw LogicDiagnostic(annotation.span,
-                "cannot abstract a motive over the recursive field and its indices: ${error.message}")
-        }
-        return motiveScope.lambda(result, outerDepth)
+        throw LogicDiagnostic(annotation.span, "induction hypothesis depends on a different constructor field")
     }
 
     fun tacticCases(

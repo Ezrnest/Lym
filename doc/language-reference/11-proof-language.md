@@ -126,6 +126,8 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 
 `@induct(subject)` 从当前目标构造主归纳动机。互归纳和嵌套归纳的分支覆盖受检消去器中的各族及容器。目标独立于主归纳对象及其索引时，可以作为其他族的常值动机。要推导依赖型的伴随动机，在对应分支用 `with hypothesis: proposition` 标出递归字段的归纳结论。定型器从该命题抽象出实际递归字段和可泛化的索引。多个标注指定同一个动机时，它们须定义相等。
 
+[对话与消息](../../tests/installed-toolchain/indexed/client/Conversation.lymx)相互引用。对话中的 `entry` 只可能是接收方向的消息。标注 `with earlier, incoming: mapMessage(keep<A>, entry) == entry` 时，`entry` 的类型含 `Header.pair(i, j)` 和 `Direction.receive(i, j)`。两项可作为完整索引抽象，得到对任意阶段、帧头、方向和消息的命题。单独写 `j == j` 仍依赖当前构造器的字段，不能当作伴随动机。[分支中的索引](../implementation/dependent-constructor-indices.md#互归纳中的伴随动机)
+
 在[固定索引的互归纳](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)中，`Left<1>` 可省略只给出 `Left<0>` 的分支。伴随族 `Right` 的分支仍须覆盖。若其中有一个递归字段 `tail : Left<k>`，相应假设的类型为 `Eq<Nat, k, 1> -> L(k, tail)`。从伴随族回到左族不能省掉这个前提。若手写归纳给出主族的全部分支，则仍可对所有索引证明一个更强的结论。
 
 [树的 `mapSize` 证明](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)要同时说明两件事。映射保持树的大小，也保持孩子列表中各棵树的大小之和。

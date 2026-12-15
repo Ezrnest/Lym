@@ -17,7 +17,8 @@ from check_library_changes import (
     ring_reads_case, solve_case,
 )
 from check_structure_proofs import category_case, context_case, subgroup_case, unit_rules_case
-from check_tactic_traces import (check_dependent, check_frames, check_grid, check_grouped, check_images, check_indexed, check_levels,
+from check_tactic_traces import (check_conversation, check_dependent, check_frames, check_grid, check_grouped, check_images,
+                                 check_indexed, check_levels,
                                  check_polynomial, check_repeated, check_retry,
                                  check_schedule, check_search, check_shapes, check_simplification, check_transfers)
 
@@ -40,7 +41,7 @@ IMPLEMENTATIONS = TESTS / "installed-toolchain/worker-evidence"
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
                provider_control=None, theorem_axiom="", variants=(), independent=(), inspect_client=None,
-               additional_proofs=(), profile=False):
+               additional_proofs=(), independent_root=None, profile=False):
     package = {theorem_axiom} if theorem_axiom else set()
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
         audit = ProofAudit(checker, record, Path(temporary), profile=profile)
@@ -48,7 +49,7 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
         with audit.issue() as issuer:
             # Independent packages cannot import each other, even implicitly through a shared source root.
             for other, source, *proofs in independent:
-                inputs, identity = issuer.publish(other, provider_root, [source], f"publish_{other}")
+                inputs, identity = issuer.publish(other, independent_root or provider_root, [source], f"publish_{other}")
                 for name in proofs:
                     issuer.export(name, inputs, identity)
                     supplements[name] = identity
@@ -867,6 +868,12 @@ CASES = {
         variants=(("symbolic", "client.symbolic"), ("guarded", "client.guarded"), ("concrete", "client.concrete")),
         provider_root=LEVELS, client_root=LEVELS, inspect_client=check_levels,
         independent=(("inspect", "inspect/Reverse.lymx"),)),
+    "conversation": example("frame", ["frame/Frame.lymx", "frame/Transfer.lymx", "frame/Conversation.lymx"],
+        "client/Conversation.lymx", "frame.mapAppend", "client.restored",
+        additional_proofs=(("frame.mapReply", ()),),
+        controls=(("planned", "client.planned"), ("selected", "client.selected"), ("higher", "client.higher")),
+        independent_root=FORMALIZATION / "provider", independent=(("companions", "companions/Induct.lymx"),),
+        provider_root=INDEXED, client_root=INDEXED, inspect_client=check_conversation),
     "history": example("frame", ["frame/Frame.lymx", "frame/Transfer.lymx", "frame/History.lymx"],
         "client/History.lymx", "frame.recordMap", "client.countMap",
         controls=(("values", "client.observed"), ("builder", "client.sameBuilder")),

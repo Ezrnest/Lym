@@ -8,6 +8,20 @@ import kotlin.test.assertSame
 
 class CoreTelescopeSubstitutionTest {
     @Test
+    fun removingFieldsUnderAnIndexTelescopeCannotCaptureAnOuterOrLocalBinder() {
+        val source = LymTerm.Lam(bound(1), LymTerm.Pi(bound(0), LymTerm.App(bound(2), bound(8))))
+        for (under in 0..5) for (count in 0..5) {
+            val extended = source.weaken(count, under)
+            assertEquals(source, extended.withoutBinders(count, under))
+            for (slot in under until under + count) {
+                assertNull(LymTerm.Lam(extended, bound(slot + 1)).withoutBinders(count, under))
+            }
+        }
+        assertSame(source, source.withoutBinders(2, 8))
+        assertFailsWith<IllegalArgumentException> { source.withoutBinders(1, -1) }
+    }
+
+    @Test
     fun closedConstantsUseEachOccurrencesUniverseArgumentsWithoutCapturingBinders() {
         val name = LName("helpers.choose")
         val retained = LName("helpers.other")

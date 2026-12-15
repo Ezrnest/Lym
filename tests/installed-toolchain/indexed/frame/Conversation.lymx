@@ -1,0 +1,57 @@
+package frame
+
+import lym.core.*
+
+universe u, v
+
+// Each entry in the conversation is a received message. A message can quote
+// an earlier conversation, whose length is independent of the current one.
+mutual {
+    public inductive class Conversation<A: Type u, n: Nat>: Type u {
+        case empty: Conversation<A, 0>
+        case append<k: Nat, i: Nat, j: Nat>(prior: Conversation<A, k>,
+            entry: Message<A, Stage.active, Header.pair(i, j), Direction.receive(i, j)>): Conversation<A, Nat.Succ(k)>
+    }
+    public inductive class Message<A: Type u, s: Stage, h: Header<s>, d: Direction<s, h>>: Type u {
+        case pending: Message<A, Stage.waiting, Header.idle, Direction.waiting>
+        case sent<i: Nat, j: Nat>(x: Piece<A, i>, y: Piece<A, j>):
+            Message<A, Stage.active, Header.pair(i, j), Direction.send(i, j)>
+        case reply<i: Nat, j: Nat, n: Nat>(x: Piece<A, i>, y: Piece<A, j>, quoted: Conversation<A, n>):
+            Message<A, Stage.active, Header.pair(i, j), Direction.receive(i, j)>
+    }
+}
+
+public ghost fun mapConversation<A: Type u, B: Type v, n: Nat>(
+    f: (i: Nat, Piece<A, i>) -> Piece<B, i>, log: Conversation<A, n>): Conversation<B, n> #transparent =
+    Conversation.rec.{u, v + 1}(A,
+        { k: Nat, _: Conversation<A, k> -> Conversation<B, k> },
+        { t: Stage, key: Header<t>, side: Direction<t, key>, _: Message<A, t, key, side> -> Message<B, t, key, side> },
+        Conversation.empty<B>,
+        { k, i, j, prior, mappedPrior, entry, mappedEntry -> Conversation.append<B, k, i, j>(mappedPrior, mappedEntry) },
+        Message.pending<B>,
+        { i, j, x, y -> Message.sent<B, i, j>(f(i, x), f(j, y)) },
+        { i, j, k, x, y, quoted, mappedQuote -> Message.reply<B, i, j, k>(f(i, x), f(j, y), mappedQuote) },
+        n, log)
+
+public ghost fun mapMessage<A: Type u, B: Type v, s: Stage, h: Header<s>, d: Direction<s, h>>(
+    f: (i: Nat, Piece<A, i>) -> Piece<B, i>, entry: Message<A, s, h, d>): Message<B, s, h, d> #transparent =
+    Message.rec.{u, v + 1}(A,
+        { k: Nat, _: Conversation<A, k> -> Conversation<B, k> },
+        { t: Stage, key: Header<t>, side: Direction<t, key>, _: Message<A, t, key, side> -> Message<B, t, key, side> },
+        Conversation.empty<B>,
+        { k, i, j, prior, mappedPrior, entry, mappedEntry -> Conversation.append<B, k, i, j>(mappedPrior, mappedEntry) },
+        Message.pending<B>,
+        { i, j, x, y -> Message.sent<B, i, j>(f(i, x), f(j, y)) },
+        { i, j, k, x, y, quoted, mappedQuote -> Message.reply<B, i, j, k>(f(i, x), f(j, y), mappedQuote) },
+        s, h, d, entry)
+
+public theorem mapAppend<A: Type u, B: Type v, k: Nat, i: Nat, j: Nat>(
+    f: (p: Nat, Piece<A, p>) -> Piece<B, p>, prior: Conversation<A, k>,
+    entry: Message<A, Stage.active, Header.pair(i, j), Direction.receive(i, j)>):
+    mapConversation(f, Conversation.append<A, k, i, j>(prior, entry)) ==
+    Conversation.append<B, k, i, j>(mapConversation(f, prior), mapMessage(f, entry)) by proof { @exact(refl) }
+
+public theorem mapReply<A: Type u, B: Type v, i: Nat, j: Nat, n: Nat>(
+    f: (p: Nat, Piece<A, p>) -> Piece<B, p>, x: Piece<A, i>, y: Piece<A, j>, quoted: Conversation<A, n>):
+    mapMessage(f, Message.reply<A, i, j, n>(x, y, quoted)) ==
+    Message.reply<B, i, j, n>(f(i, x), f(j, y), mapConversation(f, quoted)) by proof { @exact(refl) }

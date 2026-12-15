@@ -302,6 +302,30 @@ def check_grid(checker, inputs, issuer, environment, record):
     record("grid", searchSeconds=elapsed, tacticTrace=traces)
 
 
+def check_conversation(checker, inputs, issuer, environment, record):
+    traces, elapsed = replay_pair(checker, inputs, issuer, environment)
+    if [(t["tactic"], t["result"]) for t in traces] != [("simplifyInduction", "closed"), ("selectCases", "closed")]:
+        raise RuntimeError(f"unexpected message proofs: {traces}")
+    induction, selection = (t["events"] for t in traces)
+    append, reply = "frame.Conversation.append", "frame.Message.reply"
+    branches = ["frame.Conversation.empty", append, "frame.Message.pending", "frame.Message.sent", reply]
+    if (induction[0]["operation"] != "inductWith"
+            or [e["branch"] for e in induction if e["operation"] == "refl"] != branches
+            or [e["branch"] for e in induction if e["operation"] == "rewrite"] != [append, append, reply]
+            or [(e["operation"], e["branch"]) for e in selection] != [("cases", None), ("refl", reply)]):
+        raise RuntimeError(f"incorrect mutual induction or fixed index cases: {traces}")
+    check_rejections(checker, inputs, issuer, environment, elapsed, [
+        ("implicitField", "mapMessage(keep<A>, entry) == entry", "j == j", ["depends on a different constructor field"]),
+        ("wrongHypothesis", "@rewrite(incoming)", "@rewrite(earlier)", ["pattern did not match"]),
+        ("missingCompanion", "case Message.sent(i, j, x, y) => @exact(refl)", "",
+         ["missing constructor case 'frame.Message.sent'"]),
+        ("direction", "Direction.receive(left, right)>): Piece", "Direction.send(left, right)>): Piece",
+         ["missing constructor case 'frame.Message.sent'"]),
+        ("wrongPiece", "y, quoted) => y", "y, quoted) => x", ["type mismatch"]),
+    ])
+    record("conversation", searchSeconds=elapsed, tacticTrace=traces)
+
+
 def check_shapes(checker, inputs, issuer, environment, record):
     traces, elapsed = replay_pair(checker, inputs, issuer, environment)
     trace, = traces

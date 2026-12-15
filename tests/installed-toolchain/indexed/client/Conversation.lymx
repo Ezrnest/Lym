@@ -1,0 +1,51 @@
+package client
+
+import lym.core.*
+import frame.*
+import companions.simplifyInduction
+import companions.selectCases
+
+universe u, v
+
+public fun keep<A: Type u>(i: Nat, p: Piece<A, i>): Piece<A, i> #transparent = p
+
+public theorem restored<A: Type u, n: Nat>(log: Conversation<A, n>):
+    mapConversation(keep<A>, log) == log by proof {
+    @induct(log) {
+        case Conversation.empty => @exact(refl)
+        case Conversation.append(k, i, j, prior, entry) with earlier, incoming: mapMessage(keep<A>, entry) == entry => {
+            @rewrite(mapAppend)
+            @rewrite(earlier)
+            @rewrite(incoming)
+            @exact(refl)
+        }
+        case Message.pending => @exact(refl)
+        case Message.sent(i, j, x, y) => @exact(refl)
+        case Message.reply(i, j, k, x, y, quoted) with quote => {
+            @rewrite(mapReply)
+            @rewrite(quote)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem planned<A: Type u, n: Nat>(log: Conversation<A, n>):
+    mapConversation(keep<A>, log) == log by proof {
+    @simplifyInduction(log, { s: Stage, h: Header<s>, d: Direction<s, h>, e: Message<A, s, h, d> ->
+        Eq<Message<A, s, h, d>>(mapMessage(keep<A>, e), e) })
+}
+
+public fun answer<A: Type u, left: Nat, right: Nat>(
+    entry: Message<A, Stage.active, Header.pair(left, right), Direction.receive(left, right)>): Piece<A, right> #transparent =
+    when (entry) { case Message.reply(i, j, k, x, y, quoted) => y }
+
+public theorem selected<A: Type u, B: Type v, left: Nat, right: Nat>(
+    f: (i: Nat, Piece<A, i>) -> Piece<B, i>,
+    entry: Message<A, Stage.active, Header.pair(left, right), Direction.receive(left, right)>):
+    answer<B, left, right>(mapMessage(f, entry)) == f(right, answer<A, left, right>(entry)) by proof {
+    @selectCases(entry)
+}
+
+public theorem higher(): answer<Type, 3, 5>(Message.reply<Type, 3, 5, 0>(
+    Piece.at<Type>(3, Nat), Piece.at<Type>(5, Bool), Conversation.empty<Type>)) == Piece.at<Type>(5, Bool)
+    by proof { @exact(refl) }
