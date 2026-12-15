@@ -7,6 +7,7 @@ import lym.logic.wellfounded.AccessibilityTree
 import lym.program.computation.CodeSpec
 import lym.program.computation.Computation
 import lym.program.computation.Exit
+import lym.program.computation.HeapOp
 import lym.program.identity.Fn
 
 universe h,w
@@ -51,6 +52,22 @@ public theorem wpCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: 
     @exact(observeCompletedExit<S,K,spec,E,St,m,A,p,s,post>(
         progressCompletion<S,K,spec,E,St,m,A,p,s>({ c,path -> total.left.left(c,path).left },total.right),
         total.left.right))
+}
+
+// The continuation runs at the actual reply and post-state of this request.
+public theorem performWp<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,T: Type h,
+    policy: RequestPolicy.{h,w}<S,St>,post: (Exit<E,A>, St) -> Prop>(op: HeapOp<S,T>,next: T -> Computation<S,E,A>,s: St,
+    reply: T,after: St,step: m.atomic(T,op,s,reply,after),unique: atomicUnique(m),authorized: policy(T,op,s),
+    continuation: Wp<S,K,spec,E,St,m,A,next(reply),after,{ c: Cursor<S,E,St,A> -> requestPermitted(policy,c) },post>):
+    Wp<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,next),s,
+        { c: Cursor<S,E,St,A> -> requestPermitted(policy,c) },post> by proof {
+    @exact({
+        val permits = { c: Cursor<S,E,St,A> -> requestPermitted(policy,c) }
+        val safe = performWlp<S,K,spec,E,St,m,A,T,policy,post>(op,next,s,reply,after,step,unique,authorized,continuation.left)
+        val rest = wpCompletion<S,K,spec,E,St,m,A,next(reply),after,permits,post>(continuation)
+        val done = performCompletion<S,K,spec,E,St,m,T,A,post>(op,next,s,reply,after,step,rest)
+        And(safe,postCompletionTerminates<S,K,spec,E,St,m,A,Computation.perform<S,E,T,A>(op,next),s>(post,unique,done))
+    })
 }
 
 // The second termination obligation is conditional on a successful first
