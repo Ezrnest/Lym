@@ -121,6 +121,8 @@ fun compose<A, B, D, F: Contract<Unary<A, B>>, G: Contract<Unary<B, D>>>(
 
 工厂直接返回 lambda 时，[独立客户](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)还能使用句柄的值后件、共享字段的前后关系和终止保证。客户对同一组合调用两次，证明字段总共增加四次，运行得到 `(42, 13)`。少调用一次、在客户中额外写入一次或换成不满足单步后件的回调都会被拒绝。[重放测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedClosureDepthTest.kt)还核对再次登记后的原句柄、错误输入和越权推导终止。
 
+[调用点断言](../../../tests/fixtures/program-contracts/surface/OpenCallbackCheck.lym)已能逐次检查只有返回值后件的程序回调。核验覆盖具名证据的显式复用、错误实参、删除重放证据和冒用终止保证。[执行用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackReplyJvmTest.kt)核对依赖实参、跨层级结果和共享捕获。
+
 [状态组合器](../../../examples/program-contracts/composition/pipeline/Compose.lym)用两组参数实现这条规则。第一组接收共享的 `Cell<S>` 和两个回调，第二组接收实际输入。组合引理使用第一步返回的稳定证据建立下一步的静态前提。两次调用分别满足自身的状态关系，核对中间值和中间状态后才可推出[组合后件](../../language-reference/10-contracts.md#有状态的自定义契约)。这个实例要求回调终止，允许改写同一个字段并抛出 `RuntimeException`。它没有假定任意两份协议总能衔接。
 
 [独立客户](../../../examples/program-contracts/composition/issueclient/Client.lym)将部分应用保存为带契约的回调，再传给 `verify`。成功时计数增加两次。失败时可证明增加一次或两次。执行时让两个回调分别捕获不同的异常对象，由处理器核对身份。再让两者都准备抛出，验证第一步失败时只增加一次并保留第一个异常。

@@ -333,6 +333,19 @@ public fun twice(f: Keep, n: Nat): Nat #nothrow #ensures { result == n } =
 
 两次应用各自使用实际输入和实际返回值。把内层改成 `f(0)`，就无法证明任意 `n` 都满足最后的后件。传入具名函数或 lambda 时，绑定处必须证明回调的后件。客户可以把 `f` 存入局部 `val` 或继续转发。放弃后件的类型转换不能反向用于恢复后件。
 
+在实际调用后可以就地检查返回值，或把检查结果命名后交给下一条证明。例如，在上面的 `twice` 中可以分开写两次调用。
+
+```lym
+val first = f(n)
+val kept = check { first == n } by proof { @assumption() }
+val second = f(first)
+check { second == first } by proof { @assumption() }
+check { n == first } by proof { @exact(eqSym(first,n,kept)) }
+return second
+```
+
+这类检查在调用正常返回的位置核验。前一次的等式只能用于那次的实际输入和输出。具名证据可在后续 `check` 中显式引用。验证此处的返回条件无需给 `Keep` 加上 `#terminating`。供下一次调用传入静态证据的形式见下文。[检查与快照重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [依赖结果和别名执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackReplyJvmTest.kt)
+
 返回的闭包可以捕获传入的程序回调。例如，设 `Stage` 为 `fun(x: Nat): Nat #nothrow`，则工厂可以写成
 
 ```lym

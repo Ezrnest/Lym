@@ -5224,46 +5224,57 @@ internal fun elaborateEffectBody(
             }
             val (planned, dependencies) = heapProof.planAssertion(statement, annotation, scope)
             val proposition = terms.checkGoal(statement, planned.scope, annotation?.let { terms.typeAnnotation(it, planned.scope) })
-            if (planned.usesHeap(proposition) || planned.hasHeap && statement.proof != null || dependencies.isNotEmpty()) {
-                val script = statement.proof?.statements?.singleOrNull() as? ProofStmt.Action
-                val byAssumption = script?.name == "assumption" && script.args.isEmpty() && script.caseBlock == null
-                val byReflexivity = script?.name == "exact" && script.body == null && script.caseBlock == null &&
-                    (script.args.singleOrNull() as? Expr.Name)?.value == "refl"
-                val premises = ArrayList<LymTerm>()
-                val proof = if (statement.proof == null || byAssumption || byReflexivity) null else {
-                    var proofScope = planned.scope
-                    for ((name, dependency) in dependencies) {
-                        val domain = planned.domain(dependency)
-                        proofScope = proofScope.extend(name, domain.weaken(premises.size), isGhost = true).withFact(bound(0))
-                        premises.add(domain)
+            val script = statement.proof?.statements?.singleOrNull() as? ProofStmt.Action
+            val byAssumption = script?.name == "assumption" && script.args.isEmpty() && script.body == null && script.caseBlock == null
+            if (!planned.usesHeap(proposition) && !(planned.hasHeap && statement.proof != null) && dependencies.isEmpty()) {
+                val local = planned.close(proposition).predicate.proposition
+                val proof = try {
+                    terms.checkLocalProof(statement, scope, local)
+                } catch (failure: LogicDiagnostic) {
+                    // A plain reply has no proof field. Check the assertion
+                    // under the invocation law at the reached continuation.
+                    if (statement.proof != null && !byAssumption || steps.none {
+                            it.end is SirEffectTerminator.InvokeCallback || it.end is SirEffectTerminator.Invocation
+                        }) throw failure
+                    null
+                }
+                if (proof != null) {
+                    noteProofDirective(SirEffectProofDirective.StaticFact(local, proof))
+                    scope = scope.withFact(proof)
+                    name?.let {
+                        mutable = mutable.remove(it)
+                        scope = scope.withAlias(it, proof)
                     }
-                    val evidence = terms.checkLocalProof(statement, proofScope, proposition.weaken(premises.size))
-                    proofScope.lambda(evidence, planned.scope.bindings.size)
+                    return
                 }
-                val closed = planned.close(proposition, proof, premises)
-                val claim = if (name == null) closed.predicate else {
-                    val frozen = freezeAtPoint(planned.captureTypes(closed.predicate))
-                    val preserved = closed.predicate.copy(inputs = frozen.keys.toList())
-                    mutable = mutable.remove(name)
-                    scope = scope.withHeapFact(name, preserved, frozen)
-                    preserved
-                }
-                val evidence = when {
-                    closed.proof != null -> SirHeapAssertionProof.Explicit(closed.proof, closed.premises)
-                    byReflexivity -> SirHeapAssertionProof.Reflexivity
-                    else -> SirHeapAssertionProof.Search
-                }
-                noteProofDirective(SirEffectProofDirective.Assert(claim, evidence))
-                return
             }
-            val localProposition = planned.close(proposition).predicate.proposition
-            val proof = terms.checkLocalProof(statement, scope, localProposition)
-            noteProofDirective(SirEffectProofDirective.StaticFact(localProposition, proof))
-            scope = scope.withFact(proof)
-            name?.let {
-                mutable = mutable.remove(it)
-                scope = scope.withAlias(it, proof)
+            val byReflexivity = script?.name == "exact" && script.body == null && script.caseBlock == null &&
+                (script.args.singleOrNull() as? Expr.Name)?.value == "refl"
+            val premises = ArrayList<LymTerm>()
+            val proof = if (statement.proof == null || byAssumption || byReflexivity) null else {
+                var proofScope = planned.scope
+                for ((name, dependency) in dependencies) {
+                    val domain = planned.domain(dependency)
+                    proofScope = proofScope.extend(name, domain.weaken(premises.size), isGhost = true).withFact(bound(0))
+                    premises.add(domain)
+                }
+                val evidence = terms.checkLocalProof(statement, proofScope, proposition.weaken(premises.size))
+                proofScope.lambda(evidence, planned.scope.bindings.size)
             }
+            val closed = planned.close(proposition, proof, premises)
+            val claim = if (name == null) closed.predicate else {
+                val frozen = freezeAtPoint(planned.captureTypes(closed.predicate))
+                val preserved = closed.predicate.copy(inputs = frozen.keys.toList())
+                mutable = mutable.remove(name)
+                scope = scope.withHeapFact(name, preserved, frozen)
+                preserved
+            }
+            val evidence = when {
+                closed.proof != null -> SirHeapAssertionProof.Explicit(closed.proof, closed.premises)
+                byReflexivity -> SirHeapAssertionProof.Reflexivity
+                else -> SirHeapAssertionProof.Search
+            }
+            noteProofDirective(SirEffectProofDirective.Assert(claim, evidence))
         }
 
         fun elaborateStatement(statement: Stmt, inFunctionFlow: Boolean) {

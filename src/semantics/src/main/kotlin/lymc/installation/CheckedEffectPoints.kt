@@ -503,6 +503,11 @@ internal class CheckedEffectPoints(
 
     val hasHeapProof: Boolean get() = proofDirectives.isNotEmpty() || hasHeapInvariant
 
+    val onlyValueAssertions: Boolean get() = !hasHeapInvariant && proofDirectives.isNotEmpty() &&
+        proofDirectives.values.all { group -> group.all {
+            it is CheckedEffectProofDirective.Assert && it.invariant == null && it.predicate.inputs.isEmpty()
+        } }
+
     val hasHeapInvariant: Boolean get() = points.values.any { step ->
         ((step as? EffectProofStep.Bind)?.loop as? EffectProofLoop.Measured)?.heapInvariant != null
     }

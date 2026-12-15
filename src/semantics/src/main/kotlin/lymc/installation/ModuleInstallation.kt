@@ -4035,8 +4035,11 @@ class InstallationTransaction internal constructor(
                 (!needsCompletion && supplied.completionPoints.isNotEmpty()))) {
             throw CoreKernelException("program '${sir.name}' has mismatched completion evidence")
         }
+        // Check a plain assertion at every actual return from the prefix.
+        // Its continuation need not promise termination.
+        val checkReturns = !provesTermination && body.proofPoints.onlyValueAssertions
         // Check the heap directives and claims from the same completed run as the returned position.
-        val jointHeapClaims = if (needsCompletion) postconditions.mapIndexedNotNull { index, claim ->
+        val jointHeapClaims = if (needsCompletion && !checkReturns) postconditions.mapIndexedNotNull { index, claim ->
             (claim as? SirHeapPost)?.let { IndexedValue(index, it) }
         } else emptyList()
         val jointValueClaims = if (terminating && observationName == null) postconditions.mapIndexedNotNull { index, claim ->
@@ -4054,7 +4057,8 @@ class InstallationTransaction internal constructor(
         }
         val completion = if (!needsCompletion) null else try {
             certifyCompletion(kernel, linkedWorkers, certificateReferences, supplied, jointHeapClaims,
-                parameterAdmissions.completionAdmissions(), provesTermination, source.contract, jointValueClaims, callbackPolicies)
+                parameterAdmissions.completionAdmissions(), provesTermination, source.contract, jointValueClaims, callbackPolicies,
+                if (checkReturns) RunProof.Exit else RunProof.Completion)
         } catch (failure: CoreKernelException) {
             // A forbidden access may also hide a callee's entry observation.
             // Keep the original error and report an independent bound failure
@@ -4140,7 +4144,7 @@ class InstallationTransaction internal constructor(
                             .also(valuePosts::add).certificate.proof
                     }
                     is SirHeapPost -> {
-                        val certificate = if (completion != null) {
+                        val certificate = if (completion != null && !checkReturns) {
                             projectHeapPost(sir, index, checkNotNull(completion))
                         } else {
                             certifyHeapPost(kernel, linkedWorkers, index, claim, certificateReferences, saved, source.contract, callbackPolicies)
@@ -4388,7 +4392,7 @@ class InstallationTransaction internal constructor(
         proofKernel: LymKernel, linkedWorkers: CheckedLinkedWorkers,
         compilerReferences: Set<LName>, supplied: EffectProofs?, heapClaims: List<IndexedValue<SirHeapPost>>,
         virtualAdmissions: List<CheckedNominalAdmission>, publishesTermination: Boolean, contract: CallableContract,
-        valueClaims: List<IndexedValue<SirValuePost>>, callbackPolicies: Map<Int, CheckedAccessPolicy>,
+        valueClaims: List<IndexedValue<SirValuePost>>, callbackPolicies: Map<Int, CheckedAccessPolicy>, runProof: RunProof,
     ): EffectCompletionCertificates = try {
         val sir = linkedWorkers.sir
         val body = linkedWorkers.body
@@ -4405,6 +4409,7 @@ class InstallationTransaction internal constructor(
         if (linkedWorkers.callees.values.any { it.returnsContractedClosure }) {
             references.addAll(returnedRunReferences + effectExitReferences + readNominalFieldInEqualHeap)
         }
+        if (runProof == RunProof.Exit) references.addAll(effectExitReferences)
         val returnedCompletions = body.registeredCalls.keys.mapNotNull { call ->
             (linkedWorkers.callee(call.target) as? CheckedEffectProgram)?.returnedClosureCompletion as? CheckedReturnedClosureCompletion
         }
@@ -4443,7 +4448,8 @@ class InstallationTransaction internal constructor(
             recordCalledPost = heapPostReferenceRecorder(references), recordFrame = { recordAccessReferences(references, it) },
             heapPosts = heapClaims.takeIf { it.isNotEmpty() }?.let { it to checkNotNull(layouts) },
             heapLayouts = layouts, savePoint = savePoint, includeReturnedPosition = heapClaims.isNotEmpty(),
-            virtualAdmissions = virtualAdmissions, ownContract = contract, valuePosts = valueClaims, callbackPolicies = callbackPolicies)
+            runProof = runProof, virtualAdmissions = virtualAdmissions, ownContract = contract,
+            valuePosts = valueClaims, callbackPolicies = callbackPolicies)
         if (saved != null && hasHeapProof) {
             val root = closeEffectCertificate(goal.context, goal.prove(), LymTerm::Lam)
             if (!kernel.typeQueries().hasSameStructure(root, saved)) {
@@ -4459,7 +4465,11 @@ class InstallationTransaction internal constructor(
     } catch (failure: EffectPostconditionException) {
         throw failure
     } catch (failure: CoreKernelException) {
-        val obligation = if (publishesTermination) "#terminating" else "its heap proof obligations"
+        val obligation = when {
+            publishesTermination -> "#terminating"
+            runProof == RunProof.Exit -> "its checks after calls"
+            else -> "its heap proof obligations"
+        }
         throw CoreKernelException("program '${linkedWorkers.sir.name}' could not establish $obligation: ${failure.message}").also {
             it.initCause(failure)
         }

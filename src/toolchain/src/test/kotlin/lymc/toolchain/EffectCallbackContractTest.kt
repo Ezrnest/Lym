@@ -22,6 +22,85 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun assertionsUseTheActualCallbackReplyAndCarryOnlyCheckedLocalEvidence() {
+        val surface = Path.of("../../tests/fixtures/program-contracts/surface")
+        val file = root.resolve("opencheck").createDirectories().resolve("Open.lym")
+        val source = Files.readString(surface.resolve("OpenCallbackCheck.lym"))
+        val archive = root.resolve("open.snapshot")
+        val saved = CompilationSession().use { session ->
+            file.writeText(source)
+            val snapshot = LogicLibraryInput.localSnapshot(archive,
+                session.writeLocalBuildSnapshot(listOf(file), listOf(root), archive))
+            for (bad in listOf(
+                source.replace("f(input)", "f(0)"),
+                source.replace("second == following", "second == n"),
+                source.replace("f(following)", "f(n)"),
+                source.replace(" #ensures { result == n }", ""),
+                source.replace("eqSym(saved,n,kept)", "eqSym(n,saved,kept)"),
+                source.replace("n: Nat): Nat #nothrow {", "n: Nat): Nat #nothrow #terminating {"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+            Files.delete(file)
+            snapshot
+        }
+        val image = PublishedLogicLibrary.read(saved).contents
+        val module = image.modules.getValue("opencheck")
+        val name = module.functionName("opencheck.twice")
+        CompilationSession(listOf(saved)).use { restored ->
+            val entry = restored.checkLibraryFor(name.value).selectExport(name.value)
+            val replay = entry.owner.replayDependencies(name)
+            assertEquals(emptySet(), replay.axioms)
+            assertContains(replay.certificates.keys, name.child("\$heapProof"))
+        }
+        val step = module.steps.single { it.candidate.replayName == name }
+        val proof = assertNotNull(step.effectProofs)
+        val changed = EffectProofs(proof.normalExits, proof.dataAccess, proof.postconditions, proof.purity,
+            proof.publicObservation, proof.termination, proof.completionPoints.dropLast(1))
+        val steps = module.steps.map { if (it === step) it.copy(effectProofs = changed) else it }
+        val bytes = LogicLibraryCodec.encode(image.copy(modules = mapOf("opencheck" to module.copy(steps = steps))))
+        val forged = Files.write(root.resolve("missing.snapshot"), bytes)
+        val failure = assertFailsWith<LogicInputError> {
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(forged, ArtifactIdentity.content(bytes).hex))).use {
+                it.checkLibraryFor(name.value)
+            }
+        }
+        assertContains(failure.message.orEmpty(), "checks after calls")
+    }
+
+    @Test fun theIssuedResultHasOneMeaningInChecksAndAtThePublicExit() {
+        val file = root.resolve("demo").createDirectories().resolve("Call.lym")
+        val source = """
+            package demo
+            import lym.core.*
+            public type Keep = fun(x: Nat): Nat #nothrow #ensures { result == x }
+            public fun make(): Keep #nothrow = { x -> x }
+            public fun call(n: Nat): Nat #nothrow #ensures { result == n } {
+                val step = make()
+                val first = step(n)
+                val ok = check { first == n } by proof { @assumption() }
+                val twice = step(first)
+                check { twice == first } by proof { @assumption() }
+                check { n == first } by proof { @exact(eqSym(first,n,ok)) }
+                return twice
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val call = session.check(listOf(file), listOf(root)).selectExport("demo.call")
+            assertEquals(emptySet(), call.owner.replayDependencies(call.name).axioms)
+            for (bad in listOf(
+                source.replace("step(first)", "step(0)"),
+                source.replace("twice == first", "twice == 0"),
+                source.replace("result == n", "result == 0"),
+            )) {
+                file.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(file), listOf(root)) }
+            }
+        }
+    }
+
     @Test fun certifiedReplyProvidesEvidenceForTheNextApplication() {
         val file = root.resolve("positive").createDirectories().resolve("Library.lym")
         val source = """

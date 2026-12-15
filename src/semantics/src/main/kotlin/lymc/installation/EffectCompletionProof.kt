@@ -2050,14 +2050,16 @@ private class EffectCompletionProof(
                     val values = proofHeapValues(scope, machine, state, directive.predicate.inputs)
                     val goal = directive.predicate.predicate.applyKnownLambdas(values.map { it.value })
                     val obligation = directive.invariant?.let { "restore open class invariant '$it' before observation" }
-                        ?: "prove the heap assertion"
+                        ?: if (directive.predicate.inputs.isEmpty()) "prove the assertion at the reached return"
+                        else "prove the heap assertion"
                     val prove = { heapProofPhase(obligation) {
                         proveHeapAssertion(scope, machine.levels.first(), state, values, directive, goal)
                     } }
-                    val save = checkNotNull(savePoint)
-                    // Explicit proofs can name premises that must hold at this actual heap,
-                    // even when a later obligation does not consume the assertion.
-                    val fact = save.save(scope, goal, directive.proof != SirHeapAssertionProof.Search, prove)
+                    // The worker has a separate replay point for each assertion.
+                    // An independent exit theorem may also need the same fact,
+                    // under its own entry arguments and reached continuation.
+                    val fact = savePoint?.save(scope, goal, directive.proof != SirHeapAssertionProof.Search, prove)
+                        ?: LymTerm.Let(goal, prove(), bound(0))
                     state = state.copy(facts = state.facts + fact)
                 }
             }
