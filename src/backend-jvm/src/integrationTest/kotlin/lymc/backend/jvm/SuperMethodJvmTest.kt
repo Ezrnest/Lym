@@ -18,6 +18,35 @@ import org.junit.jupiter.api.io.TempDir
 class SuperMethodJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun superclassGettersReadTheLiveReceiverAndApplyTheReturnedCallback() {
+        val file = root.resolve("demo").createDirectories().resolve("Getter.lym")
+        file.writeText("""
+            package demo
+            import lym.core.*
+            public type Next = fun(): Nat #nothrow
+            public fun makeNext(): Next #nothrow #modifies {} = { -> 7 }
+            public open class Base(var count: Size) {
+                public val size: Size get() #nothrow #reads {this} = this.count
+                public val next: Next get() #nothrow = makeNext()
+            }
+            public class Child(start: Size): Base(start) {
+                public fun read(): Nat #nothrow = if (super.size == 0) 0 else super.next()
+            }
+            public fun entry(): Pair<Nat,Nat> #nothrow {
+                val child = Child(0)
+                val first = child.read()
+                val base: Base = child
+                base.count = 1
+                return (first, child.read())
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("demo.entry"))
+        val output = root.resolve("getter.jar")
+        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))).compile().writeJar(output)
+        withJvmFixture(output) { assertEquals("(0, 7)", it.display()) }
+    }
+
     @Test fun superRunsTheLexicalImplementationOnTheOriginalReceiver() {
         val file = root.resolve("demo").createDirectories().resolve("Counter.lym")
         file.writeText("""

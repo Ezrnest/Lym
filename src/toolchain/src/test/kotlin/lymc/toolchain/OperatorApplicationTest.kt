@@ -86,8 +86,8 @@ internal class OperatorApplicationTest : ReplayCacheFixture() {
             }
         }
         val getter = LName("effect.Counter.size")
-        val select = LName("effect.select")
-        val read = LName("effect.read")
+        val select = checked.selectExport("effect.select").name
+        val read = checked.selectExport("effect.read").name
         assertEquals(listOf(getter), calls("empty"))
         assertEquals(listOf(select, getter), calls("positive"))
         assertEquals(listOf(read), calls("after"))
