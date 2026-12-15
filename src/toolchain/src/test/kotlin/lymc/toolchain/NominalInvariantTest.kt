@@ -12,6 +12,7 @@ import kotlin.test.assertNotNull
 import lymc.artifact.ArtifactIdentity
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
+import lymc.installation.EffectProofs
 import lymc.sir.NominalClassRecipe
 import lymc.sir.NominalObservation
 import org.junit.jupiter.api.io.TempDir
@@ -336,6 +337,45 @@ class NominalInvariantTest {
             val checked = compiler.checkLibraryFor(name).selectExport(name)
             assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
         }
+    }
+
+    @Test fun replayRequiresTheWrittenPeersInvariantBeforeWritingAnotherObject() {
+        val file = root.resolve("peers").createDirectories().resolve("Pair.lym")
+        file.writeText("""
+            package peers
+            import lym.core.*
+            public class Cell(private var x: Nat, private var y: Nat, private var last: Nat) {
+                public #invariant aligned { this.x == this.y }
+                public fun resetPeer(other: Cell, n: Nat): Unit #nothrow {
+                    if (sameRef(this,other)) { return Unit.unit }
+                    other.x = n
+                    other.y = n
+                    this.last = n
+                }
+            }
+        """.trimIndent())
+        val snapshot = root.resolve("peers.snapshot")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot) }
+        Files.delete(file)
+        val saved = LogicLibraryInput.localSnapshot(snapshot, digest)
+        val entry = "peers.Cell.resetPeer"
+        CompilationSession(listOf(saved)).use { it.checkLibraryFor(entry).selectExport(entry) }
+        val image = PublishedLogicLibrary.read(saved).contents
+        val module = image.modules.getValue("peers")
+        val cell = module.steps.single { it.candidate is DeclarationCandidate.NominalClass }
+        val proof = cell.memberProofs.single()
+        // The only assertion is other.aligned at this.last. It precedes the
+        // grouped continuation proofs, which are saved on the way back out.
+        val altered = EffectProofs(proof.normalExits, proof.dataAccess, proof.postconditions, proof.purity,
+            proof.publicObservation, proof.termination, proof.completionPoints.drop(1), proof.literalWorkers)
+        val steps = module.steps.map { if (it === cell) it.copy(memberProofs = listOf(altered)) else it }
+        val bytes = LogicLibraryCodec.encode(image.copy(modules = image.modules + ("peers" to module.copy(steps = steps))))
+        val path = Files.write(root.resolve("missing-point.snapshot"), bytes)
+        val forged = LogicLibraryInput.localSnapshot(path, ArtifactIdentity.content(bytes).hex)
+        val failure = assertFailsWith<LogicInputError> {
+            CompilationSession(listOf(forged)).use { it.checkLibraryFor(entry) }
+        }
+        assertContains(failure.message.orEmpty(), "its heap proof obligations")
     }
 
     @Test fun observationOfAnIndependentFieldDoesNotRequirePrematureRepair() {
