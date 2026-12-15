@@ -470,7 +470,7 @@ private fun ProofGroupQueries.readIdentity(
                 text(binding.name.value)
                 count(genericCount)
                 flag(primaryConstructor)
-                if (primaryConstructor) primaryShape.writeShape(::count, ::count)
+                if (primaryConstructor) primaryShape.writeShape(::count, ::count) { text(it.value) }
                 flag(binding.receiverLookup)
                 flag(binding.member != null)
                 binding.member?.let {
@@ -485,7 +485,7 @@ private fun ProofGroupQueries.readIdentity(
                     count(it.size)
                     it.forEach(::text)
                 }
-                binding.sourceShape.writeShape(::count, ::count)
+                binding.sourceShape.writeShape(::count, ::count) { text(it.value) }
                 count(binding.finalRequirementNames.size)
                 binding.finalRequirementNames.forEach(::optionalText)
                 flag(binding.effectGroupWorker)
@@ -501,16 +501,19 @@ private fun BindingQuery.writeTo(number: (Int) -> Unit, text: (String) -> Unit) 
         is BindingQuery.Direct -> 0
         is BindingQuery.Operator -> 1
         is BindingQuery.Receiver -> if (property) 2 else 3
+        is BindingQuery.Instances -> 4
     })
     text(spelling)
     if (this is BindingQuery.Receiver && !property) number(arity)
+    if (this is BindingQuery.Instances) text(target.value)
 }
 
-private fun DataInputStream.readQuery(): BindingQuery = when (readCount(3)) {
+private fun DataInputStream.readQuery(): BindingQuery = when (readCount(4)) {
     0 -> BindingQuery.Direct(readRequiredString())
     1 -> BindingQuery.Operator(readRequiredString())
     2 -> BindingQuery.Receiver(readRequiredString(), 0, true)
-    else -> BindingQuery.Receiver(readRequiredString(), readCount(Int.MAX_VALUE), false)
+    3 -> BindingQuery.Receiver(readRequiredString(), readCount(Int.MAX_VALUE), false)
+    else -> BindingQuery.Instances(LName(readRequiredString()), LName(readRequiredString()))
 }
 
 internal object ProofGroupReplayCodec {

@@ -400,6 +400,11 @@ class Parser private constructor(
         }
         val visibility = parseVisibility()
         val modality = parseClassModality()
+        val instance = current().text == "instance" && peek(1).isKeyword("fun")
+        if (instance) {
+            val modifier = advance()
+            if (visibility != Visibility.PUBLIC) diagnostics.error("instance fun requires public visibility", modifier.span)
+        }
 
         val parsedModifiers = parseFunModifiers()
         val modifiers = parsedModifiers.modifiers
@@ -430,6 +435,7 @@ class Parser private constructor(
                 decisionFor = decisionFor,
                 allowProofBody = true,
                 allowExceptionalEnsures = true,
+                isInstance = instance,
             )
             checkKeyword("val") -> parseTopVal(visibilityStart, visibility, coercionRoles.orEmpty())
             checkKeyword("theorem") -> parseProofDecl(visibilityStart, visibility ?: Visibility.PUBLIC)
@@ -491,6 +497,7 @@ class Parser private constructor(
         decisionFor: DecisionAnnotation? = null,
         allowProofBody: Boolean = false,
         allowExceptionalEnsures: Boolean = false,
+        isInstance: Boolean = false,
         recordReceiverUniverse: ((LevelAst) -> Unit)? = null,
     ): FunDecl {
         val functionModifiers = modifiers.toMutableSet()
@@ -666,6 +673,7 @@ class Parser private constructor(
             reads = reads,
             modifies = modifies,
             noEscape = noEscape,
+            isInstance = isInstance,
         )
         return if (groups.isEmpty()) declaration else declaration.withParameterGroups(groups, diagnostics)
     }

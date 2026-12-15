@@ -331,6 +331,7 @@ internal class LogicTerms(
     private val sourceBindings: Map<LName, LogicNameBinding>,
     private val dictionaryOutputs: Map<LName, Set<Int>> = emptyMap(),
     private val visibleParents: (LRecordClass) -> List<LName>,
+    private val instanceBindings: (BindingQuery.Instances) -> List<LogicNameBinding>,
     private val reads: DeclarationReads? = null,
     private val virtualMembers: Set<LName>,
     tacticLimits: TacticLimits,
@@ -1046,6 +1047,20 @@ internal class LogicTerms(
                 "ambiguous lexical Decidable for proposition condition from ${result.names.joinToString()}")
             is LexicalContextResolution.Missing -> null
         }
+
+    fun attachedInstances(source: LRecordClass, target: LName, span: SourceSpan): List<InstanceRule> {
+        val query = BindingQuery.Instances(source.name, target)
+        val bindings = instanceBindings(query)
+        val choices = bindings.map { it.name }
+        reads?.lookup(query, choices)
+        if (choices.isNotEmpty()) observeLookup("instances of " + source.name, span, choices)
+        return bindings.map { binding ->
+            val declaration = kernel.environment.lookup(binding.name) ?: throw LogicPendingDeclaration(binding.name, span)
+            val signature = checkedCallable(binding.name)
+                ?: throw LogicDiagnostic(span, "missing checked instance function '${binding.name}'")
+            InstanceRule(declaration, signature, binding.functionShape, kernel, span, dictionaryOutputs)
+        }
+    }
 
     private fun parentBindings(record: LRecordClass, span: SourceSpan): List<RecordFieldBinding> {
         reads?.parents(record.name)

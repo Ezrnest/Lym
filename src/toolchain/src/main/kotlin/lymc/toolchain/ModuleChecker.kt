@@ -20,6 +20,7 @@ import lymc.installation.PreludeOrigin
 import lymc.installation.ProgramPostconditionException
 import lymc.installation.RecursiveEffectWorker
 import lymc.installation.ScopedProofSearch
+import lymc.core.LRecordClass
 import lymc.core.CoreKernelException
 import lymc.core.CorePositivityException
 import lymc.core.CorePrelude
@@ -1306,6 +1307,19 @@ private fun InstallationTransaction.checkDeclaration(
             } else {
                 installCandidate(candidate, quotientDeclaredHere)
                 null
+            }
+            if (decl is FunDecl && decl.isInstance) {
+                if (candidate !is DeclarationCandidate.Program) {
+                    throw LogicDiagnostic(decl.span, "instance '${decl.name}' requires a total function")
+                }
+                val name = candidate.replayName
+                val kernel = queryKernel()
+                val checked = checkNotNull(kernel.environment.lookup(name))
+                checkInstanceType(checked.type, queryCallable(name),
+                    { (kernel.environment.lookupInductive(it) as? LRecordClass)?.parameterCount },
+                    elab::dictionaryOutputs, elab.instanceAttachment(decl)) {
+                    throw LogicDiagnostic(decl.span, "instance '${decl.name}' $it")
+                }
             }
             ModuleReplayStep(file, index, candidate, proofs)
         }

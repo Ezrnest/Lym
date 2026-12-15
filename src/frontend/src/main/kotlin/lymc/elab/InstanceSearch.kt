@@ -16,7 +16,6 @@ import lymc.elab.LexicalContextResolution.Selected
 import lymc.frontend.ContextTrace
 import lymc.frontend.SourceShape
 import lymc.frontend.SourceSpan
-import lymc.signature.CallPhase
 import lymc.signature.CallableSignature
 import lymc.sir.NominalUpcast
 import lymc.sir.RecordFieldBinding
@@ -38,34 +37,11 @@ internal class InstanceRule(
     val resultFamily: LRecordClass
 
     init {
-        fun invalid(reason: String): Nothing = throw LogicDiagnostic(span, "instance '${name.sourceDeclarationSpelling()}' $reason")
-        if (!declaration.kind.definition || signature.phase != CallPhase.PROGRAM || signature.isValue ||
-            signature.requirements.isNotEmpty() || signature.ghostParameters.isNotEmpty() ||
-            signature.explicitParameterCount != genericCount + premiseCount) {
-            invalid("requires a total function with only context parameters and no preconditions")
+        val target = checkInstanceType(declaration.type, signature.takeIf { declaration.kind.definition },
+            { (kernel.environment.lookupInductive(it) as? LRecordClass)?.parameterCount }, { outputs[it].orEmpty() }) {
+            throw LogicDiagnostic(span, "instance '${name.sourceDeclarationSpelling()}' $it")
         }
-        fun record(type: LymTerm): LRecordClass {
-            val (head, arguments) = familyApplication(type)
-            val family = head?.let { kernel.environment.lookupInductive(it.name) as? LRecordClass }
-            if (family == null || family.parameterCount != arguments.size) {
-                invalid("requires checked record types for its premises and result")
-            }
-            return family
-        }
-        var rest = declaration.type
-        repeat(signature.explicitParameterCount) { index ->
-            val binder = rest as LymTerm.Pi
-            if (index >= genericCount) record(binder.domain)
-            rest = binder.codomain
-        }
-        val result = rest.withoutInnerBinders(premiseCount)
-            ?: invalid("cannot use a premise in its result type")
-        resultFamily = record(result)
-        val hidden = outputs[resultFamily.name].orEmpty()
-        val inputs = familyApplication(result).second.filterIndexed { index, _ -> index !in hidden }
-        if ((0 until genericCount).any { slot -> inputs.none { it.usesOuterBinder(slot) } }) {
-            invalid("must determine its generic arguments from the result inputs")
-        }
+        resultFamily = kernel.environment.lookupInductive(target) as LRecordClass
     }
 }
 

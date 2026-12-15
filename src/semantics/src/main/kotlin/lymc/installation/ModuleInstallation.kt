@@ -573,6 +573,15 @@ class CheckedModule private constructor(
         }
     }
 
+    /** Public source metadata may refer to a builder by declaration identity even in a thin library. */
+    fun programSignatureOf(name: LName): CallableSignature? =
+        if (name in exports) (programs[name] ?: publishedPureCalls[name])?.signature else null
+
+    fun publicRecordArity(name: LName): Int? {
+        if (name !in exports && (interfaceImports?.contains(name) == false || imports.none { name in it.exports })) return null
+        return (checked.environment.lookupInductive(name) as? LRecordClass)?.parameterCount
+    }
+
     fun supportsDictionaryOutputs(name: LName, outputs: Set<Int>): Boolean {
         val family = checked.environment.lookupInductive(name) as? LRecordClass ?: return false
         return outputs.isNotEmpty() && outputs.all { it in family.parameterBinders.indices } &&

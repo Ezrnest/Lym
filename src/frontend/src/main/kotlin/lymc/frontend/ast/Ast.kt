@@ -116,6 +116,8 @@ data class FunDecl(
     val coercionRoles: Set<CoercionRole> = emptySet(),
     /** Authored value arities, including the first group. Empty for single-list declarations. */
     val parameterGroupSizes: List<Int> = emptyList(),
+    /** A public builder attached to its single source record's defining package. */
+    val isInstance: Boolean = false,
 ) : Decl {
     val isGhost: Boolean get() = FunModifier.GHOST in modifiers
     val isPure: Boolean get() = isGhost || FunModifier.PURE in modifiers || FunModifier.TOTAL in modifiers

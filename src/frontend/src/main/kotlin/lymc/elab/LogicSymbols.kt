@@ -33,6 +33,9 @@ sealed interface BindingQuery {
 
     data class Direct(override val spelling: String) : BindingQuery
     data class Operator(override val spelling: String) : BindingQuery
+    data class Instances(val source: LName, val target: LName) : BindingQuery {
+        override val spelling: String get() = source.value
+    }
     data class Receiver(override val spelling: String, val arity: Int, val property: Boolean) : BindingQuery {
         internal fun candidates(
             names: Map<String, List<LogicNameBinding>>, environment: LymEnvironment,
@@ -56,7 +59,9 @@ internal fun LogicNameBinding.acceptsMemberArity(
 
 /** Source distinctions that cannot be recovered from a checked term's type. */
 sealed interface DeclarationShape {
-    data class Function(val type: SourceShape.Function, val groupCount: Int = 1) : DeclarationShape {
+    data class Function(
+        val type: SourceShape.Function, val groupCount: Int = 1, val instance: BindingQuery.Instances? = null,
+    ) : DeclarationShape {
         val parameterGroups = if (groupCount == 1) emptyList() else type.groupWidths().take(groupCount)
         val resultGroups = type.afterGroups(groupCount).groupWidths()
     }
@@ -68,6 +73,7 @@ sealed interface DeclarationShape {
 
 interface ShapedSymbol {
     val sourceShape: DeclarationShape?
+    val instance: BindingQuery.Instances? get() = (sourceShape as? DeclarationShape.Function)?.instance
     val functionShape: SourceShape.Function? get() = (sourceShape as? DeclarationShape.Function)?.type
     val aliasShape: SourceShape? get() = (sourceShape as? DeclarationShape.Alias)?.type
     val valueShape: SourceShape? get() = (sourceShape as? DeclarationShape.Value)?.type
@@ -85,6 +91,8 @@ data class LogicNameBinding(
     override val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
     val effectGroupWorker: Boolean = false,
+    /** Public builders follow their source through imports without bringing their spellings into scope. */
+    val attached: List<LogicNameBinding> = emptyList(),
 ) : ShapedSymbol
 
 data class LogicSymbol(
@@ -215,10 +223,22 @@ fun logicSymbolsByDeclaration(
     val owners = programs.groupBy { it.packageName }.mapValues { (pkg, files) ->
         LogicDeclarationNames(pkg, files.mapNotNull { it.sourcePath })
     }
+    val records by lazy(LazyThreadSafetyMode.NONE) {
+        programs.groupBy { it.packageName }.mapValues { (pkg, files) ->
+            files.flatMap { it.declarations }.filterIsInstance<FormalInterfaceDecl>()
+                .filter { it.visibility == Visibility.PUBLIC && !it.reference }
+                .mapTo(hashSetOf()) { LName(if (pkg.isNullOrEmpty()) it.name else "$pkg.${it.name}") }
+        }
+    }
     return programs.associateWith { program ->
         val names = owners.getValue(program.packageName)
         program.declarations.map { declaration ->
             declarationSymbols(program, declaration, scope, names) { root, symbol ->
+                symbol.instance?.let { attachment ->
+                    if (attachment.source !in records.getValue(program.packageName)) {
+                        throw LogicDiagnostic(root.span, "instance source must be a public record defined in this package")
+                    }
+                }
                 // Compare the signature seen by a direct call, including an explicit receiver as slot zero.
                 val direct = when {
                     root !is FunDecl -> null
@@ -245,7 +265,8 @@ fun logicSymbolsByDeclaration(
 }
 
 private fun FunDecl.declarationShape(scope: CallableSignatureScope, program: Program) =
-    DeclarationShape.Function(scope.functionShape(program, this), parameterGroupSizes.size.coerceAtLeast(1))
+    DeclarationShape.Function(scope.functionShape(program, this), parameterGroupSizes.size.coerceAtLeast(1),
+        if (isInstance) instanceAttachment(program, scope) else null)
 
 fun logicSymbols(
     program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),

@@ -37,9 +37,13 @@ internal data class Export(
 
 internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, List<Export>> {
     val exports = linkedMapOf<String, MutableList<Export>>()
+    val attached = symbols.mapNotNull { function ->
+        function.instance?.let { it.source to function.toNameBinding() }
+    }.groupBy({ it.first }, { it.second })
     for (symbol in symbols) {
         if (symbol.visibility != Visibility.PUBLIC) continue
-        val binding = Export(symbol.toNameBinding(), name)
+        val declaration = symbol.toNameBinding()
+        val binding = Export(attached[symbol.name]?.let { declaration.copy(attached = it) } ?: declaration, name)
         for (spelling in symbol.sourceSpellings) exports.getOrPut(spelling, ::mutableListOf).add(binding)
     }
     return exports
@@ -212,7 +216,11 @@ internal class LogicModuleScope(
         scopes = packages.mapValues { (name, programs) ->
             PackageScopes(name, programs.map { file ->
                 val slots = declarationSymbols.getValue(file)
-                val visible = imports.getValue(file).values.asSequence().flatten().mapTo(mutableSetOf()) { it.name }
+                val visible = mutableSetOf<LName>()
+                for (names in imports.getValue(file).values) for (binding in names) {
+                    visible.add(binding.name)
+                    binding.attached.mapTo(visible) { it.name }
+                }
                 val axioms = if (file.isTrusted) file.declarations.indices.filter { file.declarations[it] is AxiomDecl }
                     .mapTo(mutableSetOf()) { slots[it].single().name } else emptySet()
                 ReplayFileScope(checkNotNull(file.sourcePath), slots, visible, axioms)

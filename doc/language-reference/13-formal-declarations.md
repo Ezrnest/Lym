@@ -319,6 +319,18 @@ public fun run(x: Nat): Nat #transparent {
 
 #### 实例构造函数
 
+来源记录的定义方可以用 `public instance fun` 声明自动构造函数。下面的 `read()` 要求 `Target`，当词法上下文提供 `s: Source` 时，编译器可以补入 `build(s)`。
+
+```lym
+public interface Source { val n: Nat }
+public interface Target { val n: Nat }
+public fun read(context t: Target): Nat #transparent = t.n
+public instance fun build(context s: Source): Target #transparent = Target.mk(s.n)
+public theorem use(context s: Source): read() == s.n by proof { @exact(refl) }
+```
+
+自动构造函数只有一个普通的 `context` 值形参，来源必须是本包在同一模块定义的公开记录。它和显式启用的构造函数遵守相同的全函数、结果与泛型限制。导入来源记录即可使用其规则，包括通过别名导入。直接写函数名仍须令该名称可见。普通函数即使签名相同也须显式启用。[跨包、重查和拒绝示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/AttachedInstanceTest.kt)
+
 `withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，其输入位置须包含所有泛型参数。匹配时先从所需记录的输入推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
 
 例如，下列[半环与加法群的投影函数](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)都能提供所需的加法幺半群。

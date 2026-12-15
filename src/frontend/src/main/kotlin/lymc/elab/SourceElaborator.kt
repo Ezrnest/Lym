@@ -270,6 +270,19 @@ class SourceElaborator(
         }
     }
 
+    // A package can supply its own builders before their definitions are checked.
+    // Imports carry builders on the record binding even when only that name was imported.
+    private val instances = buildMap<BindingQuery.Instances, MutableMap<LName, LogicNameBinding>> {
+        fun register(binding: LogicNameBinding) {
+            val key = binding.instance ?: return
+            getOrPut(key, ::linkedMapOf)[binding.name] = binding
+        }
+        for (binding in sourceBindings.values) {
+            register(binding)
+            binding.attached.forEach(::register)
+        }
+    }.mapValues { (_, bindings) -> bindings.values.sortedBy { it.name.value } }
+
     private fun visibleBindings(spelling: String) = lexicalNames[spelling]?.first().orEmpty()
 
     private val accessible = hashSetOf<LName>()
@@ -297,6 +310,7 @@ class SourceElaborator(
     ): List<LexicalBindingRead> {
         val selected = when (query) {
             is BindingQuery.Direct -> visibleBindings(query.spelling)
+            is BindingQuery.Instances -> instanceBindings(query)
             is BindingQuery.Operator -> operators[query.spelling].orEmpty().map(sourceBindings::getValue)
             is BindingQuery.Receiver -> query.candidates(receiverNames, environment, callable)
         }
@@ -310,7 +324,13 @@ class SourceElaborator(
         }
     }
 
+    private fun instanceBindings(query: BindingQuery.Instances): List<LogicNameBinding> =
+        if (query.source in accessible) instances[query].orEmpty() else emptyList()
+
     fun implicitParameterCount(name: LName): Int = generics[name] ?: 0
+
+    fun instanceAttachment(declaration: FunDecl): BindingQuery.Instances =
+        checkNotNull(declarationSlots.getValue(declaration).single().instance)
 
     fun dictionaryOutputs(name: LName): Set<Int> = outputs[name].orEmpty()
 
@@ -447,7 +467,7 @@ class SourceElaborator(
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-            virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents,
+            virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, instanceBindings = ::instanceBindings,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,
             onContext = observations.context,
@@ -580,7 +600,7 @@ class SourceElaborator(
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, superMethod = superMethod, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-                virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, reads = reads,
+                virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, instanceBindings = ::instanceBindings, reads = reads,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
                 onTactic = observations.tactic, onContext = observations.context,
                 tacticImplementation = tacticImplementation, ruleGroup = ruleGroup, canUseEliminator = canUseEliminator)

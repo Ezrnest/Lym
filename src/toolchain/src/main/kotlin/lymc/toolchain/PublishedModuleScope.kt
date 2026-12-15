@@ -3,6 +3,7 @@ package lymc.toolchain
 import lymc.artifact.format
 import lymc.core.LName
 import lymc.core.UncheckedRecordClass
+import lymc.elab.checkInstanceType
 import lymc.elab.DeclarationCandidate
 import lymc.elab.DeclarationShape
 import lymc.elab.LogicDeclarationNames
@@ -136,6 +137,21 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) 
         if (outputs != null) {
             format(module.supportsDictionaryOutputs(symbol.name, outputs.positions),
                 "invalid dictionary outputs for '${symbol.name}'")
+        }
+        symbol.instance?.let { attachment ->
+            val owner = bindings[attachment.source]
+            val name = symbol.name
+            format(symbol.visibility == Visibility.PUBLIC && symbol.member == null && symbol.operatorName == null &&
+                symbol.parameterGroupSizes.isEmpty() && owner?.visibility == Visibility.PUBLIC &&
+                module.ownsDeclaration(attachment.source) && name.value.substringBeforeLast('.', "") ==
+                    attachment.source.value.substringBeforeLast('.', ""), "invalid instance owner of '$name'")
+            val type = module.typeOf(name) ?: throw java.io.IOException("missing instance '$name'")
+            val signature = module.programSignatureOf(name)
+            format(signature != null && symbol.implicitParameters == signature.genericParameterCount &&
+                symbol.parameterNames?.size == signature.explicitParameterCount, "invalid instance signature for '$name'")
+            checkInstanceType(type, signature, module::publicRecordArity, { family ->
+                (bindings[family]?.sourceShape as? DeclarationShape.Outputs)?.positions.orEmpty()
+            }, attachment) { throw java.io.IOException("invalid instance '$name': $it") }
         }
         module.theoremSignatureOf(symbol.name)?.let { signature ->
             format(symbol.implicitParameters == signature.genericParameterCount &&

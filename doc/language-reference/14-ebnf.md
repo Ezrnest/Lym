@@ -17,6 +17,7 @@ UniverseDecl  ::= "universe" Ident ("," Ident)* ";"?
 Declaration   ::= MutualGroup | MutualInductives | NativeBinding | QuotientPrimitive
                 | CoercionAnnotation "public" ExtensionVal
                 | FunAnnotation* Visibility? FunDecl
+                | "public" "instance" "fun" Ident TypeParams? Params ":" Type FunctionSpec* FunctionBody
                 | Visibility? (TypeAlias | TopVal | ClassDecl | InductiveDecl
                             | InterfaceDecl | ObjectDecl | ProofDecl | RuleGroup | AxiomDecl)
 Visibility    ::= "public" | "internal" | "private"
@@ -29,6 +30,8 @@ AxiomDecl     ::= "axiom" QualifiedName TypeParams? Params ":" Expression
 NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
                   StringLiteral StringLiteral StringLiteral "assumes" Ident ";"?
 ```
+
+顶层的 `public instance fun` 声明一个[实例构造函数](13-formal-declarations.md#实例构造函数)。它只有一个普通的 `context` 值形参，来源须为同包定义的公开记录。`instance` 在此位置作为修饰词，普通标识符仍可以使用这个名字。
 
 类型别名可以单独或同时声明泛型参数和值参数，如 `type Endo<A> = A -> A`、`type At<A>(x: A) = Endo<A>`。顶层 `val` 只有在声明[扩展属性](05-declarations.md#扩展属性)时才可带泛型参数，且此时必须显式标注结果类型。
 

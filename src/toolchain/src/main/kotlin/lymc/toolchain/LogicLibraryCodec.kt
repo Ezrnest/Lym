@@ -10,6 +10,7 @@ import lymc.artifact.readRequiredString
 import lymc.artifact.readString
 import lymc.artifact.readTag
 import lymc.artifact.writeString
+import lymc.elab.BindingQuery
 import lymc.elab.DeclarationShape
 import lymc.core.LName
 import lymc.elab.LogicSymbol
@@ -200,13 +201,13 @@ internal object LogicLibraryCodec {
     }
 }
 
-private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT, OUTPUTS }
+private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT, OUTPUTS, INSTANCE }
 private enum class ShapeTag { NONE, PARAMETER, APPLIED, FUNCTION, PROGRAM }
 private const val maxShapeDepth = 256
 private const val maxShapeChildren = 1_000_000
 
 /** Library publication and proof replay must agree on every source-level type distinction. */
-internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> Unit) {
+internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> Unit, identity: (LName) -> Unit) {
     fun write(type: SourceShape?, depth: Int) {
         format(depth <= maxShapeDepth, "source type exceeds the module replay depth limit")
         fun children(types: List<SourceShape?>) {
@@ -240,7 +241,11 @@ internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> U
             positions.sorted().forEach(number)
         }
         is DeclarationShape.Function -> {
-            tag(DeclarationTag.FUNCTION.ordinal)
+            tag(if (instance == null) DeclarationTag.FUNCTION.ordinal else DeclarationTag.INSTANCE.ordinal)
+            instance?.let {
+                identity(it.source)
+                identity(it.target)
+            }
             number(groupCount)
             write(type, 0)
         }
@@ -274,7 +279,7 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
         }
     }
     fun type() = read(0) ?: throw java.io.IOException("missing source type for '$name'")
-    return when (readTag(DeclarationTag.entries)) {
+    return when (val tag = readTag(DeclarationTag.entries)) {
         DeclarationTag.NONE -> null
         DeclarationTag.PARENT -> DeclarationShape.Parent
         DeclarationTag.OUTPUTS -> {
@@ -285,12 +290,13 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
         }
         DeclarationTag.ALIAS -> DeclarationShape.Alias(type())
         DeclarationTag.VALUE -> DeclarationShape.Value(type())
-        DeclarationTag.FUNCTION -> {
+        DeclarationTag.FUNCTION, DeclarationTag.INSTANCE -> {
+            val instance = if (tag == DeclarationTag.INSTANCE) BindingQuery.Instances(this.name(), this.name()) else null
             val groups = index()
             val function = read(0, declaration = true) as? SourceShape.Function
                 ?: throw java.io.IOException("missing function shape for '$name'")
             format(groups in 1..function.groupWidths().size, "invalid parameter groups for '$name'")
-            DeclarationShape.Function(function, groups)
+            DeclarationShape.Function(function, groups, instance)
         }
     }
 }
@@ -308,7 +314,7 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     }
     writeString(symbol.operatorName)
     optional(symbol.parameterNames) { values(it, ::writeString) }
-    symbol.sourceShape.writeShape(::writeByte, ::writeInt)
+    symbol.sourceShape.writeShape(::writeByte, ::writeInt, ::name)
     values(symbol.finalRequirementNames, ::writeString)
     writeBoolean(symbol.effectGroupWorker)
 }
