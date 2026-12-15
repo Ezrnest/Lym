@@ -40,6 +40,52 @@ internal class NestedProofReplayTest : ReplayCacheFixture() {
         return proof.opaqueTheorems.map { it.value }.toSet()
     }
 
+    @Test fun aGroupingRejectionBeforeTheTermLookupStillRecordsTheRejectedAlternative() {
+        val initial = """
+            package plans
+            public val operation #transparent = { x: Nat -> { y: Nat -> x } }
+            public fun apply(f: (Nat, Nat) -> Nat): Nat #transparent = f(1, 2)
+            public inductive class Box(op: (Nat, Nat) -> Nat, seed: Nat): Type
+            public theorem first(n: Nat): true == true by proof { @exact(refl) }
+            public theorem second(): true == true by proof { @exact(refl) }
+        """
+        val customer = source("client/Proofs.lymx", """
+            package client
+            import plans.*
+            public theorem direct(): true == true by proof {
+                @first() {
+                    @try() { @exact(first(apply(operation))) }
+                    @try() { @exact(second()) }
+                }
+            }
+            public theorem constructor(curried: Nat -> Nat -> Nat): true == true by proof {
+                @first() {
+                    @try() { @exact(first(Box(curried, 1).seed)) }
+                    @try() { @exact(second()) }
+                }
+            }
+            public theorem independent(): true == true by proof { @exact(second()) }
+        """)
+        fun checkWith(text: String, vararg reused: String) = check(customer, listOf(publish("plans", text)), *reused)
+        val first = checkWith(initial)
+        assertEquals(setOf("plans.second"), first.used("client.direct"))
+        assertEquals(setOf("plans.second"), first.used("client.constructor"))
+        checkWith(initial + "\npublic val extra: Nat = 1", "direct", "constructor", "independent")
+        val direct = initial.replace("{ x: Nat -> { y: Nat -> x } }", "{ x: Nat, y: Nat -> x }")
+        val fixed = checkWith(direct, "constructor", "independent")
+        assertEquals(setOf("plans.first"), fixed.used("client.direct"))
+        val primary = direct.replace("op: (Nat, Nat) -> Nat", "op: Nat -> Nat -> Nat")
+        val both = checkWith(primary, "direct", "independent")
+        assertEquals(setOf("plans.first"), both.used("client.constructor"))
+        val restored = checkWith(initial + "\npublic val other: Bool = false", "independent")
+        assertEquals(setOf("plans.second"), restored.used("client.direct"))
+        assertEquals(setOf("plans.second"), restored.used("client.constructor"))
+        val original = checkWith(initial)
+        assertContains(original.restoredModules, "client")
+        assertEquals(setOf("plans.second"), original.used("client.direct"))
+        assertEquals(setOf("plans.second"), original.used("client.constructor"))
+    }
+
     @Test fun changingAFailedAlternativeOrATrailingBlockDoesNotReuseItsOldProof() {
         val initial = """
             package plans

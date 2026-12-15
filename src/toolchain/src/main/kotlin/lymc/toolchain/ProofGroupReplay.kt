@@ -466,10 +466,11 @@ private fun ProofGroupQueries.readIdentity(
         for ((query, candidates) in lexical) {
             query.writeTo(::count, ::text)
             count(candidates.size)
-            for ((binding, genericCount, primaryConstructor) in candidates) {
+            for ((binding, genericCount, primaryConstructor, primaryShape) in candidates) {
                 text(binding.name.value)
                 count(genericCount)
                 flag(primaryConstructor)
+                if (primaryConstructor) primaryShape.writeShape(::count, ::count)
                 flag(binding.receiverLookup)
                 flag(binding.member != null)
                 binding.member?.let {
@@ -513,7 +514,7 @@ private fun DataInputStream.readQuery(): BindingQuery = when (readCount(3)) {
 }
 
 internal object ProofGroupReplayCodec {
-    private const val formatVersion = 11
+    private const val formatVersion = 12
 
     fun encode(groups: List<ProofGroupReplay>): ByteArray {
         val steps = ModuleReplayCodec.encodeLocal(groups.map { it.step })

@@ -17,12 +17,19 @@ import lymc.frontend.typeShape
  */
 internal class FunctionGrouping(
     private val names: Map<String, List<List<LogicNameBinding>>>,
+    private val reads: DeclarationReads? = null,
     private val inferredValue: (LName) -> SourceShape? = { null },
 ) {
     private val expected = IdentityHashMap<Expr, SourceShape>()
     private val inferred = IdentityHashMap<Expr, SourceShape>()
 
-    private fun binding(name: String): LogicNameBinding? = names[name]?.firstOrNull()?.singleOrNull()
+    private fun binding(name: String): LogicNameBinding? {
+        val candidates = names[name]?.firstOrNull().orEmpty()
+        // A group mismatch can reject a proof alternative before the ordinary
+        // term lookup runs. Preserve that input even though no term survives.
+        reads?.lookup(BindingQuery.Direct(name), candidates.map { it.name }.distinct())
+        return candidates.singleOrNull()
+    }
     private fun alias(name: String) = binding(name)?.aliasShape
 
     fun type(source: TypeAst?): SourceShape? = source?.let { typeShape(it, ::alias) }

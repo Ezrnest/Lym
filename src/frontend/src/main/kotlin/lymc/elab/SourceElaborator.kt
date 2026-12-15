@@ -63,6 +63,7 @@ data class DefaultDecisionCandidate(val program: LName, val parameterPositions: 
 
 data class LexicalBindingRead(
     val binding: LogicNameBinding, val implicitParameters: Int, val primaryConstructor: Boolean,
+    val primaryShape: DeclarationShape.Function?,
 )
 
 /** Reads made while checking one declaration, including trials that did not win. A projection
@@ -292,7 +293,14 @@ class SourceElaborator(
             is BindingQuery.Operator -> operators[query.spelling].orEmpty().map(sourceBindings::getValue)
             is BindingQuery.Receiver -> query.candidates(receiverNames, environment, callable)
         }
-        return selected.map { LexicalBindingRead(it, implicitParameterCount(it.name), it.name in primary) }
+        return selected.map { binding ->
+            val usesPrimary = binding.name in primary
+            // Box(f) resolves the family and obtains the field groups without
+            // doing a separate source lookup for the spelling Box.intro.
+            val constructor = if (usesPrimary) environment.lookupInductive(binding.name)?.constructors?.singleOrNull() else null
+            val shape = constructor?.let { sourceBindings[it.name]?.sourceShape as? DeclarationShape.Function }
+            LexicalBindingRead(binding, implicitParameterCount(binding.name), usesPrimary, shape)
+        }
     }
 
     fun implicitParameterCount(name: LName): Int = generics[name] ?: 0

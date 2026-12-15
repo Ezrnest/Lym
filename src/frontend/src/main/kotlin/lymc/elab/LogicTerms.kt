@@ -535,7 +535,7 @@ internal class LogicTerms(
             else -> return
         }
     }
-    val grouping = FunctionGrouping(lexicalNames)
+    val grouping = FunctionGrouping(lexicalNames, reads)
     val fieldConflict = RecordFieldConflict(kernel, visibleNames, recordBinding)
 
     var totalDefinition: TotalDefinition? = null
