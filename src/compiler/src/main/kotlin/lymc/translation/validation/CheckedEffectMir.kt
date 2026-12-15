@@ -1148,7 +1148,8 @@ class CheckedEffectMir private constructor(
                         if (binding.typeArguments != checked.typeArguments.toMirTypeArguments(::verifyLayout)) {
                             reject("changed checked callback type arguments at block $index")
                         }
-                        if (binding.captures.map { it.slot } != end.captures.map { sourceLocals[it.index] }) {
+                        val expected = checked.retainedCaptures.map { sourceLocals[end.captures[it].index] }
+                        if (binding.captures.map { it.slot } != expected) {
                             reject("changed callback captures at block $index")
                         }
                         checked.type.nominalReferences().forEach(::verifyLayout)

@@ -11,6 +11,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import lymc.erasure.lowerEffectToMir
+import lymc.mir.MirEffectInstruction
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import org.junit.jupiter.api.io.TempDir
@@ -18,7 +19,9 @@ import org.junit.jupiter.api.io.TempDir
 class CallbackReplyJvmTest {
     @TempDir lateinit var root: Path
 
-    private fun runExample(source: String, entry: String, result: String, vararg rejected: Pair<String, String>) {
+    private fun runExample(
+        source: String, entry: String, result: String, vararg rejected: Pair<String, String>, captures: List<Int>? = null,
+    ) {
         val packageName = entry.substringBefore('.')
         val file = root.resolve(packageName).createDirectories().resolve("$source.lym")
         val original = Path.of("../../tests/fixtures/program-contracts/surface/$source.lym").readText()
@@ -36,10 +39,54 @@ class CallbackReplyJvmTest {
             checked
         }
         val worker = assertNotNull(compilation.effectExecutionEntry(entry))
-        val checked = CheckedEffectMir.verifyErasure(worker, lowerEffectToMir(worker))
+        val mir = lowerEffectToMir(worker)
+        val checked = CheckedEffectMir.verifyErasure(worker, mir)
+        if (captures != null) {
+            val actual = mir.functions.flatMap { it.blocks }.flatMap { it.instructions }
+                .filterIsInstance<MirEffectInstruction.BindCallable>().map { it.captures.size }
+            assertEquals(captures, actual)
+        }
         val jar = root.resolve("$source.jar")
         generateJvmFixture(checked).compile().writeJar(jar)
         withJvmFixture(jar) { runtime -> assertEquals(result, runtime.display()) }
+    }
+
+    @Test fun aWitnessInTheResultClauseIsCheckedAndNeverStored() =
+        runExample("ProofOnlyCapture", "proofcapture.run", "(47, 5)",
+            "n: Nat -> n" to "n: Nat -> wanted.value",
+            "n: Nat -> n" to "n: Nat -> 0", captures = listOf(0))
+
+    @Test fun onlyExecutableCapturesSurviveInOrderOnEitherSideOfAProofIndex() {
+        val file = root.resolve("mixedcaptures").createDirectories().resolve("Keep.lym")
+        val source = """
+            package mixedcaptures
+
+            import lym.core.*
+
+            public inductive class Witness(value: Nat): Type 1
+            public type Keep(wanted: Witness) = fun(n: Nat): Pair<Nat,Pair<Nat,Nat>> #nothrow #ensures { (result.first,wanted.value) == (n,wanted.value) }
+
+            public fun make(left: Nat,ghost wanted: Witness,right: Nat): Keep<wanted> #nothrow = { n: Nat -> (n,(left,right)) }
+
+            public fun run(): Pair<Nat,Pair<Nat,Nat>> #nothrow {
+                val first = make(13,Witness(11),37)
+                return first(47)
+            }
+
+        """.trimIndent()
+        for (explicit in listOf(true, false)) {
+            file.writeText(if (explicit) source else source.replace("ghost wanted", "wanted"))
+            val compilation = CompilationSession().use { session -> session.check(listOf(file), listOf(root)) }
+            val entry = assertNotNull(compilation.effectExecutionEntry("mixedcaptures.run"))
+            val mir = lowerEffectToMir(entry)
+            val checked = CheckedEffectMir.verifyErasure(entry, mir)
+            val binding = mir.functions.flatMap { it.blocks }.flatMap { it.instructions }
+                .filterIsInstance<MirEffectInstruction.BindCallable>().single()
+            assertEquals(2, binding.captures.size)
+            val jar = root.resolve("mixed-$explicit.jar")
+            generateJvmFixture(checked).compile().writeJar(jar)
+            withJvmFixture(jar) { runtime -> assertEquals("(47, (13, 37))", runtime.display()) }
+        }
     }
 
     @Test fun nonthrowingViewsKeepTheOriginalHigherRankedHandle() =

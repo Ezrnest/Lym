@@ -40,8 +40,9 @@ class CheckedBoundMethod internal constructor(val site: SirEffectTerminator.Bind
 
 class CheckedCallbackBinding internal constructor(
     val target: CheckedEffectTarget, val type: RuntimeCallable, typeArguments: Map<Int, RuntimeValueType>,
-    retainedParameters: List<Int>,
+    retainedParameters: List<Int>, retainedCaptures: List<Int>,
 ) {
+    val retainedCaptures: List<Int> = java.util.List.copyOf(retainedCaptures)
     val typeArguments: Map<Int, RuntimeValueType> = java.util.Map.copyOf(typeArguments)
     internal val retainedParameters: List<Int> = java.util.List.copyOf(retainedParameters)
 }
@@ -225,7 +226,10 @@ private fun CheckedEffectTarget.computeCallbackSignature(arguments: Map<Int, Run
     }
     // Applying an effect handle always runs its worker, including when its normal reply is a proof.
     val callable = runtimeEffectCallable(parameters.map { it.second }, result)
-    return CheckedCallbackBinding(this, callable, arguments, parameters.map { it.first })
+    val captures = (0 until captureCount).filter { position ->
+        (runtimeParameterTypeOf(position) ?: return null) != RuntimeErasedType
+    }
+    return CheckedCallbackBinding(this, callable, arguments, parameters.map { it.first }, captures)
 }
 
 private fun checkedEffectRuntimeType(

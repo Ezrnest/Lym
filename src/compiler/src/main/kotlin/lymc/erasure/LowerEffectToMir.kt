@@ -629,7 +629,7 @@ private fun lowerEffectFunction(
                 val target = newBinding(type)
                 val typeArguments = checked.typeArguments.toMirTypeArguments { val _ = layout(it) }
                 instructions += MirEffectInstruction.BindCallable(target, callee.index, typeArguments,
-                    end.captures.map { local(it, slots) })
+                    checked.retainedCaptures.map { local(end.captures[it], slots) })
                 slots += SourceSlot.Retained(target)
             }
             is SirEffectTerminator.AdaptCallback -> {

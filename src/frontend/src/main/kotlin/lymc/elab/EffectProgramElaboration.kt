@@ -3415,12 +3415,13 @@ internal fun elaborateEffectBody(
         }
 
         fun literalCaptures(
-            expression: Expr.Lambda, contract: LymTerm, frozen: MutableMap<String, LymTerm>,
+            expression: Expr.Lambda, contract: LymTerm, frozen: MutableMap<String, LymTerm>, proofOnly: MutableSet<Int>,
         ): List<Pair<String, Int>> {
             val names = linkedSetOf<String>()
             expression.visitHeapObservationSyntax { occurrence, shadowed ->
                 occurrence.bindingName()?.takeIf { it !in shadowed }?.let(names::add)
             }
+            val runtimeSlots = names.mapNotNullTo(mutableSetOf()) { scope.local(it)?.let(scope::localPosition) }
             // The body may preserve a receiver without ever loading it. Its identity
             // still belongs to the proof of the contract at this binding.
             for (slot in scope.bindings.indices) {
@@ -3432,7 +3433,7 @@ internal fun elaborateEffectBody(
                 val value = scope.local(name) ?: return@mapNotNull null
                 val slot = scope.localPosition(value)
                 if (slot != null && slot in sourceTypeSlots) return@mapNotNull null
-                if (scope.isGhostLocal(name)) {
+                if (scope.isGhostLocal(name) && (slot == null || !scope.isGhostBinding(slot))) {
                     frozen[name] = value
                     return@mapNotNull null
                 }
@@ -3440,6 +3441,7 @@ internal fun elaborateEffectBody(
                 if (name in mutable || scope.boundMethodAt(slot) != null) {
                     throw LogicDiagnostic(expression.span, "effect capture '$name' needs an immutable runtime value")
                 }
+                if (slot !in runtimeSlots || scope.isGhostBinding(slot)) proofOnly.add(slot)
                 name to slot
             }.sortedBy { it.second }
         }
@@ -3456,7 +3458,8 @@ internal fun elaborateEffectBody(
                 throw LogicDiagnostic(expression.span, "effect literal needs the parameter telescope of its callback signature")
             }
             val frozen = linkedMapOf<String, LymTerm>()
-            val captures = adapter?.captures ?: literalCaptures(expression, sourceShape.errorType, frozen)
+            val proofOnly = mutableSetOf<Int>()
+            val captures = adapter?.captures ?: literalCaptures(expression, sourceShape.errorType, frozen, proofOnly)
             var parameters = bindTypeParameters(LogicScope())
             val mapped = sourceTypeSlots.withIndex().associate { it.value to it.index }.toMutableMap()
             fun rebase(term: LymTerm, originalDepth: Int): LymTerm {
@@ -3474,7 +3477,7 @@ internal fun elaborateEffectBody(
             for ((spelling, slot) in captures) {
                 val type = rebase(scope.bindings[slot].type, slot)
                 mapped.putIfAbsent(slot, parameters.bindings.size)
-                parameters = parameters.extend(spelling, type, parameterGroups = scope.localGroups(spelling))
+                parameters = parameters.extend(spelling, type, isGhost = slot in proofOnly, parameterGroups = scope.localGroups(spelling))
             }
             val shape = EffectCallbackType.shape(kernel.whnf(parameters.context, rebase(expected, scope.bindings.size)))
                 ?: throw LogicDiagnostic(expression.span, "captured types change the effect literal's callable type")
@@ -3491,7 +3494,9 @@ internal fun elaborateEffectBody(
             val result = kernel.normalizeType(parameters.context,
                 shape.weaken(expression.params.size).resultFor(expression.params.indices.reversed().map(::bound)))
             val worker = EffectLiteralWorkerCandidate.name(name, bodyEmission.nextLiteral)
-            val captureParameters = captures.map { (spelling, _) -> Param(spelling, TypeAst.Hole(expression.span), false, expression.span) }
+            val captureParameters = captures.map { (spelling, slot) ->
+                Param(spelling, TypeAst.Hole(expression.span), slot in proofOnly, expression.span)
+            }
             val outcome = CallbackOutcome.forBound(shape.errorType)
             val protected = outcome?.protect(expression.body) { childTerms.callbackExceptionType(it, expression.span) }
             val body = protected?.expression ?: expression.body

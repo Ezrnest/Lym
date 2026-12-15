@@ -165,7 +165,9 @@ class RegisteredEffectCallback private constructor(
             if (!signature.noThrow || signature.nominalOwner != null || signature.arguments.typeParameters.isNotEmpty() ||
                 signature.arguments.requirements.any { it.runtime != null } ||
                 signature.arguments.callSignature.contextParameters.isNotEmpty() ||
-                signature.arguments.callSignature.ghostParameters.isNotEmpty()) return null
+                // Proof-only captures belong to the registration environment.
+                // The public invocation packet still has no extra ghost slots.
+                signature.arguments.callSignature.ghostParameters.any { it !in 0 until captureCount }) return null
             if (captureCount !in 0..signature.parameterTypes.size) return null
             return try {
                 RegisteredEffectCallback(signature, captureCount, level(0), resultUniverse(signature, types, ambient))

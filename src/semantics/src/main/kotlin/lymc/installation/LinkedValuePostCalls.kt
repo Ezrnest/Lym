@@ -6,6 +6,7 @@ import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.instantiateArgumentsUnder
 import lymc.core.instantiateLevels
 import lymc.core.weaken
 import lymc.sir.EffectBoundMethod
@@ -65,9 +66,11 @@ private fun onSuccessfulOutcome(
  * predicates already belong to this signature's declaration scope. */
 internal fun EffectCallbackType.Shape.valuePredicate(packet: LymTerm, accessor: (LName) -> LName): LymTerm.Lam {
     val result = resultAt(packet)
-    val operands = unpack(packet, accessor).map { it.weaken(1) } + bound(0)
+    // Keep result bound while opening the packet. Outer contract captures
+    // must still point past both the packet and the result.
+    val operands = unpack(packet, accessor)
     return valuePosts().map { post ->
-        LymTerm.Lam("result", result, post.proposition.instantiateArguments(operands))
+        LymTerm.Lam("result", result, post.proposition.instantiateArgumentsUnder(operands, under = 1))
     }.reduceRight(::conjoinValuePredicates)
 }
 

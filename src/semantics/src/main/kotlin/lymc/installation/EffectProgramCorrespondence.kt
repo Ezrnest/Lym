@@ -968,8 +968,8 @@ internal fun checkEffectProgramCorrespondence(
         }
         kernel.checkTerm(context, measureAtEntry(measure, context.size), LymTerm.Const(CorePrelude.NAT))
     }
-    val erasedEntrySlots = typeSlots.toSet() + (firstErasedValueSlot until context.size) +
-        sir.parameterTypes.indices.filter(checkedArguments::isGhostArgument).map { firstAuthoredValueSlot + it }
+    val ghostEntrySlots = sir.parameterTypes.indices.filter(checkedArguments::isGhostArgument).map { firstAuthoredValueSlot + it }
+    val erasedEntrySlots = typeSlots.toSet() + (firstErasedValueSlot until context.size) + ghostEntrySlots
     val scopeSize = context.size
     val (systemType, errorType, workerResult) = operands(signature, coreHead(EffectCore.computation), 3)
     if (systemType != system(scopeSize) || errorType != error(scopeSize) ||
@@ -2992,7 +2992,11 @@ internal fun checkEffectProgramCorrespondence(
                     val creation = candidate[4]
                     val world = system(scopeSize)
                     val failure = error(scopeSize)
-                    val captures = end.captures.map { localOperand(it) ?: reject("callback captures a value outside its scope") }
+                    val captures = end.captures.mapIndexed { position, local ->
+                        localOperand(local) ?: lexicalOperand(local)?.takeIf {
+                            callback.signature.arguments.isGhostArgument(position) && scopeSize - 1 - it.index in ghostEntrySlots
+                        } ?: reject("callback captures a value outside its scope")
+                    }
                     // The factory is checked independently of its public exception bound. Validate the
                     // complete reply and the binding against the very same bound at this creation site.
                     val view = EffectCallbackType.shape(candidate[2])?.takeIf { it.hasSupportedBound }
