@@ -1366,7 +1366,12 @@ class JvmLibraryTest {
             val entryBytes = executable.getInputStream(executable.getJarEntry("lym/generated/LymEntry.class")).use { it.readBytes() }
             val calls = staticCalls(entryBytes)
             val product = published.classes.keys.single { it.startsWith("lym/abi/Pair\$") }
-            assertEquals("lym/abi/Pair\$NN.class", product)
+            // Pair keeps its uniform generic slots even inside a concrete snapshot array.
+            assertEquals("lym/abi/Pair\$OO.class", product)
+            val layout = ClassNode()
+            ClassReader(published.classes.getValue(product)).accept(layout, ClassReader.SKIP_CODE)
+            assertEquals(listOf("f0" to "Ljava/lang/Object;", "f1" to "Ljava/lang/Object;"),
+                layout.fields.map { it.name to it.desc })
             for ((member, methodUseCount) in members.zip(listOf(2, 1, 1))) {
                 val metadata = published.exports.getValue(member)
                 val carrier = providerNominalClassEntry(member.substringBeforeLast('.'))

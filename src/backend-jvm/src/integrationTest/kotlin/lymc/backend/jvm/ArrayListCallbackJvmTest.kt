@@ -84,10 +84,12 @@ class ArrayListCallbackJvmTest {
             if (natEqual(prior,2)) { throw issue }
             Nat.Succ(item)
         """.trimIndent().prependIndent("        ")
-        val call = "advance(item,n,2,issue)"
+        // The full client also imports the advance extensions on both index ranges.
+        val imported = "import updates.advance as advanceItem"
+        val call = "advanceItem(item,n,2,issue)"
         val original = clientExample.resolve("src/app/Main.lym").readText().replace("\r\n", "\n")
         assertTrue(local in original, "Missing the in-place callback in the published client example")
-        val source = original.replace("package app", "package app\nimport updates.advance")
+        val source = original.replace("package app", "package app\n$imported")
             .replaceFirst(local, "        $call") +
             "\npublic fun interruption(): List<List<Nat>> #nothrow = checkedInterruption()\n"
         client.writeText(source)
@@ -100,7 +102,7 @@ class ArrayListCallbackJvmTest {
                 import lym.collections.arraylist.*
                 import lym.core.*
                 import lym.math.nat.compare.natEqual
-                import updates.advance
+                $imported
 
                 public class Trace(var last: Nat)
                 private ghost fun plan(): Update<Nat,Nat> #transparent =
@@ -117,9 +119,9 @@ class ArrayListCallbackJvmTest {
                 val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(binding), listOf(clientRoot)) }
                 assertContains(failure.message.orEmpty(), "could not establish #ensures")
             }
-            reject("advance(item,n,1,issue)")
-            reject("advance(item,n,2,otherIssue)")
-            reject("advance(item,other,2,issue)")
+            reject("advanceItem(item,n,1,issue)")
+            reject("advanceItem(item,n,2,otherIssue)")
+            reject("advanceItem(item,other,2,issue)")
             // The extra write already fails the callback's exit observation.
             reject("{ trace.last = item; $call }")
             Files.delete(binding)
