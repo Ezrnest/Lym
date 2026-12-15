@@ -13,6 +13,48 @@ import lymc.elab.LogicDiagnostic
 internal class TopLevelValueTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
 
+    @Test fun dependentArgumentsReadPublishedValueFieldsWithTheSameShadowingAsExpressions() {
+        val provider = source("box/Operations.lymx", """
+            package box
+            import lym.core.*
+            public interface Op { fun next(n: Nat): Nat }
+            public interface Step: Op {}
+            public val Natural: Step #transparent = Step.mk(Op.mk({ n -> Nat.Succ(n) }))
+            public val Alias: Pair<Nat, Nat> #transparent = (4, 8)
+            public theorem Alias.first(): True by proof { @exact(True.intro) }
+        """)
+        val publication = root.resolve("steps.lymlib")
+        val library = CompilationSession().use { it.publishInterface(listOf(provider), roots, publication, "box") }
+        Files.delete(provider)
+        val text = """
+            package use
+            import lym.core.*
+            import box.*
+            public type IsNext(n: Nat, k: Nat) = Nat.Succ(n) == k
+            public theorem projected(n: Nat): IsNext<n, Natural.parent.next(n)> by proof { @exact(refl) }
+            public type IsProof(w: True) = True
+            public theorem direct(): IsProof<Alias.first()> by proof { @exact(True.intro) }
+            public theorem shadow(Alias: Pair<Nat, Nat>): Alias.first == Pair.first(Alias) by proof { @exact(refl) }
+        """.trimIndent()
+        val client = source("use/Main.lymx", text)
+        clientSession(listOf(LogicLibraryInput(publication, library.sha256))).use { session ->
+            val checked = session.check(listOf(client), roots)
+            for (name in listOf("projected", "direct", "shadow")) {
+                checked.selectExport("use.$name").owner.replay(LName("use.$name"))
+            }
+            client.writeText(text + "\npublic theorem Natural.parent.next(n: Nat): True by proof { @exact(True.intro) }")
+            assertContains(assertFailsWith<LogicDiagnostic> {
+                session.check(listOf(client), roots)
+            }.message.orEmpty(), "type mismatch")
+            client.writeText(text)
+            session.check(listOf(client), roots).selectExport("use.projected").owner.replay(LName("use.projected"))
+            client.writeText(text.replace("Natural.parent.next(n)", "Natural.parent.next(0)"))
+            assertContains(assertFailsWith<LogicDiagnostic> {
+                session.check(listOf(client), roots)
+            }.message.orEmpty(), "type mismatch")
+        }
+    }
+
     @Test fun executableValuesKeepTheirTypeAndVisibilityAcrossAnInterface() {
         val provider = source("box/Entries.lymx", """
             package box

@@ -1736,6 +1736,26 @@ internal class LogicTerms(
         return recursion
     }
 
+    // The type parser keeps dotted names together. A declared name wins over a
+    // projection, just as in expressions. Record missing longer names for replay.
+    private fun globalReceiver(head: LexicalCallHead, scope: LogicScope, where: SourceSpan): Pair<String, LymTerm>? {
+        if (head.isQualified) return null
+        var prefix = head.spelling
+        while ('.' in prefix) {
+            reads?.lookup(BindingQuery.Direct(prefix), emptyList())
+            prefix = prefix.substringBeforeLast('.')
+            val candidate = lexicalCallHead(prefix, scope, where)
+            if (!candidate.isQualified) continue
+            val type = candidate.directTarget()?.let { kernel.environment.lookup(it)?.type }
+            if (type != null && kernel.isTypeBinding(CoreContext.empty, type)) return null
+            val value = namedCall(candidate, 0, where) {
+                namedApplication(it, prefix, null, emptyList(), emptyList(), scope, where, null, false, emptyList(), emptyList())
+            }
+            return prefix to value
+        }
+        return null
+    }
+
     private fun application(
         name: String, levels: List<LevelAst>?, generics: List<LogicArgument>, operands: List<LogicArgument>,
         scope: LogicScope, where: SourceSpan, expected: LymTerm? = null, valueCall: Boolean = false,
@@ -1746,30 +1766,32 @@ internal class LogicTerms(
             scope.heapObservation?.resolve(HeapObservationSyntax.Expression(Expr.Name(first, where)), scope, null)
                 ?: throw LogicDiagnostic(where, "ghost heap binding '$first' needs its checked proof point")
         } else scope.local(first)
-        if (local != null) {
-            val fields = name.split('.').drop(1)
-            if (fields.isEmpty() || !valueCall) rejectNamedArguments(labels, where)
-            if (fields.isEmpty()) {
-                if (!valueCall) rejectUsing(using)
-                if (!levels.isNullOrEmpty()) throw LogicDiagnostic(where, "local '$first' has no universe parameters")
-                return withinCall {
-                    val callable = if (valueCall && operands.isNotEmpty()) logicalCallable(scope, local, where) else local
-                    val proofs = if (valueCall) returnedRequirements(callable, scope, operands.size, where,
-                        scope.aliasGroups(first), using) else emptyList()
-                    applyChecked(kernel, scope.context, callable, generics + operands + proofs)
-                }
-            }
-            val target = fields.dropLast(1).fold(local) { term, field ->
-                logicalRead(LogicArgument(where) { term }, field, scope, where)
-            }
-            val receiver = LogicArgument(where) { target }
-            return if (valueCall) logicalMemberCall(receiver, fields.last(), levels, generics, operands, scope, where, expected, using, labels)
-            else withinCall {
-                applyChecked(kernel, scope.context, logicalRead(receiver, fields.last(), scope, where, expected, levels, generics), operands)
+        if (local != null && name == first) {
+            rejectNamedArguments(labels, where)
+            if (!valueCall) rejectUsing(using)
+            if (!levels.isNullOrEmpty()) throw LogicDiagnostic(where, "local '$first' has no universe parameters")
+            return withinCall {
+                val callable = if (valueCall && operands.isNotEmpty()) logicalCallable(scope, local, where) else local
+                val proofs = if (valueCall) returnedRequirements(callable, scope, operands.size, where,
+                    scope.aliasGroups(first), using) else emptyList()
+                applyChecked(kernel, scope.context, callable, generics + operands + proofs)
             }
         }
-        return namedCall(lexicalCallHead(name, scope, where), operands.size, where) {
-            namedApplication(it, name, levels, generics, operands, scope, where, expected, valueCall, using, labels)
+        val (prefix, root) = if (local != null) first to local else {
+            val head = lexicalCallHead(name, scope, where)
+            globalReceiver(head, scope, where) ?: return namedCall(head, operands.size, where) {
+                namedApplication(it, name, levels, generics, operands, scope, where, expected, valueCall, using, labels)
+            }
+        }
+        if (!valueCall) rejectNamedArguments(labels, where)
+        val fields = name.substring(prefix.length + 1).split('.')
+        val target = fields.dropLast(1).fold(root) { term, field ->
+            logicalRead(LogicArgument(where) { term }, field, scope, where)
+        }
+        val receiver = LogicArgument(where) { target }
+        return if (valueCall) logicalMemberCall(receiver, fields.last(), levels, generics, operands, scope, where, expected, using, labels)
+        else withinCall {
+            applyChecked(kernel, scope.context, logicalRead(receiver, fields.last(), scope, where, expected, levels, generics), operands)
         }
     }
 
