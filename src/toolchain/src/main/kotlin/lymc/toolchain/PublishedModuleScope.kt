@@ -138,13 +138,24 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) 
             format(module.supportsDictionaryOutputs(symbol.name, outputs.positions),
                 "invalid dictionary outputs for '${symbol.name}'")
         }
+        symbol.member?.takeIf { it.derived }?.let { member ->
+            val owner = symbol.name.value.substringBeforeLast('.', "")
+            format(owner.isNotEmpty() && member.arity >= 0 && symbol.operatorName == null &&
+                (member.kind != ReceiverMemberKind.DERIVED_PROPERTY || member.arity == 0) &&
+                symbol.parameterNames?.size == symbol.implicitParameters + member.arity + 1 &&
+                module.supportsDerivedMember(symbol.name, LName(owner), symbol.implicitParameters, member.arity,
+                    symbol.instance != null, member.kind == ReceiverMemberKind.DERIVED_THEOREM),
+                "invalid derived member '${symbol.name}'")
+        }
         symbol.instance?.let { attachment ->
             val owner = bindings[attachment.source]
             val name = symbol.name
-            format(symbol.visibility == Visibility.PUBLIC && symbol.member == null && symbol.operatorName == null &&
+            val receiver = name.value.substringBeforeLast('.', "")
+            val validOwner = if (symbol.member?.derived == true) receiver == attachment.source.value
+                else symbol.member == null && receiver == attachment.source.value.substringBeforeLast('.', "")
+            format(symbol.visibility == Visibility.PUBLIC && validOwner && symbol.operatorName == null &&
                 symbol.parameterGroupSizes.isEmpty() && owner?.visibility == Visibility.PUBLIC &&
-                module.ownsDeclaration(attachment.source) && name.value.substringBeforeLast('.', "") ==
-                    attachment.source.value.substringBeforeLast('.', ""), "invalid instance owner of '$name'")
+                module.ownsDeclaration(attachment.source), "invalid instance owner of '$name'")
             val type = module.typeOf(name) ?: throw java.io.IOException("missing instance '$name'")
             val signature = module.programSignatureOf(name)
             format(signature != null && symbol.implicitParameters == signature.genericParameterCount &&

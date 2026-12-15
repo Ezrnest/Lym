@@ -97,7 +97,7 @@ internal class InterfaceValueTest : ReplayCacheFixture() {
             public interface Operations { val n: Nat; fun copy(): Nat }
             public object First: Operations { context val n: Nat = 1; val copy: Nat = pick() }
         """)
-        reject("public interface Bad { val n: Nat = 1 }", "without a default value")
+        reject("public interface Bad { val n: Nat = 1 }", "must declare checked members")
         reject("public interface Bad { val n: Nat; context val n: Nat }", "conflicts with a record field")
         reject("public interface Bad { val n: Type }", "needs an ordinary value")
         reject("public interface Bad { val n: Nat; val proofSlot: n == n }", "needs an ordinary value")

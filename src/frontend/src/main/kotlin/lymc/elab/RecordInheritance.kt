@@ -33,7 +33,12 @@ internal fun <T> walkRecordParents(
 }
 
 /** A checked path is lowered in the same order for proofs and executable expressions. */
-internal class RecordPath(val term: LymTerm, val steps: List<ResolvedProjection> = emptyList()) {
+internal class RecordPath(
+    val term: LymTerm, val steps: List<ResolvedProjection> = emptyList(),
+    // For a derived member the path stops at its receiver. The declaration is a
+    // separate checked call, never a projection from an invented record slot.
+    val derived: LogicNameBinding? = null,
+) {
     fun project(step: ResolvedProjection) = RecordPath(step.apply(term), steps + step)
     fun programValue(value: PureValue): PureValue =
         PureValue(steps.fold(value.sir) { receiver, step -> step.lower(receiver) }, term)
@@ -45,10 +50,12 @@ internal class RecordInheritance(
     private val parents: (LRecordClass, SourceSpan) -> List<RecordFieldBinding>,
     private val direct: (LymTerm, String, SourceSpan) -> ResolvedProjection?,
     private val observe: (String, SourceSpan, ResolvedProjection) -> Unit,
+    private val definition: (LymTerm, String) -> LogicNameBinding?,
 ) {
     private class Candidate(val path: RecordPath, val type: LymTerm, val member: ResolvedProjection?, val origin: String) {
+        val declaration get() = member?.field?.projection ?: path.derived?.name
         fun spelling(): String = (listOf(origin) + path.steps.map { it.field.projection.value.substringAfterLast('.') } +
-            listOfNotNull(member?.field?.projection?.value?.substringAfterLast('.'))).filter { it.isNotEmpty() }.joinToString(".")
+            listOfNotNull(declaration?.value?.substringAfterLast('.'))).filter { it.isNotEmpty() }.joinToString(".")
     }
 
     private inner class Search(val scope: LogicScope, val span: SourceSpan, val description: String) {
@@ -67,8 +74,11 @@ internal class RecordInheritance(
 
         fun members(value: LymTerm, type: LymTerm, name: String, origin: String = "") {
             fun accept(path: RecordPath, actual: LymTerm): Boolean {
-                val field = direct(kernel.whnf(scope.context, actual), name, span) ?: return false
-                matches.add(Candidate(path, actual, field, origin))
+                val type = kernel.whnf(scope.context, actual)
+                val field = direct(type, name, span)
+                val target = if (field != null) path else
+                    RecordPath(path.term, path.steps, definition(type, name) ?: return false)
+                matches.add(Candidate(target, actual, field, origin))
                 return true
             }
             // In an interface telescope each earlier role is already a parent.
@@ -96,7 +106,7 @@ internal class RecordInheritance(
             val first = matches.firstOrNull() ?: return null
             // Compare owners, not proofs (proof irrelevance) or just the common result type.
             fun sameOwner(other: Candidate): Boolean =
-                other.member?.field?.projection == first.member?.field?.projection &&
+                other.declaration == first.declaration &&
                     kernel.isTypeDefEq(scope.context, first.type, other.type) &&
                     kernel.isDefEq(scope.context, first.type, first.path.term, other.path.term)
             if (matches.drop(1).any { !sameOwner(it) }) {
@@ -113,6 +123,7 @@ internal class RecordInheritance(
             observe(name, span, it)
             return RecordPath(value).project(it)
         }
+        definition(type, name)?.let { return RecordPath(value, derived = it) }
         // An explicit super always names an immediate anonymous parent.
         if (name == "super") return null
         val search = Search(scope, span, "inherited member '$name'")
@@ -120,7 +131,11 @@ internal class RecordInheritance(
         return search.result()
     }
 
-    fun implicitMember(scope: LogicScope, name: String, span: SourceSpan): LymTerm? {
+    fun implicitMember(scope: LogicScope, name: String, span: SourceSpan): RecordPath? {
+        scope.interfaceReceiver?.let { slot ->
+            val receiver = scope.valueAt(slot)
+            return member(scope, receiver, kernel.whnf(scope.context, kernel.infer(scope.context, receiver)), name, span)
+        }
         val roots = scope.interfaceParents ?: return null
         if (name == "super") return null
         val search = Search(scope, span, "inherited member '$name'")
@@ -129,7 +144,7 @@ internal class RecordInheritance(
             val type = kernel.whnf(scope.context, kernel.infer(scope.context, value))
             search.members(value, type, name, checkNotNull(scope.bindings[slot].nameHint))
         }
-        return search.result()?.term
+        return search.result()
     }
 
     private fun recordOwner(type: LymTerm): LName? {

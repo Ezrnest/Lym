@@ -226,6 +226,7 @@ data class FormalValMember(
     override val span: SourceSpan,
     val isContext: Boolean,
     val visibility: Visibility = Visibility.PUBLIC,
+    val isInstance: Boolean = false,
 ) : FormalMember
 
 data class FormalProofMember(
@@ -440,6 +441,8 @@ data class Param(
     val isContext: Boolean = false,
     val fieldVisibility: Visibility? = null,
     val coercionRoles: Set<CoercionRole> = emptySet(),
+    /** The checked receiver of a definition written inside a record interface. */
+    val isInterfaceReceiver: Boolean = false,
 )
 
 data class TypeParam(

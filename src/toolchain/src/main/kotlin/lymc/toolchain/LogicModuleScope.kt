@@ -28,7 +28,7 @@ internal data class Export(
     val explicitOnly: Boolean = false,
 ) {
     val name: LName get() = binding.name
-    val includeByPrefix: Boolean get() = binding.member == null || binding.member?.kind == ReceiverMemberKind.NOMINAL_METHOD
+    val includeByPrefix: Boolean get() = binding.member == null || binding.member?.kind == ReceiverMemberKind.NOMINAL_METHOD || binding.member?.derived == true
 
     fun reexportedAs(spelling: String): Export = copy(
         explicitOnly = binding.member == null && reexportRequiresExplicitImport(spelling, name.value, declaringPackage),

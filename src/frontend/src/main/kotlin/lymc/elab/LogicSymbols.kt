@@ -19,12 +19,17 @@ import lymc.sir.NominalMemberKind
 class LogicPendingDeclaration(val dependency: LName, span: SourceSpan) :
     LogicDiagnostic(span, "logical declaration '$dependency' is not installed yet")
 
-enum class ReceiverMemberKind { NOMINAL_METHOD, EXTENSION_FUNCTION, EXTENSION_PROPERTY }
+enum class ReceiverMemberKind {
+    NOMINAL_METHOD, EXTENSION_FUNCTION, EXTENSION_PROPERTY,
+    DERIVED_FUNCTION, DERIVED_PROPERTY, DERIVED_THEOREM,
+}
 
 data class ReceiverMember(
     val arity: Int, val kind: ReceiverMemberKind, val nominalKind: NominalMemberKind = NominalMemberKind.FINAL,
 ) {
-    val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY
+    val derived get() = kind == ReceiverMemberKind.DERIVED_FUNCTION || kind == ReceiverMemberKind.DERIVED_PROPERTY ||
+        kind == ReceiverMemberKind.DERIVED_THEOREM
+    val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY || kind == ReceiverMemberKind.DERIVED_PROPERTY
 }
 
 /** Separate the source namespaces even if a token, member and lexical name are spelled alike. */
@@ -84,7 +89,7 @@ interface ShapedSymbol {
 data class LogicNameBinding(
     val name: LName,
     val member: ReceiverMember? = null,
-    val receiverLookup: Boolean = member != null,
+    val receiverLookup: Boolean = member != null && !member.derived,
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
     val checkedFamilyMemberOf: LName? = null,
@@ -323,9 +328,16 @@ private fun logicSymbols(
             is ClassDecl -> decl.typeParams.size
             else -> 0
         }
-        val member = (decl as? FunDecl)?.takeIf { it.extensionMemberName != null }?.let {
-            val kind = if (it.isExtensionProperty) ReceiverMemberKind.EXTENSION_PROPERTY else ReceiverMemberKind.EXTENSION_FUNCTION
-            ReceiverMember(it.params.size - 1, kind)
+        val member = when {
+            decl is ProofDecl && decl.params.firstOrNull()?.isInterfaceReceiver == true ->
+                ReceiverMember(decl.params.size - 1, ReceiverMemberKind.DERIVED_THEOREM)
+            decl is FunDecl && decl.params.any { it.isInterfaceReceiver } ->
+                ReceiverMember(decl.params.size - 1, if (decl.isExtensionProperty) ReceiverMemberKind.DERIVED_PROPERTY
+                    else ReceiverMemberKind.DERIVED_FUNCTION)
+            decl is FunDecl && decl.extensionMemberName != null ->
+                ReceiverMember(decl.params.size - 1, if (decl.isExtensionProperty) ReceiverMemberKind.EXTENSION_PROPERTY
+                    else ReceiverMemberKind.EXTENSION_FUNCTION)
+            else -> null
         }
         val operator = (decl as? FunDecl)?.takeIf { FunModifier.OPERATOR in it.modifiers }?.let {
             val arity = it.operatorOperandPositions().size

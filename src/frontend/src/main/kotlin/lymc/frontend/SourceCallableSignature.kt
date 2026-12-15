@@ -142,7 +142,8 @@ class CallableSignatureScope(
 fun ordinaryCallableSpelling(
     program: Program, function: FunDecl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
 ): String? {
-    if (function.isGhost || function.extensionMemberName != null || function.intrinsic != null ||
+    if (function.isGhost || function.params.any { it.isInterfaceReceiver } ||
+        function.extensionMemberName != null || function.intrinsic != null ||
         FunModifier.OPERATOR in function.modifiers || function.tacticAnnotation != null || function.decisionFor != null
     ) return null
     val signature = sourceCallableSignature(function.typeParams, function.params,

@@ -582,6 +582,38 @@ class CheckedModule private constructor(
         return (checked.environment.lookupInductive(name) as? LRecordClass)?.parameterCount
     }
 
+    /** Published derived members are separate declarations with an actual receiver of
+     * the declaring record type. Check its generic arguments in the installed telescope. */
+    fun supportsDerivedMember(
+        name: LName, owner: LName, generics: Int, arity: Int, sourceLast: Boolean, theorem: Boolean,
+    ): Boolean {
+        val count = publicRecordArity(owner) ?: return false
+        if (!ownsDeclaration(owner) || !ownsDeclaration(name) || count > generics) return false
+        val declaration = checked.environment.lookup(name) ?: return false
+        if (declaration.kind.theorem != theorem) return false
+        if (!theorem) {
+            val signature = programSignatureOf(name) ?: return false
+            if (signature.genericParameterCount != generics || signature.authoredParameterCount != generics + arity + 1)
+                return false
+        }
+        val slot = generics + if (sourceLast) arity else 0
+        var type = declaration.type
+        for (i in 0..generics + arity) {
+            val pi = type as? LymTerm.Pi ?: return false
+            if (i == slot) {
+                var domain = pi.domain
+                for (j in count - 1 downTo 0) {
+                    val app = domain as? LymTerm.App ?: return false
+                    if (app.argument != bound(slot - 1 - j)) return false
+                    domain = app.function
+                }
+                if ((domain as? LymTerm.Const)?.name != owner) return false
+            }
+            type = pi.codomain
+        }
+        return true
+    }
+
     fun supportsDictionaryOutputs(name: LName, outputs: Set<Int>): Boolean {
         val family = checked.environment.lookupInductive(name) as? LRecordClass ?: return false
         return outputs.isNotEmpty() && outputs.all { it in family.parameterBinders.indices } &&

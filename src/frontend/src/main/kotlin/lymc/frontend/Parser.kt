@@ -132,7 +132,12 @@ class Parser private constructor(
                     if (!isTrusted) diagnostics.error("native binding requires an explicit trusted package", binding.span)
                     nativeBindings += binding
                 }
-                else -> declarations += parseTopDecl()
+                else -> {
+                    val declaration = parseTopDecl()
+                    if (declaration is FormalInterfaceDecl && !declaration.reference) {
+                        declarations += declaration.withDerivedMembers(diagnostics)
+                    } else declarations += declaration
+                }
             }
         }
 
@@ -913,13 +918,19 @@ class Parser private constructor(
             val firstToken = current()
             val start = firstToken.span.start
             val visibility = parseVisibility() ?: Visibility.PUBLIC
+            val instance = isInstanceMemberStart()
+            if (instance) {
+                val modifier = advance()
+                if (ownerKind != "interface" || allowExceptionalEnsures)
+                    diagnostics.error("instance members require a record interface", modifier.span)
+            }
             val parsedModifiers = parseFunModifiers()
             val modifiers = parsedModifiers.modifiers
             if (!checkKeyword("fun")) {
                 rejectModifiersOnNonFun(parsedModifiers, current().text)
             }
             members += when {
-                checkKeyword("context") || checkKeyword("val") -> parseFormalValMember(start, ownerKind, visibility)
+                checkKeyword("context") || checkKeyword("val") -> parseFormalValMember(start, ownerKind, visibility).copy(isInstance = instance)
                 checkKeyword("fun") -> FormalFunMember(
                     parseFunDecl(
                         modifiers = modifiers,
@@ -929,6 +940,7 @@ class Parser private constructor(
                         returnStopKeywords = formalMemberStartKeywords + "by",
                         operatorSpec = parsedModifiers.operatorSpec,
                         allowExceptionalEnsures = allowExceptionalEnsures,
+                        isInstance = instance,
                     ),
                 )
                 checkKeyword("theorem") -> {
@@ -2431,7 +2443,7 @@ class Parser private constructor(
                 parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true && contextualDeclarationStart()) break
             if (angle == 0 && paren == 0 && brace == 0 &&
                 (token.text in stopKeywords || (stopAtDeclaration && token.text in topDeclKeywords)) && !startsCallableType(tokens, index)) {
-                if (token.kind == TokenKind.KEYWORD ||
+                if (token.kind == TokenKind.KEYWORD || isInstanceMemberStart() ||
                     isClassInitializerStart() && parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true) break
             }
             if (angle == 0 && paren == 0 && brace == 0 && token.isSymbol("@")) break
@@ -2578,8 +2590,11 @@ class Parser private constructor(
         return WellFoundedDecreaseClause(parameter, relation, witness, SourceSpan(start, expectSymbol(")").span.end))
     }
 
+    private fun isInstanceMemberStart(): Boolean =
+        current().text == "instance" && (peek(1).isKeyword("fun") || peek(1).isKeyword("val"))
+
     private fun isFormalMemberStart(): Boolean =
-        checkKeyword("public") || checkKeyword("private") || checkKeyword("internal") ||
+        isInstanceMemberStart() || checkKeyword("public") || checkKeyword("private") || checkKeyword("internal") ||
             checkKeyword("operator") || isModifiedFunctionStart() ||
             checkKeyword("context") || checkKeyword("fun") || checkKeyword("val") ||
             checkKeyword("theorem")
@@ -2710,6 +2725,7 @@ class Parser private constructor(
             "object",
         )
         private val formalMemberStartKeywords = setOf(
+            "instance",
             "public",
             "private",
             "internal",

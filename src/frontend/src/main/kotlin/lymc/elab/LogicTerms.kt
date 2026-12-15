@@ -820,8 +820,9 @@ internal class LogicTerms(
                     (kernel.isTypeBinding(scope.context, type) || isProofType(scope, type)))) {
                 throw LogicDiagnostic(p.span, "context parameter requires an ordinary value type")
             }
-            scope = scope.extend(p.name, type, p.isContext, isGhost = p.isGhost,
+            scope = scope.extend(p.name, type, p.isContext || p.isInterfaceReceiver, isGhost = p.isGhost,
                 parameterGroups = totalParameterGroups(p.type, type))
+            if (p.isInterfaceReceiver) scope = scope.copy(interfaceReceiver = scope.bindings.lastIndex)
         }
         return scope
     }
@@ -1075,7 +1076,14 @@ internal class LogicTerms(
         return parents
     }
 
-    private val inheritance = RecordInheritance(kernel, ::parentBindings, ::findProjection, ::observeProjection)
+    private val inheritance = RecordInheritance(kernel, ::parentBindings, ::findProjection, ::observeProjection) { type, field ->
+        val owner = familyApplication(type).first?.name
+        if (owner == null || kernel.environment.lookupInductive(owner) !is LRecordClass) null else {
+            val name = owner.child(field)
+            reads?.visibility(name)
+            sourceBindings[name]?.takeIf { it.member?.derived == true && name in visibleNames }
+        }
+    }
 
     private fun contextSearch(scope: LogicScope, span: SourceSpan, ghost: Boolean) =
         LexicalContextSearch(scope, kernel, span, grouping, { source, target -> nominalUpcast(scope.context, source, target) },
@@ -1446,8 +1454,29 @@ internal class LogicTerms(
             onLookup(spelling, span, listOf(checkNotNull(head(it.accessor)).name))
         }
 
-    private fun programRecordField(scope: LogicScope, receiver: PureValue, receiverType: LymTerm, field: Expr.Field): PureValue? {
+    private fun programDerived(
+        scope: LogicScope, path: RecordPath, receiver: PureValue, span: SourceSpan, expected: LymTerm?,
+        applied: Expr.TypeApply? = null, operands: List<ProgramOperand> = emptyList(),
+        using: List<RequireArgument> = emptyList(), labels: List<String?> = emptyList(), read: Boolean = true,
+    ): PureValue {
+        val binding = checkNotNull(path.derived)
+        val name = binding.name.value.substringAfterLast('.')
+        observeLookup(name, span, listOf(binding.name))
+        val self = ProgramOperand(span) { path.programValue(receiver) }
+        val inputs = if (binding.instance == null) listOf(self) + operands else operands + self
+        val owner = familyApplication(kernel.whnf(scope.context, kernel.infer(scope.context, path.term))).second
+        return withinCall {
+            programNamedApplication(binding.name, name, applied, inputs, span, scope, expected, explicitCall = true,
+                using = using, labels = labels.withReceiver(), inferredOwnerArguments = owner.size,
+                ownerArguments = owner, allowPartial = read)
+        }
+    }
+
+    private fun programRecordField(
+        scope: LogicScope, receiver: PureValue, receiverType: LymTerm, field: Expr.Field, expected: LymTerm?,
+    ): PureValue? {
         val path = inheritance.member(scope, receiver.term, receiverType, field.name, field.span) ?: return null
+        if (path.derived != null) return programDerived(scope, path, receiver, field.span, expected)
         checkRuntimeField(path.steps.last().field, field.span)
         return path.programValue(receiver)
     }
@@ -1712,6 +1741,24 @@ internal class LogicTerms(
         return applyLogicalCoercion(scope, selected, head, span)
     }
 
+    private fun logicalDerived(
+        path: RecordPath, scope: LogicScope, span: SourceSpan, expected: LymTerm?, levels: List<LevelAst>?,
+        generics: List<LogicArgument>, operands: List<LogicArgument>, call: Boolean,
+        using: List<RequireArgument> = emptyList(), labels: List<String?> = emptyList(),
+    ): LymTerm {
+        val binding = checkNotNull(path.derived)
+        val name = binding.name.value.substringAfterLast('.')
+        observeLookup(name, span, listOf(binding.name))
+        val receiver = LogicArgument(span) { path.term }
+        val owner = familyApplication(kernel.whnf(scope.context, kernel.infer(scope.context, path.term))).second
+        val arguments = owner.map { type -> LogicArgument(span) { type } } + generics
+        val inputs = if (binding.instance == null) listOf(receiver) + operands else operands + receiver
+        return withinCall {
+            namedApplication(binding.name, name, levels, arguments, inputs, scope, span, expected, valueCall = call,
+                using = using, labels = labels.withReceiver())
+        }
+    }
+
     private fun logicalRead(
         receiver: LogicArgument, field: String, scope: LogicScope, span: SourceSpan, expected: LymTerm? = null,
         levels: List<LevelAst>? = null, generics: List<LogicArgument> = emptyList(),
@@ -1734,6 +1781,8 @@ internal class LogicTerms(
             }
             val projection = inheritance.member(scope, value, receiverType, field, span)
             if (projection != null) {
+                if (projection.derived != null) return logicalDerived(projection, scope, span, expected, levels, generics,
+                    emptyList(), false)
                 if (!levels.isNullOrEmpty()) throw LogicDiagnostic(span, "record field '$field' has no explicit universe parameters")
                 return applyChecked(kernel, scope.context, projection.term, generics)
             }
@@ -1763,6 +1812,8 @@ internal class LogicTerms(
         using: List<RequireArgument> = emptyList(), labels: List<String?> = emptyList(),
     ): LymTerm {
         declaredReceiver(scope, member, span, { receiver.build?.invoke(null) }, { it }) { _, path ->
+            if (path.derived != null) return logicalDerived(path, scope, span, expected, levels, generics, args,
+                true, using, labels)
             rejectNamedArguments(labels, span)
             rejectUsing(using)
             if (!levels.isNullOrEmpty()) throw LogicDiagnostic(span, "record field '$member' has no explicit universe parameters")
@@ -1906,7 +1957,12 @@ internal class LogicTerms(
         val local = if (scope.heapValue(first) != null || scope.heapFact(first) != null) {
             scope.heapObservation?.resolve(HeapObservationSyntax.Expression(Expr.Name(first, where)), scope, null)
                 ?: throw LogicDiagnostic(where, "ghost heap binding '$first' needs its checked proof point")
-        } else scope.local(first) ?: inheritance.implicitMember(scope, first, where)
+        } else scope.local(first) ?: inheritance.implicitMember(scope, first, where)?.let { path ->
+            if (path.derived == null) path.term
+            else if (name == first) return logicalDerived(path, scope, where, expected, levels, generics, operands,
+                valueCall, using, labels)
+            else logicalDerived(path, scope, where, null, null, emptyList(), emptyList(), false)
+        }
         if (local != null && name == first) {
             rejectNamedArguments(labels, where)
             if (!valueCall) rejectUsing(using)
@@ -3466,7 +3522,7 @@ internal class LogicTerms(
         if (receiver != null) {
             val receiverType = kernel.whnf(scope.context, kernel.infer(scope.context, receiver.term))
             if (applied == null) {
-                programStoredProperty(scope, field, receiver, receiverType, receiver)?.let { return it.first }
+                programStoredProperty(scope, field, receiver, receiverType, receiver, expected)?.let { return it.first }
             }
             nominalTypeHead(receiverType)?.let { checkNominalCall(it.name, field.name, field.span) }
         }
@@ -3481,7 +3537,7 @@ internal class LogicTerms(
         field: Expr.Field, receiver: PureValue, receiverType: LymTerm, logicalReceiver: PureValue,
         scope: LogicScope, expected: LymTerm?, evaluation: ProgramCallEvaluation,
     ): Pair<PureValue, LymTerm?>? {
-        programStoredProperty(scope, field, receiver, receiverType, logicalReceiver)?.let { return it }
+        programStoredProperty(scope, field, receiver, receiverType, logicalReceiver, expected)?.let { return it }
         val argument = ProgramOperand(field.target.span) { type ->
             val view = programView(scope, receiver, type, field.target.span)
             if (view == null) logicalReceiver else evaluation.retain(view, field.target.span)
@@ -3492,8 +3548,9 @@ internal class LogicTerms(
 
     private fun programStoredProperty(
         scope: LogicScope, field: Expr.Field, receiver: PureValue, receiverType: LymTerm, logicalReceiver: PureValue,
+        expected: LymTerm?,
     ): Pair<PureValue, LymTerm?>? =
-        programRecordField(scope, logicalReceiver, receiverType, field)?.let { it to null }
+        programRecordField(scope, logicalReceiver, receiverType, field, expected)?.let { it to null }
             ?: programStableField(scope, receiver, receiverType, field)
 
     private fun programExtensionProperty(
@@ -3717,6 +3774,12 @@ internal class LogicTerms(
     ): PureValue {
         val applied = callee as? Expr.TypeApply
         val base = applied?.callee ?: callee
+        if (base is Expr.Name && scope.interfaceReceiver != null && scope.local(base.value) == null &&
+            inheritance.implicitMember(scope, base.value, base.span) != null) {
+            val member = Expr.Field(Expr.Name("this", base.span), base.value, base.span)
+            return programApplication(applied?.copy(callee = member) ?: member, arguments, span, scope, expected,
+                genericCount, explicitCall, using, labels, callEvaluation)
+        }
         val head = logicName(base)?.let { lexicalCallHead(it, scope, base.span) }
         val operands = arguments.map { programOperand(it, scope, genericCount) }
         if (base is Expr.Field && head?.isQualified != true) {
@@ -3728,6 +3791,12 @@ internal class LogicTerms(
             val ordered = callEvaluation?.let { OrderedCall(it, listOf(target) + arguments) }
             val nominal = if (parent != null) argument.build(parent.receiverType) to parent.method
             else declaredReceiver(scope, base.name, span, { argument.build(null) }, PureValue::term) { value, path ->
+                if (path.derived != null) {
+                    if (callEvaluation != null && operands.isNotEmpty()) {
+                        return programApply(Expr.Call(base, arguments, span), scope, genericCount, callEvaluation)
+                    }
+                    return programDerived(scope, path, value, span, expected, applied, operands, using, labels, read = false)
+                }
                 rejectNamedArguments(labels, span)
                 rejectUsing(using)
                 if (applied != null) throw LogicDiagnostic(span, "record field '${base.name}' has no explicit type arguments")
