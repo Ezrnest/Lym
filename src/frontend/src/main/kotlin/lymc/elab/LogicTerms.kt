@@ -2686,7 +2686,7 @@ internal class LogicTerms(
         is TypeAst.Operator -> if (left == null) Expr.Unary(op, right.operatorExpression(), span)
             else Expr.Binary(left.operatorExpression(), op, right.operatorExpression(), span)
         is TypeAst.Equality -> Expr.Binary(left.operatorExpression(), "==", right.operatorExpression(), span)
-        is TypeAst.Literal -> Expr.IntLiteral(BigInteger(text), span)
+        is TypeAst.Literal -> Expr.IntLiteral(value, span)
         is TypeAst.Hole -> Expr.Hole(span)
         else -> Expr.TypeOperand(this)
     }
@@ -2731,10 +2731,7 @@ internal class LogicTerms(
             }
             expr(ast.operatorExpression(), scope, hint)
         }
-        is TypeAst.Literal -> {
-            val value = ast.text.toBigIntegerOrNull() ?: throw LogicDiagnostic(ast.span, "unsupported literal in a type argument")
-            integer(value, ast.span, scope, expected).term
-        }
+        is TypeAst.Literal -> integer(ast.value, ast.span, scope, expected).term
         is TypeAst.Lambda -> {
             val body = bind(scope, emptyList(), ast.params)
             body.bindings.drop(scope.bindings.size).foldRight(typeTerm(ast.body, body)) { p, term ->

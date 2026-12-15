@@ -1,9 +1,11 @@
 package lymc.toolchain
 
+import java.math.BigInteger
 import java.nio.file.Files
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import lymc.core.LName
@@ -11,6 +13,25 @@ import lymc.elab.LogicDiagnostic
 
 internal class NaturalLiteralTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
+
+    @Test fun aLongDecimalIndexMatchesItsExactValueThroughReplay() {
+        val digits = BigInteger.ONE.shiftLeft(8193).add(BigInteger.ONE).toString()
+        val file = source("client/Large.lymx", """
+            package client
+            import lym.core.*
+            public theorem large<A: Type>(context d: OfNat<A, ０٠$digits>):
+                $digits == d.value by proof { @exact(refl) }
+        """)
+        val digest = clientSession().use { compiler ->
+            compiler.publishInterface(listOf(file), roots, root.resolve("cold.lymlib")).sha256
+        }
+        clientSession().use { compiler ->
+            val restored = compiler.check(listOf(file), roots)
+            assertContains(restored.restoredModules, "client")
+            restored.selectExport("client.large").owner.replay(LName("client.large"))
+            assertEquals(digest, compiler.publishInterface(listOf(file), roots, root.resolve("restored.lymlib")).sha256)
+        }
+    }
 
     @Test fun anIndexedInstanceUsesTheExactNaturalInBothProgramsAndProofs() {
         val provider = source("digits/Read.lymx", """
@@ -141,6 +162,7 @@ internal class NaturalLiteralTest : ReplayCacheFixture() {
             reject("context one: OfNat<A, 1>, n: Nat): A = n", "type mismatch")
             reject("context one: OfNat<A, 1>): A { val n = 1; return n }", "type mismatch")
             reject("context d: OfNat<Int32, 2147483648>): Int32 = 2147483648", "out of range")
+            reject("): Int64 = ${"9".repeat(4097)}", "out of range for Int64")
             reject("context d: OfNat<Nat, 1>): Nat = -1", "non-negative")
         }
     }

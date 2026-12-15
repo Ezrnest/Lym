@@ -1,6 +1,5 @@
 package lymc.frontend
 
-import java.math.BigInteger
 import lymc.frontend.ast.*
 
 private fun callableModifier(token: Token): FunModifier? = when (token.text) {
@@ -1988,7 +1987,8 @@ class Parser private constructor(
             }
             token.kind == TokenKind.INT -> {
                 advance()
-                Expr.IntLiteral(BigInteger(token.text), token.span)
+                token.readInteger(diagnostics) { Expr.IntLiteral(decimalMagnitude(token.text), token.span) }
+                    ?: Expr.Unsupported("integer literal exceeds compiler capacity", token.span)
             }
             token.kind == TokenKind.STRING -> {
                 advance()
@@ -2991,7 +2991,8 @@ private class TypeParser(
         return when {
             startsCallableType(tokens, index - 1) -> parseCallable(token, closeAngle)
             token.kind == TokenKind.IDENT && token.text == "_" -> TypeAst.Hole(token.span)
-            token.kind == TokenKind.INT -> TypeAst.Literal(token.text, token.span)
+            token.kind == TokenKind.INT -> token.readInteger(diagnostics) { TypeAst.Literal(token.text, token.span) }
+                ?: TypeAst.Error(token.span)
             token.isKeyword("Prop") -> TypeAst.Sort(SortName.PROP, token.span)
             token.isKeyword("Type") || token.isKeyword("Sort") -> {
                 val name = if (token.text == "Type") SortName.TYPE else SortName.SORT

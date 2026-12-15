@@ -3,6 +3,7 @@ package lymc.frontend.ast
 import java.math.BigInteger
 import lymc.frontend.SourceOperatorSpec
 import lymc.frontend.SourceSpan
+import lymc.frontend.decimalMagnitude
 
 data class Program(
     val packageName: String?,
@@ -519,7 +520,9 @@ sealed interface TypeAst {
     data class Equality(val left: TypeAst, val right: TypeAst, override val span: SourceSpan) : TypeAst
     data class Lambda(val params: List<Param>, val body: TypeAst, override val span: SourceSpan) : TypeAst
     data class Sort(val name: SortName, override val span: SourceSpan, val level: LevelAst? = null) : TypeAst
-    data class Literal(val text: String, override val span: SourceSpan) : TypeAst
+    data class Literal(val text: String, override val span: SourceSpan) : TypeAst {
+        val value = decimalMagnitude(text)
+    }
     data class Hole(override val span: SourceSpan) : TypeAst
     data class Error(override val span: SourceSpan) : TypeAst
 }
