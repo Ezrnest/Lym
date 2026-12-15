@@ -16,6 +16,8 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ### 值字段、运算与定律
 
+[接口运算符与派生成员](interface-members.md)说明原始数据、派生定义和自动实例之间的分工。
+
 在 LymStdlib 中，`Semiring` 的 `zero`、`one` 与 `Monoid` 的 `identity` 是普通 `val`。只有需要为后续成员提供词法候选的值才写 `context val`。带操作数的运算用 `fun`，规律用 `theorem`。域的两条无参规律写作 `theorem nontrivial: Not<one == zero>` 和 `theorem invZero: inv(zero) == zero`，所用的值都来自继承的同一个半环。
 
 `NatSemiring` 按字段名给出运算、常量与定律。`NatAddition` 和 `NatMultiplication` 分别由 `semiringAddition(NatSemiring)` 与 `semiringProduct(NatSemiring)` 派生。两者具有相同的 `Monoid<Nat>` 类型，一起启用时调用者仍须选定其中之一。
