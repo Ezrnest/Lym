@@ -310,8 +310,17 @@ Lym `9476e46ed` 与 LymStdlib `8a8e780` 在隔离环境中用安装版 `publish-
 
 - `leastFactorCorrect` 证明最小非平凡因子的整除性与最小性，试除只在候选的平方严格大于输入时提前结束。由阶乘的整除性推出 `euclidPrime(n)` 大于 `n`，并用其最小因子性质证明它是质数。`infinitePrimes(n)` 只接受自然数参数。
 - `tools/stdlib.py --verify DIR --case primes` 共 14.86 秒。独立数学客户检查 2.79 秒，编译 4.47 秒，执行 0.10 秒。客户核验了 `leastFactor(49) == 7` 和 `Prime<13>`，信任摘要为空。`euclidPrime(5)` 返回 11。颠倒上界、把 49 的最小因子写成 49、用判定结果证明 15 为质数均被拒绝。`--case arithmetic` 共 10.34 秒，客户检查 2.70 秒，编译 4.20 秒，执行 0.10 秒，两个反例均被拒绝。
-- 试除循环用 `plus(1, previous)` 递增。先前使用 `Succ(previous)` 时，核验 49 的闭项在 1.5 GiB 堆上耗尽内存。两种写法的归约成本差异仍待定位。
-- 跨包普通 `#requires (prime: Prime<n>)` 报告缺少可执行的判定。当前客户对 `primeDecision(n)` 分支并向 `#requires static` 显式传入证明。自动查找和同一候选上所有客户的执行、拒绝及独立复核仍待验证。
+- 这次全库发布时，`Succ(previous)` 导致核验 49 的闭项在 1.5 GiB 堆上耗尽内存，试除暂用 `plus(1, previous)`。薄接口缺少顶层判定登记，客户当时还要对 `primeDecision(n)` 分支并向 `#requires static` 显式传入证明。下文记录了两处修复。
+
+### 质数客户的跨包判定与后继归约
+
+Lym `c2d345093` 统一原生运算对自然数实参的读取，`471118f12` 在薄接口中保留并重新核验公开默认判定。LymStdlib `4230e12` 恢复 `Succ(previous)`。客户从质数包按名导入 `Prime` 和所用的函数、定理，未导入 `primeDecision`。
+
+- [归约测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalOperandTest.kt)在限定步数内核验两个实参带不同后继层数的除余，覆盖大整数、4096 层嵌套计算、不透明定义、含变量的方程以及错误结论。183 项内核测试通过。
+- [跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedDecisionTest.kt)覆盖只导入命题别名、只导入操作数类型、公开重导出、私有隔离、歧义、无效登记、缓存失效和移走提供方后的独立复核。无登记的旧接口仍可读取，须重新生成才能带上默认判定。
+- 安装版以 `publish-jvm` 单独构建质数包及其依赖，共 33 份源码，选取 `leastFactor`、`isPrime`、`primeDecision`、`euclidPrime` 四个 JVM 入口，用时 7.02 秒。独立客户只安装本次产物，在 512 MiB 堆上检查 `Primes.lym` 用时 2.21 秒，编译 5.06 秒，运行 0.14 秒。含四个拒绝例共 14.38 秒。信任摘要为空。
+- `leastFactor(49) == 7` 由自反性核验。普通 `#requires (prime: Prime<n>)` 在 11 上通过，15 触发异常并返回 0，13 使用显式证明。反转上界、把 49 的最小因子改成 49、用 13 的证明代替 15 的证明和声称 15 为质数均被拒绝。
+- 额外客户在相同堆限制下核验了 1369 的最小因子是 37、997 是质数及十进制整数 `10^68 + 1` 的最小因子是 73。检查耗时 1.36 秒，无公理依赖。这些记录只覆盖定向检查，未执行发行验收。
 
 ### 从现有记录到独立复核
 
