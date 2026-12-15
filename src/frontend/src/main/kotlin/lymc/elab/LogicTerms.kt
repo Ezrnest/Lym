@@ -10,6 +10,7 @@ import lymc.elab.proof.SelectedRuleGroup
 import lymc.elab.proof.SourceProofPlan
 import lymc.elab.proof.rewriteEqualityGoal
 import lymc.frontend.ContextTrace
+import lymc.frontend.Lexer
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticLimits
@@ -1504,7 +1505,7 @@ internal class LogicTerms(
                 literalType == null -> emptyList()
                 // In e.g. 5! or 48 gcd 18 there is no typed peer. A notation's
                 // fixed argument domains constrain the literals just as in a named call.
-                literalType.positionWithPeer == null && (postfix || SourceOperators.forToken(token, operands.size) == null) ->
+                literalType.positionWithPeer == null && (postfix || Lexer.isIdentifier(token)) ->
                     operands.indices.map { input(it, null) ?: literalType.type }
                 token == "^" && literalType.positionWithPeer == null && integerLiteral(operands[0]) != null -> {
                     val base = input(0, null) ?: literalType.type

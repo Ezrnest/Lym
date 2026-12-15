@@ -17,6 +17,9 @@ internal class OperatorApplicationTest : ReplayCacheFixture() {
             public operator("~", postfix, 90) fun after(x: Nat): Nat #transparent = Nat.Succ(x)
             public operator("advance", prefix, 80) fun advance(x: Nat): Nat #transparent = Nat.Succ(x)
             public operator("pick", infixl, 60) fun first(x: Nat, y: Nat): Nat #transparent = x
+            public operator("⋆", infixl, 65) fun natFirst(x: Nat, y: Nat): Nat #transparent = x
+            public operator("⋆", infixl, 65) fun intFirst(x: Int, y: Int): Int #transparent = x
+            public fun defaultInt(): Int = 2 ⋆ 3
             public inductive class Box<n: Nat>(payload: Nat): Type
             public fun indexed<n: Nat>(x: Box<n!>): Box<Nat.Succ(n)> = x
             public fun mixed(n: Nat): Nat #ensures { result == n! } = advance n
