@@ -2744,6 +2744,11 @@ class Parser private constructor(
     )
 
     companion object {
+        private val headerSyntax = OperatorSyntax(SourceOperators.all)
+
+        /** A header does not need a scan of the file's operator declarations or its lexical diagnostics. */
+        fun header(tokens: List<Token>): Program = Parser(tokens, DiagnosticBag(), headerSyntax).parseHeader()
+
         internal fun standaloneType(text: String, span: SourceSpan): TypeAst {
             val tokens = Lexer(SourceFile("<type>", text)).lex()
             val parser = Parser(tokens)

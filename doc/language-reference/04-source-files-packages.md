@@ -42,6 +42,14 @@ public import lym.math.nat.*
 
 `import readings.Reading.present` 将单个构造器作为 `present` 引入，添加 `as makeReading` 可换用别名。导入 `Reading` 或使用包通配导入时，通过类型限定名 `Reading.present` 构造值。若 `exports` 包公开重导出 `present`，调用方仍须逐项写 `import exports.present` 才能引入该重导出的短名。
 
+### 导入自定义运算符
+
+文件在解析表达式和类型之前收集可见的运算符声明。同包的 `internal` 和 `public` 声明可直接使用，`private` 声明只影响当前文件。跨包时，导入函数、接口或其运算符成员也会引入相应的符号、结合方式和优先级。通配导入和公开重导出遵循相同的可见性规则。使用已发布库时无需提供库源码。
+
+例如，若 `operations.Combine` 声明了 `operator("⋆⋆", infixr, 71) fun apply(x: A, y: A): A`，则 `import operations.Combine as Op` 保留符号 `⋆⋆`。给定 `context op: Op<A>`，`x ⋆⋆ y ⋆⋆ z` 表示 `op.apply(x, op.apply(y, z))`。
+
+同一文件可见的同一符号在同一位置（前缀或中缀）必须具有一致的结合方式和优先级。语法冲突时，即使未使用该符号也会报错。可以按名选择导入来消除冲突，给函数起别名不会修改符号。语法一致时，具体声明仍由操作数类型和词法上下文决定。
+
 ### 导入扩展
 
 导入类型会带入它的成员。其他包中定义的扩展需要另行导入。假设 `lib` 为 `Box` 声明了公开扩展函数 `keep` 和扩展属性 `content`，以下各行分别说明一种导入方式。

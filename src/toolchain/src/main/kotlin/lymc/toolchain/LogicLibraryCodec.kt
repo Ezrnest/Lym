@@ -16,6 +16,8 @@ import lymc.core.LName
 import lymc.elab.LogicSymbol
 import lymc.elab.ReceiverMember
 import lymc.elab.ReceiverMemberKind
+import lymc.frontend.SourceOperatorFixity
+import lymc.frontend.SourceOperators
 import lymc.frontend.SourceShape
 import lymc.frontend.groupWidths
 import lymc.frontend.ast.Visibility
@@ -312,6 +314,9 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
     }
 }
 
+// This slot was a Boolean before custom notation was exported. Fail closed on missing syntax.
+private const val customSyntaxTag = 2
+
 private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     writeString(symbol.spelling)
     name(symbol.name)
@@ -324,6 +329,12 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
         writeByte(member.nominalKind.ordinal)
     }
     writeString(symbol.operatorName)
+    symbol.customOperator?.let {
+        check(it.canonicalName == symbol.operatorName && !it.isBuiltin)
+        writeByte(customSyntaxTag)
+        writeByte(it.fixity.ordinal)
+        writeInt(it.precedence)
+    }
     optional(symbol.parameterNames) { values(it, ::writeString) }
     symbol.sourceShape.writeShape(::writeByte, ::writeInt, ::name)
     values(symbol.finalRequirementNames, ::writeString)
@@ -338,6 +349,16 @@ private fun ReplayReader.symbol(): LogicSymbol {
     val primary = flag()
     val member = optional { ReceiverMember(index(), readTag(ReceiverMemberKind.entries), readTag(NominalMemberKind.entries)) }
     val operator = readString()
+    // Built-in operator names have fixed syntax. Only custom names carry a syntax payload.
+    val custom = operator?.takeUnless { name -> SourceOperators.all.any { it.canonicalName == name } }?.let {
+        format(readUnsignedByte() == customSyntaxTag, "missing operator syntax for '$name', republish the library")
+        val fixity = readTag(SourceOperatorFixity.entries)
+        val precedence = readInt()
+        val token = SourceOperators.tokenForCanonicalName(it, fixity.arity)
+        val syntax = token?.let { SourceOperators.customOperator(it, fixity, precedence) }
+        format(syntax != null, "invalid custom operator syntax for '$name'")
+        syntax
+    }
     val parameters = optional { values(::readRequiredString) }
     val shape = readShape(name, implicit)
     val requirements = values(::readString)
@@ -358,7 +379,7 @@ private fun ReplayReader.symbol(): LogicSymbol {
             "invalid final group requirements for '$name'")
     }
     return LogicSymbol(spelling, name, visibility, implicit, primary, member, operator, parameters,
-        sourceShape = shape, finalRequirementNames = requirements, effectGroupWorker = worker)
+        sourceShape = shape, finalRequirementNames = requirements, effectGroupWorker = worker, customOperator = custom)
 }
 
 private fun ReplayReader.names(imports: List<LName>? = null) = values {

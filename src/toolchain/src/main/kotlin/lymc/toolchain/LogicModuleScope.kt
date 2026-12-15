@@ -78,6 +78,44 @@ internal class PackageScopes(name: String, val files: List<ReplayFileScope>) {
     val explicitAxioms = files.flatMapTo(mutableSetOf()) { it.explicitAxioms }
 }
 
+/** Both the syntax pass and the declaration pass follow exactly the same public import graph. */
+internal class ExportIndex(
+    private val imports: Map<String, List<Pair<ImportDecl, String>>>,
+    private val own: Map<String, Map<String, List<Export>>>,
+    private val external: (String, SourceSpan?) -> Map<String, List<Export>>,
+    private val syntaxOnly: Boolean = false,
+) {
+    // The syntax pass has no entries for non-operator declarations. Check for missing names in the full pass.
+    fun resolve(spec: ImportDecl, provider: String) =
+        resolveImport(spec, provider, invoke(provider, spec.span), Export::explicitOnly, Export::includeByPrefix,
+            requireMember = !syntaxOnly)
+
+    private val indexed = linkedMapOf<String, Map<String, List<Export>>>()
+    private val visiting = linkedSetOf<String>()
+    operator fun invoke(name: String, span: SourceSpan?): Map<String, List<Export>> {
+        val local = imports[name] ?: return external(name, span)
+        indexed[name]?.let { return it }
+        if (!visiting.add(name)) {
+            throw LogicInputError("$span: cyclic public re-exports: ${(visiting.toList() + name).joinToString(" -> ")}")
+        }
+        val exported = linkedMapOf<String, MutableList<Export>>()
+        for ((spec, provider) in local) {
+            if (!spec.isPublic) continue
+            val resolved = resolve(spec, provider)
+            for ((spelling, _, binding) in resolved) {
+                exported.getOrPut(spelling, ::mutableListOf).add(binding.reexportedAs(spelling))
+            }
+        }
+        for ((spelling, bindings) in own.getValue(name)) {
+            exported.getOrPut(spelling, ::mutableListOf).addAll(bindings)
+        }
+        return exported.mapValues { it.value.distinct() }.also {
+            visiting.remove(name)
+            indexed[name] = it
+        }
+    }
+}
+
 /** Index only source names here. The installer supplies all checked types and definitions. */
 internal class LogicModuleScope(
     packages: Map<String, List<Program>>,
@@ -129,31 +167,7 @@ internal class LogicModuleScope(
                 }
             }
         }
-        val indexed = linkedMapOf<String, Map<String, List<Export>>>()
-        val visiting = linkedSetOf<String>()
-        fun index(name: String, span: SourceSpan?): Map<String, List<Export>> {
-            val local = packages[name] ?: return external(name, span)
-            indexed[name]?.let { return it }
-            if (!visiting.add(name)) {
-                throw LogicInputError("$span: cyclic public re-exports: ${(visiting.toList() + name).joinToString(" -> ")}")
-            }
-            val exported = linkedMapOf<String, MutableList<Export>>()
-            for (file in local) for ((spec, provider) in fileImports.getValue(file)) {
-                if (!spec.isPublic) continue
-                val resolved = resolveImport(spec, provider, index(provider, spec.span), Export::explicitOnly, Export::includeByPrefix)
-                for ((spelling, _, binding) in resolved) {
-                    exported.getOrPut(spelling, ::mutableListOf).add(binding.reexportedAs(spelling))
-                }
-            }
-            for ((spelling, bindings) in own.getValue(name)) {
-                exported.getOrPut(spelling, ::mutableListOf).addAll(bindings)
-            }
-            return exported.mapValues { it.value.distinct() }.also {
-                visiting.remove(name)
-                indexed[name] = it
-            }
-        }
-
+        val index = ExportIndex(packages.mapValues { (_, programs) -> programs.flatMap(fileImports::getValue) }, own, external)
         val indexedExports = packages.keys.associateWith { index(it, null) }
         val defaults = if (packages.keys.all { it == "lym.core" }) emptyMap() else buildMap {
             for ((provider, spellings) in listOf("lym.core" to defaultCoreSpellings, "lym.logic" to defaultLogicConnectiveSpellings)) {

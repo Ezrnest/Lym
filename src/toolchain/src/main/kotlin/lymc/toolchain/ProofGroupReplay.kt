@@ -25,6 +25,7 @@ import lymc.elab.DeclarationReads
 import lymc.elab.SourceElaborator
 import lymc.elab.usesEffectWorker
 import lymc.frontend.SourceFile
+import lymc.frontend.SourceOperatorMetadata
 import lymc.frontend.SourceOperators
 import lymc.frontend.ast.Decl
 import lymc.frontend.ast.DestructureValStmt
@@ -73,7 +74,7 @@ internal data class ProofGroupQueries(
 )
 
 /** Use the authored declaration and its file's lexical setup independently of its schedule position. */
-internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIdentity> {
+internal fun Program.proofGroupSources(source: SourceFile, imported: List<SourceOperatorMetadata>): Map<Int, ArtifactIdentity> {
     val candidates = declarations.withIndex().filter { it.value.supportsProofGroupReplay() }
     if (candidates.isEmpty()) return emptyMap()
     val scope = ArtifactIdentity.build("v0.43 theorem source scope") {
@@ -88,7 +89,7 @@ internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIde
         }
         count(universeParameters.size)
         universeParameters.forEach { text(it.name) }
-        // A file-local operator declaration can change the parse of unchanged source.
+        // Imported and local syntax can both change the parse of an unchanged proof.
         val custom = declarations.flatMap { declaration ->
             when (declaration) {
                 is FunDecl -> listOf(declaration)
@@ -97,7 +98,7 @@ internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIde
             }
         }.mapNotNull { function ->
             function.operatorSpec?.let(SourceOperators::syntaxMetadataForSpec)?.takeUnless { it.isBuiltin }
-        }
+        } + imported
         count(custom.size)
         for (op in custom) {
             text(op.token)
@@ -487,6 +488,10 @@ private fun ProofGroupQueries.readIdentity(
                     text(it.nominalKind.name)
                 }
                 optionalText(binding.operatorName)
+                binding.customOperator?.let {
+                    text(it.fixity.name)
+                    count(it.precedence)
+                }
                 if (query is BindingQuery.Operator) optionalText(transaction.queryPurePostcondition(binding.name)?.value)
                 flag(binding.parameterNames != null)
                 binding.parameterNames?.let {

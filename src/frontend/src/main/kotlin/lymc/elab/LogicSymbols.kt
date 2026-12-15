@@ -4,6 +4,7 @@ import java.util.HexFormat
 import lymc.core.LName
 import lymc.core.LymEnvironment
 import lymc.frontend.CallableSignatureScope
+import lymc.frontend.SourceOperatorMetadata
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceShape
 import lymc.frontend.afterGroups
@@ -106,6 +107,7 @@ data class LogicNameBinding(
     val effectGroupWorker: Boolean = false,
     /** Public builders follow their source through imports without bringing their spellings into scope. */
     val attached: List<LogicNameBinding> = emptyList(),
+    val customOperator: SourceOperatorMetadata? = null,
 ) : ShapedSymbol
 
 data class LogicSymbol(
@@ -121,11 +123,12 @@ data class LogicSymbol(
     override val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
     val effectGroupWorker: Boolean = false,
+    val customOperator: SourceOperatorMetadata? = null,
 ) : ShapedSymbol {
     fun toNameBinding() = LogicNameBinding(name, member, operatorName = operatorName,
         parameterNames = parameterNames, checkedFamilyMemberOf = checkedFamilyMemberOf,
         sourceShape = sourceShape, finalRequirementNames = finalRequirementNames,
-        effectGroupWorker = effectGroupWorker)
+        effectGroupWorker = effectGroupWorker, customOperator = customOperator)
 
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
@@ -277,6 +280,9 @@ fun logicSymbolsByDeclaration(
     }
 }
 
+private fun FunDecl.customOperator(): SourceOperatorMetadata? =
+    operatorSpec?.let(SourceOperators::syntaxMetadataForSpec)?.takeUnless { it.isBuiltin }
+
 private fun FunDecl.operatorName(): String? {
     if (FunModifier.OPERATOR !in modifiers) return null
     val arity = operatorOperandPositions().size
@@ -382,7 +388,8 @@ private fun logicSymbols(
                 else -> null
             },
             finalRequirementNames = (decl as? FunDecl)?.finalRequirementNames.orEmpty(),
-            effectGroupWorker = decl is FunDecl && decl.usesEffectGroupWorker))
+            effectGroupWorker = decl is FunDecl && decl.usesEffectGroupWorker,
+            customOperator = (decl as? FunDecl)?.customOperator()))
         if (decl is QuotientDecl) {
             for (operation in quotientMembers) {
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))
@@ -399,6 +406,7 @@ private fun logicSymbols(
                 }
                 add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
                     operatorName = (member as? FormalFunMember)?.declaration?.operatorName(),
+                    customOperator = (member as? FormalFunMember)?.declaration?.customOperator(),
                     checkedFamilyMemberOf = name, sourceShape = when {
                         index < decl.parents.size -> DeclarationShape.Parent
                         member is FormalFunMember && member.declaration.decisionFor != null ->

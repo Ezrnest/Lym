@@ -395,8 +395,18 @@ internal class ModuleChecker(
             val image = measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(sources, bundledPrelude) }
             if (image != null) return importPrelude(image, bundledPrelude)
         }
+        val dependencies = linkedMapOf<String, LogicPackage>()
+        fun external(name: String, from: SourceSpan?): Map<String, List<Export>> {
+            if (source.isPrelude) throw LogicInputError("$from: Prelude module has no source for package '$name'")
+            if (source.isToolchainOwned && !sources.isToolchainPackage(name)) {
+                throw LogicInputError("$from: opt-in module '${source.name}' cannot depend on non-toolchain package '$name'")
+            }
+            return dependencies.getOrPut(name) { check(name, from) }.names
+        }
+        if (!source.isPrelude) external("lym.core", null)
         val inputs = measurePrelude.measurePhase("prelude-read-parse") {
-            source.packages.associateWith(sources::packageSources)
+            val headers = source.packages.associateWith(sources::packageSources)
+            parseWithOperatorImports(headers, sources::packageFor, ::external)
         }
         for ((name, files) in inputs) {
             if (files.isEmpty()) throw LogicInputError("module '${source.name}' has no source for package '$name'")
@@ -407,15 +417,6 @@ internal class ModuleChecker(
         if (source.isPrelude && programs.values.any { files -> files.any { it.isTrusted } }) {
             throw LogicInputError("trusted Prelude sources require a separate module with explicit imports")
         }
-        val dependencies = linkedMapOf<String, LogicPackage>()
-        fun external(name: String, from: SourceSpan?): Map<String, List<Export>> {
-            if (source.isPrelude) throw LogicInputError("$from: Prelude module has no source for package '$name'")
-            if (source.isToolchainOwned && !sources.isToolchainPackage(name)) {
-                throw LogicInputError("$from: opt-in module '${source.name}' cannot depend on non-toolchain package '$name'")
-            }
-            return dependencies.getOrPut(name) { check(name, from) }.names
-        }
-        if (!source.isPrelude) external("lym.core", null)
         val plan = measurePrelude.measurePhase("prelude-scope") {
             LogicModuleScope(programs, sources::packageFor, ::external)
         }

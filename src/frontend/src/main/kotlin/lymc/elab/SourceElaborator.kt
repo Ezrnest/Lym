@@ -89,8 +89,11 @@ internal class LexicalVisibility(
     }
 }
 
-fun parseLogic(source: SourceFile, allowNativeBindings: Boolean = false): Program {
-    val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
+fun parseLogic(source: SourceFile, allowNativeBindings: Boolean = false): Program =
+    Parser(Lexer(source).lex()).parseLogic(source, allowNativeBindings)
+
+fun Parser.parseLogic(source: SourceFile, allowNativeBindings: Boolean): Program {
+    val (program, diagnostics) = parseProgram()
     diagnostics.firstOrNull { it.severity == Severity.ERROR }?.let {
         throw LogicDiagnostic(it.span ?: spanOf(source.text, 0, 0, source.path), it.message)
     }
