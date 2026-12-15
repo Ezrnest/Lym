@@ -1692,6 +1692,31 @@ class ProofAuditTest {
         }
     }
 
+    @Test fun pinnedLayoutDependenciesSurviveProofProjectionWithoutRevealingOpaqueEquations() {
+        val provider = Files.createDirectories(root.resolve("provider/laws")).resolve("Cells.lym")
+        Files.writeString(provider, """
+            package laws
+            import lym.core.*
+            import lym.program.semantics.NominalSlot
+            public class Cell(var value: Nat)
+            public ghost fun place(c: Cell): NominalSlot<Nat> #transparent = c.value
+            public ghost fun hidden(c: Cell): NominalSlot<Nat> = place(c)
+            public theorem published(c: Cell): place(c) == place(c) by proof { @exact(refl) }
+            public theorem unknown(c: Cell): hidden(c) == hidden(c) by proof { @exact(refl) }
+        """.trimIndent())
+        val sources = listOf(provider)
+        val pin = publish("laws", sources, root.resolve("cells.lymlib"))
+        val args = providerInputs("laws", sources) + listOf("--publication", pin)
+        val visible = export("laws.published", args)
+        val opaque = export("laws.unknown", args)
+        Files.delete(provider)
+        val report = verify(visible, complete = true)
+        assertContains(report, "opaqueDefinitions=[]")
+        assertContains(report, "axioms=[]")
+        assertContains(verify(opaque), "opaqueDefinitions=[laws.hidden")
+        assertContains(verify(opaque, complete = true, expected = 1), "unverified opaque definitions")
+    }
+
     @Test fun exportRechecksTheEncodedProofWithoutPrivateAccessToOpaquePublicEquations() {
         val provider = source("provider/laws/Keep.lymx", testResource("fixtures/proofs/library-changes/laws/Keep.lymx"))
         val text = Files.readString(provider) + """

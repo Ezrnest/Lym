@@ -140,6 +140,7 @@ internal fun LymKernel.theoremSupport(
 internal fun LymEnvironment.evidenceReport(
     target: LName, supplied: Set<LName>, additionalRoots: Set<LName> = emptySet(),
     typeReferences: (LName) -> Set<LName> = ::inductiveEvidenceReferences, deployments: Map<LName, Set<LName>> = emptyMap(),
+    publication: LymEnvironment? = null,
 ): VerifiedTheoremEvidence {
     val verified = linkedSetOf<LName>()
     val previous = hashMapOf<LName, LName>()
@@ -158,10 +159,15 @@ internal fun LymEnvironment.evidenceReport(
     enqueue(target, additionalRoots)
     while (pending.isNotEmpty()) {
         val name = pending.removeFirst()
-        val declaration = checkNotNull(lookup(name))
+        // The small proof scope can project an already rechecked layout accessor
+        // to a signature. Trace that dependency in the pinned interface, without
+        // making any extra equations available to proof checking. Submitted proofs
+        // and their private support always come from the isolated replay.
+        val pinned = if (name in supplied) null else publication?.lookup(name)
+        val declaration = pinned ?: checkNotNull(lookup(name))
         linkedEntryOwner(name)?.let { linkedEntries[it] = name }
         deployments[name]?.let { enqueue(name, it) }
-        enqueue(name, typeReferences(name))
+        enqueue(name, if (pinned == null) typeReferences(name) else checkNotNull(publication).inductiveEvidenceReferences(name))
         when (declaration.kind) {
             LDeclarationKind.CHECKED_THEOREM -> {
                 // checkTheorem collected references from both the proposition and the actual proof.

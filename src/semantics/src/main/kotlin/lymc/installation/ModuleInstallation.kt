@@ -1229,7 +1229,7 @@ class CheckedModule private constructor(
         val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
             installTheoremEvidence(checked, evidence, supplied, ::requirePrivate)
         }
-        return verified.checked.environment.evidenceReport(target, supplied)
+        return verified.checked.environment.evidenceReport(target, supplied, publication = checked.environment)
     }
 
     private fun replayRoots(name: LName, modules: Collection<CheckedModule>): List<LName> {
