@@ -195,7 +195,7 @@ internal fun reachedHeapPost(
                             ?: throw CoreKernelException("a selected entry observation needs its actual allocation")
                         val source = saved[path.index] ?: throw CoreKernelException("a selected entry field needs its saved value")
                         val at = reader.map { it.instantiateArguments(listOf(source)) }
-                        HeapObservationValue.Saved(at.observe(rank, beforeHeap, input.position))
+                        HeapObservationValue.Saved(at.observe(rank, beforeHeap, input.position), at)
                     }
                 }
                 HeapPostObservation.Fixed(value)
@@ -213,7 +213,7 @@ internal fun reachedHeapPost(
                 HeapPostObservation.Fixed(when (observation.phase) {
                     SirHeapPhase.ENTRY -> HeapObservationValue.Saved(reader.observe(rank, beforeHeap, at.position).also {
                         saved[slot] = it
-                    })
+                    }, reader)
                     SirHeapPhase.EXIT -> HeapObservationValue.Reached(reader)
                 })
             }

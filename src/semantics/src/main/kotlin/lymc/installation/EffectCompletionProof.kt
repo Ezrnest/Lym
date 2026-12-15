@@ -1433,6 +1433,8 @@ private data class ProofHeapValue(
     val value: LymTerm, val rewrite: ObservedHeapEquality? = null, val images: Map<List<LName>, ProofHeapValue> = emptyMap(),
     val reader: HeapObservationReader,
 ) {
+    fun saved() = HeapObservationValue.Saved(value, reader)
+
     fun map(transform: (LymTerm) -> LymTerm): ProofHeapValue =
         ProofHeapValue(transform(value), rewrite?.map(transform), images.mapValues { it.value.map(transform) }, reader.map(transform))
 }
@@ -2031,12 +2033,12 @@ private class EffectCompletionProof(
         val applied = invariant.predicate.at(packet)
         val values = buildList<HeapObservationValue> {
             for (input in applied.inputs) add(when (input) {
-                is CheckedProofHeapInput.Frozen -> HeapObservationValue.Saved(
-                    invariant.frozen[input.id]?.value ?: reject("loop invariant needs the executed frozen observation"))
+                is CheckedProofHeapInput.Frozen -> invariant.frozen[input.id]?.saved()
+                    ?: reject("loop invariant needs the executed frozen observation")
                 is CheckedProofHeapInput.Reached -> HeapObservationValue.Reached(proofHeapReader(scope, machine, input.observation))
                 is CheckedProofHeapInput.Selected -> when (val field = applied.inputs[input.source]) {
-                    is CheckedProofHeapInput.Frozen -> HeapObservationValue.Saved(
-                        invariant.frozen[field.id]?.images?.get(input.projections)?.value ?: reject("loop invariant needs the frozen array observation"))
+                    is CheckedProofHeapInput.Frozen -> invariant.frozen[field.id]?.images?.get(input.projections)?.saved()
+                        ?: reject("loop invariant needs the frozen array observation")
                     is CheckedProofHeapInput.Reached -> {
                         val domain = (get(input.source) as HeapObservationValue.Reached).reader.type
                         HeapObservationValue.Selected(input.source, domain, selectProofHeapReader(

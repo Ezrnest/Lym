@@ -73,6 +73,18 @@ Use the same commands with the corresponding project and target.
 | [Dependent reply](ranked-reply/lym.project) | `ranked-reply` | `sample` | Calls a closure with captured data and proves that the reply contains the request number passed to that call. |
 | [Dependent generator stored in a field](dependent-generator/lym.project) | `dependent-generator` | `sample` | Reads a closure from a field and returns a recursively generated vector of input length `n` together with the call count. |
 
+## Replacing dependent storage during cleanup
+
+The [warehouse](replacement/cells/Store.lym) updates capacity and its matching mutable array as one record. The [client](replacement/use/Main.lym) throws before or after a replacement, or returns normally. Each row gives the exception identity check, capacity and array identity. The last three runs install a final record of capacity 3 in `finally`.
+
+```sh
+out=$(mktemp -d)
+"$lymc" main --project examples/program-contracts/replacement --jar "$out/replacement.jar"
+"$lym" "$out/replacement.jar"
+```
+
+Expected result is `[[1, 0, 0], [1, 2, 2], [0, 2, 2], [1, 3, 3], [1, 3, 3], [0, 3, 3]]`.
+
 ## Third-party proofs about a published worker
 
 A third party proves theorems about a published program. The client combines theorems about receiver equality and preservation of registered closures for a record operation.

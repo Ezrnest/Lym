@@ -1,0 +1,31 @@
+package cells
+import lym.core.*
+import lym.collections.array.*
+
+public inductive class Storage<A: Type>(n: Size,data: MutableArray<A,n>)
+public inductive class Image<A: Type>(n: Size,data: Array<A,n>)
+public class Warehouse<A: Type>(var store: Storage<A>)
+
+public fun attempt<A: Type>(owner: Warehouse<A>,next: Storage<A>,before: Bool,after: Bool,issue: RuntimeException): Unit
+    #terminating #throws RuntimeException #reads {owner.store.data,next.data} #modifies {owner.store}
+    #ensures { owner.store == next }
+    #ensures throws { error == issue }
+    #ensures throws { if (before) (owner.store == old(owner.store)) else (owner.store == next) }
+    #ensures throws { if (before)
+        (Image<A>(owner.store.n,owner.store.data.snapshot()) == Image<A>(old(owner.store.n),old(owner.store.data.snapshot())))
+        else (Image<A>(owner.store.n,owner.store.data.snapshot()) == Image<A>(next.n,old(next.data.snapshot()))) } {
+    if (before) { throw issue }
+    owner.store = next
+    if (after) { throw issue }
+}
+
+public fun cleanup<A: Type>(owner: Warehouse<A>,next: Storage<A>,last: Storage<A>,before: Bool,after: Bool,issue: RuntimeException): Unit
+    #terminating #throws RuntimeException #reads {owner.store.data,next.data} #modifies {owner.store}
+    #ensures { owner.store == last }
+    #ensures { Image<A>(owner.store.n,owner.store.data.snapshot()) == Image<A>(last.n,old(last.data.snapshot())) }
+    #ensures throws { error == issue }
+    #ensures throws { owner.store == last }
+    #ensures throws { Image<A>(owner.store.n,owner.store.data.snapshot()) == Image<A>(last.n,old(last.data.snapshot())) } {
+    try { attempt<A>(owner,next,before,after,issue) }
+    finally { owner.store = last }
+}

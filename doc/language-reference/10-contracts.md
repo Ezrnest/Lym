@@ -694,6 +694,8 @@ public fun relay(owner: Owner,x: Nat): Nat #nothrow #terminating
 
 `ghost val saved = cell.value` 在当前堆建立只供证明使用的快照。`check { saved == expected } by proof { @exact(refl) }` 可在核验该次快照的实际值后使用定义相等。有局部堆证明的有限工作体可以在编译时建立完成证据，公开的终止承诺由 `#terminating` 声明。 [局部快照与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
+[更换依赖存储](../../examples/program-contracts/replacement/cells/Store.lym)先尝试安装候选记录，再由 `finally` 安装最后一份记录。前一个调用只写存储字段时，检查器可以用备用数组在入口处的实际位置证明清理后的内容。若前一个调用也可写备用数组，这条保持性就需要额外依据。使用之前的容量和另一份记录的数组会在类型检查时失败。
+
 在调用前后分别保存 `xs.snapshot()` 时，中间的 `check` 可以使用被调函数的写范围证明两次快照相同，即使函数出口没有声明这条等式。核验沿用首次观察的数组身份，按实际写入上界检查它是否会受影响。把被调函数的范围从 `#modifies {}` 放宽至 `#modifies {xs}` 后，需要另有保持性证明。[中间快照及反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectAccessTest.kt)
 
 ## 10.4 递归

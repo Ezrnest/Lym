@@ -381,7 +381,7 @@ internal fun heapObservationReader(
 }
 
 internal sealed interface HeapObservationValue {
-    data class Saved(val value: LymTerm) : HeapObservationValue
+    data class Saved(val value: LymTerm, val origin: HeapObservationReader) : HeapObservationValue
     data class Reached(val reader: HeapObservationReader) : HeapObservationValue
     /** The reader lives under one binder, the observed value from which its receiver is selected. */
     data class Selected(val source: Int, val domain: LymTerm, val reader: HeapObservationReader) : HeapObservationValue
@@ -393,7 +393,7 @@ internal sealed interface HeapObservationValue {
     }
 
     fun map(transform: (LymTerm) -> LymTerm): HeapObservationValue = when (this) {
-        is Saved -> Saved(transform(value))
+        is Saved -> Saved(transform(value), origin.map(transform))
         is Reached -> Reached(reader.map(transform))
         is Selected -> Selected(source, transform(domain), reader.map { term ->
             (transform(LymTerm.Lam(domain, term)) as LymTerm.Lam).body
@@ -528,8 +528,14 @@ internal class ReachedHeap(
 internal fun framedHeapReads(
     fixed: List<HeapObservationValue?>, current: (HeapObservationReader) -> LymTerm?,
 ): List<HeapObservationReader> {
+    // A later store (including one in finally) may select the array or
+    // object from an entry observation instead of the current selection.
+    // Ask the callee's frame for the actual saved place as well. This does
+    // not re-evaluate the entry path or assume the two receivers are equal.
+    val selects = fixed.any { it is HeapObservationValue.Selected }
     return fixed.mapNotNull { item ->
         when (item) {
+            is HeapObservationValue.Saved -> item.origin.takeIf { selects }
             is HeapObservationValue.Reached -> item.reader
             is HeapObservationValue.Selected -> {
                 val value = when (val input = fixed[item.source]) {
@@ -539,7 +545,7 @@ internal fun framedHeapReads(
                 } ?: return@mapNotNull null
                 item.reader.map { it.instantiateArguments(listOf(value)) }
             }
-            else -> null
+            null -> null
         }
     }
 }

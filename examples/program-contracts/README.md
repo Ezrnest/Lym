@@ -73,6 +73,18 @@ out=$(mktemp -d)
 | [依赖回复](ranked-reply/lym.project) | `ranked-reply` | `sample` | 调用捕获数据的闭包，证明回复里的请求编号等于调用时传入的编号。 |
 | [字段中的依赖生成器](dependent-generator/lym.project) | `dependent-generator` | `sample` | 从字段读取闭包并递归生成向量，返回与输入 `n` 同长度的 `Vec<A,n>` 及调用计数。 |
 
+## 清理时更换容量和存储
+
+[仓库对象](replacement/cells/Store.lym)将容量和相同长度的可变数组一起替换。[客户](replacement/use/Main.lym)在替换前抛出、替换后抛出或正常返回。每行依次给出是否捕获原异常、当前容量、按数组引用身份识别的存储。前三行没有清理，后三行在 `finally` 安装容量为 3 的记录。
+
+```sh
+out=$(mktemp -d)
+"$lymc" main --project examples/program-contracts/replacement --jar "$out/replacement.jar"
+"$lym" "$out/replacement.jar"
+```
+
+预期结果为 `[[1, 0, 0], [1, 2, 2], [0, 2, 2], [1, 3, 3], [1, 3, 3], [0, 3, 3]]`。
+
 ## 第三方为已发布的工作体证明定理
 
 第三方为已发布的程序证明定理，调用方组合两条关于记录操作的定理，分别使用接收对象相等与已登记闭包得到保留的结论。

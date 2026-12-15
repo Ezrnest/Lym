@@ -38,7 +38,7 @@ backing = Storage(newCapacity, newData)      // 接受，位置的类型始终�
 
 [嵌套清理](../../../tests/fixtures/program-contracts/surface/TransactionCleanup.lym)把内层循环封装为带契约的函数，分别证明清理次数与判定次数。禁用内层循环时，每轮外层仍要判定一次。启用时，最后一次判定和 `break` 时的清理均计入后件。两层循环都在 `finally` 中处理回边的下降量。
 
-异常处理器取得抛出时已经完成的状态。`finally` 可能继续更新记录，后续跳转、出口及回边都要使用清理后的真实状态。测试应覆盖扩容前抛出、提交后抛出、清理中再次替换存储，并拒绝拼接不同分支的容量和数组。参见[现有循环堆观察测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MeasuredLoopHeapPostTest.kt)。
+异常处理器取得抛出时已经完成的状态。`finally` 可能继续更新记录，后续跳转、出口及回边都要使用清理后的真实状态。[存储替换示例](../../../examples/program-contracts/replacement/cells/Store.lym)验证替换前抛出、提交后抛出及正常返回。独立客户验证清理后实际安装的数组与容量，并核对收到的原异常。[跨库检查](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)在 JVM 上对照有无清理的六条路径，拒绝拼接不同记录的容量和数组、把候选记录当作最终记录及错误使用可能被修改的备用数组快照。参见[现有循环堆观察测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MeasuredLoopHeapPostTest.kt)。
 
 ## 下标证明绑定当时的界
 

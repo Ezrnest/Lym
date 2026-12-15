@@ -1,0 +1,36 @@
+package use
+import cells.*
+import lym.core.*
+import lym.collections.array.*
+
+public fun relay<A: Type>(w: Warehouse<A>,candidate: Storage<A>,finalStore: Storage<A>,early: Bool,late: Bool,issue: RuntimeException): Unit
+    #terminating #throws RuntimeException #reads {w.store.data,candidate.data} #modifies {w.store}
+    #ensures { Image<A>(w.store.n,w.store.data.snapshot()) == Image<A>(finalStore.n,old(finalStore.data.snapshot())) }
+    #ensures throws { Image<A>(w.store.n,w.store.data.snapshot()) == Image<A>(finalStore.n,old(finalStore.data.snapshot())) }
+    #ensures throws { error == issue } =
+    cleanup<A>(w,candidate,finalStore,early,late,issue)
+
+private fun runCase(early: Bool,late: Bool,clean: Bool): List<Nat> #nothrow {
+    val oldData = makeMutableArray<Nat>(0,1)
+    val next = makeMutableArray<Nat>(2,7)
+    val last = makeMutableArray<Nat>(3,9)
+    val owner = Warehouse<Nat>(Storage<Nat>(0,oldData))
+    val alias = owner
+    val issue = RuntimeException("interrupted")
+    val caught: Nat = try {
+        if (clean) {
+            relay<Nat>(owner,Storage<Nat>(2,next),Storage<Nat>(3,last),early,late,issue)
+        } else {
+            attempt<Nat>(owner,Storage<Nat>(2,next),early,late,issue)
+        }
+        0
+    } catch { case raised: RuntimeException => if (sameRef(raised,issue)) 1 else 2 }
+    val actual = alias.store
+    val identity: Nat = if (sameRef(actual.data,oldData)) 0 else
+        if (sameRef(actual.data,next)) 2 else if (sameRef(actual.data,last)) 3 else 99
+    return [caught,actual.n.toNat,identity]
+}
+
+public fun main(): List<List<Nat>> #nothrow =
+    [runCase(true,false,false),runCase(false,true,false),runCase(false,false,false),
+     runCase(true,false,true),runCase(false,true,true),runCase(false,false,true)]

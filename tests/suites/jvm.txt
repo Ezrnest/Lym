@@ -9,6 +9,7 @@ fixtures/program-contracts/sorting/**/*.lymx
 fixtures/program-contracts/surface/*.lym
 fixtures/program-contracts/factories/**/*.lym
 examples/program-contracts/buffer/**/*.lym
+examples/program-contracts/replacement/**/*.lym
 examples/program-contracts/composition/**/*.lym
 examples/program-contracts/composition/**/*.lymx
 examples/program-contracts/sorting/**/*.lym

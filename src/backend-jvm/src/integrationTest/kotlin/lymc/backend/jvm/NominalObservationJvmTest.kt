@@ -574,6 +574,52 @@ class NominalObservationJvmTest {
         withJvmFixture(application) { assertEquals("[4, 7, 7, 3, 2, 1, 9]", it.display()) }
     }
 
+    @Test fun cleanupSelectsTheLastDependentStoreOnBothExits() {
+        val example = testResource("examples/program-contracts/replacement")
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Store.lym")
+        val code = example.resolve("cells/Store.lym").readText()
+        CompilationSession().use { compiler ->
+            val canWrite = code.replace("owner,next,before,after,issue", "owner,last,before,after,issue")
+                .replaceFirst("#modifies {owner.store}", "#modifies {owner.store,next.data}")
+                .replace("#reads {owner.store.data,next.data} #modifies {owner.store}",
+                    "#reads {owner.store.data,last.data} #modifies {owner.store,last.data}")
+            for ((bad, reason) in listOf(
+                code.replace("owner.store = last", "owner.store = Storage<A>(next.n,last.data)") to "type mismatch",
+                code.replace("owner.store = last", "owner.store = next") to "#ensures",
+                code.replace("if (before) { throw issue }", "if (before) { owner.store = next; throw issue }") to "#ensures",
+                canWrite to "#ensures",
+            )) {
+                provider.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(provider), listOf(providerRoot)) }
+                assertTrue(reason in failure.message.orEmpty(), failure.message)
+            }
+        }
+        provider.writeText(code)
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("stores.jar"),
+            listOf("cells.attempt", "cells.cleanup")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Main.lym")
+        val source = example.resolve("use/Main.lym").readText()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            client.writeText(source.replaceFirst("Image<A>(finalStore.n,old(finalStore.data.snapshot()))",
+                "Image<A>(candidate.n,old(candidate.data.snapshot()))"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertTrue("#ensures" in failure.message.orEmpty(), failure.message)
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("use.main"))
+        val verified = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(verified, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) {
+            assertEquals("[[1, 0, 0], [1, 2, 2], [0, 2, 2], [1, 3, 3], [1, 3, 3], [0, 3, 3]]", it.display())
+        }
+    }
+
     @Test fun projectedArraysRetainTheActualLengthAndIdentityAcrossLibraries() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("arrays").createDirectories().resolve("Box.lym")
