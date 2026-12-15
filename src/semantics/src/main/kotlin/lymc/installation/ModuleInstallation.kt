@@ -3445,8 +3445,11 @@ class InstallationTransaction internal constructor(
             if (measured && candidates.any { it.sir.measure == null || !it.terminating }) {
                 throw CoreKernelException("a measured recursive group needs a measure and termination contract on every member")
             }
-            if (candidates.size > 1 && candidates.any { it.sir.measure is EffectMeasure.Relational }) {
-                throw CoreKernelException("a mutual effect group requires natural measures")
+            val order = candidates.firstOrNull()?.sir?.measure
+            if (order != null) for (member in candidates.drop(1)) {
+                if (!order.sharesOrder(kernel, checkNotNull(member.sir.measure))) {
+                    throw CoreKernelException("mutual effect member '${member.sir.name}' needs the same decrease relation and carrier")
+                }
             }
             val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet(),
                 candidates.associate { it.sir.name to it.access?.noEscape.orEmpty() })

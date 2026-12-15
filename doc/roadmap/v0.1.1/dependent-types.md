@@ -95,7 +95,7 @@
 | 任意孩子列表上的节点映射和大小 | `sizeMappedNode` 用公开的 `mapNode` 重写，再应用 `sizeNode`。两条方程在提供方均以 `refl` 建立 |
 | `treeSize(treeMap(f,t)) = treeSize(t)` | 提供方对树和孩子列表共同归纳得到 `mapSize`。客户引用这条定理，单独记录对签发者的依赖 |
 
-结构递归与自然数度量之外，可直接使用 [`wellFoundedRec`](../../../prelude/lym/logic/wellfounded/Accessibility.lymx) 对任意已给出可达性见证的关系递归。[关系形式的源码 `#decreases`](../../language-reference/08-effects-purity-termination.md#良基关系)已在全函数上接入同一消去器。[跨包序列](acceptance.md#自定义关系与直接递归)同时检查调用前提、两步下降和依赖返回。[两段序列](acceptance.md#多个形参上的度量)的自然数度量同时依赖两项，返回长度随之变化。[有状态游标](acceptance.md#有状态游标的关系递归)已能在指定的关系上同时核对实参、访问权限和出口。终止的有状态互递归组使用自然数度量。
+结构递归与自然数度量之外，可直接使用 [`wellFoundedRec`](../../../prelude/lym/logic/wellfounded/Accessibility.lymx) 对任意已给出可达性见证的关系递归。[关系形式的源码 `#decreases`](../../language-reference/08-effects-purity-termination.md#良基关系)已在全函数上接入同一消去器。[跨包序列](acceptance.md#自定义关系与直接递归)同时检查调用前提、两步下降和依赖返回。[两段序列](acceptance.md#多个形参上的度量)的自然数度量同时依赖两项，返回长度随之变化。[有状态游标](acceptance.md#有状态游标的关系递归)已能在指定的关系上同时核对实参、访问权限和出口。终止的有状态互递归组可选择自然数度量或[同一载体上的下降关系](acceptance.md#互递归中的游标接力)。
 
 | 目标 | 需要的证据 |
 | --- | --- |

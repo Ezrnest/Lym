@@ -1,18 +1,27 @@
 package lymc.sir
 
 import java.math.BigInteger
+import lymc.core.CoreContext
 import lymc.core.CorePrelude
 import lymc.core.LName
+import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.instantiateArguments
 import lymc.core.usesOuterBinder
 import lymc.signature.preludeName
 
-/** Terms are scoped over the authored telescope. Direct relational recursion
+/** Terms are scoped over the authored telescope. Relational recursion
  * selects one data argument of a monomorphic worker and fixes a closed order. */
 sealed interface EffectMeasure {
     fun at(arguments: List<LymTerm>): LymTerm
     fun uses(position: Int, size: Int): Boolean
+
+    /** The closed relations must agree as typed terms, including their domains.
+     * The selected slot and evidence are local to each member's telescope. */
+    fun sharesOrder(kernel: LymKernel, other: EffectMeasure): Boolean = when (this) {
+        is Natural -> other is Natural
+        is Relational -> other is Relational && kernel.isDefEq(CoreContext.empty, relation, other.relation)
+    }
 
     data class Natural(val term: LymTerm) : EffectMeasure {
         override fun at(arguments: List<LymTerm>) = term.instantiateArguments(arguments)

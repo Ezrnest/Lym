@@ -2160,10 +2160,11 @@ internal fun checkEffectProgramCorrespondence(
                             val proof = specializeReply(supplied, scope.size)
                             when (parentMeasure) {
                                 is EffectMeasure.Relational -> {
-                                    if (end.target != sir.name || childMeasure != parentMeasure) {
-                                        reject("a recursive relation must call the same registered worker")
+                                    if (childMeasure !is EffectMeasure.Relational ||
+                                        childMeasure.parameter !in peer.parameterTypes.indices) {
+                                        reject("recursive relation needs a fixed value parameter on '${end.target}'")
                                     }
-                                    val child = parentMeasure.at(decoded.all)
+                                    val child = childMeasure.at(decoded.all)
                                     kernel.checkTerm(scope, proof, parentMeasure.goal(child, parent))
                                     CheckedRecursiveDescent(child, parent, proof)
                                 }

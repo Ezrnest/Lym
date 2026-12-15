@@ -587,6 +587,14 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 错误的准备参数、入口见证、不下降的调用、假前提、错误的退出性质或少列一个写入字段均被拒绝。[重放回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)还检查替换下降参数、关系、见证及改为每次加二的实现。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)以距离 0、1、2、5、10、23 运行，计数等于距离，返回值与对象中的标志都只在距离为偶数时为真。针对这些输入的运行观察与一般的退出契约分别核对。
 
+### 互递归中的游标接力
+
+[提供方](../../../tests/installed-toolchain/worker-evidence/relay/nested/Relay.lym)的 `left` 和 `right` 在同一个计数器上交替记下访问次数。当前游标分别是第一、第三个参数，后者还接收同类型的旧游标。每次调用将距离减一并翻转标志，终点写入标志再返回。两个成员使用定义相等的 `Nearer` 和 `Earlier`，未被调用的 `standby` 也按此关系登记。[客户](../../../tests/installed-toolchain/worker-evidence/relay/used/Relay.lymx)证明两个相等的输入在同一基址有相等的准备结果。终止性须补入提供方的实际实现。
+
+安装版 `--case relay --case relations --case phases --profile --jobs 3` 共 21.61 秒。移走源码、库及缓存后，13,295 字节的客户附件还缺 `nested.caller` 的实现，补入 88,865 字节的工作体附件后，完整复核用时 1.88 秒，峰值 RSS 476 MiB。未留下公理或不透明依赖。首次、原会话复查、新进程恢复依次为 1,234、2、1,238 毫秒，分别定型 1、0、0 条客户声明。
+
+两条边中任一条保留原距离、把旧游标的可达性见证用于新游标、传入假前提或仅给备用成员换用自然数度量都被拒绝。[重放回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)也检查改用不同的载体或关系、重新编码后换掉下降参数位置和备用成员的入口见证。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)对距离 0、1、2、5、10、23 检查两个计数、返回值和读回的标志。距离 5 时为 `((3, 3), (false, false))`，距离 10 时为 `((6, 5), (true, true))`。这些是给定输入的执行观察，客户定理未断言计数公式。
+
 ### 递归的异常出口和处理器
 
 [提供方](../../../tests/installed-toolchain/worker-evidence/exceptions/nested/Recover.lym)自己定义 `Previous(y,x) = Succ(y) == x` 和入口可达性见证。每一步递归都增加同一对象的计数，在零处按参数正常返回或抛出调用者传入的对象。前者证明字段等于结果，后者证明字段为假且异常正是传入的对象。外层处理器在调用处使用这两条异常事实，另证 `#terminating #nothrow`。此时内部仍用 `RuntimeException` 传递异常。[客户](../../../tests/installed-toolchain/worker-evidence/exceptions/used/Recovered.lymx)从独立发布的签名取得程序的计算入口，证明它等于提供方所给的入口。

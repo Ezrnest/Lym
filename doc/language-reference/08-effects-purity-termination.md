@@ -21,7 +21,7 @@
 
 ## 8.1 结构递归
 
-检查直接自递归的终止性时，可以沿构造器字段下降，也可以为普通顶层函数指定[自然数度量](#自然数度量)或[良基关系](#良基关系)。[互递归](#互递归)还要考虑同组成员的次序。没有终止承诺的普通函数仍可直接递归。
+检查直接自递归的终止性时，可以沿构造器字段下降，也可以为普通顶层函数指定[自然数度量](#自然数度量)或[良基关系](#良基关系)。[互递归](#互递归)使用自然数度量时还要考虑同组成员的次序。没有终止承诺的普通函数仍可直接递归。
 
 下例中，`previous` 来自 `Succ` 的字段，比本次实参 `a` 小。
 
@@ -63,22 +63,26 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 **当前支持范围。** [全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)的单组普通形参可用关系形式，含前提和依赖返回值。下降参数须有数据类型。载体和关系可使用固定的泛型参数，不能依赖每次重新传入的值形参。见证在入口的完整上下文检查，递归调用沿实际子树继续。必要的下降证明可以是局部事实或定义相等的反身性证明。递归调用须传入全部普通实参，调用前提也须静态成立。[序列](../../tests/installed-toolchain/recursion/step/Series.lymx)把下降参数放在种子值之后，返回类型带有同一长度索引。
 
-[有状态程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)的关系子句用于单个带 `#terminating` 的单态顶层函数。关系闭合，下降形参的类型不依赖其他实参。可逐层匹配该参数及其字段，分支内的下降证明须能沿实际匹配等式传回原参数。已验证静态前提、显式读写范围和涉及结果与可变字段的后件。
+[有状态程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)的关系子句用于带 `#terminating` 的单态顶层函数，含[互递归组](#互递归)。关系闭合，下降形参的类型不依赖其他实参。可逐层匹配该参数及其字段，分支内的下降证明须能沿实际匹配等式传回原参数。直接自递归已验证静态前提、显式读写范围和涉及结果与可变字段的后件。
 
-全函数带堆观察的前提、`ghost` 值形参、扩展方法、分组形参和互递归暂未接入关系子句。显式传递关系与可达性见证的库接口见 [`wellFoundedRec`](#库提供的递归函数与关系)。
+全函数暂未接入带堆观察的前提、`ghost` 值形参、扩展方法、分组形参和互递归的关系子句。显式传递关系与可达性见证的库接口见 [`wellFoundedRec`](#库提供的递归函数与关系)。
 
 ### 互递归
 
 同一文件内可用 `mutual { ... }` 分组。每个成员声明返回类型和函数体。组内直接点名被调成员并传齐参数，先按实际参数检查被调函数的 `#requires`。
 
-承诺终止的组中，每个成员须声明 `#decreases { ... }`。按自然数度量和成员阶段的字典序检查下降，排在前面的成员阶段较高。
+承诺终止的组须为每个成员声明下降子句。全组使用 `#decreases (x, relation, witness)` 时，各成员指定的载体与关系须分别定义相等。每条组内调用都要证明被调成员的下降实参与调用者的入口实参满足该关系，包括调用声明在后的成员。入口见证和参数位置分别检查，未被调用的成员也要按同一关系登记。组内不能混用两种下降子句。
+
+[游标接力](../../tests/installed-toolchain/worker-evidence/relay/nested/Relay.lym)中，`left` 的第一个参数是当前游标，`right` 的第二个参数是旧游标，第三个参数是新游标。调用 `right(m, c, (k, !light))` 时须证明 `Nearer((k, !light), c)`，其中 `c` 已匹配为 `(Succ(k), light)`。交换两个同类型的游标会让这条边停在原处，检查失败。
+
+全组使用 `#decreases { ... }` 时，按自然数度量和成员阶段的字典序检查下降，排在前面的成员阶段较高。
 
 | 被调成员相对调用者的位置 | 字典序下降所需的度量关系 |
 | --- | --- |
 | 靠后 | 可相等或更小 |
 | 同一成员或靠前 | 必须严格更小 |
 
-带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。例如[三阶段程序](../../tests/installed-toolchain/worker-evidence/phases/nested/Phases.lym)先以同一度量依次调用两个靠后的成员，最后在后继分支以直接前驱调用首个成员。检查器可以用反身性证明同度量边和直接前驱的下降。更一般的界可由静态前提或局部证明提供。[跨成员的完成性证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)在一组共享的函数句柄上做强归纳。各成员保留自己的参数和结果类型。当前跨成员组只允许组内调用句柄，尚未接入组外调用句柄、虚方法和需要共同证明的堆后件。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
+带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。例如[三阶段程序](../../tests/installed-toolchain/worker-evidence/phases/nested/Phases.lym)先以同一度量依次调用两个靠后的成员，最后在后继分支以直接前驱调用首个成员。检查器可以用反身性证明同度量边和直接前驱的下降。更一般的界可由静态前提或局部证明提供。[跨成员的完成性证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)在一组共享的函数句柄上按所选关系做良基归纳。各成员保留自己的参数和结果类型。当前跨成员组只允许组内调用句柄，尚未接入组外调用句柄、虚方法和需要共同证明的堆后件。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
 
 下例两个方向都从 `Succ(k)` 降到 `k`。Prelude 的 [`ltSucc`](../../prelude/lym/math/nat/order/Strict.lymx) 直接证明这一步下降。
 

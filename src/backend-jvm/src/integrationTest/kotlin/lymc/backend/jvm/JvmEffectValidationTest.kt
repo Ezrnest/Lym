@@ -2809,6 +2809,33 @@ class JvmEffectValidationTest {
         }
     }
 
+    @Test fun relationalPeersMoveTheCursorBetweenSlotsAndShareOneMeter() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/relay/nested/Relay.lym")
+        val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
+        val symbols = FixtureFunctions(source)
+        val left = symbols["nested.left"]
+        val right = symbols["nested.right"]
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        Files.delete(source)
+        val entry = assertNotNull(checked.effectExecutionEntry("nested.caller"))
+        val mir = lowerEffectToMir(entry)
+        val verified = CheckedEffectMir.verifyErasure(entry, mir)
+        val start = mir.functions.single { it.name == left }.parameterTypes
+        val pass = mir.functions.single { it.name == right }.parameterTypes
+        assertEquals(3, start.size)
+        assertEquals(listOf(start[1], start[0], start[0]), pass)
+        val erased = setOf("access", "measureAccessibility")
+        assertTrue(mir.functions.none { it.name.substringAfterLast('.').substringBefore('$') in erased })
+        val jar = root.resolve("relay.jar")
+        generateJvmFixture(verified).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10, 23)) {
+                val finalLight = n % 2 == 0
+                assertEquals("((${n / 2 + 1}, ${(n + 1) / 2}), ($finalLight, $finalLight))", executable.display(n))
+            }
+        }
+    }
+
     @Test fun measuredPeersPreserveEveryReturnedIndexAndTheSharedCounter() {
         val fixture = Path.of("../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym")
         val source = Files.copy(fixture, root.resolve("ranked").createDirectories().resolve(fixture.fileName))
