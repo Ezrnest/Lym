@@ -32,7 +32,7 @@ private fun omittedContextSlots(valueCount: Int, operandCount: Int, contexts: Li
 
 /** Positions in the same telescope as [contextParameterPositions], including the generic prefix. */
 internal fun FunDecl.operatorOperandPositions(): List<Int> {
-    val count = operatorSpec?.fixity?.arity ?: params.size
+    val count = operatorSpec?.fixity?.arity ?: params.count { !it.isContext }
     val omitted = omittedContextSlots(params.size, count, contextParameterPositions())
     return (typeParams.size until typeParams.size + params.size).filterNot { it in omitted }
 }

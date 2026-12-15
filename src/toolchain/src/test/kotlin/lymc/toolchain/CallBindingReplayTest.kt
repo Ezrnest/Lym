@@ -111,4 +111,21 @@ internal class CallBindingReplayTest : ReplayCacheFixture() {
         assertEquals(clean.span, changed.span)
         assertEquals(5, changed.span.start.line)
     }
+
+    @Test fun changingAFieldOperatorReparsesTheUnchangedTheorem() {
+        val file = source("ops/Field.lymx", "")
+        val text = """
+            package ops
+            public interface Op<A: Type> { operator("⋆", infixr, 70) fun apply(x: A, y: A): A }
+            public theorem grouping<A: Type>(context op: Op<A>, a: A, b: A, c: A):
+                a ⋆ b ⋆ c == op.apply(a, op.apply(b, c)) by proof { @exact(refl) }
+        """.trimIndent()
+        file.writeText(text)
+        compileClient(file)
+        file.writeText(text.replace("infixr", "infixl"))
+        val changed = assertFailsWith<LogicDiagnostic> { compileClient(file) }
+        val clean = assertFailsWith<LogicDiagnostic> { CompilationSession().use { it.check(listOf(file), roots) } }
+        assertEquals(clean.message, changed.message)
+        assertEquals(clean.span, changed.span)
+    }
 }

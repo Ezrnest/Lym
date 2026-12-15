@@ -48,13 +48,25 @@ class JvmScopedInstanceTest {
     }
 
     @Test fun infixDictionaryBetweenTheTwoOperandsPreservesTheirOrderAndInferredOutput() {
+        checkInfixOrder("""
+            public interface Add<A: Type, out R: Type> { fun combine(x: A, y: A): R }
+            private operator("+", infixl) fun applyAdd<A: Type, R: Type>(
+                x: A, context add: Add<A, R>, y: A): R #total = add.combine(x, y)
+        """)
+    }
+
+    @Test fun aProjectedOperatorEvaluatesTheOperandsExactlyOnceInOrder() {
+        checkInfixOrder("""
+            public interface Add<A: Type, out R: Type> { operator("+") fun combine(x: A, y: A): R }
+        """)
+    }
+
+    private fun checkInfixOrder(operation: String) {
         val source = root.resolve("infixop").createDirectories().resolve("Entry.lym")
         source.writeText("""
             package infixop
             import lym.core.*
-            public interface Add<A: Type, out R: Type> { fun combine(x: A, y: A): R }
-            private operator("+", infixl) fun applyAdd<A: Type, R: Type>(
-                x: A, context add: Add<A, R>, y: A): R #total = add.combine(x, y)
+            $operation
             private class Counter(var n: Nat)
             private fun next(cell: Counter): Nat #nothrow {
                 val value = cell.n

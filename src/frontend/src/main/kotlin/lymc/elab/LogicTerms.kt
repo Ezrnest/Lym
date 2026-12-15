@@ -221,6 +221,7 @@ internal class PureCondition(
     }
 }
 
+internal val logicalOperatorTokens = setOf("&&", "||", "∧", "∨", "->", "↔", "!", "¬", "!=")
 internal val trueConstructor = CorePrelude.BOOL.child("true")
 internal val falseConstructor = CorePrelude.BOOL.child("false")
 private val unitConstructor = CorePrelude.UNIT.child("unit")
@@ -1327,11 +1328,21 @@ internal class LogicTerms(
             type == LymTerm.Const(sizeFamily) || type in fixedWidthLiteralTypes
     }
 
+    /** Operator notation supplies the receiver of this checked field as a context
+     * argument. Ordinary field reads and explicitly named calls keep their own arity. */
+    private fun projectedOperator(name: LName, arity: Int, span: SourceSpan): CallableSignature? {
+        val field = checkedAccessor(name) ?: return null
+        val owner = kernel.environment.lookupInductive(field.family) as? LRecordClass
+            ?: throw LogicDiagnostic(span, "operator '$name' has no checked record family")
+        val count = owner.parameterCount
+        return CallableSignature(CallPhase.PROGRAM, count, count + 1 + arity, emptyList(), contextParameters = listOf(count))
+    }
+
     private fun operatorInput(
-        name: LName, digit: Int, peer: LymTerm, scope: LogicScope, span: SourceSpan,
+        name: LName, projection: CallableSignature?, digit: Int, peer: LymTerm, scope: LogicScope, span: SourceSpan,
     ): LymTerm? {
-        val signature = checkedCallable(name) ?: return null
-        val declaration = kernel.environment.lookup(name) ?: return null
+        val signature = projection ?: checkedCallable(name) ?: return null
+        val declaration = kernel.environment.lookup(checkedAccessor(name)?.accessor ?: name) ?: return null
         return operatorLiteralInput(kernel, scope, declaration, signature, dictionaryOutputs, digit, peer) { goal ->
             // Inference sees only available values and parent records. No builder is
             // allowed to manufacture a missing operand type through a speculative call.
@@ -1349,9 +1360,9 @@ internal class LogicTerms(
         expected: LymTerm?,
         termOf: (T) -> LymTerm,
         evaluation: ProgramCallEvaluation? = null,
-        apply: (LName, LymTerm?) -> T,
+        apply: (LName, LymTerm?, CallableSignature?) -> T,
     ): T {
-        if (token in setOf("&&", "||", "∧", "∨", "->", "↔", "!", "¬", "!=")) {
+        if (token in logicalOperatorTokens) {
             throw LogicDiagnostic(span, "operator '$token' requires boolean or logical expression elaboration")
         }
         val canonical = SourceOperators.canonicalNameForToken(token, operands.size)
@@ -1360,8 +1371,9 @@ internal class LogicTerms(
         observeLookup(token, span, candidates)
         val literalType = literalOperandType(token, operands, scope, expected, evaluation)
         val result = overload(token, span, candidates, evaluation = evaluation, preserveLiteralRange = literalType != null) { name ->
+            val projection = projectedOperator(name, operands.size, span)
             val target = literalType?.positionWithPeer?.let { digit ->
-                operatorInput(name, digit, literalType.type, scope, span)
+                operatorInput(name, projection, digit, literalType.type, scope, span)
             } ?: literalType?.type
             if (target != null && !isBuiltinNumeric(scope, target)) {
                 callTrial?.checkOperands = { local, operation ->
@@ -1375,7 +1387,7 @@ internal class LogicTerms(
                     }
                 }
             }
-            apply(name, target)
+            apply(name, target, projection)
         }
         if (token == "==") {
             try {
@@ -1390,17 +1402,24 @@ internal class LogicTerms(
 
     private fun logicalOperator(
         token: String, operands: List<Expr>, span: SourceSpan, scope: LogicScope, expected: LymTerm?,
-    ): LymTerm = operatorCall(token, operands, span, scope, expected, { it }) { name, literalType ->
+    ): LymTerm = operatorCall(token, operands, span, scope, expected, { it }) { name, literalType, projection ->
+        scope.interfaceOperators[name]?.let { slot ->
+            // Interface fields are bound in the outer frame alongside context val
+            // entries. An explicit withContext inside the law still takes priority.
+            takeCallTrial(name)?.context = ContextOverloadRank(depth = 0)
+            return@operatorCall applyChecked(kernel, scope.context, scope.valueAt(slot), operands.map { operand(it, scope) })
+        }
         val arguments = operands.map { ast ->
             if (integerLiteral(ast) == null) operand(ast, scope) else LogicArgument(ast.span, ast) { expr(ast, scope, literalType) }
         }
-        namedApplication(name, token, null, emptyList(), arguments, scope, span, null, valueCall = true)
+        namedApplication(name, token, null, emptyList(), arguments, scope, span, null, valueCall = true,
+            operatorProjection = projection)
     }
 
     private fun programOperator(
         token: String, operands: List<Expr>, span: SourceSpan, scope: LogicScope, expected: LymTerm?,
         genericCount: Int, evaluation: ProgramCallEvaluation?,
-    ): PureValue = operatorCall(token, operands, span, scope, expected, PureValue::term, evaluation) { name, literalType ->
+    ): PureValue = operatorCall(token, operands, span, scope, expected, PureValue::term, evaluation) { name, literalType, projection ->
         val literals = operands.map(::integerLiteral)
         val arguments = operands.zip(literals).map { (ast, literal) ->
             if (literal == null) programOperand(ast, scope, genericCount)
@@ -1422,7 +1441,8 @@ internal class LogicTerms(
             }
             OrderedCall(it, operands, literalTypes)
         }
-        programNamedApplication(name, token, null, arguments, span, scope, null, explicitCall = true, ordered = ordered)
+        programNamedApplication(name, token, null, arguments, span, scope, null, explicitCall = true, ordered = ordered,
+            operatorProjection = projection)
     }
 
     private fun head(term: LymTerm): LymTerm.Const? {
@@ -1996,7 +2016,7 @@ internal class LogicTerms(
         resolved: LName, name: String, levels: List<LevelAst>?, generics: List<LogicArgument>, operands: List<LogicArgument>,
         scope: LogicScope, where: SourceSpan, expected: LymTerm?, valueCall: Boolean,
         using: List<RequireArgument> = emptyList(), labels: List<String?> = emptyList(),
-        postcondition: Boolean = false,
+        postcondition: Boolean = false, operatorProjection: CallableSignature? = null,
     ): LymTerm {
         if (resolved in virtualMembers) rejectVirtualCall(resolved, where)
         val trial = takeCallTrial(resolved)
@@ -2027,7 +2047,7 @@ internal class LogicTerms(
             val ref = if (levels == null) family else LymTerm.Const(global, levels.map(::levelTerm))
             return applyChecked(kernel, scope.context, ref, generics + operands)
         }
-        val callable = checkedCallable(global)
+        val callable = operatorProjection ?: checkedCallable(global)
         if (callable?.phase == CallPhase.EFFECTFUL) {
             if (expected?.let { nominalTypeHead(kernel.whnf(scope.context, it))?.name } ==
                 LName("lym.program.linking.LinkedComputation")) {
@@ -3971,6 +3991,7 @@ internal class LogicTerms(
         inferredOwnerArguments: Int = 0,
         ownerArguments: List<LymTerm>? = null,
         ordered: OrderedCall? = null,
+        operatorProjection: CallableSignature? = null,
         allowPartial: Boolean = false,
         continueDynamic: ((DynamicGroupCall) -> PureValue)? = null,
     ): PureValue {
@@ -4019,7 +4040,7 @@ internal class LogicTerms(
                 SirValue.RecursiveCall(recursion.match, descent.field, appliedArguments)
             }
         }
-        val callable = if (field == null) checkedCallable(target) else null
+        val callable = if (field == null) checkedCallable(target) else operatorProjection
         if (callable?.phase == CallPhase.EFFECTFUL) {
             throw StaticValueRequired(span, "effectful function '$spelling' needs a checked computation call")
         }
@@ -4133,7 +4154,7 @@ internal class LogicTerms(
         // Ghost field builders still close over the initial scope, so retain
         // their static path until those fields can use the live telescope.
         val supportsOrdered = signature?.phase == CallPhase.PROGRAM || (family != null && ghosts.isEmpty())
-        val orderedCall = ordered?.takeIf { supportsOrdered && callOperands.size == directCount }
+        val orderedCall = ordered?.takeIf { supportsOrdered && (callOperands.size == directCount || operatorProjection != null) }
         fun currentScope() = orderedCall?.evaluation?.scope?.invoke() ?: scope
         val writtenGenerics = List(inferredOwnerArguments) { index ->
             if (ownerArguments == null) LogicArgument(span, null)
@@ -4309,6 +4330,15 @@ internal class LogicTerms(
         val value = checked.directValue(static, actuals, field, family?.name)
         val checkedResultCount = checked.arguments.size - callArgumentCount
         val checkedResultArguments = values.slice(directCount until directCount + checkedResultCount).map(::checkNotNull)
+        if (orderedCall != null && operatorProjection != null) {
+            // An effect-region application consumes a local function. Project from the
+            // chosen receiver once and keep the already evaluated operands in order.
+            val function = PureValue(value, checked.copy(arguments = checked.arguments.take(arity)).term())
+            val local = orderedCall.evaluation.retain(function, span)
+            val added = currentScope().bindings.size - finalScope.bindings.size
+            val applied = checked.arguments.drop(arity).fold(local.term) { head, term -> LymTerm.App(head, term.weaken(added)) }
+            return PureValue(SirValue.Apply(local.sir, checkedResultArguments.map { weakenStaticOperand(it, added) }), applied)
+        }
         val remaining = arguments.drop(directCount + checkedResultCount)
         if (value is SirValue.Call && checkedResultArguments.isEmpty() && remaining.isEmpty()) {
             return checkedPureCall(value, checked.arguments)

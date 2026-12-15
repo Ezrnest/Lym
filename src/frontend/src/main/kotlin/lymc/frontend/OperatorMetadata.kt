@@ -1,6 +1,6 @@
 package lymc.frontend
 
-internal const val missingOperatorSpecMessage = "operator declaration requires operator(\"token\", fixity)"
+internal const val missingOperatorSpecMessage = "operator declaration requires operator(\"token\") or operator(\"token\", fixity)"
 
 enum class SourceOperatorFixity {
     PREFIX,
@@ -32,7 +32,8 @@ enum class SourceOperatorFixity {
 
 data class SourceOperatorSpec(
     val token: String,
-    val fixity: SourceOperatorFixity,
+    /** A built-in symbol may take its fixity from the number of operands. */
+    val fixity: SourceOperatorFixity?,
     val precedence: Int?,
     val span: SourceSpan,
 )
@@ -99,18 +100,20 @@ object SourceOperators {
     fun canonicalNameForToken(token: String, arity: Int): String? =
         forToken(token, arity)?.canonicalName ?: customCanonicalName(token, arity)
 
-    fun syntaxMetadataForSpec(spec: SourceOperatorSpec): SourceOperatorMetadata? =
-        if (spec.token == "#") null else forTokenAndFixity(spec.token, spec.fixity)
+    fun syntaxMetadataForSpec(spec: SourceOperatorSpec): SourceOperatorMetadata? {
+        val fixity = spec.fixity ?: return null // Only built-ins, already present in the parser's table.
+        return if (spec.token == "#") null else forTokenAndFixity(spec.token, fixity)
             ?: spec.precedence?.let { precedence ->
                 SourceOperatorMetadata(
                     token = spec.token,
-                    canonicalName = customCanonicalName(spec.token, spec.fixity.arity),
-                    arity = spec.fixity.arity,
-                    fixity = spec.fixity,
+                    canonicalName = customCanonicalName(spec.token, fixity.arity),
+                    arity = fixity.arity,
+                    fixity = fixity,
                     precedence = precedence,
                     isBuiltin = false,
                 )
             }
+    }
 
     fun parserOperatorsFrom(tokens: List<Token>): List<SourceOperatorMetadata> {
         val custom = mutableListOf<SourceOperatorMetadata>()
@@ -168,6 +171,7 @@ object SourceOperators {
         if (spec == null) missingOperatorSpecMessage else unsupportedSpecMessage(spec, arity)
 
     private fun metadataForDeclaredSpec(spec: SourceOperatorSpec, arity: Int): SourceOperatorMetadata? {
+        if (spec.fixity == null) return forToken(spec.token, arity)?.takeIf { spec.precedence == null }
         if (spec.fixity.arity != arity) return null
         val builtinFixities = allowedFixities(spec.token)
         if (builtinFixities.isNotEmpty()) {
@@ -187,6 +191,10 @@ object SourceOperators {
     }
 
     private fun unsupportedSpecMessage(spec: SourceOperatorSpec, arity: Int): String {
+        if (spec.fixity == null) {
+            return if (allowedFixities(spec.token).isEmpty()) "custom operator '${spec.token}' must specify fixity and precedence"
+                else "built-in operator '${spec.token}' does not support arity $arity"
+        }
         if (spec.fixity.arity != arity) {
             return "operator '${spec.token}' with ${spec.fixity.sourceName} expects ${spec.fixity.arity} value parameter(s), found $arity"
         }

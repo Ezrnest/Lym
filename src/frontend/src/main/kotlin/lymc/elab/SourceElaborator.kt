@@ -1021,6 +1021,8 @@ internal data class LogicScope(
     /** Slots of the declared parents currently in scope inside an interface telescope. */
     val interfaceParents: IntRange? = null,
     val interfaceReceiver: Int? = null,
+    /** Earlier operator fields are available to laws before the record itself exists. */
+    val interfaceOperators: Map<LName, Int> = emptyMap(),
     // Keep an expired capture's spelling reserved until a new local shadows it.
     private val unavailableProofNames: Map<String, SourceSpan> = emptyMap(),
 ) {

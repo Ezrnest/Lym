@@ -356,16 +356,21 @@ public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transpar
 
 ### 运算符的上下文参数
 
-运算符调用遵循[位置调用](#1381-context-参数)的规则。若值形参数量恰好等于操作数数量，每个操作数都显式传入。否则，省略所有 `context` 形参后必须恰好剩下前缀的一个或中缀的两个操作数。下面的 `x + y` 按两边的类型查找字典，再由字典确定结果类型和层级。需要显式选择时可写 `applyAdd(op, x, y)`。
+普通接口可直接把符号标在方法签名上。下面的 `x + y` 按两边的类型查找 `Add<A, B, R>`，由选中的字典确定结果类型和层级。调用等价于 `op.plus(x, y)`，其中 `op` 是找到的字典。
 
 ```lym
 universe u, v, w
-public interface Add<A: Type u, B: Type v, out R: Type w> { fun plus(x: A, y: B): R }
-public operator("+", infixl) fun applyAdd<A: Type u, B: Type v, R: Type w>(
-    context op: Add<A, B, R>, x: A, y: B): R #transparent = op.plus(x, y)
+public interface Add<A: Type u, B: Type v, out R: Type w> {
+    operator("+") fun plus(x: A, y: B): R
+}
+public interface Sum<A: Type u>: Add<A, A, A> {
+    theorem comm(x: A, y: A): x + y == y + x
+}
 ```
 
-[跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextOperatorTest.kt)还覆盖了接口定律中的运算符、缺失和歧义诊断。比较运算的后件按显式操作数的位置检查，不能用省略的上下文值代替左边或右边。
+接口的运算符方法使用接口自身的类型参数，不能再声明方法类型参数、上下文参数或契约。在后续定律中可以直接使用先前声明的方法或可见的父角色。跨包使用时须让声明运算符的成员可见，例如 `import operations.Add` 或 `import operations.Add.plus`。仅导入 `operations.Sum` 不引入 `operations.Add` 的符号。若同层两个字典的输入相同，即使结果类型不同也有歧义。可用 `withContext(op) { x + y }` 缩小范围，或直接写 `op.plus(x, y)`。[接口运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceOperatorTest.kt)
+
+顶层运算符函数遵循[位置调用](#1381-context-参数)的规则。若值形参数量恰好等于操作数数量，每个操作数都显式传入。否则，省略所有 `context` 形参后必须恰好剩下前缀的一个或中缀的两个操作数。比较运算的后件按显式操作数的位置检查，不能用省略的上下文值代替左边或右边。[顶层运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextOperatorTest.kt)
 
 ### 比较运算符的反射证明
 

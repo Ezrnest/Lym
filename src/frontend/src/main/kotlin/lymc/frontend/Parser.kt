@@ -253,6 +253,9 @@ class Parser private constructor(
             advance()
             "<error>"
         }
+        if (checkSymbol(")")) {
+            return SourceOperatorSpec(operatorToken, null, null, SourceSpan(start, advance().span.end))
+        }
         expectSymbol(",")
         val fixityToken = current()
         val fixityText = if (fixityToken.kind == TokenKind.IDENT || fixityToken.kind == TokenKind.KEYWORD) {

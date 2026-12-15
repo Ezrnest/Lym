@@ -30,6 +30,8 @@ import lymc.frontend.ast.Decl
 import lymc.frontend.ast.DestructureValStmt
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.ExprStmt
+import lymc.frontend.ast.FormalFunMember
+import lymc.frontend.ast.FormalInterfaceDecl
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ast.Param
 import lymc.frontend.ast.Pattern
@@ -87,7 +89,13 @@ internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIde
         count(universeParameters.size)
         universeParameters.forEach { text(it.name) }
         // A file-local operator declaration can change the parse of unchanged source.
-        val custom = declarations.filterIsInstance<FunDecl>().mapNotNull { function ->
+        val custom = declarations.flatMap { declaration ->
+            when (declaration) {
+                is FunDecl -> listOf(declaration)
+                is FormalInterfaceDecl -> declaration.members.filterIsInstance<FormalFunMember>().map { it.declaration }
+                else -> emptyList()
+            }
+        }.mapNotNull { function ->
             function.operatorSpec?.let(SourceOperators::syntaxMetadataForSpec)?.takeUnless { it.isBuiltin }
         }
         count(custom.size)

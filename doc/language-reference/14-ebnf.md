@@ -78,7 +78,7 @@ InterfaceParams ::= "<" InterfaceParam ("," InterfaceParam)* ">"
 InterfaceParam  ::= "out"? TypeParam
 Parents       ::= Type | NamedParent ("," NamedParent)*
 NamedParent   ::= Type "as" Ident
-InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type
+InterfaceMember ::= Visibility? (OperatorSpec? "fun" Ident TypeParams? Params ":" Type
                     | ValueField | "theorem" Ident TypeParams? Params? ":" Expression)
 ValueField    ::= "context"? "val" Ident ":" Type
 ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ValueField "=" Expression | ProofDecl))* "}"
@@ -95,7 +95,7 @@ ExtensionParams ::= "(" Receiver ("," Param)* ")"
 Receiver      ::= "this" ":" Type
 FunctionBody  ::= "=" Expression | Block | ProofBody
 MutualGroup   ::= "mutual" "{" (Visibility? FunDecl ";"?)+ "}"
-OperatorSpec  ::= "operator" "(" StringLiteral "," Fixity ("," Number)? ")"
+OperatorSpec  ::= "operator" "(" StringLiteral ("," Fixity ("," Number)?)? ")"
 Fixity        ::= "prefix" | "infix" | "infixl" | "infixr"
 FunctionSpec  ::= Guarantee | Contract | Decreases | WellFoundedDecreases | Transparent
 Transparent   ::= "#" "transparent"

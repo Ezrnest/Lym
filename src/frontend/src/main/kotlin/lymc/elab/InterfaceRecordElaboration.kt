@@ -88,7 +88,7 @@ internal fun elaborateInterfaceRecord(
                 if (method.body != null || method.proofBody != null) {
                     throw LogicDiagnostic(method.span, "interface methods require a signature without a default body")
                 }
-                checkInterfaceMethod(method)
+                checkInterfaceMethod(method, operatorAllowed = true)
                 val local = terms.bind(scope, method.typeParams, method.params)
                 method.name to local.pi(terms.typeTerm(method.returnType, local), scope.bindings.size)
             }
@@ -129,6 +129,9 @@ internal fun elaborateInterfaceRecord(
             ?: throw LogicDiagnostic(member.span, "interface member '$field' requires a checked type")
         universe = CoreLevel.Max(universe, sort.level).normalize()
         scope = scope.extend(field, fieldType, isContext = member is FormalValMember && member.isContext)
+        if (member is FormalFunMember && member.declaration.operatorSpec != null) {
+            scope = scope.copy(interfaceOperators = scope.interfaceOperators + (name.child(field) to scope.bindings.lastIndex))
+        }
         if (slot < declaration.parents.size) {
             scope = scope.copy(interfaceParents = parameters.bindings.size until scope.bindings.size)
         }
@@ -240,12 +243,24 @@ private fun elaborateObjectMember(
     is UnsupportedFormalMember -> throw LogicDiagnostic(member.span, "unsupported object member")
 }
 
-private fun checkInterfaceMethod(method: FunDecl) {
-    val totalSignature = method.modifiers.isEmpty() && !method.noThrow || method.isTotal &&
-        method.modifiers.all { it == FunModifier.PURE || it == FunModifier.TERMINATING || it == FunModifier.TOTAL }
+private fun checkInterfaceMethod(method: FunDecl, operatorAllowed: Boolean = false) {
+    val modifiers = if (operatorAllowed) method.modifiers - FunModifier.OPERATOR else method.modifiers
+    val totalSignature = modifiers.isEmpty() && !method.noThrow || method.isTotal &&
+        modifiers.all { it == FunModifier.PURE || it == FunModifier.TERMINATING || it == FunModifier.TOTAL }
+    method.operatorSpec?.let { spec ->
+        if (!operatorAllowed || method.typeParams.isNotEmpty()) {
+            throw LogicDiagnostic(spec.span, "operator field requires an ordinary interface signature without method type parameters")
+        }
+        if (method.comparisonToken != null) {
+            throw LogicDiagnostic(spec.span, "comparison operator '${spec.token}' requires a top-level function with a checked #ensures")
+        }
+        if (spec.token in logicalOperatorTokens) {
+            throw LogicDiagnostic(spec.span, "operator '${spec.token}' requires boolean or logical expression elaboration")
+        }
+    }
     if (!totalSignature || method.contracts.isNotEmpty() || method.reads != null || method.modifies != null ||
         method.throwsTypes != null || method.noThrowProof != null || method.hasDecreaseClause || method.noEscape.isNotEmpty() ||
-        method.operatorSpec != null || method.intrinsic != null || method.decisionFor != null || method.tacticAnnotation != null ||
+        method.intrinsic != null || method.decisionFor != null || method.tacticAnnotation != null ||
         method.transparent || method.coercionRoles.isNotEmpty() || method.params.any { it.isContext || it.isGhost }) {
         throw LogicDiagnostic(method.span, "interface method needs an ordinary total signature without contracts or special parameter slots")
     }

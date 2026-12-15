@@ -32,6 +32,23 @@ class OperatorMetadataTest {
     }
 
     @Test
+    fun builtinShorthandUsesTheWrittenArityAndTheOriginalFieldIdentity() {
+        val program = parseLogic(SourceFile("Operations.lymx", """
+            package example
+            public interface Both<A: Type> {
+                operator("-") fun negate(x: A): A
+                operator("-") fun subtract(x: A, y: A): A
+                operator("+", infixl) fun combine(x: A, y: A): A
+            }
+            public operator("*") fun action(context base: Nat, x: Nat, y: Nat): Nat = x
+        """.trimIndent()))
+        val declarations = program.declarations.flatMap { logicSymbols(program, it) }
+        assertEquals(mapOf("example.Both.negate" to "unaryMinus", "example.Both.subtract" to "minus",
+            "example.Both.combine" to "plus", "example.action" to "times"),
+            declarations.filter { it.operatorName != null }.associate { it.name.value to it.operatorName })
+    }
+
+    @Test
     fun aBareOperatorIsDiagnosedAtTheAuthoredKeyword() {
         val declarations = listOf(
             "operator fun plus(a: Int, b: Int): Int = a",
@@ -57,6 +74,9 @@ class OperatorMetadataTest {
             "operator(\"+\", infixl, 65) fun add(a: Int, b: Int): Int = a" to "must not specify precedence",
             "operator(\"+\", infixr) fun add(a: Int, b: Int): Int = a" to "does not allow fixity infixr",
             "operator(\"⋆\", infixl) fun star(a: Int, b: Int): Int = a" to "must specify precedence",
+            "operator(\"⋆\") fun star(a: Int, b: Int): Int = a" to "must specify fixity and precedence",
+            "interface Bad { operator(\"*\") fun scale(a: Nat): Nat }" to "does not support arity 1",
+            "interface Bad { operator(\"-\", prefix) fun minus(a: Nat, b: Nat): Nat }" to "expects 1 value parameter(s)",
         )
         for ((declaration, message) in declarations) {
             val invalid = SourceFile("InvalidOperator.lymx", declaration)

@@ -269,6 +269,13 @@ fun logicSymbolsByDeclaration(
     }
 }
 
+private fun FunDecl.operatorName(): String? {
+    if (FunModifier.OPERATOR !in modifiers) return null
+    val arity = operatorOperandPositions().size
+    return SourceOperators.forDeclaration(name, arity, span, operatorSpec)?.canonicalName
+        ?: throw LogicDiagnostic(operatorSpec?.span ?: span, SourceOperators.unsupportedDeclarationMessage(arity, operatorSpec))
+}
+
 private fun FunDecl.declarationShape(scope: CallableSignatureScope, program: Program) =
     DeclarationShape.Function(scope.functionShape(program, this), parameterGroupSizes.size.coerceAtLeast(1),
         if (isInstance) instanceAttachment(program, scope) else null)
@@ -339,12 +346,6 @@ private fun logicSymbols(
                     else ReceiverMemberKind.EXTENSION_FUNCTION)
             else -> null
         }
-        val operator = (decl as? FunDecl)?.takeIf { FunModifier.OPERATOR in it.modifiers }?.let {
-            val arity = it.operatorOperandPositions().size
-            SourceOperators.forDeclaration(it.name, arity, it.span, it.operatorSpec)
-                ?: throw LogicDiagnostic(it.operatorSpec?.span ?: it.span,
-                    SourceOperators.unsupportedDeclarationMessage(arity, it.operatorSpec))
-        }
         val parameters = when (decl) {
             is ProofDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
             is AxiomDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
@@ -360,7 +361,7 @@ private fun logicSymbols(
             else -> null
         }
         add(LogicSymbol(spelling, name, visibility, implicits,
-            decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
+            decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, (decl as? FunDecl)?.operatorName(),
             parameters, sourceShape = when (decl) {
                 is FunDecl -> decl.declarationShape(scope, program)
                 is FormalInterfaceDecl -> decl.outputPositions().takeIf { it.isNotEmpty() }?.let(DeclarationShape::Outputs)
@@ -377,18 +378,17 @@ private fun logicSymbols(
         }
         if (decl is FormalInterfaceDecl && !decl.reference) {
             val parameters = decl.typeParams.size
-            val fields = decl.recordMembers().mapNotNull { member ->
-                when (member) {
+            val fields = decl.recordMembers().mapIndexedNotNull { index, member ->
+                val (field, fieldVisibility) = when (member) {
                     is FormalFunMember -> member.declaration.name to member.declaration.visibility
                     is FormalProofMember -> member.name to member.visibility
                     is FormalValMember -> member.name to member.visibility
-                    is UnsupportedFormalMember -> null
+                    is UnsupportedFormalMember -> return@mapIndexedNotNull null
                 }
-            }
-            for ((index, entry) in fields.withIndex()) {
-                val (field, fieldVisibility) = entry
                 add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
+                    operatorName = (member as? FormalFunMember)?.declaration?.operatorName(),
                     checkedFamilyMemberOf = name, sourceShape = if (index < decl.parents.size) DeclarationShape.Parent else null))
+                field to fieldVisibility
             }
             add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,
                 parameterNames = decl.typeParams.map { it.name } + fields.map { it.first },
