@@ -33,6 +33,11 @@ public ghost fun searchResult<A: Type,S: Type>(h: Search<A,S>,n: Nat,out: Option
             And<h.at(Size(i)) == Option.some<A>(x),And<decision(h,i,x) == true,state == tested(h,Nat.Succ(i))>>>> }>
     }
 
+// A visit can stop only at the first positive decision. The state already
+// includes that item's transition, exactly as for a successful search.
+public ghost fun stoppedAtFirst<A: Type,S: Type>(h: Search<A,S>,n: Nat,state: S): Prop #transparent =
+    Exists<A,{ item: A -> searchResult(h,n,Option.some<A>(item),state) }>
+
 internal theorem noTest<A: Type,S: Type>(h: Search<A,S>): skipped(h,Nat.Zero) by proof {
     @intro(j) @intro(live) when (live) {}
 }

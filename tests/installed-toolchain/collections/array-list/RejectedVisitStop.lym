@@ -1,0 +1,16 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+import lym.math.nat.compare.*
+
+private ghost fun plan(needle: Nat): TestPlan<Nat,List<Nat>> #transparent =
+    TestPlan<Nat,List<Nat>>({ prior,x -> List.cons<Nat>(x,prior) },{ _,x -> natEqual(x,needle) })
+
+public fun missesLast(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat,issue: RuntimeException): Unit
+    #terminating #throws RuntimeException #reads {xs.contents,xs.length,log.value} #modifies {log.value} =
+    xs.forEachUntil<List<Nat>,plan(needle)>(log,issue,{ x -> {
+        if (natEqual(x,needle)) { throw issue }
+        log.value = List.cons<Nat>(x,log.value)
+    } })
+
+public fun main(): Nat #nothrow = 0

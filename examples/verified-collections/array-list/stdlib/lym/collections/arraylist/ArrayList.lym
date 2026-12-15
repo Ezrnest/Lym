@@ -454,6 +454,16 @@ public ghost fun updateContract<A: Type,S: Type>(plan: Update<A,S>,issue: Runtim
         { x,s,y,next -> next == plan.step(s,x) ∧ y == plan.output(s,x) ∧ plan.stops(s,x) == false },
         { x,s,err,next -> next == plan.step(s,x) ∧ err == issue ∧ plan.stops(s,x) == true })
 
+public ghost fun visitSig<A: Type>(): Signature.{0} #transparent =
+    Signature.{0}(A,{ _: A -> Unit })
+
+public ghost fun visitContract<A: Type,S: Type>(plan: TestPlan<A,S>,issue: RuntimeException):
+    StateContract<visitSig<A>(),S,RuntimeException> #transparent =
+    StateContract<visitSig<A>(),S,RuntimeException>(
+        { _ -> True },
+        { x,s,_,next -> next == plan.step(s,x) ∧ plan.accept(s,x) == false },
+        { x,s,err,next -> next == plan.step(s,x) ∧ err == issue ∧ plan.accept(s,x) == true })
+
 public class VisitState<S: Type>(var value: S)
 
 // The new length is at most j + 1. Returning it as an index carries
@@ -803,6 +813,109 @@ private fun updateSlots<A: Type,n: Size,S: Type,plan: Update<A,S>>(slots: Mutabl
     }
 }
 
+private fun visitSlots<A: Type,n: Size,S: Type,plan: TestPlan<A,S>>(slots: MutableArray<Option<A>,n>,count: Size,
+    state: VisitState<S>,issue: RuntimeException,
+    visit: fun(x: A): Unit #terminating #throws RuntimeException #reads {state.value} #modifies {state.value}
+        #satisfies(visitContract<A,S>(plan,issue), state = state.value)): Unit #terminating #throws RuntimeException
+    #requires static { fits: natLe(count.toNat,n.toNat) }
+    #reads {slots,state.value} #modifies {state.value}
+    #ensures { state.value == foldValues(prefixValues(old(slots.snapshot()),count.toNat),old(state.value),plan.step) }
+    #ensures { searchResult(Search<A,S>(readAt(old(slots.snapshot()),count),old(state.value),plan,true),count.toNat,Option.none<A>,state.value) }
+    #ensures throws { complete(prefixValues(old(slots.snapshot()),count.toNat),count) -> error == issue }
+    #ensures throws { complete(prefixValues(old(slots.snapshot()),count.toNat),count) ->
+        stoppedAtFirst(Search<A,S>(readAt(old(slots.snapshot()),count),old(state.value),plan,true),count.toNat,state.value) } {
+    ghost val saved = slots.snapshot()
+    ghost val before = prefixValues(saved,count.toNat)
+    ghost val at = readAt(saved,count)
+    ghost val initial = state.value
+    ghost val h = Search<A,S>(at,initial,plan,true)
+    val agree = check { before == observedPrefix(at,count.toNat) } by proof {
+        @exact(positionsAgree(saved,count,count.toNat,natLeReflexive(count.toNat)))
+    }
+    var i: Nat = Nat.Zero
+    var remaining: Nat = count.toNat
+    check { skipped<A,S>(h,Nat.Zero) } by proof { @exact(noTest(h)) }
+    check { plus(remaining,i) == count.toNat } by proof { @exact(plusZeroRight(count.toNat)) }
+    while (true)
+        #invariant { plus(remaining,i) == count.toNat }
+        #invariant { before == observedPrefix(at,count.toNat) }
+        #invariant { slots.snapshot() == saved }
+        #invariant { state.value == tested<A,S>(h,i) }
+        #invariant { skipped<A,S>(h,i) }
+        #decreases { remaining } {
+        ghost val prior = remaining
+        val prefix = check { skipped<A,S>(h,i) } by proof { @assumption() }
+        ghost val prev = state.value
+        val stored = check { prev == tested<A,S>(h,i) } by proof { @assumption() }
+        when (remaining) {
+            case Zero => {
+                val end = check { plus(Nat.Zero,i) == count.toNat } by proof { @assumption() }
+                check { searchResult<A,S>(h,count.toNat,Option.none<A>,prev) } by proof {
+                    @rewriteBack(end)
+                    @exact(And(prefix,stored))
+                }
+                check { prev == foldValues(before,initial,plan.step) } by proof {
+                    @rewrite(agree)
+                    @rewriteBack(visitFold(at,initial,plan.step,count.toNat))
+                    @rewriteBack(end)
+                    @exact(stored)
+                }
+                break
+            }
+            case Succ(k) => {
+                val same = check { plus(Nat.Succ(k),i) == count.toNat } by proof { @assumption() }
+                val live = check { Lt<i,count.toNat> } by proof { @exact(pendingIndex(count.toNat,i,k,same)) }
+                val inside = check { Lt<i,n.toNat> } by proof {
+                    @exact(natLeTransitive(Nat.Succ(i),count.toNat,n.toNat,live,fits))
+                }
+                val j = Index<n>(Size(i),inside)
+                val found = slots.getIndexed(j)
+                check { saved.getIndexed(j) == found } by proof { @assumption() }
+                val item = when (found) {
+                    case Option.none => {
+                        val missing = check { saved.getIndexed(j) == Option.none<A> } by proof { @assumption() }
+                        check { complete(before,count) -> False } by proof {
+                            @exact(missingSlot(saved,count,Size(i),inside,live,missing))
+                        }
+                        throw RuntimeException("empty slot")
+                    }
+                    case Option.some(x) => x
+                }
+                val read = check { saved.getIndexed(j) == Option.some<A>(item) } by proof { @assumption() }
+                val seen = check { at(Size(i)) == Option.some<A>(item) } by proof {
+                    @exact(readCell(saved,count,Size(i),item)(inside)(live)(read))
+                }
+                ghost val index = i
+                try { visit(item) } catch {
+                    case raised: RuntimeException => {
+                        val stop = check { plan.accept(prev,item) == true } by proof { @assumption() }
+                        ghost val finalState = state.value
+                        val advanced = check { finalState == plan.step(prev,item) } by proof { @assumption() }
+                        check { stoppedAtFirst<A,S>(h,count.toNat,finalState) } by proof {
+                            @rewrite(advanced)
+                            @exact(Exists(item,firstHit(h,count.toNat,index,item,prev,true,live,prefix,seen,stored,
+                                eqSym(plan.accept(prev,item),true,stop),eqRefl(true))))
+                        }
+                        throw raised
+                    }
+                }
+                val proceed = check { plan.accept(prev,item) == false } by proof { @assumption() }
+                check { skipped<A,S>(h,Nat.Succ(i)) } by proof {
+                    @exact(skipNext(h,i,item,prev,false,prefix,seen,stored,eqSym(plan.accept(prev,item),false,proceed),eqRefl(false)))
+                }
+                check { plan.step(prev,item) == tested<A,S>(h,Nat.Succ(i)) } by proof {
+                    @exact(nextVisit<A,S>(at,initial,plan.step,i,item,prev,seen,stored))
+                }
+                check { plus(k,Nat.Succ(i)) == count.toNat } by proof { @exact(advanceIndex(count.toNat,i,k,same)) }
+                i = Nat.Succ(i)
+                remaining = k
+                check { Lt<remaining,prior> } by proof { @exact(ltSucc(k)) }
+                continue
+            }
+        }
+    }
+}
+
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
     public ghost val allocation: Storage<A> = this.backing
     public ghost val length: Size = this.count
@@ -831,18 +944,19 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.at(i) == Option.some<A>(result) }
         #ensures { this.length == old(this.length) }
         #ensures { this.contents == old(this.contents) }
+        #ensures throws { old(this.dense) -> False }
         #ensures throws { this.contents == old(this.contents) } {
         ghost val n = this.length
         val live = check { Lt<i.toNat,n.toNat> } by proof { @assumption() }
         val store = this.backing
         val slots = store.slots
+        ghost val before = slots.snapshot()
         if (i < store.capacity) {
             val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
             val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
                 @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
             }
             val j = Index<store.capacity>(i,inside)
-            ghost val before = slots.snapshot()
             val found = slots.getIndexed(j)
             check { before.getIndexed(j) == found } by proof { @assumption() }
             when (found) {
@@ -856,9 +970,21 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
                     }
                     return element
                 }
-                case Option.none => throw RuntimeException("empty slot")
+                case Option.none => {
+                    val missing = check { before.getIndexed(j) == Option.none<A> } by proof { @assumption() }
+                    check { complete(prefixValues(before,n.toNat),n) -> False } by proof {
+                        @exact(missingSlot(before,n,i,inside,live,missing))
+                    }
+                    throw RuntimeException("empty slot")
+                }
             }
-        } else { throw RuntimeException("inconsistent capacity") }
+        } else {
+            val outside = check { sizeLess(i,store.capacity) == false } by proof { @assumption() }
+            check { complete(prefixValues(before,n.toNat),n) -> False } by proof {
+                @exact(outsideCapacity(before,n,i,live,outside))
+            }
+            throw RuntimeException("inconsistent capacity")
+        }
     }
 
     // When the input is another list, growth must preserve the allocation
@@ -1328,10 +1454,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         } else {
             val small = check { sizeLessEqual(count,store.capacity) == false } by proof { @assumption() }
             check { complete(prefixValues(saved,count.toNat),count) -> False } by proof {
-                @intro(full)
-                @exact(natLeSuccIrreflexive(store.capacity.toNat,natLeTransitive(Nat.Succ(store.capacity.toNat),
-                    count.toNat,store.capacity.toNat,natLeBoolFalseLt(count.toNat,store.capacity.toNat,small),
-                    fullFits(saved,count.toNat,full))))
+                @exact(exceedsCapacity(saved,count,small))
             }
             throw RuntimeException("inconsistent capacity")
         }
@@ -1493,6 +1616,40 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         } else { throw RuntimeException("inconsistent capacity") }
     }
 
+    // A thrown visit is the first positive answer of the same search plan.
+    // It advances the external state, leaves the input intact and propagates the actual exception.
+    public fun forEachUntil<S: Type,plan: TestPlan<A,S>>(state: VisitState<S>,issue: RuntimeException,
+        visit: fun(x: A): Unit #terminating #throws RuntimeException #reads {state.value} #modifies {state.value}
+            #satisfies(visitContract<A,S>(plan,issue), state = state.value)): Unit #terminating #throws RuntimeException
+        #reads {this.contents,this.length,state.value} #modifies {state.value}
+        #ensures { this.contents == old(this.contents) }
+        #ensures { this.length == old(this.length) }
+        #ensures throws { this.contents == old(this.contents) }
+        #ensures throws { this.length == old(this.length) }
+        #ensures { state.value == foldValues(old(this.contents),old(state.value),plan.step) }
+        #ensures { searchResult(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,Option.none<A>,state.value) }
+        #ensures throws { old(this.dense) -> error == issue }
+        #ensures throws { old(this.dense) ->
+            stoppedAtFirst(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,state.value) } {
+        val count = this.count
+        val store = this.backing
+        val slots = store.slots
+        if (count <= store.capacity) {
+            val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
+            val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
+                @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
+            }
+            visitSlots<A,store.capacity,S,plan>(slots,count,state,issue,visit) using (fits = fits)
+        } else {
+            ghost val saved = slots.snapshot()
+            val small = check { sizeLessEqual(count,store.capacity) == false } by proof { @assumption() }
+            check { complete(prefixValues(saved,count.toNat),count) -> False } by proof {
+                @exact(exceedsCapacity(saved,count,small))
+            }
+            throw RuntimeException("inconsistent capacity")
+        }
+    }
+
     // Open callbacks can use the explicit runtime guard.
     public fun forEachGuarded(visit: fun(item: A): Unit #throws Exception): Unit #throws Exception {
         checkWritable(this.busy)
@@ -1587,6 +1744,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.contents == old(this.contents) }
         #ensures { this.length == old(this.length) }
         #ensures { this.at == old(this.at) }
+        #ensures throws { old(this.dense) -> False }
         #ensures throws { this.contents == old(this.contents) }
         #ensures throws { this.length == old(this.length) }
         #ensures { searchResult(Search<A,S>(old(this.at),old(state.value),plan,target),old(this.length).toNat,result,state.value) } {
@@ -1639,7 +1797,13 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
                         val found = slots.getIndexed(j)
                         check { saved.getIndexed(j) == found } by proof { @assumption() }
                         when (found) {
-                            case Option.none => throw RuntimeException("empty slot")
+                            case Option.none => {
+                                val missing = check { saved.getIndexed(j) == Option.none<A> } by proof { @assumption() }
+                                check { complete(prefixValues(saved,count.toNat),count) -> False } by proof {
+                                    @exact(missingSlot(saved,count,Size(i),inside,live,missing))
+                                }
+                                throw RuntimeException("empty slot")
+                            }
                             case Option.some(item) => {
                                 val read = check { saved.getIndexed(j) == Option.some<A>(item) } by proof { @assumption() }
                                 val seen = check { at(Size(i)) == Option.some<A>(item) } by proof {
@@ -1676,7 +1840,14 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
                 }
             }
             return Option.none<A>
-        } else { throw RuntimeException("inconsistent capacity") }
+        } else {
+            ghost val saved = slots.snapshot()
+            val small = check { sizeLessEqual(count,store.capacity) == false } by proof { @assumption() }
+            check { complete(prefixValues(saved,count.toNat),count) -> False } by proof {
+                @exact(exceedsCapacity(saved,count,small))
+            }
+            throw RuntimeException("inconsistent capacity")
+        }
     }
 
     public fun findWith<S: Type,plan: TestPlan<A,S>>(state: VisitState<S>,
@@ -1688,6 +1859,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.contents == old(this.contents) }
         #ensures { this.length == old(this.length) }
         #ensures { this.at == old(this.at) }
+        #ensures throws { old(this.dense) -> False }
         #ensures throws { this.contents == old(this.contents) }
         #ensures throws { this.length == old(this.length) }
         #ensures { searchResult(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,result,state.value) } {
@@ -1703,6 +1875,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.contents == old(this.contents) }
         #ensures { this.length == old(this.length) }
         #ensures { this.at == old(this.at) }
+        #ensures throws { old(this.dense) -> False }
         #ensures throws { this.contents == old(this.contents) }
         #ensures throws { this.length == old(this.length) }
         #ensures { quantified(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,result,state.value) } {
@@ -1726,6 +1899,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.contents == old(this.contents) }
         #ensures { this.length == old(this.length) }
         #ensures { this.at == old(this.at) }
+        #ensures throws { old(this.dense) -> False }
         #ensures throws { this.contents == old(this.contents) }
         #ensures throws { this.length == old(this.length) }
         #ensures { quantified(Search<A,S>(old(this.at),old(state.value),plan,false),old(this.length).toNat,result,state.value) } {

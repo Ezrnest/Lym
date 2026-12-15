@@ -210,6 +210,31 @@ public final class Costs {
         slots(xs);
     }
 
+    private static void visitUntil(int n, int stop) {
+        var xs = $Fns.withCapacity(n);
+        for (int i = 0; i < n; i++) $Fns.add(xs, i);
+        Object[] original = backing(xs);
+        var state = new VisitState<Object>(0);
+        var issue = new RuntimeException("stopped");
+        reset();
+        try {
+            $Fns.forEachUntil(xs, state, issue, item -> {
+                int k = (int) state.f0;
+                require(k == (int) item && k <= stop, "visit past first stop or out of order");
+                state.f0 = k + 1;
+                return k == stop ? new Result$err(issue) : new Result$ok(kotlin.Unit.INSTANCE);
+            });
+            require(stop >= n, "missing visit interruption");
+        } catch (RuntimeException raised) {
+            require(raised == issue && stop < n, "wrong visit interruption");
+        }
+        int expectedCalls = Math.min(stop + 1, n);
+        require((int) state.f0 == expectedCalls && reads == expectedCalls && writes == 0 && backingReads == 1,
+                "unexpected visit work");
+        require(arrays == 0 && listCells == 0 && bulkCopies == 0 && wrappers == 0, "visit copied input");
+        require(original == backing(xs) && $Fns.size$(xs) == n, "visit changed backing or length");
+    }
+
     private static void transform(int n, int stop) {
         var xs = $Fns.withCapacity(n);
         for (int i = 0; i < n; i++) $Fns.add(xs, i);
@@ -323,7 +348,10 @@ public final class Costs {
         for (int n : new int[]{0, 1, 2, 17, 257}) for (int order = 0; order < 3; order++) sort(n, order);
         for (int n : new int[]{0, 1, 257, 4097}) {
             collect(n);
-            for (int stop : new int[]{0, n / 2, Math.max(0, n - 1), n}) search(n, stop);
+            for (int stop : new int[]{0, n / 2, Math.max(0, n - 1), n}) {
+                search(n, stop);
+                visitUntil(n, stop);
+            }
         }
         transform(0, 0);
         for (int n : new int[]{1, 4, 257, 4097}) {

@@ -109,6 +109,41 @@ internal theorem denseSize<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Nat):
 public ghost fun complete<A: Type>(items: List<A>,length: Size): Prop #transparent =
     listSize(items) == length.toNat
 
+internal theorem exceedsCapacity<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,
+    small: sizeLessEqual(length,n) == false): complete(prefixValues(xs,length.toNat),length) -> False by proof {
+    @intro(full)
+    @exact(natLeSuccIrreflexive(n.toNat,natLeTransitive(Nat.Succ(n.toNat),length.toNat,n.toNat,
+        natLeBoolFalseLt(length.toNat,n.toNat,small),fullFits(xs,length.toNat,full))))
+}
+
+internal theorem outsideCapacity<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size,
+    live: Lt<i.toNat,length.toNat>,outside: sizeLess(i,n) == false):
+    complete(prefixValues(xs,length.toNat),length) -> False by proof {
+    @intro(full)
+    @have(below, Lt<i.toNat,n.toNat>) {
+        @exact(natLeTransitive(Nat.Succ(i.toNat),length.toNat,n.toNat,live,fullFits(xs,length.toNat,full)))
+    }
+    @exact(natLeSuccIrreflexive(i.toNat,natLeTransitive(Nat.Succ(i.toNat),n.toNat,
+        i.toNat,below,natLeBoolFalseLt(Nat.Succ(i.toNat),n.toNat,outside))))
+}
+
+internal theorem missingSlot<A: Type,n: Size>(xs: Array<Option<A>,n>,length: Size,i: Size):
+    (inside: Lt<i.toNat,n.toNat>) -> Lt<i.toNat,length.toNat> ->
+    xs.getIndexed(Index<n>(i,inside)) == Option.none<A> -> complete(prefixValues(xs,length.toNat),length) -> False by proof {
+    when (i) {
+        case Size(j) => {
+            @intro(inside) @intro(live) @intro(missing) @intro(full)
+            @have(bad, Option.none<A>.isSome() == true) {
+                @rewriteBack(missing)
+                @rewriteBack(slotRead(xs,j,inside))
+                @exact(fullSlots(xs,length.toNat,full,j,live))
+            }
+            @have(absurd, false == true) { @exact(bad) }
+            when (absurd) {}
+        }
+    }
+}
+
 public ghost fun describes<A: Type>(items: List<A>,length: Size,capacity: Size,at: Size -> Option<A>): Prop #transparent =
     complete(items,length) -> And<natLe(length.toNat,capacity.toNat),
         (i: Size) -> Lt<i.toNat,length.toNat> ->

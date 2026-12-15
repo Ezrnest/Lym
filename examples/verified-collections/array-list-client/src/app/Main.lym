@@ -97,6 +97,8 @@ private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit #termina
 }
 
 private fun appendTwice<A: Type>(xs: ArrayList<A>,x: A,y: A): Unit #terminating
+    #ensures { old(xs.dense) -> xs.dense }
+    #ensures throws { old(xs.dense) -> xs.dense }
     #ensures { xs.contents == listAppend(listAppend(old(xs.contents),List.cons<A>(x,List.nil<A>)),List.cons<A>(y,List.nil<A>)) }
     #ensures { xs.length == (old(xs.length) + 1) + 1 }
     #ensures throws { (xs.contents == old(xs.contents)) ∨
@@ -392,6 +394,7 @@ private ghost fun matchPlan(needle: Nat): TestPlan<Nat,List<Nat>> #transparent =
 private fun locate(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): Option<Nat> #terminating
     #reads {xs.contents,xs.length,log.value} #modifies {log.value}
     #ensures { xs.contents == old(xs.contents) }
+    #ensures throws { old(xs.dense) -> False }
     #ensures { searchResult(Search<Nat,List<Nat>>(old(xs.at),old(log.value),matchPlan(needle),true),
         old(xs.length).toNat,result,log.value) }
     #ensures { (x: Nat) -> result == Option.some<Nat>(x) -> x == needle } {
@@ -420,6 +423,7 @@ private fun locate(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): O
 private fun anyEqual(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): Bool #terminating
     #reads {xs.contents,xs.length,log.value} #modifies {log.value}
     #ensures { xs.contents == old(xs.contents) }
+    #ensures throws { old(xs.dense) -> False }
     #ensures { quantified(Search<Nat,List<Nat>>(old(xs.at),old(log.value),matchPlan(needle),true),
         old(xs.length).toNat,result,log.value) } =
     xs.anyWith<List<Nat>,matchPlan(needle)>(log,{ x -> {
@@ -430,12 +434,83 @@ private fun anyEqual(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat):
 private fun allEqual(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): Bool #terminating
     #reads {xs.contents,xs.length,log.value} #modifies {log.value}
     #ensures { xs.contents == old(xs.contents) }
+    #ensures throws { old(xs.dense) -> False }
     #ensures { quantified(Search<Nat,List<Nat>>(old(xs.at),old(log.value),matchPlan(needle),false),
         old(xs.length).toNat,result,log.value) } =
     xs.allWith<List<Nat>,matchPlan(needle)>(log,{ x -> {
         log.value = remember(log.value,x)
         natEqual(x,needle)
     } })
+
+// The failing call contributes its own entry. The preceding log has
+// exactly the visits before that first match, even for repeated elements.
+private theorem lastLogged(at: Size -> Option<Nat>,initial: List<Nat>,needle: Nat,n: Nat,after: List<Nat>,
+    hit: stoppedAtFirst(Search<Nat,List<Nat>>(at,initial,matchPlan(needle),true),n,after)):
+    Exists<Nat,{ i: Nat -> And<Lt<i,n>,after == List.cons<Nat>(needle,visits<Nat,List<Nat>>(at,initial,remember,i))> }> by proof {
+    @destruct(hit,Exists(x,found))
+    @destruct(found,Exists(i,And(live,And(_,And(input,And(yes,last))))))
+    @have(same, x == needle) { @exact(natEqualSound(x)(needle)(yes)) }
+    @have(done, after == visits<Nat,List<Nat>>(at,initial,remember,Nat.Succ(i))) { @exact(last) }
+    @have(logged, after == List.cons<Nat>(needle,visits<Nat,List<Nat>>(at,initial,remember,i))) {
+        @rewrite(done)
+        @rewriteBack(same)
+        @have(step, advanceVisit<Nat,List<Nat>>(remember,visits<Nat,List<Nat>>(at,initial,remember,i),at(Size(i))) ==
+            List.cons<Nat>(x,visits<Nat,List<Nat>>(at,initial,remember,i))) {
+            @rewrite(input)
+            @exact(refl)
+        }
+        @exact(step)
+    }
+    @exact(Exists(i,And(live,logged)))
+}
+
+private fun recordUntil(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat,issue: RuntimeException): Unit
+    #terminating #throws RuntimeException #reads {xs.contents,xs.length,log.value} #modifies {log.value}
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures throws { xs.contents == old(xs.contents) }
+    #ensures { log.value == foldValues(old(xs.contents),old(log.value),remember) }
+    #ensures throws { old(xs.dense) -> error == issue }
+    #ensures throws { old(xs.dense) ->
+        stoppedAtFirst(Search<Nat,List<Nat>>(old(xs.at),old(log.value),matchPlan(needle),true),old(xs.length).toNat,log.value) }
+    #ensures throws { old(xs.dense) -> Exists<Nat,{ i: Nat -> And<Lt<i,old(xs.length).toNat>,
+        log.value == List.cons<Nat>(needle,visits<Nat,List<Nat>>(old(xs.at),old(log.value),remember,i))> }> } {
+    ghost val before = xs.at
+    ghost val length = xs.length
+    ghost val full = xs.dense
+    ghost val initial = log.value
+    try {
+        xs.forEachUntil<List<Nat>,matchPlan(needle)>(log,issue,{ x -> {
+            log.value = remember(log.value,x)
+            if (natEqual(x,needle)) { throw issue }
+            Unit.unit
+        } })
+    } catch {
+        case raised: RuntimeException => {
+            ghost val after = log.value
+            val hit = check { full -> stoppedAtFirst(Search<Nat,List<Nat>>(before,initial,matchPlan(needle),true),
+                length.toNat,after) } by proof { @assumption() }
+            check { full -> Exists<Nat,{ i: Nat -> And<Lt<i,length.toNat>,
+                after == List.cons<Nat>(needle,visits<Nat,List<Nat>>(before,initial,remember,i))> }> } by proof {
+                @intro(dense)
+                @exact(lastLogged(before,initial,needle,length.toNat,after,hit(dense)))
+            }
+            throw raised
+        }
+    }
+}
+
+private fun visitLog(needle: Nat): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    appendTwice(xs,3,2)
+    appendTwice(xs,3,7)
+    val log = VisitState<List<Nat>>([9])
+    val issue = RuntimeException("stopped")
+    val stopped: Nat = try {
+        recordUntil(xs,log,needle,issue)
+        0
+    } catch { case raised: RuntimeException => if (sameRef(raised,issue)) 1 else 2 };
+    [[stopped],log.value,xs.snapshot()]
+} catch { case err: Exception => [[99]] }
 
 private fun numeric(answer: Bool): Nat #total = if (answer) 1 else 0
 
@@ -467,6 +542,51 @@ private fun searches(needle: Nat,n: Nat): List<List<Nat>> #nothrow = try {
 
 private fun isThree(x: Nat): Bool #total #transparent = natEqual(x,3)
 private fun bumped(x: Nat): Nat #total #transparent = Nat.Succ(x)
+
+private fun three(): ArrayList<Nat> #terminating
+    #ensures { result.dense }
+    #ensures { result.contents == [10,20,30] }
+    #ensures { result.length == 3 } {
+    val xs = empty<Nat>()
+    ghost val start = xs.contents
+    val clear = check { start == List.nil<Nat> } by proof { @assumption() }
+    appendTwice(xs,10,20)
+    ghost val two = xs.contents
+    val pair = check { two == listAppend(listAppend(start,[10]),[20]) } by proof { @assumption() }
+    xs.add(30)
+    ghost val end = xs.contents
+    val third = check { end == listAppend(two,[30]) } by proof { @assumption() }
+    check { end == [10,20,30] } by proof {
+        @rewrite(third) @rewrite(pair) @rewrite(clear)
+        @exact(refl)
+    }
+    return xs
+}
+
+// The public observation and result guarantees compose across both traversals.
+private fun mappedSum(): Nat #terminating #ensures { result == 63 } {
+    val xs = three()
+    ghost val before = xs.contents
+    val known = check { before == [10,20,30] } by proof { @assumption() }
+    val ys = xs.mapTotal<Nat>(bumped)
+    ghost val n = xs.length
+    ghost val m = ys.length
+    ghost val values = ys.contents
+    check { n == 3 } by proof { @assumption() }
+    check { m == n } by proof { @assumption() }
+    ghost val full = ys.dense
+    check { full } by proof { @assumption() }
+    val transformed = check { values == List.map(before,bumped) } by proof { @assumption() }
+    val total = ys.foldTotal<Nat>(0,plus)
+    val folded = check { total == foldValues(values,0,plus) } by proof { @assumption() }
+    check { total == 63 } by proof {
+        @rewrite(folded)
+        @rewrite(transformed)
+        @rewrite(known)
+        @exact(refl)
+    }
+    return total
+}
 
 private fun mapped(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
     #ensures { result.length == old(xs.length) }
@@ -509,7 +629,7 @@ private fun transformations(): List<List<Nat>> #nothrow = try {
     zs.set(1,99)
     xs.set(2,50);
     [initial.snapshot(),first,both,doubled.get(2),[numeric(flags.get(0)),numeric(flags.get(1))],
-     kept.snapshot(),xs.snapshot(),ys.snapshot(),zs.snapshot()]
+     kept.snapshot(),xs.snapshot(),ys.snapshot(),zs.snapshot(),[mappedSum()]]
 } catch { case err: Exception => [[99]] }
 
 private fun ascending(): Order<Nat> #total = Order<Nat>(natLeBool,
@@ -1023,4 +1143,8 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      searches(8,4),
      transformations(),
      checkedSort(),
-     measuredAdds()]
+     measuredAdds(),
+     visitLog(3),
+     visitLog(2),
+     visitLog(7),
+     visitLog(8)]

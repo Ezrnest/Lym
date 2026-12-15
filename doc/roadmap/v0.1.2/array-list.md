@@ -18,7 +18,9 @@ check { ys.size == xs.size }
 check { sum == 63 }
 ```
 
-**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。二十三组客户结果覆盖四种回调出口、比较器中断和别名长度变化。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加的完整序列与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。当前用运行时重入保护、盒装槽位和相邻交换，仍需下面的静态保证、一般证明与成本验收。
+**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。二十七组客户结果覆盖原地转换和现场遍历的首项、中途、末项失败与全部成功，以及比较器中断和别名长度变化。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加的完整序列与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。开放效果版本保留运行时重入保护，带受检协议的遍历按实际读写范围检查回调。
+
+[独立客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)的 `three` 和 `mappedSum` 已核验开头的例子。客户用 `appendTwice` 经别名追加前两项，再追加第三项，证明正常返回的列表长为 3、内容为 `[10,20,30]` 且有效槽无缺失。`mapTotal` 采用加一的全函数，`foldTotal` 从零累加。仅凭公开契约和库定义，客户证明映射保持长度、结果有效槽无缺失，求和正常返回 63。[漏掉加一](../../../tests/installed-toolchain/collections/array-list/RejectedMappedSum.lym)时相同的求和结论无法成立。
 
 ## 从定长到扩容
 
@@ -26,7 +28,7 @@ check { sum == 63 }
 
 `copyPrefix` 已在两个不同长度的数组上证明终止、无异常、读写上界、源快照保持及[前缀复制](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)。反向与正向循环在回边上都须证明实际堆满足区间命题。[序列模型](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Contents.lymx)已将逐槽复制证明转为前缀序列相等。`reserve` 在正常与异常出口均证明 `this.contents == old(this.contents)`，独立客户通过别名转发该保证。`reserve` 和 `add` 已证明终止。`add` 的正常后件将实际写后的序列与入口序列追加一个元素联系起来，异常后件保持内容和长度。客户 `appendTwice` 经过别名验证两次尾插的顺序，第二次失败时第一次的结果仍可见。所有前缀的逻辑序列长度都不超过计数。`Copied` 的步数索引按每次搬移的读值和写后快照递增。每步扩展一个相邻位置。`copyLength` 证明步数与区间长度一致，正反向复制都在退出时交还有效长度次搬移。
 
-[有效前缀定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)已证明 `dense` 等价于所有有效槽都已占用。此时长度不超过容量，且每个下标对应同一个公开序列元素。构造器建立 `dense`，尾插、插入、删除和单点替换正常返回时保持它。批量追加要求双方入口都满足它。独立客户从空表构造、追加、替换到读回单元素序列，全程只用公开后件与模型定理。其余修改路径仍须分别证明保持性。
+[有效前缀定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)已证明 `dense` 等价于所有有效槽都已占用。此时长度不超过容量，且每个下标对应同一个公开序列元素。构造器建立 `dense`，尾插、插入、删除和单点替换正常返回时保持它。批量追加要求双方入口都满足它。独立客户从空表构造、追加、替换到读回单元素序列，全程只用公开后件与模型定理。连续两次尾插的正常和异常出口都已证明保持入口的 `dense`。开放效果版本仍需分别证明保持性。
 
 [定长缓冲区示例](../../../examples/program-contracts/buffer/buffers/Buffer.lym)已用私有数组字段验证了槽位写入、整个数组的更新等式和计数器更新。[独立客户](../../../examples/program-contracts/buffer/bufferclient/Main.lym)能够为任意元素类型和长度证明同下标写后读，回调只能访问公开观察选定的范围。[双数组用例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)核验同一对象上两个数组字段与计数器交错更新时彼此保持。
 
@@ -56,7 +58,7 @@ check { sum == 63 }
 
 `addAll` 已通过[两个追加循环](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Appending.lymx)证明终止和完整的入口序列拼接。自追加先用 `sameRef` 的成功证据证明两个入口观察相等，随后逐次证明读取范围内的槽未变。不同表追加用扩容方法的后件保留旧源数组。长度和内容在异常出口均保持。客户 `twice` 证明结果为 `s ++ s`，`join` 验证任意源表。[交换两个入口序列](../../../tests/installed-toolchain/collections/array-list/RejectedJoin.lym)不能通过。
 
-[下标读取](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Positions.lymx)和[单点替换](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Replacement.lymx)已经连接实际的 `get`、`set` 与入口序列。两个方法都证明终止。客户通过别名证明了同位置写后读，且不需要知道存储表示。把槽位下标等同于序列下标时仍显式要求入口序列长度等于逻辑计数。写范围目前约束到入口数组，进一步缩小到单槽需要在入口证明该下标也在物理范围内。
+[下标读取](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Positions.lymx)和[单点替换](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Replacement.lymx)已经连接实际的 `get`、`set` 与入口序列。两个方法都证明终止。对已通过入口下标检查的 `get`，[有效前缀定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)还从 `dense` 排除了方法体内的物理越界和空槽异常。下标无效仍会在入口判定时失败。客户通过别名证明了同位置写后读，且不需要知道存储表示。把槽位下标等同于序列下标时仍显式要求入口序列长度等于逻辑计数。写范围目前约束到入口数组，进一步缩小到单槽需要在入口证明该下标也在物理范围内。
 
 `insert` 的[右移证明](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Gap.lymx)同时跟踪未改写的前缀和已经右移一格的后缀。实际写入新元素后，序列长度加一。在入口 `dense` 下，[内容后件](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Insertion.lymx)恰为取前 `i` 项，接上新元素和剩余各项。正常返回还保证 `at(i)` 读回所写的值。函数体抛出时保持长度和内容。
 
@@ -94,13 +96,17 @@ check { sum == 63 }
 | `mapInPlace` | 长度不变，按顺序提交成功的替换，失败时满足下述前缀保证 |
 | `sort` | 在比较器满足所需顺序规律的前提下，验证有序性、排列关系及写入范围。复用[已有排序验证](../../../examples/program-contracts/quicksort)，无需以研究新算法为发布前提 |
 
-[带状态的遍历证明](../../../examples/verified-collections/README.md#现场遍历)已从每次真实调用的后件推出成功时的顺序折叠。状态转移由客户静态指定。客户分别验证了计数和保留重复项的记录。当前 `forEach` 允许不访问可变状态的回调抛错，`forEachWith` 接受只更新指定状态的无异常回调，`forEachGuarded` 显式保留运行时重入检查。带写入的异常前缀已由下述原地转换证明，统一各类遍历的效果参数仍需继续。
+[带状态的遍历证明](../../../examples/verified-collections/README.md#现场遍历)已从每次真实调用的后件推出成功时的顺序折叠。状态转移由客户静态指定。客户分别验证了计数和保留重复项的记录。当前 `forEach` 允许不访问可变状态的回调抛错，`forEachWith` 接受只更新指定状态的无异常回调，`forEachGuarded` 显式保留运行时重入检查。
+
+`forEachUntil` 使用带状态的 `visitContract`，以同一份 [`TestPlan`](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Search.lymx) 描述回调更新及首次停止条件。每次调用都依据当时的入口状态和实参决定是否抛错，两种出口都交还该次写入。正常退出时，没有元素触发停止，最终状态等于对入口序列的完整左折叠。入口满足 `dense` 时，异常只能来自第一次命中，保留这次更新及原异常。无论哪种出口，列表的内容和长度都保持。
+
+独立客户 `recordUntil` 和 `lastLogged` 证明入口满足 `dense` 时，异常出口的日志头是被查找的元素，后面恰为首次命中前的逆序记录和原日志。[先抛错再记日志](../../../tests/installed-toolchain/collections/array-list/RejectedVisitStop.lym)和[经别名读取列表](../../../tests/installed-toolchain/collections/array-list/RejectedVisitRead.lym)都在回调绑定时被拒绝。[字节码计数](../../../tests/installed-toolchain/collections/array-list/Costs.java)核对空表、单项和多项，读取次数等于实际回调次数，没有改写或复制数组。
 
 [`sortTotal`](../../../examples/verified-collections/README.md#按受检比较器原地排序)已对任意带全预序证明的纯比较器验证原地插入排序。两个循环均证明终止并限制读写区间。独立客户凭公开后件取得有序性、排列、长度和存储保持。允许比较器抛错的 `sort` 在成对交换前调用用户代码，异常路径目前有执行检查。
 
 [`mapTotal`、`filterTotal` 和 `collectTotal`](../../../examples/verified-collections/README.md#映射和筛选)已证明对全函数的一次顺序扫描、所得序列、有效长度和输出存储分离。客户验证了重复值和变换前后的不同元素类型。现有 `map`、`filter` 的开放效果版本另有运行时重入检查，尚未取得同一组静态后件。
 
-[`findWith`、`anyWith` 和 `allWith`](../../../examples/verified-collections/README.md#首个决定结果的元素)已按入口槽位和逐次回调状态证明首次命中、未命中和停止时的状态。独立客户证明查询返回的值满足指定判定，实测核对空表、重复项、首末和中途停止。当前这三个接口接受只读写指定字段并且不抛错的回调。
+[`findWith`、`anyWith` 和 `allWith`](../../../examples/verified-collections/README.md#首个决定结果的元素)已按入口槽位和逐次回调状态证明首次命中、未命中和停止时的状态。独立客户证明查询返回的值满足指定判定，实测核对空表、重复项、首末和中途停止。三个接口接受只读写指定字段并且不抛错的回调。入口满足 `dense` 时，三个方法及其独立客户都已排除程序异常。
 
 [`foldTotal` 和 `forEachWith`](../../../examples/verified-collections/README.md#按公开序列折叠)已分别把实际返回值和回调写入的最终状态联系到入口序列的同一左折叠。客户凭公开契约证明了逐项头插时两种结果对任意序列和初值一致，另查空表、重复元素和非空初值。开放效果的 `fold` 仍使用运行时重入检查。
 

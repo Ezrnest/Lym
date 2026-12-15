@@ -1,0 +1,28 @@
+package app
+import lym.collections.arraylist.*
+import lym.collections.List.map
+import lym.core.*
+import lym.math.nat.plus
+
+// Dropping the increment still preserves the length but changes the fold.
+private fun unchanged(x: Nat): Nat #total #transparent = x
+
+public fun wrongSum(xs: ArrayList<Nat>): Nat #terminating
+    #ensures { old(xs.contents) == [10,20,30] -> result == 63 } {
+    ghost val before = xs.contents
+    val ys = xs.mapTotal<Nat>(unchanged)
+    ghost val values = ys.contents
+    val transformed = check { values == List.map(before,unchanged) } by proof { @assumption() }
+    val total = ys.foldTotal<Nat>(0,plus)
+    val folded = check { total == foldValues(values,0,plus) } by proof { @assumption() }
+    check { before == [10,20,30] -> total == 63 } by proof {
+        @intro(known)
+        @rewrite(folded)
+        @rewrite(transformed)
+        @rewrite(known)
+        @exact(refl)
+    }
+    return total
+}
+
+public fun main(): Nat #nothrow = 0
