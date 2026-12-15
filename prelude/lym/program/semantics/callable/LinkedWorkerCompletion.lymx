@@ -242,6 +242,37 @@ public ghost fun normalCompletionPost<E: Type,A: Type h,State: Type w>(post: (A,
         case Exit.failed(_) => True
     } }
 
+// A completed invocation of the selected machine determines every reached exit.
+public theorem linkedCompletedExit<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    program: Computation<S,E,A>,before: EntryState<S,E,table>,
+    post: (Exit<E,A>, EntryState<S,E,table>) -> Prop>(
+    completed: CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),A,program,before,post)):
+    ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),A,program,before,post> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val machine = entryMachine<S,E>(table)
+        val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(table),machine.bodies,entryRegistration.{h}<S,E,table>)
+        completedExitPost(m = machine,unique = unique,completion = completed)
+    })
+}
+
+public theorem linkedExitNormalValuePost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,program: Computation<S,E,A>,P: A -> Prop>(
+    known: (before: EntryState.{h}<S,E,table>, LinkedCompletionGrowth<S,E,table,base,before>) ->
+        ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+            A,program,before,normalCompletionPost.{h,h + 1}<E,A,EntryState.{h}<S,E,table>>(
+                { value: A,_: EntryState.{h}<S,E,table> -> P(value) })>):
+    LinkedWorkerObservedExit<S,E,A,table,base,program,{ out: Exit<E,A> -> valueExit(P,{ _: E -> True },out) }> by proof {
+    @intro(before) @intro(grew) @intro(ready) @intro(outcome)
+    when (outcome) {
+        case Exit.ok(value) => { @intro(after) @intro(run) @exact(known(before,grew)(Exit.ok<E,A>(value),after,run)) }
+        case Exit.failed(error) => { @intro(after) @intro(run) @exact(True.intro) }
+    }
+}
+
 public theorem linkedCompletedNormalValuePost<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,program: Computation<S,E,A>,P: A -> Prop>(
     completed: (before: EntryState.{h}<S,E,table>, LinkedCompletionGrowth<S,E,table,base,before>) ->
@@ -249,20 +280,10 @@ public theorem linkedCompletedNormalValuePost<S: Type,E: Type,A: Type h,table: L
             A,program,before,normalCompletionPost.{h,h + 1}<E,A,EntryState.{h}<S,E,table>>(
                 { value: A,_: EntryState.{h}<S,E,table> -> P(value) }))):
     LinkedWorkerObservedExit<S,E,A,table,base,program,{ out: Exit<E,A> -> valueExit(P,{ _: E -> True },out) }> by proof {
-    @intro(before) @intro(grew) @intro(ready) @intro(outcome)
-    when (outcome) {
-        case Exit.ok(value) => {
-            @intro(after) @intro(run)
-            @exact({
-                val K = CodeKey<S,E,table>
-                val spec = tableShape<S,E>(table)
-                val machine = entryMachine<S,E>(table)
-                val unique = liveAtomicUnique<S,K,spec,E>(tableSite<S,E>(table),machine.bodies,entryRegistration.{h}<S,E,table>)
-                completedExitPost(m = machine,unique = unique,completion = completed(before,grew))(Exit.ok<E,A>(value),after,run)
-            })
-        }
-        case Exit.failed(error) => { @intro(after) @intro(run) @exact(True.intro) }
-    }
+    @exact(linkedExitNormalValuePost.{h}<S,E,A,table,base,program,P>({ before,grew ->
+        linkedCompletedExit.{h}<S,E,A,table,program,before,
+            normalCompletionPost.{h,h + 1}<E,A,EntryState.{h}<S,E,table>>(
+                { value: A,_: EntryState.{h}<S,E,table> -> P(value) })>(completed(before,grew)) }))
 }
 
 public theorem mapNormalCompletionPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,

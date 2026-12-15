@@ -55,3 +55,39 @@ public theorem linkedNativeFactoryCompletesReturningClosure<S: Type,E: Type,F: T
             } })
     })
 }
+
+public theorem linkedSelectedClosureCompletionPost<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    issued: LinkedRegistry<S,E,table>,handle: ClosureHandle.{a,b}<A,B,F>>(
+    x: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,grew: LinkedCompletionGrowth<S,E,table,issued,before>,
+    post: Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,issued,handle>,
+    apply: (worker: LinkedClosureWorker.{h,a,b}<S,E,A,B>, P(worker,before.table)) ->
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),worker(x),before,post)):
+    CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),callClosureIn.{h,a,b}<S,E,F,A,B>(handle,x),before,post) by proof {
+    @exact(withLinkedSelectedClosure.{h,a,b}<S,E,F,A,B,table,P,issued,handle>(
+        CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),callClosureIn.{h,a,b}<S,E,F,A,B>(handle,x),before,post),receipt,
+        { worker,raw,calls,selected,law -> selectedClosureCompletionPostAt.{h,a,b}<S,E,F,A,B,table,issued,worker>(
+            handle,raw,calls,selected,x,before,grew,post,apply(worker,law(before.table,grew))) }))
+}
+
+public theorem linkedSelectedClosureExitPost<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,P: LinkedClosureWorkerProperty.{h,a,b}<S,E,A,B,table>,
+    issued: LinkedRegistry<S,E,table>,handle: ClosureHandle.{a,b}<A,B,F>>(
+    x: A,before: EntryState.{max(max(a,b),h)}<S,E,table>,grew: LinkedCompletionGrowth<S,E,table,issued,before>,
+    post: Exit.{max(max(a,b),h)}<E,B(x)> -> EntryState.{max(max(a,b),h)}<S,E,table> -> Prop,
+    receipt: LinkedSelectedClosureReceipt.{h,a,b}<S,E,F,A,B,table,P,issued,handle>,
+    apply: (worker: LinkedClosureWorker.{h,a,b}<S,E,A,B>, P(worker,before.table)) ->
+        ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),worker(x),before,post>):
+    ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),callClosureIn.{h,a,b}<S,E,F,A,B>(handle,x),before,post> by proof {
+    @exact(withLinkedSelectedClosure.{h,a,b}<S,E,F,A,B,table,P,issued,handle>(
+        ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{max(max(a,b),h)}<S,E,table>,
+        entryMachine<S,E>(table),B(x),callClosureIn.{h,a,b}<S,E,F,A,B>(handle,x),before,post>,receipt,
+        { worker,raw,calls,selected,law -> selectedClosureExitPostAt.{h,a,b}<S,E,F,A,B,table,issued,worker>(
+            handle,raw,calls,selected,x,before,grew,post,apply(worker,law(before.table,grew))) }))
+}
