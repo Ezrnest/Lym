@@ -104,7 +104,7 @@ unit
 
 二元运算中只有一侧是数字、另一侧的类型已知时，可以从运算符的参数类型或当前作用域的运算字典及其可见父角色确定数字的类型。例如 `v: V` 与 `Mul<S, V, V>` 使 `2 * v` 中的 `2` 取类型 `S`。同级出现不同的可行输入时，需给数字加类型标注。推断输入时不查派生规则，也不按 `out`、期望结果或可用的数字实例筛选。若运算字典的来源同时派生了该数字，独立选择的数字解释须与它定义相等，否则应显式选择整个结构或先写出转换。[运算示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/LiteralOperatorInputTest.kt)
 
-目标为 `Int`、`Nat`、`Size` 或定宽整数时，使用该类型的内建表示和范围检查。`Nat` 与 `Size` 只接受非负值。其他目标类型 `A` 上的非负字面量 `n` 通过[词法查找](13-formal-declarations.md#1385-字典实参的解析)取得 [`OfNat<A, n>`](../../prelude/lym/core/OfNat.lymx) 的 `value` 字段。同层同级存在多种定义不等的解释时，须显式选择，例如用 `withContext(first)` 开启内层作用域。一般的 `n: Nat` 变量仍保留原类型。
+目标为 `Int`、`Nat`、`Size` 或定宽整数时，使用该类型的内建表示和范围检查。`Nat` 与 `Size` 只接受非负值。其他目标类型 `A` 上的非负字面量 `n` 通过[词法查找](13-formal-declarations.md#1385-字典实参的解析)取得 [`OfNat<A, n>`](../../prelude/lym/core/OfNat.lymx) 的 `value` 字段。同层同级存在多种定义不等的解释时，须显式选择，例如用 `withContext(first)` 开启内层作用域。一般的 `n: Nat` 变量仍保留原类型。例如 LymStdlib 的半环 `s` 提供普通方法 `s.fromNat(n)` 和派生实例方法 `s.ofNat(n)`。前者返回元素，后者将相同的值放入 `OfNat<A, n>`。字面量索引保留[精确的自然数](03-lexical-conventions.md#十进制整数-token)。
 
 ```lym
 import lym.core.OfNat
