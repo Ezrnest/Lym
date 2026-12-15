@@ -18,28 +18,46 @@ private fun Token?.isSpecificationName(): Boolean = this?.kind == TokenKind.IDEN
 private fun Token.withSpecificationPrefix(prefix: Token): Token =
     copy(span = SourceSpan(prefix.span.start, span.end))
 
+/** Match only adjacent symbol tokens. In particular a shorter infix may be followed by a prefix. */
+private class OperatorSpelling(val metadata: SourceOperatorMetadata) {
+    val parts = if (metadata.isBuiltin || metadata.token.length == 1) listOf(metadata.token)
+        else Lexer(SourceFile("<operator>", metadata.token)).lex().dropLast(1).map { it.text }
+
+    fun matches(tokens: List<Token>, index: Int): Boolean {
+        if (metadata.token == "@") {
+            val at = tokens[index]
+            val line = at.span.start.line
+            return at.spacedAt && tokens.getOrNull(index - 1)?.span?.end?.line == line &&
+                tokens.getOrNull(index + 1)?.span?.start?.line == line
+        }
+        for (offset in 1 until parts.size) {
+            val part = tokens.getOrNull(index + offset) ?: return false
+            if (!part.isSymbol(parts[offset]) ||
+                tokens[index + offset - 1].span.end.offset != part.span.start.offset) return false
+        }
+        return true
+    }
+}
+
+private class OperatorPosition(operators: List<SourceOperatorMetadata>) {
+    private val candidates = operators.sortedByDescending { it.token.length }.map(::OperatorSpelling).groupBy { it.parts.first() }
+
+    fun match(tokens: List<Token>, index: Int): OperatorSpelling? {
+        val first = tokens.getOrNull(index)?.takeIf { it.kind == TokenKind.SYMBOL } ?: return null
+        return candidates[first.text]?.firstOrNull { it.matches(tokens, index) }
+    }
+}
+
 /** One binding table for terms, type annotations and the embedded terms of callable signatures. */
 private class OperatorSyntax(operators: List<SourceOperatorMetadata>) {
-    private val binary = operators.filter { it.arity == 2 }.associateBy { it.token }
-    private val unary = operators.filter { it.arity == 1 }.associateBy { it.token }
-    private val inequality = binary.getValue("==").copy(token = "!=")
+    val arrow = operators.first { it.token == "->" }
+    private val inequality = operators.first { it.token == "==" }.copy(token = "!=")
     private val range = SourceOperatorMetadata("..<", "range", 2, SourceOperatorFixity.INFIXL, 55)
-    val arrow = binary.getValue("->")
+    private val binary = OperatorPosition(operators.filter { it.arity == 2 } + inequality + range)
+    val unary = OperatorPosition(operators.filter { it.arity == 1 })
 
-    private val Token.operatorText: String?
-        get() = when (kind) {
-            TokenKind.SYMBOL, TokenKind.IDENT, TokenKind.KEYWORD -> text
-            else -> null
-        }
-
-    fun prefix(token: Token?): SourceOperatorMetadata? = token?.operatorText?.let(unary::get)
-
-    fun infix(token: Token?, minimum: Int): SourceOperatorMetadata? = when (val op = token?.operatorText) {
-        null -> null
-        "!=" -> inequality
-        "..<" -> range
-        else -> binary[op]
-    }?.takeIf { it.precedence >= minimum }
+    fun infix(tokens: List<Token>, index: Int, minimum: Int): OperatorSpelling? =
+        binary.match(tokens, index)?.takeIf { it.metadata.precedence >= minimum }
 }
 
 private val SourceOperatorMetadata.rightMinimum: Int
@@ -1790,11 +1808,12 @@ class Parser private constructor(
                 continue
             }
 
-            val operator = operatorSyntax.infix(current(), minPrecedence) ?: break
-            val opToken = advance()
-            val right = parseExpression(operator.rightMinimum)
+            val operator = operatorSyntax.infix(tokens, index, minPrecedence) ?: break
+            index += operator.parts.size
+            val op = operator.metadata.token
+            val right = parseExpression(operator.metadata.rightMinimum)
             val span = SourceSpan(expr.span.start, right.span.end)
-            expr = if (opToken.text == "..<") Expr.Range(expr, right, span) else Expr.Binary(expr, opToken.text, right, span)
+            expr = if (op == "..<") Expr.Range(expr, right, span) else Expr.Binary(expr, op, right, span)
         }
         return expr
     }
@@ -1882,10 +1901,10 @@ class Parser private constructor(
 
     private fun parsePrefix(): Expr {
         val token = current()
-        operatorSyntax.prefix(token)?.let { operator ->
-            advance()
-            val expr = parseExpression(operator.precedence)
-            return Expr.Unary(token.text, expr, SourceSpan(token.span.start, expr.span.end))
+        operatorSyntax.unary.match(tokens, index)?.let { operator ->
+            index += operator.parts.size
+            val expr = parseExpression(operator.metadata.precedence)
+            return Expr.Unary(operator.metadata.token, expr, SourceSpan(token.span.start, expr.span.end))
         }
         return when {
             token.kind == TokenKind.KEYWORD && token.text in setOf("Type", "Prop", "Sort") -> {
@@ -2462,7 +2481,8 @@ class Parser private constructor(
                 if (token.kind == TokenKind.KEYWORD || isInstanceMemberStart() ||
                     isClassInitializerStart() && parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true) break
             }
-            if (angle == 0 && paren == 0 && brace == 0 && token.isSymbol("@")) break
+            if (angle == 0 && paren == 0 && brace == 0 && token.isSymbol("@") &&
+                (parts.isEmpty() || operatorSyntax.infix(tokens, index, 0) == null)) break
             if (angle == 0 && paren == 0 && brace == 0 && isModifiedFunctionStart() && !startsCallableType(tokens, index) &&
                 parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true) break
             // A universe application belongs to the type, even where a brace starts the declaration body.
@@ -2875,15 +2895,17 @@ private class TypeParser(
     }
 
     private fun parseType(minPrecedence: Int = 0, closeAngle: Boolean = false): TypeAst {
-        val prefix = operatorSyntax.prefix(peek())
+        val prefix = operatorSyntax.unary.match(tokens, index)
         var left = if (prefix != null) {
-            val start = advance().span.start
-            val argument = parseType(prefix.precedence, closeAngle)
-            TypeAst.Operator(null, prefix.token, argument, SourceSpan(start, argument.span.end))
+            val start = tokens[index].span.start
+            index += prefix.parts.size
+            val argument = parseType(prefix.metadata.precedence, closeAngle)
+            TypeAst.Operator(null, prefix.metadata.token, argument, SourceSpan(start, argument.span.end))
         } else parsePostfixType(closeAngle)
         while (!closeAngle || !peekIsSymbol(">")) {
-            val operator = operatorSyntax.infix(peek(), minPrecedence) ?: break
-            advance()
+            val spelling = operatorSyntax.infix(tokens, index, minPrecedence) ?: break
+            index += spelling.parts.size
+            val operator = spelling.metadata
             val right = parseType(operator.rightMinimum, closeAngle)
             val span = SourceSpan(left.span.start, right.span.end)
             left = when (operator.token) {

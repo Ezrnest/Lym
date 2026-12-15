@@ -101,7 +101,8 @@ object SourceOperators {
     fun canonicalNameForToken(token: String, arity: Int): String? =
         forToken(token, arity)?.canonicalName ?: customCanonicalName(token, arity)
 
-    internal fun tokenForCanonicalName(name: String, arity: Int): String? {
+    fun tokenForCanonicalName(name: String, arity: Int): String? {
+        if (arity !in 1..2) return null
         all.firstOrNull { it.arity == arity && it.canonicalName == name }?.let { return it.token }
         val prefix = customCanonicalName("", arity)
         if (!name.startsWith(prefix)) return null
@@ -174,7 +175,12 @@ object SourceOperators {
             }
         }
         val header = tokens.firstOrNull { it.isKeyword("import") } ?: tokens.firstOrNull()
-        for (metadata in importedOperators) register(metadata, header?.span)
+        for (metadata in importedOperators) {
+            val checked = if (metadata.isBuiltin) forToken(metadata.token, metadata.arity)
+                else customOperator(metadata.token, metadata.fixity, metadata.precedence)
+            if (checked != metadata) diagnostics.error("invalid imported operator '${metadata.token}'", header?.span)
+            else register(metadata, header?.span)
+        }
         for ((index, metadata) in local) register(metadata, tokens[index].span)
         return visible.values.toList()
     }
