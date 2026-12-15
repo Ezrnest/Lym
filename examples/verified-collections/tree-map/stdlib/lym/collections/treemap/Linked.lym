@@ -340,7 +340,7 @@ private fun adjacent<K: Type,V: Type>(x: Node<K,V>, forward: Bool): Link<K,V> {
 public class LinkedTreeMap<K: Type,V: Type>(private var storage: Storage<K,V>, private var count: Size) {
     public ghost val length: Size = this.count
 
-    public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
+    public val size: Size get() #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.length) }
         #ensures { this.length == old(this.length) } = this.count
 

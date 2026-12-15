@@ -56,7 +56,7 @@ public fun replace(first: Nat, second: Nat): Nat #nothrow {
 
 ## 对象字段与引用
 
-普通类在主构造器的参数表中声明堆字段。`x: T` 是不保存为字段的构造参数，`val x: T` 声明稳定字段，`var x: T` 声明可变字段。类体可以声明具体成员方法和带定义体的只读逻辑属性。构造实参从左到右各求值一次。一次成功构造产生一个新对象。构造失败时，在失败前已发生的实参求值效果仍可观察。
+普通类在主构造器的参数表中声明堆字段。`x: T` 是不保存为字段的构造参数，`val x: T` 声明稳定字段，`var x: T` 声明可变字段。类体可以声明具体成员方法、只读计算属性和只读逻辑属性。构造实参从左到右各求值一次。一次成功构造产生一个新对象。构造失败时，在失败前已发生的实参求值效果仍可观察。
 
 ```lym
 public class Vault(private var value: Nat) {
@@ -71,6 +71,25 @@ public class Vault(private var value: Nat) {
 当 `sameRef(x,y)` 判定为真时，可以证明同一堆上 `x` 和 `y` 的同一字段读数相等。如果字段是一份带容量和数组的记录，先证明两份记录相等，随后可以用位置唯一性比较按该容量取得的两次数组观察。换成另一个字段、另一个下标或写入之后的堆，都要另证保持性。[同址读取与反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)
 
 只含主构造可变字段的封闭类可在字段类型中引用自身的引用类型，例如 `class Node(var next: Option<Node>)`。修改该字段可形成环。多个结果字段可以引用同一对象。命令行按退出时的运行字段作树形展示，遇到环时报告展示失败。 [环形链表程序](../../examples/program-contracts/ring/rings/Nodes.lym)
+
+### 只读计算属性
+
+在普通类的类体中，`val name: T get() = expression` 声明一个只读计算属性。每次读取 `receiver.name`，先对接收者求值一次，再执行取值器。属性没有额外的存储槽。取值器也可以写成 `get() { ... }`，例如 [TreeMap 的大小](../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/TreeMap.lym)。
+
+[ArrayList](../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym) 的三个取值器都读取当前计数。调用方可以用 `xs.isEmpty` 判空，用 `for (i in xs.indices)` 遍历本次读取取得的下标范围。随后修改列表不会改变已保存的范围，下一次读取会取得新的范围。
+
+```lym source=../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym
+    public val size: Size get() #nothrow #terminating #noescape(this) #reads {this} #modifies {}
+        #ensures { result == old(this.length) } = this.count
+    public val isEmpty: Bool get() #nothrow #terminating #noescape(this) #reads {this}
+        #ensures { result == sizeEqual(old(this.length),0) } = sizeEqual(this.count,0)
+    public val indices: RankedTraversal<AscendingIndices> get() #nothrow #terminating #noescape(this) #reads {this}
+        #ensures { result == old(this.length).indices } = this.count.indices
+```
+
+取值器的结果类型写在属性名后。唯一的参数组 `get()` 必须为空。其后可写与方法相同的读集、前后条件、终止和异常保证。程序取值器缺省带有 `#modifies {}`，不能声明非空写集、`#modifies *` 或 `#effects`。读取方仍须满足取值器的读权限和前提。依赖可变状态时，可在规格中使用下面的逻辑属性描述观察结果。满足 `#total` 的取值器也可用于逻辑表达式。
+
+属性名不能与本类的字段重名。属性不能赋值，也不能通过给 `var` 或 `ghost val` 添加取值器来声明。普通方法依然需要按原来的参数组调用。若 `box.current` 的值是自然数，`box.current()` 会报错。若 `box.transform` 是函数值，`box.transform(x)` 将其应用于 `x`。[跨库访问、只读边界和单次求值测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ComputedPropertyTest.kt)
 
 ### 随堆变化的逻辑属性
 
@@ -161,7 +180,7 @@ public fun setThenGet<A: Type>(c: Box<A>, value: A): A #nothrow
 
 正常返回值的后件也可用于证明新对象的初始状态。例如 `keep(x)` 保证 `result == x` 时，`Box<A>(keep(x))` 可据此证明初始内容等于 `x`。这只给出了这次调用返回值的性质。对象在堆中的位置仍由实际构造或已证明的分配条件取得。
 
-只读调用可以保持由多个字段计算得到的观察。若 `size()` 承诺 `#modifies {}`，客户可以据此证明另一属性 `limit = capacityOf(backing)` 保持。检查器先证明本次接收者的 `backing` 没有变化，再用等式逐项替换同一函数的参数。此推导无需展开 `capacityOf` 的定义。换用另一对象的字段，或放宽允许写入的位置，就需要额外证据。见[跨库的复合观察](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)。
+只读调用可以保持由多个字段计算得到的观察。若 `size` 的取值器承诺 `#modifies {}`，客户可以据此证明另一属性 `limit = capacityOf(backing)` 保持。检查器先证明本次接收者的 `backing` 没有变化，再用等式逐项替换同一函数的参数。此推导无需展开 `capacityOf` 的定义。换用另一对象的字段，或放宽允许写入的位置，就需要额外证据。见[跨库的复合观察](../../src/toolchain/src/test/kotlin/lymc/toolchain/NominalObservationTest.kt)。
 
 ### 封闭类的具名不变式
 

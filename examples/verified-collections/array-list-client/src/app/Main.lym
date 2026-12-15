@@ -82,7 +82,7 @@ private fun measuredAdds(): List<List<Nat>> #nothrow = try {
     check { And<natLe(charged,plus(length,length)),natLe(paid,plus(plus(length,length),plus(length,length)))> } by proof {
         @exact(appendCosts(now + 1,cap,charged,paid,both))
     };
-    [[xs.size().toNat,xs.capacity().toNat]]
+    [[xs.size.toNat,xs.capacity.toNat]]
 } catch { case err: Exception => [[99]] }
 
 // An application quota is recoverable. Compute the request and its possible
@@ -94,10 +94,10 @@ private fun reserveExtra(xs: ArrayList<Nat>,extra: Size,quota: Size,denied: Runt
     #ensures throws { xs.length == old(xs.length) }
     #ensures throws { xs.contents == old(xs.contents) }
     #ensures throws { xs.allocation == old(xs.allocation) } {
-    val capacity = xs.capacity()
+    val capacity = xs.capacity
     ghost val before = xs.limit
     val known = check { capacity == before } by proof { @assumption() }
-    val needed = plus(xs.size().toNat,extra.toNat)
+    val needed = plus(xs.size.toNat,extra.toNat)
     if (natLeBool(capacity.toNat,quota.toNat)) {
         val room = check { natLeBool(capacity.toNat,quota.toNat) == true } by proof { @assumption() }
         if (natLeBool(needed,capacity.toNat)) {
@@ -133,7 +133,7 @@ private fun request(xs: ArrayList<Nat>,extra: Size,quota: Size): List<Nat> {
         reserveExtra(xs,extra,quota,denied)
         1
     } catch { case raised: RuntimeException => if (sameRef(raised,denied)) 0 else 2 }
-    return [status,xs.size().toNat,xs.capacity().toNat,xs.get(0)]
+    return [status,xs.size.toNat,xs.capacity.toNat,xs.get(0)]
 }
 
 private fun quotas(): List<List<Nat>> #nothrow = try {
@@ -259,7 +259,7 @@ private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size #terminating
     val alias = xs
     xs.add(x)
     prepend(alias,y)
-    return xs.size()
+    return xs.size
 }
 
 private fun twice<A: Type>(xs: ArrayList<A>): Unit #terminating
@@ -282,7 +282,7 @@ private fun count<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
     #noescape(xs) #reads {xs} #modifies {}
     #ensures { result == old(xs.length) }
     #ensures { xs.length == old(xs.length) }
-    #ensures { xs.limit == old(xs.limit) } = xs.size()
+    #ensures { xs.limit == old(xs.limit) } = xs.size
 
 private fun measuredSize<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
     #reads {xs} #modifies {}
@@ -294,7 +294,7 @@ private fun measuredSize<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
         @destruct(xs.model.criterion,And(forward,_))
         @exact(forward)
     }
-    return xs.size()
+    return xs.size
 }
 
 private fun one<A: Type>(x: A): ArrayList<A> #terminating
@@ -334,7 +334,7 @@ private fun fresh<A: Type>(n: Size): ArrayList<A> #nothrow #terminating
 private fun initialized(n: Size): Size #nothrow #terminating
     #ensures { result == n } {
     val xs = fresh<Nat>(n)
-    return xs.capacity()
+    return xs.capacity
 }
 
 private fun reset<A: Type>(xs: ArrayList<A>): Size #terminating
@@ -348,7 +348,7 @@ private fun reset<A: Type>(xs: ArrayList<A>): Size #terminating
     #ensures throws { xs.contents == old(xs.contents) } {
     val alias = xs
     alias.clear()
-    return xs.size()
+    return xs.size
 }
 
 private fun lengths(): List<List<Nat>> #nothrow = try {
@@ -356,9 +356,13 @@ private fun lengths(): List<List<Nat>> #nothrow = try {
     val n = grow(xs,1,2)
     twice(xs)
     val m = count(xs)
+    var visited: Size = 0
+    for (i in xs.indices) {
+        visited = i + 1
+    }
     val k = reset(xs)
-    val capacity = initialized(7);
-    [[n.toNat,m.toNat,k.toNat,capacity.toNat]]
+    val capacity = initialized(7)
+    if (xs.isEmpty && visited == m) [[n.toNat,m.toNat,k.toNat,capacity.toNat]] else [[98]]
 } catch { case caught: Exception => [[99]] }
 
 private fun bounds(): List<List<Nat>> #nothrow = try {
@@ -375,7 +379,7 @@ private fun bounds(): List<List<Nat>> #nothrow = try {
     val wasValid = alias.get(1)
     val gone = xs.removeAt(1)
     val stale = try { alias.get(1) } catch { case caught: Exception => 75 };
-    [[vacant.size().toNat,vacant.capacity().toNat],[out,write,gap,remove,stale],before,[wasValid,gone],xs.snapshot()]
+    [[vacant.size.toNat,vacant.capacity.toNat],[out,write,gap,remove,stale],before,[wasValid,gone],xs.snapshot()]
 } catch { case caught: Exception => [[99]] }
 
 private fun base(): List<List<Nat>> #nothrow = try {
@@ -395,7 +399,7 @@ private fun base(): List<List<Nat>> #nothrow = try {
     xs.clear()
     val zero = xs.snapshot()
     xs.add(9);
-    [first,second,zero,xs.snapshot(),[gone,written,bad,xs.size().toNat,xs.capacity().toNat]]
+    [first,second,zero,xs.snapshot(),[gone,written,bad,xs.size.toNat,xs.capacity.toNat]]
 } catch { case caught: Exception => [[99]] }
 
 private fun countAll<A: Type>(xs: ArrayList<A>,state: VisitState<Nat>): Unit #terminating
@@ -767,7 +771,7 @@ private fun checkedSort(): List<List<Nat>> #nothrow = try {
     sortedAlias(xs,descending())
     val down = alias.snapshot()
     alias.add(9);
-    [empty,single,initial,up,down,xs.snapshot(),[xs.size().toNat,xs.capacity().toNat]]
+    [empty,single,initial,up,down,xs.snapshot(),[xs.size.toNat,xs.capacity.toNat]]
 } catch { case err: Exception => [[99]] }
 
 private fun comparedFolds(): List<List<Nat>> #nothrow = try {

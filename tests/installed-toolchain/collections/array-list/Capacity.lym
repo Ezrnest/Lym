@@ -5,6 +5,6 @@ import lym.core.*
 // A separate client checks the public result guarantee even when an
 // earlier proof in the full client already needs the capacity observation.
 public fun capacityOfFresh(n: Size): Size #nothrow #terminating
-    #ensures { result == n } = withCapacity<Nat>(n).capacity()
+    #ensures { result == n } = withCapacity<Nat>(n).capacity
 
 public fun main(): Size #nothrow = capacityOfFresh(3)

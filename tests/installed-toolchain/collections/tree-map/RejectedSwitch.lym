@@ -10,5 +10,5 @@ public fun main(): Size {
         selectedOrder<Nat>(natLess,naturalOrder(),false))
     tree.put(1,10)
     flag.reversed = true
-    return tree.size()
+    return tree.size
 }

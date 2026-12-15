@@ -44,7 +44,7 @@ inductive class Box<A: Type u>(value: A): Type u
 val content<A: Type u>(this: Box<A>): A = this.value
 ```
 
-用 `box.content` 读取属性。读取时只求值一次接收者，先查找字段，再按作用域和接收者类型选择扩展属性。扩展属性按 `#total` 检查，可用在程序、类型、契约和证明中，并按可见的透明定义归约。 [导入扩展](04-source-files-packages.md#导入扩展)
+用 `box.content` 读取属性。读取时只求值一次接收者，先查找接收者的字段和[只读计算属性](09-state-heap-snapshots.md#只读计算属性)，再按作用域和接收者类型选择扩展属性。扩展属性按 `#total` 检查，可用在程序、类型、契约和证明中，并按可见的透明定义归约。 [导入扩展](04-source-files-packages.md#导入扩展)
 
 源类型的定义模块可为公开的归纳记录字段或只读扩展属性标注 `@coercion`。该声明将投影随源类型的公开接口发布。 [注解角色与转换规则](16-elaboration.md#1621-隐式参数与受控转换)
 

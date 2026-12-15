@@ -67,8 +67,9 @@ MutualFamily  ::= Visibility? "inductive" "class" Ident TypeParams? (":" Type)? 
 InductiveFields ::= "(" InductiveField ("," InductiveField)* ","? ")"
 InductiveField ::= CoercionAnnotation? Visibility? "ghost"? Ident ":" Type
 ClassDecl     ::= "open"? "class" Ident TypeParams? "(" (ClassParameter ("," ClassParameter)* ","?)? ")"
-                  (":" Type ("(" Arguments? ")")?)? ("{" ClassMethod* "}")?
+                  (":" Type ("(" Arguments? ")")?)? ("{" (ClassMethod | ComputedProperty)* "}")?
 ClassParameter ::= (Visibility? ("ghost"? "val" | "var"))? Ident ":" Type
+ComputedProperty ::= Visibility? "val" Ident ":" Type "get" "(" ")" FunctionSpec* ("=" Expression | Block)
 ClassMethod   ::= ("public" | "internal")? ("open" "override"? | "override")?
                   "fun" Ident TypeParams? Params+ (":" Type)? FunctionSpec* FunctionBody
 InterfaceDecl ::= "interface" Ident InterfaceParams? "{" InterfaceMember+ "}"
@@ -102,7 +103,7 @@ OperatorSpec  ::= "operator" "(" BuiltinSymbol ("," Fixity)? ")"
                 | "operator" "(" CustomSymbol "," Fixity "," Number ")"
 BuiltinSymbol ::= StringLiteral
 CustomSymbol  ::= StringLiteral
-Fixity        ::= "prefix" | "infix" | "infixl" | "infixr"
+Fixity        ::= "prefix" | "postfix" | "infix" | "infixl" | "infixr"
 FunctionSpec  ::= Guarantee | Contract | Decreases | WellFoundedDecreases | Transparent
 Transparent   ::= "#" "transparent"
 Guarantee     ::= "#" ("pure" | "terminating" | "total" | "nothrow" ProofBody?)
@@ -122,9 +123,11 @@ Decreases     ::= "#" "decreases" "{" Expression "}"
 WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression ")"
 ```
 
+类的[只读计算属性](09-state-heap-snapshots.md#只读计算属性)在 `get()` 后写规格。取值器不接受写入权限。
+
 顶层函数须有可检查的定义体，缺省返回类型为 `Unit`。`ghost` 函数修饰符用于顶层声明。`#transparent` 控制定义能否跨文件展开。 [编译期函数](18-erasure-semantics.md#ghost-fun) · [可见性与展开](04-source-files-packages.md#43-可见性) · [运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)
 
-`BuiltinSymbol` 指拼写与元数匹配内置运算的字符串，例如二元幂 `"^"`。`CustomSymbol` 须满足[复合符号规则](03-lexical-conventions.md#复合符号)，例如 `"**"`、`"⊗⊗"`。中缀 `"@"` 在使用时须满足同行和空白要求。具体约束见[运算符声明](05-declarations.md#运算符声明)。
+`BuiltinSymbol` 指拼写与元数匹配内置运算的字符串，例如二元幂 `"^"`。`CustomSymbol` 可使用[复合符号](03-lexical-conventions.md#复合符号)或[单词](03-lexical-conventions.md#单词运算符)。例如 `"**"`、`"⊗⊗"`、`"gcd"`。后缀只允许符号。中缀 `"@"` 在使用时须满足同行和空白要求。具体约束见[运算符声明](05-declarations.md#运算符声明)。
 
 泛型参数写在函数名之后。扩展函数的接收者 `this: T` 只能位于第一组值参数的首位，不能带 `ghost` 或 `context`。类方法的接收者由类提供。 [泛型与接收者](05-declarations.md#泛型与接收者)
 
@@ -162,7 +165,7 @@ Param         ::= ("ghost" "context"? | "context" "ghost"?)? Ident ":" Type
 
 类型位置可以成组引入具名或匿名参数，命题表达式逐层引入单个参数。全函数类型的每组形参须非空。`(A, B) -> C` 与 `fun(A, B): C #total` 都要求一次传入两个实参。`A -> B -> C` 与 `fun(A)(B): C #total` 都要求分两次调用。 [全函数与参数分组](06-types-and-propositions.md#全函数与参数分组)
 
-类型中的前缀和中缀运算与值、契约和证明中的运算共用[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)。例如 `!a == b` 始终解析为 `!(a == b)`。分组确定后，再按预期类型和操作数检查运算。
+类型中的前缀、中缀和后缀运算与值、契约和证明中的运算共用[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)。例如 `!a == b` 始终解析为 `!(a == b)`。分组确定后，再按预期类型和操作数检查运算。
 
 程序回调类型可省略异常声明，也可写 `#nothrow` 或 `#throws`。连续多组形参共用一个结果类型时，末尾的异常上界只约束最后一组。返回带规格的函数时，用括号界定各层的规格。以 `fun make(): (fun(): Nat #throws Missing) #nothrow` 为例，`#nothrow` 属于 `make`，`#throws Missing` 属于返回的函数。
 

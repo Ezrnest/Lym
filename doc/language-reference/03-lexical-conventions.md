@@ -48,6 +48,7 @@ Unit Nothing False Bool Int Nat unit true false
 | 位置 | 常用拼写 |
 | --- | --- |
 | [顶层声明](14-ebnf.md#文件与顶层声明) | `rulegroup`、`ref`、`native` |
+| [计算属性](09-state-heap-snapshots.md#只读计算属性) | `get` |
 | [运算符声明](05-declarations.md#运算符声明) | `prefix`、`postfix`、`infix`、`infixl`、`infixr` |
 | [函数规格](14-ebnf.md#函数与规格) | `#pure`、`#transparent`、`#requires static`、`#ensures throws` |
 | [调用之后](14-ebnf.md#调用与证据) | `using`、`gives` |

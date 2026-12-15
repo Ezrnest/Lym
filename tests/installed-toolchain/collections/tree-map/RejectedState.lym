@@ -6,5 +6,5 @@ import lym.math.nat.order.*
 public fun main(): Size {
     val tree = empty<Nat,Nat>(natLess) using (naturalOrder())
     val data = tree.state
-    return tree.size()
+    return tree.size
 }

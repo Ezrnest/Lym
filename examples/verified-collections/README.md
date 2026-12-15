@@ -13,7 +13,7 @@ python3 tools/check_collections.py array-list
 
 脚本并行发布原实现和两个变体，各有独立的源码目录、安装目录和缓存。列表的兼容变体从前向后复制扩容前的元素。树的兼容变体让主实现的 `contains` 经 `get` 判断键是否存在，同时交换双向树查找的比较次序和右旋中两次独立写入的顺序。脚本检查主实现的字节码确实新增了这次调用，客户分别验证命中和删除后的未命中。脚本要求公开接口逐字节相同，JVM 实现摘要不同。它在只有工件的新目录中调用 `link-jvm`，核对客户类文件的每一个字节和实际装入的库，再执行相同用例。错用旧库摘要和错误的客户摘要都必须失败。
 
-另一变体分别削弱列表 `capacity()` 和树 `size()` 的返回值保证，所有公开 JVM 方法描述符保持不变。脚本先要求新版通过独立发布，再验证原客户无法链接。脚本为缓存试验单独复制一套发布物和客户，避免更换库时影响并行的 JVM 构建。保持这份项目、版本、缓存和客户源码不变，替换成弱接口后，客户的后件也必须在重新检查时失败。恢复兼容版本后再核对选中的公开接口和信任摘要。
+另一变体分别削弱列表 `capacity` 和树 `size` 的返回值保证，所有公开 JVM 方法描述符保持不变。脚本先要求新版通过独立发布，再验证原客户无法链接。脚本为缓存试验单独复制一套发布物和客户，避免更换库时影响并行的 JVM 构建。保持这份项目、版本、缓存和客户源码不变，替换成弱接口后，客户的后件也必须在重新检查时失败。恢复兼容版本后再核对选中的公开接口和信任摘要。
 
 ## 运行成本
 
@@ -40,7 +40,7 @@ python3 tools/check_collections.py array-list
 
 [序列模型](array-list/stdlib/lym/collections/arraylist/Contents.lymx)从本次观察的实际存储读取前 `length` 个槽位，按顺序收集每个 `some` 的载荷。嵌套选项中的 `some(none)` 会贡献一个元素。模型对含空槽的中间状态也有定义。序列相等本身不能证明前缀无空槽，或计数等于序列长度。
 
-[逻辑模型](array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)把同一堆上的四项观察和证明放在 `xs.model` 中。`criterion` 证明序列长度等于逻辑计数（`xs.dense`）当且仅当每个有效槽都已占用。`agreement` 在这个前提下给出容量界和每个下标对应的值。`outside` 说明逻辑区间以外观察到 `none`，物理槽位的清理由写入操作另证。`measuredSize` 只靠模型和 `size()` 的契约取得这些性质，普通 `count` 仍只需读取长度。模型只用于证明。
+[逻辑模型](array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)把同一堆上的四项观察和证明放在 `xs.model` 中。`criterion` 证明序列长度等于逻辑计数（`xs.dense`）当且仅当每个有效槽都已占用。`agreement` 在这个前提下给出容量界和每个下标对应的值。`outside` 说明逻辑区间以外观察到 `none`，物理槽位的清理由写入操作另证。`measuredSize` 只靠模型和 `size` 的契约取得这些性质，普通 `count` 仍只需读取长度。模型只用于证明。
 
 空表满足 `dense`。尾插和单点替换把该条件从入口传到正常出口。客户的 `one` 和 `changed` 验证了单元素列表的精确内容、长度和这个条件。仅凭普通参数类型[假定任意输入都满足它](../../tests/installed-toolchain/collections/array-list/RejectedOccupancy.lym)会被拒绝。
 
@@ -144,7 +144,9 @@ JVM 探针检查空表及 1、4、257、4097 项的首次、中间、末次失�
 
 ### 查询保证
 
-两个容器的 `size()` 和列表的 `capacity()` 都承诺终止、无异常、不发布接收者、仅读取接收者且不写入。两个客户的 `count` 分别重用这些保证。列表客户还证明取大小前后容量相等，只需公开的只读保证，无需查看 `capacityOf` 如何解释存储。
+列表提供[只读计算属性](../../doc/language-reference/09-state-heap-snapshots.md#只读计算属性)。直接读取 `xs.size`、`xs.capacity` 和 `xs.isEmpty`，循环 `for (i in xs.indices)` 在进入循环时取得一次范围。修改操作保留方法写法，例如 `xs.clear()`。
+
+两个容器的 `size` 和列表的 `capacity` 都承诺终止、无异常、不发布接收者、仅读取接收者且不写入。两个客户的 `count` 分别重用这些保证。列表客户还证明取大小前后容量相等，只需公开的只读保证，无需查看 `capacityOf` 如何解释存储。
 
 ## TreeMap
 
@@ -196,7 +198,7 @@ python3 tools/check_collections.py tree-map
 
 [另一种表示](tree-map/stdlib/lym/collections/treemap/Linked.lym)用 `linked<K,V>(before) using (laws)` 创建 `LinkedTreeMap`，保持已有节点的可变身份，单独检验原地写入和中间状态。
 
-公开的 `length` 观察私有计数。工厂保证初值为零，`size()` 返回入口计数并保持它。正常返回时，`put` 和 `remove` 分别用 `sizeAfterPut` 和 `sizeAfterRemove` 描述旧值选项和新计数的关系。独立客户据此证明插入新键时加一，覆盖时不变，删除命中时减一，缺失时不变。这里证明的是计数与返回值的关系。计数和实际节点数的一致性另由下面的遍历检查。
+公开的 `length` 观察私有计数。工厂保证初值为零，`size` 返回入口计数并保持它。正常返回时，`put` 和 `remove` 分别用 `sizeAfterPut` 和 `sizeAfterRemove` 描述旧值选项和新计数的关系。独立客户据此证明插入新键时加一，覆盖时不变，删除命中时减一，缺失时不变。这里证明的是计数与返回值的关系。计数和实际节点数的一致性另由下面的遍历检查。
 
 [左旋和右旋](tree-map/stdlib/lym/collections/treemap/Linked.lym)分别核对两个支点的实际字段。旋转把中间子树交给原根，并把原根接到新根下面。若支点不是同一个节点，新根继承原父边，两侧外子树不变。两支点的键和值保持。接回上级或换根、更新中间子树的父边、插入时分色和删除时借黑分别有自己的写范围与后件。这些辅助函数都声明 `#nothrow #terminating`。脚本同时检查交换右旋的两条子边赋值仍能通过，错接父边或写错借黑后的外侧颜色会在发布时失败。
 

@@ -10,7 +10,7 @@ public fun observesList(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Na
     #terminating #throws RuntimeException #reads {xs.contents,xs.length,log.value} #modifies {log.value} =
     xs.forEachUntil<List<Nat>,plan(needle)>(log,issue,{ x -> {
         val alias = xs
-        alias.size()
+        val observed = alias.size
         log.value = List.cons<Nat>(x,log.value)
         if (natEqual(x,needle)) { throw issue }
         Unit.unit

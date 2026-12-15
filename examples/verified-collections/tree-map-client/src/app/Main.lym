@@ -72,7 +72,7 @@ private fun updates(): List<List<Nat>> #nothrow = try {
     val removed = fromOption(tree.remove(3))
     val gone = fromOption(tree.remove(3))
     val first = visit(tree)
-    val size = tree.size()
+    val size = tree.size
     val second = read(tree,2)
     val yes = tree.contains(1)
     val no = tree.contains(3)
@@ -87,7 +87,7 @@ private fun updates(): List<List<Nat>> #nothrow = try {
         case List.nil => [89]
     };
     [emptyOrder,[missing,old,removed,gone,size.toNat,second],first,entries,
-     [if (yes) 1 else 0,if (no) 1 else 0,tree.size().toNat]]
+     [if (yes) 1 else 0,if (no) 1 else 0,tree.size.toNat]]
 } catch { case err: Exception => [[99]] }
 
 private fun ordered(reverse: Bool): List<List<Nat>> #nothrow = try {
@@ -108,7 +108,7 @@ private fun ordered(reverse: Bool): List<List<Nat>> #nothrow = try {
     tree.remove(7)
     tree.remove(1)
     tree.remove(4);
-    [before,visit(tree),[removed,tree.size().toNat,read(tree,5),read(tree,3)]]
+    [before,visit(tree),[removed,tree.size.toNat,read(tree,5),read(tree,3)]]
 } catch { case err: Exception => [[99]] }
 
 private fun equivalentKeys(): List<List<Nat>> #nothrow = try {
@@ -118,13 +118,13 @@ private fun equivalentKeys(): List<List<Nat>> #nothrow = try {
     val old = fromOption(tree.put(Badge(4,76),20))
     val live = fromOption(tree.get(Badge(4,77)))
     val saved = tree.snapshot()
-    val count = tree.size()
+    val count = tree.size
     val gone = fromOption(tree.remove(Badge(4,78)))
     val entry: List<Nat> = when (saved) {
         case List.cons(e,tail) => [e.key.serial,e.value]
         case List.nil => [0]
     };
-    [[old,live,count.toNat,gone,tree.size().toNat],entry]
+    [[old,live,count.toNat,gone,tree.size.toNat],entry]
 } catch { case err: Exception => [[99]] }
 
 private fun interruptions(): List<List<Nat>> #nothrow = try {
@@ -148,7 +148,7 @@ private fun interruptions(): List<List<Nat>> #nothrow = try {
     } catch { case err: Exception => 1 }
     val stillThere = visit(tree)
     val value = fromOption(alias.remove(2));
-    [[caught,log.count,blocked],log.keys,stillThere,[value,tree.size().toNat]]
+    [[caught,log.count,blocked],log.keys,stillThere,[value,tree.size.toNat]]
 } catch { case err: Exception => [[99]] }
 
 private fun changed(tree: LinkedTreeMap<Nat,Nat>, k: Nat, v: Nat): Bool
@@ -170,11 +170,11 @@ private fun deleted(tree: LinkedTreeMap<Nat,Nat>, k: Nat): Bool
 
 private fun count<K: Type,V: Type>(map: LinkedTreeMap<K,V>): Size #nothrow #terminating
     #noescape(map) #reads {map} #modifies {}
-    #ensures { result == old(map.length) } = map.size()
+    #ensures { result == old(map.length) } = map.size
 
 private fun initial(): Size #ensures { result == 0 } {
     val tree = linked<Nat,Nat>({ a,b -> natLess(a,b) }) using (naturalOrder())
-    return tree.size()
+    return tree.size
 }
 
 private fun lengths(): List<List<Nat>> #nothrow = try {
@@ -182,11 +182,11 @@ private fun lengths(): List<List<Nat>> #nothrow = try {
     val put: Nat = if (changed(tree,5,10)) 1 else 0
     val installed = count(tree)
     val overwrite: Nat = if (changed(tree,5,12)) 1 else 0
-    val replaced = tree.size()
+    val replaced = tree.size
     val missing: Nat = if (deleted(tree,6)) 1 else 0
-    val kept = tree.size()
+    val kept = tree.size
     val found: Nat = if (deleted(tree,5)) 1 else 0
-    val finalSize = tree.size();
+    val finalSize = tree.size;
     [[put,overwrite,missing,found],[initial().toNat,installed.toNat,replaced.toNat,kept.toNat,finalSize.toNat]]
 } catch { case err: Exception => [[99]] }
 
@@ -195,7 +195,7 @@ private fun measured<K: Type,V: Type>(map: TreeMap<K,V>): Size #nothrow #termina
     #ensures { result == old(map.length) }
     #ensures { increasing(map.order,map.entries) }
     #ensures { lawful(map.order) }
-    #ensures { map.length == Size(listSize(map.entries)) } = map.size()
+    #ensures { map.length == Size(listSize(map.entries)) } = map.size
 
 private fun staged(): List<Entry<Nat,Nat>> #nothrow #terminating
     #ensures { result == [Entry<Nat,Nat>(1,10),Entry<Nat,Nat>(2,22)] } {
@@ -413,12 +413,12 @@ private fun guarded(reverse: Bool): List<List<Nat>> #nothrow = try {
     } catch { case err: RuntimeException => if (sameRef(err,issue)) 1 else 2 }
     val failed = log.value
     val left = fromOption(tree.get(3))
-    val size = tree.size().toNat
+    val size = tree.size.toNat
     log.value = List.nil<Nat>
     val changed = compareAndChange(tree,2,Option.some<Nat>(22),log,0,issue)
     val dropped = compareAndChange(tree,3,Option.none<Nat>,log,0,issue);
     [built,[caught,left,size],failed,log.value,
-        [fromOption(changed),fromOption(dropped),fromOption(tree.get(1)),fromOption(tree.get(2)),tree.size().toNat]]
+        [fromOption(changed),fromOption(dropped),fromOption(tree.get(1)),fromOption(tree.get(2)),tree.size.toNat]]
 } catch { case err: RuntimeException => [[99]] }
 
 public fun main(): List<List<List<Nat>>> #nothrow =

@@ -13,7 +13,7 @@ python3 tools/check_collections.py array-list
 
 The script publishes the original and two variants concurrently, each in its own directory with a separate toolchain home and cache. The compatible list copies slots in forward order during growth. The compatible tree delegates `TreeMap.contains` to `get` and swaps both the comparisons in linked lookup and the two independent stores in its right rotation. The probe checks for the new call in the primary implementation’s bytecode. The client tests a hit and a miss after removal. The public interface must remain byte-identical while the JVM implementation digest changes. In a fresh directory, `link-jvm` relinks the original client with the new implementation. The script compares all client class files byte for byte, checks the embedded library, and runs the same cases. A stale library digest or an incorrect client digest must fail.
 
-A second variant weakens the result guarantee of `capacity()` for the list and `size()` for the tree while preserving every public JVM method descriptor. The variant must publish successfully and fail to link to the original client. The cache test uses its own copy of the publications and client so that replacing a library cannot affect the concurrent JVM build. With this project, version, cache, and client sources unchanged, a source check must also reject the client's postcondition. Restoring the compatible version must pass the interface selection and trust checks.
+A second variant weakens the result guarantee of `capacity` for the list and `size` for the tree while preserving every public JVM method descriptor. The variant must publish successfully and fail to link to the original client. The cache test uses its own copy of the publications and client so that replacing a library cannot affect the concurrent JVM build. With this project, version, cache, and client sources unchanged, a source check must also reject the client's postcondition. Restoring the compatible version must pass the interface selection and trust checks.
 
 ## Execution costs
 
@@ -108,7 +108,9 @@ The JVM probe checks the empty case, then first, middle and last failure and ful
 
 ### Query guarantees
 
-Both implementations of `size()` and the list's `capacity()` promise to terminate without throwing, keep the receiver private, read only its state and perform no writes. Each client's `count` reuses these guarantees. The list client also proves that reading the size preserves capacity without unfolding `capacityOf`.
+The list exposes read-only computed properties. Read `xs.size`, `xs.capacity` and `xs.isEmpty` directly. A loop over `xs.indices` selects the range once. Mutating methods such as `xs.clear()` keep their argument lists.
+
+Both implementations of `size` and the list's `capacity` promise to terminate without throwing, keep the receiver private, read only its state and perform no writes. Each client's `count` reuses these guarantees. The list client also proves that reading the size preserves capacity without unfolding `capacityOf`.
 
 ## TreeMap
 
@@ -158,7 +160,7 @@ The [JVM probe](../../tests/installed-toolchain/collections/tree-map/Costs.java)
 
 The [second representation](tree-map/stdlib/lym/collections/treemap/Linked.lym) uses `linked<K,V>(before) using (laws)` to create a `LinkedTreeMap`. It keeps mutable node identities and tests in-place writes and intermediate states separately.
 
-The public `length` observation reads the private count. A new map starts at zero and `size()` returns the entry count unchanged. On normal return, `sizeAfterPut` and `sizeAfterRemove` relate the old value option to the new count. The independent client proves that only a new insertion increments the count and only a successful deletion decrements it. The walk below separately compares this count with the actual number of nodes.
+The public `length` observation reads the private count. A new map starts at zero and `size` returns the entry count unchanged. On normal return, `sizeAfterPut` and `sizeAfterRemove` relate the old value option to the new count. The independent client proves that only a new insertion increments the count and only a successful deletion decrements it. The walk below separately compares this count with the actual number of nodes.
 
 Both rotation directions use one local helper. Deleting a node with two children uses its in-order successor. Repair depends on the color at the vacated position. Empty subtrees have no parent pointer, so the repair loop carries the parent and side explicitly. Comparisons finish before link changes begin.
 

@@ -78,7 +78,7 @@ public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
     public ghost val length: Size = indexSize(this.state)
     public ghost val comparisons: K -> List<Comparison<K>> = indexTests(this.state)
 
-    public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
+    public val size: Size get() #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.length) }
         #ensures { increasing(this.order,this.entries) }
         #ensures { lawful(this.order) }

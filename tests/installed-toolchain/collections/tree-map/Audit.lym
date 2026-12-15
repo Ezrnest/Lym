@@ -91,7 +91,7 @@ private fun verifyOrders(additions: List<Nat>, deletions: List<Nat>): Bool {
                     case Option.none => {}
                 }
                 expected = expected + 1
-                if (!natEqual(map.size().toNat,expected.toNat)) { return false }
+                if (!natEqual(map.size.toNat,expected.toNat)) { return false }
                 if (!valid(tree,expected)) { return false }
                 todo = rest
             }
@@ -108,7 +108,7 @@ private fun verifyOrders(additions: List<Nat>, deletions: List<Nat>): Bool {
                     case Option.some(v) => { if (!natEqual(v,Nat.Succ(k))) { return false } }
                 }
                 expected = expected - 1
-                if (!natEqual(map.size().toNat,expected.toNat)) { return false }
+                if (!natEqual(map.size.toNat,expected.toNat)) { return false }
                 if (!valid(tree,expected)) { return false }
                 if (present<Nat,Nat>(lookup<Nat,Nat>(tree,k))) { return false }
                 todo = rest
