@@ -40,7 +40,9 @@
 
 在程序的 `while` 中可以创建本轮使用的辅助量，也可以更新外层的 `ghost var`。对循环体改写的辅助量，入口和每条回边须给出一组共同满足全部局部不变量的值。提前退出和条件为假时，须按同一规则交付 `#exits`。省略出口条件时，循环后不能继续假定旧的辅助值。循环见证不能被同名局部遮蔽。[历史列表和提前退出](../../tests/fixtures/program-contracts/surface/GhostLoopHistory.lym)
 
-例如，`history == recorded(count)` 在每轮开头由存在命题提供。改变 `count` 后，证明可以继续使用本轮开始时冻结的 `oldHistory`。回边必须用实际交付的 `history` 证明它与新的 `count` 一致。多个辅助量可以具有不同的宇宙层级，见证只能在证明中打开。运行时循环状态只保存普通局部量。当前跨轮更新要求局部不变量，暂不能和依赖可变堆的循环不变量放在同一组。
+例如，`history == recorded(count)` 在每轮开头由存在命题提供。改变 `count` 后，证明可以继续使用本轮开始时冻结的 `oldHistory`。回边必须用实际交付的 `history` 证明它与新的 `count` 一致。多个辅助量可以具有不同的宇宙层级，见证只能在证明中打开。运行时循环状态只保存普通局部量。
+
+在有下降度量的 `#terminating` 循环里，可以同时声明局部见证和堆不变量。[计数示例](../../tests/fixtures/program-contracts/surface/GhostLoopHeap.lym)用 `model.left == rest` 把逻辑历史与本轮局部量联系起来，用 `c.remaining == rest` 约束同一轮的实际字段。漏改模型或改错字段都会在回边失败。此时下降度量取自循环的实际状态，堆条款不能直接引用跨轮更新的辅助变量。只用局部不变量时仍可使用[辅助量作为下降度量](08-effects-purity-termination.md#循环的运行数据与终止见证)。
 
 返回闭包的函数可以在创建时冻结辅助模型，供回调体内的证明读取。回调中可以声明并更新自己的辅助变量。冻结的逻辑项所依赖的运行值须能从原闭包的参数及捕获中取得。外层模型的大小及宇宙层级均不增加实际捕获。一个只需要 `Cell` 的回调即使使用 `Type 3` 的证明模型，仍只有这一个实际捕获字段。[有状态闭包示例](../../tests/fixtures/program-contracts/surface/GhostClosure.lym)
 

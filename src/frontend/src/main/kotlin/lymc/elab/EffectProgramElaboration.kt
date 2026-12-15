@@ -34,6 +34,7 @@ import lymc.core.type
 import lymc.core.universeParam
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
+import lymc.core.withoutBinders
 import lymc.core.withoutInnerBinders
 import lymc.core.withoutUnusedLets
 import lymc.frontend.SourceSpan
@@ -4634,13 +4635,29 @@ internal fun elaborateEffectBody(
             val logical = witnesses.bindWitnesses(carried)
             val checkedInvariants = invariants(logical)
             val authored = checkedInvariants.values
+            // The heap predicate is checked at the actual carried state.
+            // Witnesses live only inside the local existential, between the
+            // carried values and the telescope of heap observations.
+            val heap = checkedInvariants.heap?.let { predicate ->
+                val body = predicate.proposition.withoutBinders(witnesses.size, under = predicate.inputs.size)
+                if (body == null || predicate.inputs.filterIsInstance<SirProofHeapInput.Reached>().any {
+                        it.observation.receiver.index >= carried.bindings.size
+                    }) {
+                    throw LogicDiagnostic(iterationBody.span, "a heap invariant cannot depend on a changing ghost witness")
+                }
+                predicate.copy(proposition = body)
+            }
             val ghostClaims = if (witnesses.isEmpty()) null else {
-                if (authored.isEmpty() || checkedInvariants.heap != null || scope.ghostLoop != null) {
+                if (authored.isEmpty() || scope.ghostLoop != null) {
                     throw LogicDiagnostic(iterationBody.span, "a ghost loop update needs a local invariant over its witnesses")
                 }
                 GhostLoopClaims(witnesses, authored.first().span, carried, authored.map { it.proposition }, depth,
                     { body -> packetLambda(types, body) })
             }
+            // Heap preservation uses the measured computation. With a
+            // separate local history, its measure must still be a function
+            // of the loop packet, independent of the hidden witnesses.
+            val witnessedRank = ghostClaims != null && heap == null
             val clauses = if (ghostClaims == null) authored else listOf(LoopInvariantClause(ghostClaims.span, ghostClaims.proposition))
             val invariant = clauses.takeIf { it.isNotEmpty() }?.let { clauses ->
                 for (clause in clauses) {
@@ -4654,7 +4671,7 @@ internal fun elaborateEffectBody(
                     clauses.any { it.proposition.usesOuterBinder(carried.bindings.lastIndex - slot) } ||
                         types.any { it.usesOuterBinder(depth - 1 - slot) }
                 }
-                val target = if (decreases == null || ghostClaims != null) CaptureScope.DATA else CaptureScope.MEASURED_INVARIANT
+                val target = if (decreases == null || witnessedRank) CaptureScope.DATA else CaptureScope.MEASURED_INVARIANT
                 val captures = loopCaptures(scope, reads, clauses.first().span, target)
                 val frozenBinders = captures.mapIndexed { index, capture ->
                     capture.local.index to bound(captures.lastIndex + types.size - index)
@@ -4702,7 +4719,7 @@ internal fun elaborateEffectBody(
                 return LymTerm.Lam(lexicalRefinement.type,
                     lexicalRefinement.projections(types, ::accessor).fold(telescope.weaken(1), LymTerm::App))
             }
-            val rank = if (ghostClaims == null || decreases == null) null else
+            val rank = if (!witnessedRank || decreases == null) null else
                 GhostLoopRank(ghostClaims, packet, depth, carried, logical, authored.map { it.proposition }, decreases,
                     terms, kernel.typeQueries()) { body -> packetLambda(types, body) }
             val access = if (rank == null) finite else {
@@ -4795,7 +4812,7 @@ internal fun elaborateEffectBody(
             }
             val end = SirEffectTerminator.Loop(types, initial.map { it.operand }, control,
                 SirEffectRegion(region.blocks), SirNormalEdge(steps.size + 1), exitRefinement?.predicate,
-                heapInvariant = checkedInvariants.heap)
+                heapInvariant = heap)
             val exitPacket = conclusion?.let {
                 EffectCallOperands.pack(types.map { it.weaken(types.size) }, state.originalValues(carried.bindings.size))
             }

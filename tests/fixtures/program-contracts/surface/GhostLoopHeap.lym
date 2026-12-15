@@ -1,0 +1,36 @@
+package gcombined
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+
+public inductive class Model(left: Nat): Type 3
+public class Counter(var remaining: Nat)
+
+public fun consume(c: Counter, seed: Nat): Unit #nothrow #terminating
+    #ensures { c.remaining == 0 } {
+    var rest = seed
+    ghost var model = Model(seed)
+    c.remaining = seed
+    while (true) #decreases { rest }
+        #invariant { model.left == rest }
+        #invariant { c.remaining == rest } {
+        when (rest) {
+            case Nat.Zero => { break }
+            case Nat.Succ(tail) => {
+                ghost val before = rest
+                rest = tail
+                c.remaining = rest
+                model = Model(rest)
+                check { Lt<rest,before> } by proof { @exact(ltSucc(tail)) }
+                continue
+            }
+        }
+    }
+}
+
+public fun run(): Nat #nothrow {
+    val c = Counter(10)
+    consume(c,3)
+    return c.remaining
+}

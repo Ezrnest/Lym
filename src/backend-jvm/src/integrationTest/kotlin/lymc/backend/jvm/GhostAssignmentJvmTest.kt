@@ -74,6 +74,15 @@ class GhostAssignmentJvmTest {
         reject(file, source.replace("c.value = n", "c.value = version.value"), "ghost binding")
     }
 
+    @Test fun measuredHeapLoopErasesTheModelAndPerformsTheWrites() {
+        val file = fixture("gcombined", "LoopHeap")
+        val checked = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(checked.effectExecutionEntry("gcombined.run"))
+        val jar = root.resolve("measured.jar")
+        generateJvmFixture(CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("0", it.display()) }
+    }
+
     @Test fun nonuniqueLoopBudgetsAreCheckedButAbsentFromJvmParameters() {
         val file = fixture("gproofrank", "LoopWitness")
         val source = file.readText()

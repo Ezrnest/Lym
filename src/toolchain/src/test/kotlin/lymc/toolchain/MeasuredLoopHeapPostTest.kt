@@ -12,6 +12,33 @@ import org.junit.jupiter.api.io.TempDir
 class MeasuredLoopHeapPostTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aMeasuredIterationChecksItsLocalWitnessAndActualHeapSeparately() {
+        val example = testResource("fixtures/program-contracts/surface/GhostLoopHeap.lym")
+        val file = Files.copy(example, Files.createDirectories(root.resolve("gcombined")).resolve("Consume.lym"))
+        val source = Files.readString(file)
+        val snapshot = root.resolve("combined.snapshot")
+        val input = CompilationSession().use { compiler ->
+            val digest = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for ((variant, reason) in listOf(
+                source.replace("c.remaining = rest", "c.remaining = seed") to "establish the heap invariant",
+                source.replace("model = Model(rest)", "model = Model(seed)") to "loop back edge",
+                source.replace("c.remaining == rest", "c.remaining == model.left") to "changing ghost witness",
+            )) {
+                Files.writeString(file, variant)
+                val failure = assertFailsWith<IllegalArgumentException>(variant) { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), reason)
+            }
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { compiler ->
+            val entry = compiler.checkLibraryFor("gcombined.consume").selectExport("gcombined.consume")
+            val replay = entry.owner.replayDependencies(entry.name)
+            assertContains(replay.certificates.keys, entry.name.child("\$termination"))
+            assertTrue(replay.axioms.isEmpty())
+        }
+    }
+
     @Test fun loopOnlyObservationsUseTheCallersActualIterationForFrames() {
         val file = Files.createDirectories(root.resolve("visits")).resolve("Visit.lym")
         val program = """
