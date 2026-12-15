@@ -346,8 +346,10 @@ class EffectTerminationTest {
                 assertTrue(certificate.trustedAxioms.isEmpty())
                 return termDependencies(certificate.type, null)
             }
-            val below = LName("lym.program.semantics.callable.LinkedWorkerBelow")
-            assertContains(dependencies(members.first().child("\$groupBelow")), below)
+            val below = LName("lym.program.semantics.callable.LinkedRankedWorkerBelow")
+            val group = dependencies(members.first().child("\$groupBelow"))
+            assertContains(group, below)
+            assertContains(group, LName("lym.logic.wellfounded.AccessibilityTree"))
             for (name in members) {
                 owner.replay(name)
                 assertTrue(assertNotNull(owner.effectInterfaceOf(name)).terminating)

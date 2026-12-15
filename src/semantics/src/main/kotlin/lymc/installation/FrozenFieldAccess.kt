@@ -412,7 +412,8 @@ private fun measuredFieldAccessGoal(
     val unpacked = telescope.decode(bound(0), accessor)
     val packetIndices = indices.map { it.weaken(1) }
     val actualArguments = List(telescope.workerDomains.size) { initial.termAt(first + it) }
-    val induction = WorkerInduction.forWorker(sir, domain, packetIndices + unpacked.workerOperands, indices + actualArguments)
+    val induction = WorkerInduction.forWorker(sir)
+    val measures = induction.parameters + induction.projection(sir, domain, packetIndices + unpacked.workerOperands)
     val theoremLevels = rank + induction.level
     val worker = LymTerm.Lam(domain, applyConstant(sir.name, sir.workerUniverses,
         List(first) { initial.termAt(it).weaken(1) } + unpacked.workerOperands))
@@ -433,7 +434,7 @@ private fun measuredFieldAccessGoal(
     return FieldAccessGoal(context, proposition, linked, validRanges) {
         val atPacket = context.extend("argument", domain.weaken(1))
         val smaller = applyConstant(linkedSmallerWorkerAccess, theoremLevels,
-            (parameters + base + induction.parameters + boundary).map { it.weaken(2) } + bound(0))
+            (parameters + base + measures + boundary).map { it.weaken(2) } + bound(0))
         val inside = atPacket.extend("smaller", smaller)
         fun atSmaller(term: LymTerm): LymTerm = term.weaken(1, 1).weaken(1)
         val actual = unpacked.map(::atSmaller)
@@ -453,8 +454,8 @@ private fun measuredFieldAccessGoal(
             HeapFacts(pre, emptyList()), linked.underInduction(hypothesis), body.workUniverse, requirements)
         val each = LymTerm.Lam(domain.weaken(1), LymTerm.Lam(smaller, step))
         applyConstant(linkedMeasuredWorkerAccess, theoremLevels,
-            (parameters + listOf(worker, base) + induction.parameters + boundary).map { it.weaken(1) } +
-                listOf(bound(0), each, packet.weaken(1), induction.witness.weaken(1)))
+            (parameters + listOf(worker, base) + measures + boundary).map { it.weaken(1) } +
+                listOf(bound(0), each, packet.weaken(1), induction.witness(sir, indices + actualArguments).weaken(1)))
     }
 }
 

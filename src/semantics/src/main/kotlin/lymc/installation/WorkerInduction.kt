@@ -18,6 +18,7 @@ import lymc.core.withoutInnerBinders
 import lymc.signature.preludeName
 import lymc.sir.EffectLoopOperands
 import lymc.sir.EffectMeasure
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.SirEffectFunction
 
 private val accessibilityTree = LName("lym.logic.wellfounded.AccessibilityTree")
@@ -65,27 +66,41 @@ internal fun checkWorkerMeasure(
     }
 }
 
-/** Completion and access induction use the same order, packet projection and
- * entry witness. The packet may include dependent arguments and proofs. */
+/** A single well-founded order for the workers in a proof. A natural-number
+ * group refines its measure with the registration phase. A declared relation
+ * uses the selected argument directly, so every edge needs a strict proof. */
 internal class WorkerInduction private constructor(
-    val level: CoreLevel, val parameters: List<LymTerm>, val witness: LymTerm,
+    val type: LymTerm, val level: CoreLevel, val relation: LymTerm, private val phases: EffectRecursionOrder?,
 ) {
+    val parameters = listOf(type, relation)
+
+    fun tree(index: LymTerm) = applyConstant(accessibilityTree, listOf(level), parameters + index)
+
+    private fun index(sir: SirEffectFunction, values: List<LymTerm>): LymTerm {
+        val raw = checkNotNull(sir.measure).at(values)
+        return phases?.rank(sir.name, raw) ?: raw
+    }
+
+    fun projection(sir: SirEffectFunction, domain: LymTerm, unpacked: List<LymTerm>) =
+        LymTerm.Lam(domain, index(sir, unpacked))
+
+    fun witness(sir: SirEffectFunction, actual: List<LymTerm>): LymTerm = when (val measure = checkNotNull(sir.measure)) {
+        is EffectMeasure.Natural -> LymTerm.App(LymTerm.Const(naturalAccessibility), index(sir, actual))
+        is EffectMeasure.Relational -> measure.witness.instantiateArguments(actual)
+    }
+
+    fun decrease(caller: LName, callee: LName, descent: CheckedRecursiveDescent): LymTerm =
+        phases?.rankProof(caller, callee, descent.child, descent.parent, descent.proof) ?: descent.proof
+
     companion object {
-        fun forWorker(
-            sir: SirEffectFunction, domain: LymTerm, unpacked: List<LymTerm>, actual: List<LymTerm>,
-        ): WorkerInduction {
-            val measure = checkNotNull(sir.measure)
-            val index = LymTerm.Lam(domain, measure.at(unpacked))
-            return when (measure) {
-                is EffectMeasure.Natural -> WorkerInduction(level(0),
-                    listOf(LymTerm.Const(CorePrelude.NAT), LymTerm.Const(EffectLoopOperands.less), index),
-                    LymTerm.App(LymTerm.Const(naturalAccessibility), measure.at(actual)))
+        fun forWorker(sir: SirEffectFunction, group: List<LName> = emptyList()): WorkerInduction =
+            when (val measure = checkNotNull(sir.measure)) {
+                is EffectMeasure.Natural -> WorkerInduction(LymTerm.Const(CorePrelude.NAT), level(0),
+                    LymTerm.Const(EffectLoopOperands.less), if (group.isEmpty()) null else EffectRecursionOrder(group))
                 is EffectMeasure.Relational -> {
                     val carrier = measure.carrier(sir)
-                    WorkerInduction(carrier.universe, listOf(carrier.type, measure.relation, index),
-                        measure.witness.instantiateArguments(actual))
+                    WorkerInduction(carrier.type, carrier.universe, measure.relation, null)
                 }
             }
-        }
     }
 }

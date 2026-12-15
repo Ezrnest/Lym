@@ -12,18 +12,16 @@ import lymc.core.type
 import lymc.core.weaken
 import lymc.signature.preludeName
 import lymc.sir.EffectCore
-import lymc.sir.EffectLoopOperands
 import lymc.sir.EffectRecursionOrder
 
 private val callable = LName("lym.program.semantics.callable")
-private val below = callable.child("LinkedWorkerBelow")
-private val belowStep = callable.child("linkedWorkerBelowStep")
+private val below = callable.child("LinkedRankedWorkerBelow")
+private val belowStep = callable.child("linkedRankedWorkerStep")
 private val selection = callable.child("SelectedWorkerFrom")
-private val strongRec = preludeName("lym.math.nat.recursion.natStrongRec")
-private val nat = LymTerm.Const(CorePrelude.NAT)
+private val wellFoundedRec = preludeName("lym.logic.wellfounded.wellFoundedRec")
 
 internal val measuredGroupReferences = effectCompletionReferences + EffectRecursionOrder.rankReferences +
-    setOf(below, belowStep, strongRec, EffectLoopOperands.less, CorePrelude.NAT)
+    setOf(below, belowStep, wellFoundedRec, CorePrelude.NAT)
 
 /**
  * The group claim at n is the conjunction of the invocation laws for all registered
@@ -41,7 +39,7 @@ internal class MeasuredGroupCompletion(
         if (first.sir.coreErrorType == null) it.extend("error", type(0)) else it
     }
     private val positions = workers.mapIndexed { index, worker -> worker.sir.name to index }.toMap()
-    private val order = EffectRecursionOrder(workers.map { it.sir.name })
+    private val order = WorkerInduction.forWorker(first.sir, workers.map { it.sir.name })
     private val families = workers.map { it.body.arguments.resultFamily(it.sir.returnType, accessor) }
     private val handles = families.fold(ambient) { scope, family ->
         scope.extend("handle", EffectCore.functionHandle(first.systemAt(scope), family, rank))
@@ -77,7 +75,7 @@ internal class MeasuredGroupCompletion(
     val inductionName = first.sir.name.child("\$groupBelow")
 
     private fun claimAt(bound: LymTerm, added: Int) = ProofConjunction(members.mapIndexed { i, member ->
-        val arguments = signatures[i] + listOf(base, member.measure, member.ready, member.post)
+        val arguments = signatures[i] + base + order.parameters + listOf(member.measure, member.ready, member.post)
         applyConstant(below, member.levels, arguments.map { it.weaken(added) } + bound)
     })
 
@@ -89,20 +87,26 @@ internal class MeasuredGroupCompletion(
     fun induction(): EffectCompletionGoal {
         val added = selected.size - initial.size
         val atBound = claimAt(bound(0), added + 1)
-        return EffectCompletionGoal(selected, LymTerm.Pi("bound", nat, atBound.type)) {
-            val claim = LymTerm.Lam(nat, atBound.type)
-            val less = applyConstant(EffectLoopOperands.less, emptyList(), listOf(bound(0), bound(1)))
-            val previous = LymTerm.Pi(nat, LymTerm.Pi(less, LymTerm.App(claim.weaken(3), bound(1))))
-            val step = selected.extend("bound", nat).extend("previous", previous)
+        val type = order.type
+        val tree = order.tree(bound(0))
+        val statement = LymTerm.Pi("bound", type, LymTerm.Pi("accessible", tree, atBound.type.weaken(1)))
+        return EffectCompletionGoal(selected, statement) {
+            val claim = LymTerm.Lam(type, atBound.type)
+            val less = LymTerm.App(LymTerm.App(order.relation, bound(0)), bound(1))
+            val previous = LymTerm.Pi(type, LymTerm.Pi(less, LymTerm.App(claim.weaken(3), bound(1))))
+            val step = selected.extend("bound", type).extend("previous", previous)
             val proofs = members.mapIndexed { i, member ->
-                val arguments = signatures[i] + listOf(member.worker, base, member.measure, member.ready, member.post)
+                val arguments = signatures[i] + listOf(member.worker, base) + order.parameters +
+                    listOf(member.measure, member.ready, member.post)
                 val each = applyConstant(member.stepName, emptyList(), List(initial.size, step::termAt))
                 applyConstant(belowStep, member.levels, arguments.map { it.weaken(added + 2) } +
                     listOf(step.termAt(initial.size + i), claim.weaken(2), each, bound(1), bound(0)))
             }
             val combined = atBound.map { it.weaken(1) }.introduce(proofs)
-            val advance = LymTerm.Lam(nat, LymTerm.Lam(previous, combined))
-            applyConstant(strongRec, listOf(level(0)), listOf(claim, advance))
+            val advance = LymTerm.Lam(type, LymTerm.Lam(previous, combined))
+            val result = applyConstant(wellFoundedRec, listOf(order.level, level(0)),
+                order.parameters + listOf(claim.weaken(2), bound(1), bound(0), advance.weaken(2)))
+            LymTerm.Lam(type, LymTerm.Lam(tree, result))
         }
     }
 }
