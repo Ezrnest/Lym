@@ -25,6 +25,46 @@
 - **执行。** 长度、读写位置和反向上界用 `Size`，合法物理下标用 `Index`。数学序列长度、证明中的进度与摊销费用仍用 `Nat`。`forEach`、`foldTotal` 复用已取出的存储和长度，直接用私有 `readSlot` 检查物理界与槽状态。公开 `get` 仍检查逻辑前提。
 - **范围。** 普通取项协议仍用于一般迭代器。带度量的视图提供 `progress (_, p) yield (q, live)`，不提供单独的已交付项数、`done` 绑定或二元组解构。列表使用局部长度的 `.indices`，无需增加读取可变列表的纯属性。参考执行不在本轮范围内。
 
+### 实际写法
+
+`forEach` 读取一次逻辑长度和存储。循环体无需维护剩余次数。回调可以抛出异常，访问范围保证没有写入。
+
+```lym source=../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym
+    public fun forEach(visit: fun(item: A): Unit #throws Exception #terminating #reads {} #modifies {}): Unit
+        #throws Exception #terminating #reads {this.contents,this.length} #modifies {} {
+        val count = this.count
+        val store = this.backing
+        val slots = store.slots
+        for (i in count.indices) {
+            visit(readSlot<A,store.capacity,count>(slots,i))
+        }
+    }
+```
+
+在 `foldTotal` 中，同一循环写成 `for (i in count.indices) progress (_, p) yield (q, live)`。循环头的 `p` 决定已折叠的前缀，`q` 决定更新后的前缀。精确终点与堆不变式共同给出完整输入的结果。
+
+### 本轮复核
+
+用 JDK 28 预览版运行 `python3 tools/check_collections.py array-list`，整组用时 116.02 秒。三份发布物各自使用独立缓存，冷发布并行进行。该次运行与全量回归有重叠，计时用于说明检查范围和成本。
+
+| 检查 | 结果 |
+| --- | --- |
+| 冷发布 | 原实现 47.49 秒，反向改为正向复制的兼容变体 47.83 秒，弱契约变体 46.87 秒 |
+| 独立客户 | 移走库源码，客户编译 17.13 秒，28 组运行用例 0.13 秒 |
+| 兼容替换 | 公开接口相同，重新链接 0.21 秒，126 个客户类文件的字节保持不变，28 组重跑 0.14 秒 |
+| 弱契约与缓存 | JVM 描述符相同，旧客户链接被拒绝。已有缓存的项目在 3.80 秒内拒绝弱契约，更换兼容版本后 8.95 秒通过 |
+| 反例 | 破坏增长规律或复制值的两个库端变体均被拒绝。33 个客户反例均命中各自预期的诊断 |
+| [指令探针](../../../tests/installed-toolchain/collections/array-list/Costs.java) | 编译 0.53 秒，插桩 0.08 秒，运行 0.14 秒 |
+
+长度为 0、1、257、4097 时，`forEach` 和 `foldTotal` 各读一次底层存储引用，执行 `n` 次数组读取、零次写入。每次完整遍历执行一次 `NEW`，`Integer.valueOf`、`intValue` 及 `BigInteger` 方法调用均为零。此前每种遍历的 `BigInteger` 调用为 `4n`。计数只覆盖发布物中实际执行的指令，宿主回调内部不计，无法据此推断 JIT 优化后的分配量或整体加速比。连续尾插 4,097 项仍有 14 次扩容、8,191 次搬移和 16,383 个初始化槽位。
+
+减少保持条款后，公开接口发生变化。[独立客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)重新证明带状态回调、排序与异常出口的保持性。兼容替换只比较使用同一份新契约的两种复制方向。新旧契约之间没有二进制直接替换的承诺。
+
+安装版复核之后修复了进度名遮蔽外层可变局部量时的赋值和清理作用域。列表自身没有这类同名绑定。最终运行 `./gradlew releaseCheck --rerun-tasks --continue` 用时 229.03 秒，1,717 项测试全部通过，包含 274 项 JVM 集成测试。三次全量构建合计 722.46 秒，计入首次旧夹具失败和修复后复验，未超过 900 秒预算。
+
+- [独立回调发布](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/ArrayListCallbackJvmTest.kt)用时 103.78 秒，覆盖列表、更新回调和客户分开发布及失败前缀。
+- [遍历检查](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RankedTraversalTest.kt)拒绝未推进的游标、伪造下标、给进度名赋值、遗漏堆写入和提前退出冒充耗尽。[JVM 用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/RankedTraversalJvmTest.kt)覆盖非零起点、空区间、逆序、穿过清理的跳转和同名变量。
+
 ## 起点
 
 优化前，[实现文件](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym)包含辅助函数和视图，共 2,246 行。25 处循环中有 16 处 `while (true)`，其中 10 处同时维护下标和剩余次数。27 个可变局部量显式标为 `Nat`。269 条后件中有 109 条单独声明某个观察等于入口值。统计用于定位重复工作，验收仍以语义和生成物为准。
@@ -33,7 +73,7 @@
 
 ## 首轮进展
 
-| 项目 | 本轮已核验 | 尚未解决 |
+| 项目 | 首轮已核验 | 首轮时尚未解决 |
 | --- | --- | --- |
 | [区间遍历](../../stdlib/checked-for.md#sizerange-的下标与精确终点) | `SizeRange` 每次交付给出上下界、当前位置和后继。自然耗尽配合位置不变式可证明精确终点，起点大于终点时停在起点 | 有限 `for` 的终止证据尚不能直接用于带堆不变式、读写范围和公开后件的整段程序证明 |
 | [只读接口](../../../examples/verified-collections/README.md#现场遍历) | `gather`、`size`、`capacity`、`snapshot`、`forEach`、`foldTotal` 保留写范围与结果保证，删去 16 条保持后件。独立客户在正常和异常出口重新证明长度、容量与内容保持 | 前一次写入产生的复合观察经过 `get` 后，以及视图经 `owner` 观察原列表时，仍需显式保持后件 |
@@ -55,8 +95,6 @@
 ## 设计目标和取舍
 
 以下为实施前的设计目标。候选写法仅用于说明需求，已实现的形式见本页开头。
-
-### 第一批通用能力
 
 ### 有限遍历与堆不变式
 
@@ -99,7 +137,7 @@ public fun snapshot(): List<A> #terminating
 
 后端根据已核验的运算、操作数和表示生成整数比较、加法、截断减法及必要的容量检查。相同规则适用于普通客户程序。保持求值次数和顺序、精确自然数语义，以及 JVM 物化超过 `Int.MAX_VALUE` 的 `Size` 时的资源错误。比较最大值时不能额外物化它的后继。仅当已建立范围证据时才去掉可能失败的检查。
 
-### 第二批证明简化与迁移
+### 证明简化与迁移
 
 利用 v0.1.1 的跨文件策略、带 `context` 的定理与受检父投影，复用[比较定理](../../../prelude/lym/core/SizeOperations.lymx)和[遍历规律](../../../prelude/lym/program/iteration/CollectionSpecs.lymx)。先支持从比较成功取得上下界、传递不等式、证明偏移与剩余长度，再考虑更一般的算术。生成的证据仍须通过内核核验。判定失败、未知回调或别名写入后不能沿用过期事实。区分列表逻辑下标和数组物理下标。
 
@@ -112,7 +150,7 @@ public fun snapshot(): List<A> #terminating
 
 随后按依赖迁移收集、追加、短路、清空、搬移与排序。重叠搬移须保持右移倒序、左移正序。由比较结果决定停止的内层循环可以保留条件 `while`。
 
-## 验收
+## 验收要求
 
 1. 保留[独立客户与变体](../../../tools/check_collections.py)的正反例，覆盖移走源码、兼容替换、摘要错配、弱契约、缓存依赖失效及恢复。区分可推导结论和实际发布的条款，记录接口变化。
 2. 核对源码证明、擦除与转换、JVM 运行和字节码。覆盖零、单项、非零起点、倒序、提前退出、别名、容量边界、截断减法和资源错误。记录整数指令、大整数调用、分配与判定次数，分别说明实测结果和已证明的界限。
