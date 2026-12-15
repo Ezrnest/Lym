@@ -358,7 +358,8 @@ private fun logicSymbols(
                     checkedFamilyMemberOf = name, sourceShape = if (index < decl.parents.size) DeclarationShape.Parent else null))
             }
             add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,
-                parameterNames = decl.typeParams.map { it.name } + fields.map { it.first }))
+                parameterNames = decl.typeParams.map { it.name } + fields.map { it.first },
+                sourceShape = DeclarationShape.Function(scope.dictionaryShape(program, decl))))
             val recursorVisibility = minOf(visibility, fields.minOfOrNull { it.second } ?: visibility)
             add(LogicSymbol("$spelling.rec", name.child("rec"), recursorVisibility))
         }
@@ -381,9 +382,12 @@ private fun logicSymbols(
             }
             for (ctor in decl.constructors) {
                 val suffix = ctor.name.removePrefix("$spelling.")
-                val labels = decl.typeParams.take(parameters).map { it.name } + ctor.typeParams.map { it.name } + ctor.fields.map { it.name }
-                add(LogicSymbol(ctor.name, name.child(suffix), ctor.visibilityIn(decl), parameters + ctor.typeParams.size,
-                    parameterNames = labels))
+                val generics = decl.typeParams.take(parameters) + ctor.typeParams
+                val labels = generics.map { it.name } + ctor.fields.map { it.name }
+                val shape = if (ctor.fields.isEmpty()) null else
+                    DeclarationShape.Function(scope.constructorShape(program, generics, ctor))
+                add(LogicSymbol(ctor.name, name.child(suffix), ctor.visibilityIn(decl), generics.size,
+                    parameterNames = labels, sourceShape = shape))
             }
             val recursorVisibility = groupVisibility ?: minOf(decl.constructors.minOfOrNull { it.visibilityIn(decl) } ?: visibility,
                 record?.fields?.minOfOrNull { it.fieldVisibilityIn(decl) } ?: visibility)

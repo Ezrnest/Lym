@@ -388,12 +388,14 @@ internal class LogicTerms(
     private val used = sortedSetOf<Int>()
     private val recursiveUniverses = linkedSetOf<RecursiveUniverses>()
     private var implicitConversions = 0
-    /** The receiver and omitted context slots have been placed by the checked call convention. */
+    /** A receiver, omitted contexts or the shorthand name of a primary constructor can
+     * hide the actual signature until the call convention has been resolved. */
     fun resolvedInputs(
-        target: LName, contexts: List<Int>, types: List<TypeAst?>, scope: LogicScope, operands: () -> List<Expr?>,
+        target: LName, contexts: List<Int>, types: List<TypeAst?>, scope: LogicScope,
+        primary: Boolean = false, operands: () -> List<Expr?>,
     ): FunctionGrouping.Inputs? {
         val binding = sourceBindings[target] ?: return null
-        if (binding.member == null && contexts.isEmpty()) return null
+        if (binding.member == null && contexts.isEmpty() && !primary) return null
         val signature = binding.functionShape ?: return null
         if (signature.parameters.all { it == null }) return null
         val inputs = grouping.Inputs(signature, types)
@@ -1842,7 +1844,8 @@ internal class LogicTerms(
         fun solve(prefix: List<LogicArgument>, remaining: List<LogicArgument> = emptyList()): LymTerm {
             if (valueCall && !postcondition) {
                 inputGroups = resolvedInputs(global, signature?.contextParameters.orEmpty(),
-                    generics.map { (it.source as? Expr.TypeOperand)?.type }, scope) { prefix.drop(count).map { it.source } }
+                    generics.map { (it.source as? Expr.TypeOperand)?.type }, scope,
+                    primary = resolved in primaryConstructors) { prefix.drop(count).map { it.source } }
             }
             val requirements = signature?.requirements.orEmpty()
             fun premises() = requirementArguments(name, requirements, using, scope, where)
@@ -3844,7 +3847,7 @@ internal class LogicTerms(
         var inputGroups: FunctionGrouping.Inputs? = null
         fun resolveGroups(operands: () -> List<Expr?>) {
             inputGroups = resolvedInputs(target, signature?.contextParameters.orEmpty(),
-                List(inferredOwnerArguments) { null } + explicit, scope, operands)
+                List(inferredOwnerArguments) { null } + explicit, scope, resolved in primaryConstructors, operands)
         }
         if (logicalCall) {
             fun context(slot: Int) = contextArgument({ scope }, span, trial, slot in ghosts,

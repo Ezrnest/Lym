@@ -77,7 +77,7 @@ public type LinkedBatch(K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
     batchBindings<K,spec,group.Capture>(sites,group.slots)
 
 public fun commonCaptureBatch<Env: Type h>(slots: List<Nat>,reserve: Nat -> Env): ClosureBatch.{h} #transparent =
-    ClosureBatch.{h}({ _: Nat -> Env },slots,{ first,_ -> reserve(first) })
+    ClosureBatch.{h}({ _: Nat -> Env },slots,{ first -> { _ -> reserve(first) } })
 
 public fun linkedBatchEntries<S: Type,K: Type,spec: K -> CodeSpec.{h}>(sites: Nat -> Option<K>,
     group: ClosureBatch.{h},before: Registry<S,K,spec>,checked: LinkedBatch<K,spec,sites,group>): List<ClosureEntry<K,spec>> #transparent =

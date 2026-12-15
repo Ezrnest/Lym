@@ -32,7 +32,7 @@ public ghost fun registeredCallbackCode<S: Type,E: Type,A: Type h,B: A -> Type h
     val Capture = RegisteredName.{h}<S,E,A,B,target>
     val signature = { _: Capture -> Signature.{h}(P,{ packet: P -> B(unpack(packet)) }) }
     PublishedCode.{h}<S,E>(owner,ordinal,CodeSpec.{h}(Capture,signature),
-        { name: Capture,packet: P -> registeredCallbackWorker.{h}<S,E,A,B,P,target>(unpack,name,packet) })
+        { name: Capture -> { packet: P -> registeredCallbackWorker.{h}<S,E,A,B,P,target>(unpack,name,packet) } })
 }
 
 public ghost fun registeredCallbackFactory<S: Type,E: Type,A: Type h,B: A -> Type h,P: Type h,target: PublishedCode.{h}<S,E>,

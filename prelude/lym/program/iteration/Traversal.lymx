@@ -11,7 +11,7 @@ public inductive class SpecifiedIterator<A: Type u, spec: TraversalSpec.{u, v}<A
     initial: cursor,
     model: cursor -> spec.state,
     initialModel: model(initial) == spec.initial,
-    successor: cursor -> cursor -> Prop,
+    successor: (cursor, cursor) -> Prop,
     next: (current: cursor) -> SpecifiedPull.{u, v, w}<A, spec, cursor, model, successor, current>
 ): Type max(max(u, v), w + 1)
 

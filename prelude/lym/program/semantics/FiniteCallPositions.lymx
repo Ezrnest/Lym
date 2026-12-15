@@ -23,9 +23,9 @@ universe h
 // A call may replace any payload. Previously established allocation identities
 // and registered field descriptions still select positions in the returned heap.
 public inductive class PositionTransport<S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>>(
-    cell: (T: Type h) -> (r: Ref<S,T>) -> RefAt<S,T,b.world,r> -> RefAt<S,T,a.world,r>,
-    field: (r: Nat) -> (view: ObjectDescription.{h,h}) -> (key: ObjectFieldKey) ->
-        NominalFieldAt<S,b,r,view,key> -> NominalFieldAt<S,a,r,view,key>
+    cell: (T: Type h, r: Ref<S,T>, RefAt<S,T,b.world,r>) -> RefAt<S,T,a.world,r>,
+    field: (r: Nat, view: ObjectDescription.{h,h}, key: ObjectFieldKey,
+        NominalFieldAt<S,b,r,view,key>) -> NominalFieldAt<S,a,r,view,key>
 ): Type (h + 1)
 
 // Existing allocated positions keep their nominal description, including the

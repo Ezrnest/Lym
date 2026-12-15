@@ -81,7 +81,7 @@ internal class FunctionGrouping(private val names: Map<String, List<List<LogicNa
             is Expr.Lambda -> {
                 val target = expected[value] as? SourceShape.Function
                 val inputs = value.params.mapIndexed { i, param -> type(param.type) ?: target?.parameters?.getOrNull(i) }
-                val result = target?.result ?: inferred[value.body] ?: run {
+                val result = target?.takeIf { it.parameters.size == inputs.size }?.result ?: inferred[value.body] ?: run {
                     var local = scope
                     for ((i, parameter) in value.params.withIndex()) {
                         local = local.withLambdaInput(parameter.name, inputs[i].applicationGroups())

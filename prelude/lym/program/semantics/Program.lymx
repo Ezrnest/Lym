@@ -76,8 +76,8 @@ public inductive class Machine<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Typ
     bodies: Bodies<K,spec,{ A: Type h -> Program<S,E,A> }>,
     atomic: (X: Type h, HeapOp<S,X>, St, X, St) -> Prop,
     sites: Nat -> Option<K>,
-    registryEffect: (X: Type h) -> (op: HeapOp<S,X>) -> (before: St) -> (reply: X) -> (after: St) ->
-        atomic(X,op,before,reply,after) -> RegistryEffect<S,K,spec,sites,X,op,registry(before),reply,registry(after)>
+    registryEffect: (X: Type h, op: HeapOp<S,X>, before: St, reply: X, after: St,
+        atomic(X,op,before,reply,after)) -> RegistryEffect<S,K,spec,sites,X,op,registry(before),reply,registry(after)>
 ): Type max(h + 1,w)
 
 public inductive class Runs<S: Type, K: Type, spec: K -> CodeSpec.{h}, E: Type, St: Type w,

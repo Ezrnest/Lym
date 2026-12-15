@@ -368,6 +368,8 @@ val bump: Nat -> Nat = Nat.Succ
 val prepend: (Nat, List<Nat>) -> List<Nat> = List.cons
 ```
 
+构造器的所有字段组成[同一组参数](06-types-and-propositions.md#全函数与参数分组)。例如 `prepend(1, [])` 合法，`prepend(1)([])` 会缺少第一组的第二个实参。若想先固定头元素，可写 `val push: Nat -> List<Nat> -> List<Nat> = { x -> { xs -> List.cons(x, xs) } }`。字段本身是回调时，传入的函数也要符合该字段的分组。
+
 对于单构造器记录 `Box<A>(value: A)`，`Box.intro` 表示构造器，`Box` 仍可用作类型名。没有字段的构造器给出值。写空括号不能省略所需字段。含 `ghost` 字段的构造器在运行程序中仍须直接调用，构造器的可见性与直接调用相同。
 
 函数的返回类型可以依赖字段。[历史记录的客户](../../tests/installed-toolchain/indexed/client/History.lymx)用 `(i: Nat, Nat) -> Piece<Nat, i>` 保存 `Piece.at`，并用反身性核对它与 `Piece.at<Nat>` 的等式。逻辑项保留构造器本身，运行时由闭包把实参按原来的字段顺序交给它。

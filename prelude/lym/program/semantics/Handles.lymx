@@ -54,8 +54,8 @@ public theorem readAfterWrite<S: Type s, A: Type u, world: RefWorld.{s,u}<S>, re
 
 public inductive class ValueValidity<W: Type w, Growth: (W, W) -> Type g, A: Type u>(
     admissible: (W, A) -> Prop,
-    weaken: (before: W) -> (after: W) -> Growth(before, after) -> (value: A) ->
-        admissible(before, value) -> admissible(after, value)
+    weaken: (before: W, after: W, Growth(before, after), value: A,
+        admissible(before, value)) -> admissible(after, value)
 ): Type max(w, max(g, u))
 
 public fun validRef<S: Type s, A: Type u>(world: RefWorld.{s,u}<S>, ref: Ref<S,A>): Prop #transparent =

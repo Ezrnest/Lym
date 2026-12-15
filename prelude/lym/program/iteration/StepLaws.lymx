@@ -14,10 +14,10 @@ public inductive class Reach<A: Type u, C: Type w, it: Iterator.{u, w}<A, C>, st
 public inductive class StepLaws<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w, it: Iterator.{u, w}<A, C>, start: C>(
     model: C -> spec.state,
     initialModel: model(start) == spec.initial,
-    yielded: (current: C) -> (item: A) -> (next: C) -> Reach.{u, w}<A, C, it, start, current> ->
-        it.next(current) == PullResult.item.{u, w}<A, C>(item, next) -> spec.yielded(model(current), item, model(next)),
-    completed: (current: C) -> Reach.{u, w}<A, C, it, start, current> ->
-        it.next(current) == PullResult.end.{u, w}<A, C> -> spec.completed(model(current))
+    yielded: (current: C, item: A, next: C, Reach.{u, w}<A, C, it, start, current>,
+        it.next(current) == PullResult.item.{u, w}<A, C>(item, next)) -> spec.yielded(model(current), item, model(next)),
+    completed: (current: C, Reach.{u, w}<A, C, it, start, current>,
+        it.next(current) == PullResult.end.{u, w}<A, C>) -> spec.completed(model(current))
 ): Type max(v, w)
 
 public fun stepSatisfies<A: Type u, spec: TraversalSpec.{u, v}<A>, C: Type w>(

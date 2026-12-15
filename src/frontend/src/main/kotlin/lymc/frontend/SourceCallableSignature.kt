@@ -63,6 +63,12 @@ class CallableSignatureScope(
     internal fun functionShape(file: Program, function: FunDecl): SourceShape.Function =
         function.functionShape(lookup(file, function.typeParams))
 
+    internal fun constructorShape(file: Program, parameters: List<TypeParam>, case: InductiveCaseDecl): SourceShape.Function =
+        ShapeReader(lookup(file, parameters)).function(case.fields, case.returnType, program = false)
+
+    internal fun dictionaryShape(file: Program, declaration: FormalInterfaceDecl): SourceShape.Function =
+        ShapeReader(lookup(file, declaration.typeParams)).dictionary(declaration)
+
     internal fun valueShape(file: Program, type: TypeAst): SourceShape? =
         typeShape(type) { resolveAlias(file, it) }
 

@@ -8,7 +8,7 @@ universe u, v, w
 
 public inductive class AccessibilityTree<A: Type u, r: (y: A, x: A) -> Prop, x: A>: Type u {
     case step<x: A>(
-        below: (y: A) -> (edge: r(y, x)) -> AccessibilityTree<A, r, y>
+        below: (y: A, edge: r(y, x)) -> AccessibilityTree<A, r, y>
     ): AccessibilityTree<A, r, x>
 }
 

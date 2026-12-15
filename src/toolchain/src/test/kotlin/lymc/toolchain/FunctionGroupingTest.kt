@@ -13,6 +13,58 @@ import org.junit.jupiter.api.io.TempDir
 class FunctionGroupingTest {
     @TempDir lateinit var root: Path
 
+    @Test fun constructorFieldsFormOneGroupAndRetainTheCallbackTypeAfterPublication() {
+        val provider = root.resolve("api").createDirectories().resolve("Builders.lymx")
+        provider.writeText("""
+            package api
+            public type Combine<A> = (A, A) -> A
+            public inductive class Box<A>(combine: Combine<A>, unit: A): Type
+            public interface Merge<A> {
+                fun combine(x: A, y: A): A
+                fun unit(): A
+            }
+        """.trimIndent())
+        val archive = root.resolve("builders.lymlib")
+        val input = CompilationSession().use { publisher ->
+            LogicLibraryInput(archive, publisher.publishInterface(listOf(provider), listOf(root), archive).sha256)
+        }
+        Files.delete(provider)
+        val source = """
+            package client
+            import lym.core.*
+            import api.Box as Packed
+            import api.Merge
+            import api.Combine
+            private fun pass<A>(value: A): A #total = value
+            public val prepend: (Nat, List<Nat>) -> List<Nat> #transparent = List.cons
+            public val pack: (Combine<Nat>, Nat) -> Packed<Nat> #transparent = Packed.intro<Nat>
+            public val merge: (Combine<Nat>, Nat) -> Merge<Nat> #transparent = Merge.mk
+            public fun make(x: Nat): List<Nat> #total {
+                val cons = List.cons<Nat>
+                val saved = pass(cons)
+                return saved(x, prepend(x, []))
+            }
+            public fun adapt(): Nat -> List<Nat> -> List<Nat> #total =
+                { n -> { tail -> List.cons(n, tail) } }
+            public fun box(flat: Combine<Nat>, split: Nat -> Nat -> Nat): Packed<Nat> #total =
+                Packed.intro(flat, 1)
+            public fun short(flat: Combine<Nat>, split: Nat -> Nat -> Nat): Packed<Nat> #total =
+                Packed(flat, 1)
+        """.trimIndent()
+        CompilationSession(listOf(input)).use { compiler ->
+            checkVariants(compiler, source,
+                "(Nat, List<Nat>) -> List<Nat>" to "Nat -> List<Nat> -> List<Nat>",
+                "(Combine<Nat>, Nat) -> Packed<Nat>" to "Combine<Nat> -> Nat -> Packed<Nat>",
+                "(Combine<Nat>, Nat) -> Packed<Nat>" to "((Nat -> Nat -> Nat), Nat) -> Packed<Nat>",
+                "(Combine<Nat>, Nat) -> Merge<Nat>" to "((Nat -> Nat -> Nat), Nat) -> Merge<Nat>",
+                "saved(x, prepend(x, []))" to "saved(x)(prepend(x, []))",
+                "{ n -> { tail -> List.cons(n, tail) } }" to "List.cons<Nat>",
+                "Packed.intro(flat, 1)" to "Packed.intro(split, 1)",
+                "Packed(flat, 1)" to "Packed(split, 1)",
+            )
+        }
+    }
+
     @Test fun genericIdentityPreservesInferredAndExplicitFunctionGroups() {
         CompilationSession().use { compiler ->
             for (mode in listOf(" #total", "")) {

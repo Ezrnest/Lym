@@ -30,7 +30,7 @@ public inductive class BoundIssue<S: Type,E: Type,table: List<PublishedCode.{h}<
     step: LiveStep<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
         Fn<S,code.shape.sig(env).Arg,code.shape.sig(env).Ret>,HeapOp.create.{h}<S,code.shape.Env,code.shape.sig(env).Arg,code.shape.sig(env).Ret>(slot,env),
         before,boundIssuedHandle<S,E,table,code>(env,before),LiveState<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(registry,before.heap)>,
-    keep: (at: EntryState.{h}<S,E,table>) -> RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),registry,at.table> ->
+    keep: (at: EntryState.{h}<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),registry,at.table>) ->
         BoundSelection<S,E,table,code,env,boundIssuedHandle<S,E,table,code>(env,before),at>): Type h
 
 public type BoundIssuer(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,code: PublishedCode.{h}<S,E>,slot: Nat) =
