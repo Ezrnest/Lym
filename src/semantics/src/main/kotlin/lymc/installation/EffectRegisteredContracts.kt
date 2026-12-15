@@ -39,7 +39,7 @@ internal class EffectRegisteredContracts(
     private val accessLaws = mutableMapOf<Int, LymTerm>()
     private val fieldPostLaws = mutableMapOf<Pair<Int, Int>, LymTerm>()
     private val groupNormalLaws = mutableMapOf<Set<Int>, GroupNormalLink>()
-    private val slotsByName by lazy { rows.values.associate { it.row.program.sir.name to it.row.index } }
+    private val slotsByName by lazy { rows.values.associate { it.row.program.name to it.row.index } }
 
     fun reference(index: Int): LinkedCallReference {
         val row = named(index)
@@ -324,24 +324,39 @@ internal class EffectRegisteredContracts(
         val program = LymTerm.App(worker, packed)
         val terms = access.terms
         val limits = listOf(terms.reads, terms.writes)
-        val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, access.arguments, depth) + frozen)
-        val requirements = checked.linked
         val growth = access.growth
         val context = access.context(scope)
         val selected = if (growth == null) select(index).weaken(depth) else selectionAfterGrowth(index, context, call.base, growth)
-        val child = if (requirements == null) {
-            linkPortableWorkerAccess(call.rank, access.parameters, program, terms, certificate, frozen.isNotEmpty())
-        } else {
-            val specialized = if (growth == null) {
-                applyPremises(certificate, call, row, requirements, depth, ::access)
-            } else {
-                val premises = workerPremises(row, requirements, call.base,
-                    dependencyLaw = { accessAfterGrowth(it, context, call.base, growth) },
-                    returnedClosure = { returnedClosureAfterGrowth(it, context, call.base, growth) },
-                    loopLaw = { selectionAfterGrowth(it, context, call.base, growth) })
-                (premises + requirements.callbackAccess.map(access.receipts::getValue)).fold(certificate, LymTerm::App)
+        val child = when (checked) {
+            is CheckedEffectAccess.Worker -> {
+                val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, access.arguments, depth) + frozen)
+                val requirements = checked.linked
+                if (requirements == null) {
+                    linkPortableWorkerAccess(call.rank, access.parameters, program, terms, certificate, frozen.isNotEmpty())
+                } else {
+                    val specialized = if (growth == null) {
+                        applyPremises(certificate, call, row, requirements, depth, ::access)
+                    } else {
+                        val premises = workerPremises(row, requirements, call.base,
+                            dependencyLaw = { accessAfterGrowth(it, context, call.base, growth) },
+                            returnedClosure = { returnedClosureAfterGrowth(it, context, call.base, growth) },
+                            loopLaw = { selectionAfterGrowth(it, context, call.base, growth) })
+                        (premises + requirements.callbackAccess.map(access.receipts::getValue)).fold(certificate, LymTerm::App)
+                    }
+                    if (requirements.requiresWorkerSelection) LymTerm.App(specialized, selected) else specialized
+                }
             }
-            if (requirements.requiresWorkerSelection) LymTerm.App(specialized, selected) else specialized
+            is CheckedEffectAccess.Group -> {
+                val members = groupAt(index).members.filterIsInstance<EffectRecursiveRow>()
+                if (members.map { it.name } != checked.identity.members ||
+                    members.any { it.program.recursiveGroup !== checked.identity } || frozen.isNotEmpty()) {
+                    reject(row, "requires its original registered access group")
+                }
+                val ambient = if (row.program.sir.coreErrorType == null) image.ambient else listOf(image.system)
+                val arguments = ambient + members.map { reference(it.index).handle() } + image.table + base +
+                    members.map { select(it.index) }
+                applyConstant(checked.theorem, emptyList(), arguments.map { it.weaken(depth) } + packed)
+            }
         }
         val proof = applyConstant(linkedWorkerInvokeAccess, rank, invokeArguments(call, worker, packed) + limits +
             listOf(terms.pre, selected, child))
@@ -442,7 +457,7 @@ internal class EffectRegisteredContracts(
         measuredField: (Int) -> LymTerm = ::measuredFieldNormal,
     ): List<LymTerm> {
         val dependencies = when (row) {
-            is EffectCodeRow -> row.dependencies.associate { it.program.sir.name to it.index }
+            is EffectCodeRow -> row.dependencies.associate { it.program.name to it.index }
             is EffectRecursiveRow -> row.program.directTargets.associateWith(::slotOf)
         }
         val loops = when (row) {

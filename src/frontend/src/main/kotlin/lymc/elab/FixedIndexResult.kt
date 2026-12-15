@@ -35,13 +35,14 @@ internal class FixedIndexMotive(
     private val subject: LymTerm,
     private val expected: LymTerm,
     private val visible: (LName) -> Boolean,
+    private val fixed: Set<Int> = emptySet(),
 ) {
     private val arity = written.size + 1
-    private val unique = written.uniqueIndexSlots(generalized)
+    private val unique = written.uniqueIndexSlots(generalized).filterNot { it in fixed }
 
     fun build(scope: CoreContext, binders: List<CoreBinding>): FixedIndexResult? {
         check(scope.size == outer.size + arity && binders.size == arity)
-        val guards = FixedIndexGuards(kernel, outer, written, subject, visible).build(scope)
+        val guards = FixedIndexGuards(kernel, outer, written, subject, visible).build(scope, fixed)
         if (guards.isEmpty()) return null
         val replacements = buildList {
             add(subject to bound(0))

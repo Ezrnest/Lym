@@ -38,6 +38,7 @@ import lymc.sir.NominalParent
 import lymc.sir.NominalParentShape
 import lymc.sir.NominalStableFieldOperand
 import lymc.sir.NominalStorage
+import lymc.sir.NominalSuperMethod
 import lymc.sir.NominalUpcast
 import lymc.sir.VirtualEffectCall
 import lymc.sir.PureNominalMember
@@ -111,7 +112,9 @@ sealed interface DeclarationCandidate {
         val typeAlias: Boolean = false,
         val callSignature: CallableSignature? = null,
     ) : DeclarationCandidate
-    data class Theorem(val declaration: UncheckedDeclaration, override val exported: Boolean) : DeclarationCandidate
+    data class Theorem(
+        val declaration: UncheckedDeclaration, override val exported: Boolean, val callSignature: CallableSignature? = null,
+    ) : DeclarationCandidate
     data class RuleGroup(val name: LName, val members: List<LName>, override val exported: Boolean) : DeclarationCandidate
     data class Quotient(val declaration: UncheckedDeclaration, override val exported: Boolean) : DeclarationCandidate
     data class Inductive(
@@ -177,11 +180,15 @@ private val FunDecl.indexedOperation: IndexedOperation?
 /** Ordinary bodies without full totality and bundled indexed operations use checked effect workers. */
 val FunDecl.usesEffectWorker: Boolean get() = !isTotal && (body != null || indexedOperation != null)
 
-internal fun FunDecl.contextParameterPositions(): List<Int> =
-    params.mapIndexedNotNull { index, parameter -> if (parameter.isContext) typeParams.size + index else null }
+private fun List<Param>.contextSlots(prefix: Int): List<Int> =
+    mapIndexedNotNull { index, parameter -> if (parameter.isContext) prefix + index else null }
 
-internal fun FunDecl.ghostParameterPositions(): List<Int> =
-    params.mapIndexedNotNull { index, parameter -> if (parameter.isGhost) typeParams.size + index else null }
+private fun List<Param>.ghostSlots(prefix: Int): List<Int> =
+    mapIndexedNotNull { index, parameter -> if (parameter.isGhost) prefix + index else null }
+
+internal fun FunDecl.contextParameterPositions(): List<Int> = params.contextSlots(typeParams.size)
+
+internal fun FunDecl.ghostParameterPositions(): List<Int> = params.ghostSlots(typeParams.size)
 
 internal fun logicName(expression: Expr): String? = when (expression) {
     is Expr.Name -> expression.value
@@ -559,6 +566,7 @@ class SourceElaborator(
         virtualNominalMember: (LName, String) -> Boolean = { _, _ -> false },
         virtualEffectCall: (LymTerm, String) -> VirtualEffectCall? = { _, _ -> null },
         nominalWorker: LName? = null,
+        superMethod: ((CoreContext, LymTerm, String) -> NominalSuperMethod?)? = null,
         inheritedVirtualArguments: EffectArgumentTelescope? = null,
         checksInheritedVirtualEntry: Boolean = false,
         nominalConstructorCall: (LName) -> NominalConstructorCall? = { null },
@@ -585,7 +593,8 @@ class SourceElaborator(
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, nominalObservation = nominalObservation, guardProjection = guardProjection,
-                nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation, linkedEntry = { linkedEntry(it, kernel) },
+                nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation,
+                superMethod = superMethod, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
                 virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, reads = reads,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
@@ -657,7 +666,12 @@ class SourceElaborator(
                     val scope = terms.bind(root, declaration.typeParams, declaration.params)
                     val goal = terms.proposition(declaration.proposition, scope)
                     val proof = terms.prove(declaration.proof, scope, goal)
-                    DeclarationCandidate.Theorem(candidate(declaration.name, scope, goal, proof), exported)
+                    val prefix = declaration.typeParams.size
+                    val contexts = declaration.params.contextSlots(prefix)
+                    val signature = if (contexts.isEmpty()) null else CallableSignature(
+                        CallPhase.LOGIC_ONLY, prefix, scope.bindings.size, emptyList(),
+                        contextParameters = contexts, ghostParameters = declaration.params.ghostSlots(prefix))
+                    DeclarationCandidate.Theorem(candidate(declaration.name, scope, goal, proof), exported, signature)
                 }
                 is AxiomDecl -> {
                     if (!program.isTrusted) throw LogicDiagnostic(declaration.span, "axiom requires an explicit trusted package")
@@ -1005,6 +1019,8 @@ internal data class LogicScope(
     val entryFieldSlots: Map<Pair<Int, NominalFieldName>, Int> = emptyMap(),
     private val heapValues: PersistentMap<String, ScopedHeapValue> = persistentHashMapOf(),
     private val heapFacts: PersistentMap<String, ScopedHeapFact> = persistentHashMapOf(),
+    /** Slots of the declared parents currently in scope inside an interface telescope. */
+    val interfaceParents: IntRange? = null,
     // Keep an expired capture's spelling reserved until a new local shadows it.
     private val unavailableProofNames: Map<String, SourceSpan> = emptyMap(),
 ) {

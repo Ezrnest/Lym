@@ -25,7 +25,7 @@ private val rank = listOf(level(0))
 
 internal fun checkEffectLinkAccess(image: EffectDispatchImage, body: EffectLinkBody): CheckedLinkedAccess {
     val access = checkNotNull(image.entry.dataAccess)
-    if (access.linked?.callbackAccess?.isNotEmpty() == true) {
+    if (access is CheckedEffectAccess.Worker && access.linked?.callbackAccess?.isNotEmpty() == true) {
         throw CoreKernelException("standalone access checking for '${image.entry.sir.name}' needs registered callback arguments")
     }
     if (access.virtualAdmissions.isNotEmpty()) {
@@ -51,9 +51,11 @@ internal fun checkEffectLinkAccess(image: EffectDispatchImage, body: EffectLinkB
         val frozenHere = frozen.map { it.weaken(extra) }
         val slot = body.entrySlot
         val law = if (slot != null) {
-            val packet = image.entry.sir.arguments.pack(source, image::accessor)
-            (listOf(packet) + frozenHere).fold(placed.contracts.access(slot), LymTerm::App)
+            // The access law binds worker arguments individually, then entry
+            // selectors. It packs the arguments for the invocation internally.
+            (source + frozenHere).fold(placed.contracts.access(slot), LymTerm::App)
         } else {
+            check(access is CheckedEffectAccess.Worker)
             val certificate = applyConstant(access.theorem, emptyList(), placed.workerArguments(source) + frozenHere)
             val requirements = access.linked
             if (requirements == null) {
@@ -89,9 +91,13 @@ internal fun checkEffectLinkNormalExits(
         groupRule = linking.child("entryNormalInstallGroupMembers")) { placed ->
         // Even a root without a data range can deploy a callee that promises one.
         if (checkRegisteredAccess) {
-            body.registrations.filterIsInstance<EffectRegistration.Single>().map { it.row }
-                .filter { it.program.dataAccess != null }
-                .forEach { placed.contracts.checkAccess(it.index) }
+            for (registration in body.registrations) {
+                val rows = when (registration) {
+                    is EffectRegistration.Single -> listOf(registration.row)
+                    is EffectRegistration.Group -> registration.members.filterIsInstance<EffectRecursiveRow>()
+                }
+                for (row in rows) if (row.program.dataAccess != null) placed.contracts.checkAccess(row.index)
+            }
         }
         val source = entry.arguments.map { it.weaken(placed.scope.size - context.size) }
         val slot = body.entrySlot

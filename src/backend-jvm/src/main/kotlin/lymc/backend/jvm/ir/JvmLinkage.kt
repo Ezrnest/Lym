@@ -7,7 +7,7 @@ import lymc.mir.reachableFrom
 /** The target method naming and link cut derived from the verified MIR graph and approved imports. */
 internal class JvmLinkage(
     val roots: List<Int>, val reachable: List<Int>, val imports: Map<Int, JvmFunctionSlot>,
-    private val methods: List<JvmStaticMethod>,
+    private val methods: List<JvmStaticMethod>, val superExports: Set<Int>,
 ) {
     val locals: List<Int> = reachable.filterNot(imports::containsKey)
     val pureImports: List<Int> = imports.keys.filter { imports[it] is JvmFunctionSlot.PureImport }
@@ -18,7 +18,7 @@ internal class JvmLinkage(
         layouts: List<JvmNominalLayout>, nominalTemplates: List<JvmNominalClassTemplate>, body: (Int) -> JvmFunction,
     ): JvmProgram = JvmProgram(roots, reachable.associateWith { index ->
         imports[index] ?: JvmFunctionSlot.Local(body(index))
-    }, layouts, nominalTemplates)
+    }, layouts, nominalTemplates, superExports)
 }
 
 internal fun JvmTargetConfig.linkage(
@@ -30,7 +30,8 @@ internal fun JvmTargetConfig.linkage(
     require((localRoots.isNotEmpty() || functions.isEmpty()) && localRoots.all { it in functions.indices }) {
         "JVM linkage needs verified function roots"
     }
-    require(roots.containsAll(exportMethods.keys)) { "JVM exports must name checked roots" }
+    val superExports = exportMethods.keys - roots.toSet()
+    require(instanceWorkers.containsAll(superExports)) { "JVM exports must name checked roots or virtual implementations" }
     require(ordinaryImports.keys.all { functions.getOrNull(it)?.convention == MirCallConvention.ORDINARY }) {
         "external pure JVM methods must target checked pure workers"
     }
@@ -87,5 +88,5 @@ internal fun JvmTargetConfig.linkage(
             } else methodFor(index)
         }
     }
-    return JvmLinkage(roots, reachable, imports, methods)
+    return JvmLinkage(roots, reachable, imports, methods, superExports)
 }

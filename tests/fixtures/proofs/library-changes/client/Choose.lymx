@@ -7,4 +7,4 @@ universe u
 public theorem untouched(n: Nat): n == n by proof { @exact(refl) }
 
 public theorem choose<A: Type u>(context r: Ring<A>, x: A):
-    withUnit(x) == x by proof { @exact(unitLaw(r.semiring.parent, x)) }
+    withUnit(x) == x by proof { @exact(unitLaw(r.semiring.addition, x)) }

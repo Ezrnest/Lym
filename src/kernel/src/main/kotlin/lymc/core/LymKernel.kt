@@ -580,22 +580,32 @@ class LymKernel private constructor(
         val installed = staged.installPinnedCoreInterface(entries)
         val delta = CheckedEnvironmentDelta.capture(staged.environment, installed)
             ?: throw CoreKernelException("cannot retain the checked implementation dependencies")
-        return CheckedCoreImplementation(delta, signatures)
+        return CheckedCoreImplementation.Published(delta, signatures)
     }
 
     internal fun implementationQueries(implementation: CheckedCoreImplementation): CoreTypeQueries {
-        speculativeTransforms?.active()?.chargeSteps(implementation.delta.declarations.size)
+        val local = implementation.declarations.keys
+        speculativeTransforms?.active()?.chargeSteps(local.size)
         val staged = copy()
-        val base = environment.withoutOpaqueDefinitions(implementation.signatures)
-        staged.environment = base?.let { implementation.delta.installIn(it) }
-            ?: throw CoreKernelException("compile-time implementation does not match the selected declarations")
-        staged.sealedDefinitions = implementation.delta.declarations.keys.fold(staged.sealedDefinitions) { sealed, name ->
-            sealed.remove(name)
+        when (implementation) {
+            is CheckedCoreImplementation.Published -> {
+                val base = environment.withoutOpaqueDefinitions(implementation.signatures)
+                staged.environment = base?.let { implementation.delta.installIn(it) }
+                    ?: throw CoreKernelException("compile-time implementation does not match the selected declarations")
+            }
+            is CheckedCoreImplementation.Source -> {
+                for ((name, checked) in implementation.declarations) {
+                    if (environment.lookup(name) !== checked) {
+                        throw CoreKernelException("source implementation does not match '$name' in this scope")
+                    }
+                }
+            }
         }
+        // The fork starts with empty conversion caches.
+        staged.sealedDefinitions = local.fold(staged.sealedDefinitions) { sealed, name -> sealed.remove(name) }
         // Keep the caller's trace for public helpers and closed configuration arguments.
         // The entire private implementation is pinned separately by its consumer.
         if (staged.unfoldingTrace != null) {
-            val local = implementation.delta.declarations.keys
             staged.implementationEquations = if (implementationEquations.isEmpty()) local else implementationEquations + local
         }
         return staged.typeQueries()
@@ -2035,6 +2045,10 @@ class LymKernel private constructor(
         return telescope.apply(result, 0, values.size, transformBudget())
     }
 
+    internal fun reduceHeadLets(term: LymTerm.Let): LymTerm =
+        if (term.body is LymTerm.Let) instantiateHeadBody(term.body, listOf(term.value), 0, 1)
+        else instantiate(term.body, term.value)
+
     private fun reduceAtomicHead(term: LymTerm, unfolding: UnfoldingGuard): HeadReduction? = when (term) {
         is LymTerm.Const -> {
             val declaration = lookupDeclaration(term.name)
@@ -2050,8 +2064,7 @@ class LymKernel private constructor(
                     entered)
             } else null
         }
-        is LymTerm.Let -> HeadReduction(if (term.body is LymTerm.Let)
-            instantiateHeadBody(term.body, listOf(term.value), 0, 1) else instantiate(term.body, term.value), unfolding)
+        is LymTerm.Let -> HeadReduction(reduceHeadLets(term), unfolding)
         else -> null
     }
 

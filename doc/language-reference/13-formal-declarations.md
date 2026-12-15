@@ -187,6 +187,8 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 `context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。先根据接收者、已写实参和适用的结果约束求解查找输入。没有标记[输出参数](#接口的输出参数)的接口以全部参数为输入。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
 
+直接调用带 `context` 的定理也遵守上述规则。例如[折叠定理](../../tests/fixtures/proofs/formalization/provider/algebra/Monoid.lymx)的首个参数是 `context ctx: Monoid<A>`。在[导入方](../../tests/fixtures/proofs/formalization/client/customer/Fold.lymx)中，`withContext(NatAddition) { monoidFoldAppend(prefix) }` 与 `monoidFoldAppend(NatAddition, prefix)` 产生同一个证明项。结论中量化的后续参数仍由该证明项接受。
+
 对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑沿接口父记录投影或受检类的父视图转换取得的值，最后考虑本层显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
 
 ### 13.8.2 Formal interface 与 formal object
@@ -197,7 +199,9 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 接口方法须为无默认体的纯全函数签名。`context val` 字段声明普通值的类型，不带默认值。后续字段和规律可通过字段名引用该值，也可在需要同类型的 `context` 实参时按词法规则选用它。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
 
-普通接口可在冒号后指定一个或多个已检查的记录类型作为父记录。例如，`Monoid<A>` 通过 `parent.op` 使用 `Semigroup<A>` 的运算，单位元及其左右单位律由 `Monoid<A>` 声明。
+#### 继承成员与父记录
+
+普通接口可在冒号后指定一个或多个已检查的记录类型作为父记录。`Monoid<A>` 继承 `Semigroup<A>` 的运算和结合律。声明单位律时可以直接写 `op`。
 
 ```lym source=../../tests/fixtures/proofs/formalization/provider/algebra/Monoid.lymx
 universe u
@@ -209,14 +213,20 @@ public interface Semigroup<A: Type u> {
 
 public interface Monoid<A: Type u>: Semigroup<A> {
     context val identity: A
-    theorem leftUnit(value: A): parent.op(identity, value) == value
-    theorem rightUnit(value: A): parent.op(value, identity) == value
+    theorem leftUnit(value: A): op(identity, value) == value
+    theorem rightUnit(value: A): op(value, identity) == value
 }
 ```
 
-单个未命名的父记录对应第一个字段 `context val parent`。`.parent` 读取构造时传入的记录，可以访问它的运算和规律，也可将它显式传给其他函数及 `withContext`。
+接口体内先查找局部绑定和本接口中已声明的成员，再查找继承成员，最后才考虑同名的全局声明。接口外用接收者访问成员。例如，给定 `m: Monoid<A>`，可以用 `m.op(x, y)` 调用运算，用 `m.op` 传递这个函数，也可以用 `m.associativity(x, y, z)` 取得结合律的证明。
 
-多个父记录逐个用 `as` 指定角色名。父记录按声明顺序占据开头的字段，后面的类型和规律可以引用前面的角色。若只指定一个父记录，也可用 `as` 给它命名。角色名与其他字段名不得重复。每个字段使用实际传入的值，两个角色的类型相同并不要求它们取值相同。
+单个未命名的直接父记录对应构造器的第一个字段 `super`。接口体内用 `super`，接口外用 `m.super` 读取构造时传入的整个 `Semigroup<A>`。`m.super.op(x, y)` 显式选择父记录上的运算。编译器不生成 `parent` 别名。`context val parent` 仍可声明同名的普通字段。
+
+多个父记录逐个用 `as` 指定角色名。单个父记录也可命名。具名父记录只用角色名读取，角色名与其他字段名不得重复。父记录按声明顺序占据构造器开头的字段，后面的类型和规律可以引用前面的角色。两个角色的类型相同也可以取不同的值。
+
+成员查找沿可见的父角色递归进行。每条路径在当前记录找到该成员后即停止向上查找。路径长度不影响选择。只有候选指向同一字段声明且该字段的接收者定义相等时，才合并为一个成员。否则诊断列出冲突路径。例如，`addition` 和 `multiplication` 都是幺半群父角色时，若两个接收者定义不等，就要写 `s.addition.op` 或 `s.multiplication.op`。普通值字段不参与继承查找。
+
+#### 共享父记录
 
 [环的声明](../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx)把取负运算及逆元律放在第二个父记录中。类型参数 `base` 指定这些规律使用哪个幺半群。
 
@@ -229,22 +239,24 @@ public interface Inverses<A: Type u, base: Monoid<A>> {
 ```
 
 ```lym source=../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx
-public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.parent> as additive {}
+public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.addition> as additive {}
 ```
 
-构造 `Ring.mk<A>(s, inverseLaws(g))` 时，`g.parent` 必须和 `s.parent` 定义相等。若还须借助一条命题等式，调用方需要先显式搬运相应证据。两个角色各自存储完整字典时，编译器不会按同名字段推断共享关系。 [客户示例](../../tests/fixtures/proofs/polynomial/client/Ring.lymx)
+构造 `Ring.mk<A>(s, inverseLaws(g))` 时，加法群的父记录 `g.super` 必须和半环的加法记录 `s.addition` 定义相等。若还须借助一条命题等式，调用方需要先显式搬运相应证据。两个角色各自存储完整字典时，编译器不会按同名字段推断共享关系。 [客户示例](../../tests/fixtures/proofs/polynomial/client/Ring.lymx)
 
-查找省略的 `context` 参数时，可以沿可见的父角色连续投影。下例从 `r` 取得 `r.semiring.parent`。半环另有一个同型的普通字段 `multiplication`，它不会自动参与。需要乘法时可直接写 `withUnit(r.semiring.multiplication, x)`。
+[预期类型已确定](16-elaboration.md#1621-隐式参数与受控转换)时，普通实参、结果和依赖类型中的索引都可以直接给出子记录。查找省略的 `context` 参数时，编译器还需要先选出提供记录的词法候选。下例从 `r` 取得 `r.semiring.addition`。这里半环的 `multiplication` 是同型的普通字段，不参与父投影。需要乘法时可直接写 `withUnit(r.semiring.multiplication, x)`。
 
 ```lym source=../../tests/fixtures/proofs/polynomial/client/Ring.lymx
 public fun inherited<A: Type u>(r: Ring<A>, x: A): A #transparent =
     withContext(r) { withUnit(x) }
 
 public theorem inheritedParent<A: Type u>(r: Ring<A>, x: A):
-    inherited(r, x) == withUnit(asAddGroup(r).parent, x) by proof { @exact(refl) }
+    inherited(r, x) == withUnit(asAddGroup(r).super, x) by proof { @exact(refl) }
 ```
 
-每一步都使用实际接收者，其类型可以依赖同一接收者的早先字段。普通字段即使取名 `parent` 也不产生父角色。同一层的所有父路径同级，较短的路径没有优先权。结果定义相等时合并，冲突时诊断列出来源及路径。[跨包回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)
+每一步都使用实际接收者，其类型可以依赖同一接收者的早先字段。同一词法层的所有父路径同级，较短的路径没有优先权。结果定义相等时合并，冲突时诊断列出来源及路径。[跨包回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)
+
+#### 对象构造
 
 `object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明，已经初始化的 `context val` 也为后续成员提供词法候选。`.mk` 按同一字段顺序构造字典。
 
@@ -294,8 +306,8 @@ public fun run(x: Nat): Nat #transparent {
 例如，下列[半环与加法群的投影函数](../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx)都能提供所需的加法幺半群。
 
 ```lym source=../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx
-public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
-public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.parent
+public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.addition
+public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.super
 ```
 
 [构造规则回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)把 `r` 保存在普通字段里，在同一层显式启用 `unwrap`、`ringSemiring`、`ringGroup`、`semiringAddition` 和 `groupAddition`。从 `unwrap` 的结果构造的两条加法路径定义相等，可以合并。若将 `groupAddition` 改为 `semiringProduct`，则报出两条不同路径。同层直接提供的值优先于规则，内层可用的规则优先于外层直接值。只有缺少匹配结果或前提时，才继续尝试其他规则或外层。

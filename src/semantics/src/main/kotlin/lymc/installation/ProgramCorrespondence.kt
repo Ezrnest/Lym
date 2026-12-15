@@ -574,7 +574,7 @@ private fun checkProgramValueBody(
                     reject("checked body changes the type index used as data")
                 }
                 val type = kernel.infer(scope.context, term)
-                if (kernel.isProposition(scope.context, type) || kernel.whnf(scope.context, type) is LymTerm.Sort) {
+                if (kernel.isErasedRuntimeBinding(scope.context, type)) {
                     reject("SIR type index used as data does not have a data type")
                 }
                 indexUses.add(value)

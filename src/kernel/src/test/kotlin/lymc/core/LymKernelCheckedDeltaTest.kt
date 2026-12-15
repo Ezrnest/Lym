@@ -9,6 +9,33 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class LymKernelCheckedDeltaTest {
+    @Test fun sourceImplementationOnlyReopensItsCheckedReachableDefinitionsOnAFork() {
+        val helper = LName("source.helper")
+        val caller = LName("source.caller")
+        val unrelated = LName("source.unrelated")
+        val imported = LName("dependency.hidden")
+        val bool = CorePrelude.boolType()
+        val yes = CorePrelude.trueValue()
+        fun source(): LymKernel = kernelWithTestData().also { kernel ->
+            kernel.checkDeclaration(UncheckedDeclaration(imported, bool, yes))
+            kernel.checkDeclaration(UncheckedDeclaration(unrelated, bool, yes))
+            kernel.checkDeclaration(UncheckedDeclaration(helper, bool, LymTerm.Const(imported)))
+            kernel.checkDeclaration(UncheckedDeclaration(caller, bool, LymTerm.Const(helper)))
+            kernel.finishModule(listOf(caller, helper, unrelated, imported), emptyList(), emptySequence())
+        }
+        val kernel = source()
+        val implementation = kernel.sourceCoreImplementation(caller) { it in setOf(caller, helper, unrelated) }
+        assertEquals(setOf(caller, helper), implementation.declarations.keys)
+        assertTrue(imported in implementation.externalReferences)
+        val queries = kernel.typeQueries().implementationQueries(implementation)
+        assertEquals(LymTerm.Const(imported), queries.whnf(CoreContext.empty, LymTerm.Const(caller)))
+        assertEquals(LymTerm.Const(unrelated), queries.whnf(CoreContext.empty, LymTerm.Const(unrelated)))
+        assertFalse(kernel.hasVisibleEquation(caller))
+        assertFalse(kernel.hasVisibleEquation(helper))
+        assertFailsWith<CoreKernelException> { source().typeQueries().implementationQueries(implementation) }
+        assertFailsWith<CoreKernelException> { kernel.sourceCoreImplementation(imported) { it != imported } }
+    }
+
     @Test fun deltaCountsSharedLeavesOnceAcrossTypeAndBody() {
         val kernel = kernelWithTestData()
         val name = LName("delta.identity")

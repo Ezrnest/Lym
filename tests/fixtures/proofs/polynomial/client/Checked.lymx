@@ -6,10 +6,10 @@ import algebra.*
 universe u
 
 public theorem checkedSquare<A: Type u>(s: CommSemiring<A>, x: A, y: A):
-    s.parent.multiplication.op(s.parent.parent.op(x, y), s.parent.parent.op(x, y)) ==
-        s.parent.parent.op(
-            s.parent.parent.op(s.parent.multiplication.op(x, x), s.parent.multiplication.op(x, y)),
-            s.parent.parent.op(s.parent.multiplication.op(x, y), s.parent.multiplication.op(y, y))) by proof {
+    s.multiplication.op(s.op(x, y), s.op(x, y)) ==
+        s.op(
+            s.op(s.multiplication.op(x, x), s.multiplication.op(x, y)),
+            s.op(s.multiplication.op(x, y), s.multiplication.op(y, y))) by proof {
     @exact({
         val a = normalFactor(s, 0, x)
         val b = normalFactor(s, 1, y)

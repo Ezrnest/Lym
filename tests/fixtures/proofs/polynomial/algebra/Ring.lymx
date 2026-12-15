@@ -12,25 +12,25 @@ public interface Monoid<A: Type u> {
     theorem assoc(x: A, y: A, z: A): op(op(x, y), z) == op(x, op(y, z))
 }
 
-public interface Semiring<A: Type u>: Monoid<A> {
+public interface Semiring<A: Type u>: Monoid<A> as addition {
     context val multiplication: Monoid<A>
-    theorem addComm(x: A, y: A): parent.op(x, y) == parent.op(y, x)
-    theorem zeroMul(x: A): multiplication.op(parent.identity, x) == parent.identity
-    theorem mulZero(x: A): multiplication.op(x, parent.identity) == parent.identity
-    theorem leftDistrib(x: A, y: A, z: A): multiplication.op(x, parent.op(y, z)) ==
-        parent.op(multiplication.op(x, y), multiplication.op(x, z))
-    theorem rightDistrib(x: A, y: A, z: A): multiplication.op(parent.op(x, y), z) ==
-        parent.op(multiplication.op(x, z), multiplication.op(y, z))
+    theorem addComm(x: A, y: A): addition.op(x, y) == addition.op(y, x)
+    theorem zeroMul(x: A): multiplication.op(addition.identity, x) == addition.identity
+    theorem mulZero(x: A): multiplication.op(x, addition.identity) == addition.identity
+    theorem leftDistrib(x: A, y: A, z: A): multiplication.op(x, addition.op(y, z)) ==
+        addition.op(multiplication.op(x, y), multiplication.op(x, z))
+    theorem rightDistrib(x: A, y: A, z: A): multiplication.op(addition.op(x, y), z) ==
+        addition.op(multiplication.op(x, z), multiplication.op(y, z))
 }
 
 public interface CommSemiring<A: Type u>: Semiring<A> {
-    theorem mulComm(x: A, y: A): parent.multiplication.op(x, y) == parent.multiplication.op(y, x)
+    theorem mulComm(x: A, y: A): multiplication.op(x, y) == multiplication.op(y, x)
 }
 
 public interface AddGroup<A: Type u>: Monoid<A> {
     fun neg(x: A): A
-    theorem leftInverse(x: A): parent.op(neg(x), x) == parent.identity
-    theorem rightInverse(x: A): parent.op(x, neg(x)) == parent.identity
+    theorem leftInverse(x: A): op(neg(x), x) == identity
+    theorem rightInverse(x: A): op(x, neg(x)) == identity
 }
 
 public interface Inverses<A: Type u, base: Monoid<A>> {
@@ -40,15 +40,15 @@ public interface Inverses<A: Type u, base: Monoid<A>> {
 }
 
 // The second parent depends on the first parent's actual addition, including its zero.
-public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.parent> as additive {}
+public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.addition> as additive {}
 
-public fun inverseLaws<A: Type u>(g: AddGroup<A>): Inverses<A, g.parent> #transparent =
-    Inverses.mk<A, g.parent>(g.neg, g.leftInverse, g.rightInverse)
+public fun inverseLaws<A: Type u>(g: AddGroup<A>): Inverses<A, g.super> #transparent =
+    Inverses.mk<A, g.super>(g.neg, g.leftInverse, g.rightInverse)
 
 public fun asSemiring<A: Type u>(r: Ring<A>): Semiring<A> #transparent = r.semiring
 
 public fun asAddGroup<A: Type u>(r: Ring<A>): AddGroup<A> #transparent =
-    AddGroup.mk<A>(r.semiring.parent, r.additive.neg, r.additive.leftInverse, r.additive.rightInverse)
+    AddGroup.mk<A>(r.semiring.addition, r.additive.neg, r.additive.leftInverse, r.additive.rightInverse)
 
 public fun combine<A: Type u>(m: Monoid<A>)(left: A, right: A): A #transparent =
     m.op(left, right)
@@ -63,19 +63,19 @@ public theorem unitLaw<A: Type u>(m: Monoid<A>, x: A): withUnit(m, x) == x by pr
 public fun square<A: Type u>(s: Semiring<A>, x: A): A #transparent = s.multiplication.op(x, x)
 
 public theorem squareSum<A: Type u>(s: CommSemiring<A>, x: A, y: A):
-    square(s.parent, s.parent.parent.op(x, y)) ==
-        s.parent.parent.op(
-            s.parent.parent.op(square(s.parent, x), s.parent.multiplication.op(x, y)),
-            s.parent.parent.op(s.parent.multiplication.op(x, y), square(s.parent, y))) by proof {
-    @rewrite(s.parent.rightDistrib(x, y, s.parent.parent.op(x, y)))
-    @rewrite(s.parent.leftDistrib(x, x, y))
-    @rewrite(s.parent.leftDistrib(y, x, y))
+    square<A>(s, s.addition.op(x, y)) ==
+        s.addition.op(
+            s.addition.op(square<A>(s, x), s.multiplication.op(x, y)),
+            s.addition.op(s.multiplication.op(x, y), square<A>(s, y))) by proof {
+    @rewrite(s.rightDistrib(x, y, s.addition.op(x, y)))
+    @rewrite(s.leftDistrib(x, x, y))
+    @rewrite(s.leftDistrib(y, x, y))
     @rewrite(s.mulComm(y, x))
     @exact(refl)
 }
 
 public fun ringSemiring<A: Type u>(context r: Ring<A>): Semiring<A> #transparent = asSemiring(r)
 public fun ringGroup<A: Type u>(context r: Ring<A>): AddGroup<A> #transparent = asAddGroup(r)
-public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
-public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.parent
+public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.addition
+public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.super
 public fun semiringProduct<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.multiplication

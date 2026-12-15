@@ -29,7 +29,7 @@ internal class FixedIndexGuards(
 ) {
     private val arity = written.size + 1
 
-    fun build(scope: CoreContext): List<IndexGuard> = buildList {
+    fun build(scope: CoreContext, fixed: Set<Int> = emptySet()): List<IndexGuard> = buildList {
         var local = scope
         val dependent = mutableListOf<Int>()
         fun bind(guard: IndexGuard) {
@@ -40,7 +40,7 @@ internal class FixedIndexGuards(
             val index = bound(written.size - i + size)
             // A repeated variable imposes equality between its two slots. An
             // independent variable must still range over every constructor.
-            val endpoint = if (original is LymTerm.BVar) {
+            val endpoint = if (original is LymTerm.BVar && i !in fixed) {
                 val prior = (0 until i).firstOrNull { written[it].sameStructure(original) } ?: continue
                 bound(written.size - prior + size)
             } else original.weaken(arity + size)

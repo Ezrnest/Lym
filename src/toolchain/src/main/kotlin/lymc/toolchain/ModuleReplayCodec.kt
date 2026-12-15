@@ -329,7 +329,7 @@ private enum class CandidateTag {
     INDEXED_EFFECT_ACCESS, RANGED_EFFECT_ACCESS,
     PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
     TERMINATING_EFFECT_PROGRAM, QUOTIENT, PROGRAM_VALUE, NOMINAL_REFERENCE_PROTOCOL,
-    MUTUAL_INDUCTIVES, CONTRACTED_LITERALS, BOUNDED_LITERALS, OBSERVED_CLASS, RULE_GROUP,
+    MUTUAL_INDUCTIVES, CONTRACTED_LITERALS, BOUNDED_LITERALS, OBSERVED_CLASS, RULE_GROUP, CONTEXT_THEOREM,
 }
 
 private val effectBodyTags = setOf(CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS,
@@ -412,8 +412,9 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate, proofs: MutableL
             optional(value.callSignature, ::callableSignature)
         }
         is DeclarationCandidate.Theorem -> {
-            writeByte(CandidateTag.THEOREM.ordinal)
+            writeByte(if (value.callSignature == null) CandidateTag.THEOREM.ordinal else CandidateTag.CONTEXT_THEOREM.ordinal)
             declaration(value.declaration, proofs)
+            value.callSignature?.let(::callableSignature)
         }
         is DeclarationCandidate.RuleGroup -> {
             writeByte(CandidateTag.RULE_GROUP.ordinal)
@@ -539,6 +540,7 @@ private fun ReplayReader.candidate(proofs: ((LName) -> LymTerm?)?): DeclarationC
             DeclarationCandidate.Definition(declaration, exported, equation, alias, signature)
         }
         CandidateTag.THEOREM -> DeclarationCandidate.Theorem(declaration(proofs), exported)
+        CandidateTag.CONTEXT_THEOREM -> DeclarationCandidate.Theorem(declaration(proofs), exported, callableSignature())
         CandidateTag.RULE_GROUP -> DeclarationCandidate.RuleGroup(name(), values(::name), exported)
         CandidateTag.QUOTIENT -> DeclarationCandidate.Quotient(declaration(), exported)
         CandidateTag.INDUCTIVE -> inductiveCandidate(exported)

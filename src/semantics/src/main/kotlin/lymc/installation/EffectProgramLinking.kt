@@ -99,7 +99,7 @@ internal class EffectDispatchImage(
         val preparedCallbacks = mutableMapOf<EffectCallInstance, CallbackFactoryRow>()
         fun callbackTypes(program: CheckedEffectProgram, dependencies: List<EffectNamedRow>): Map<EffectCallInstance, LymTerm> {
             if (program.calls.callbackBindings.isEmpty()) return emptyMap()
-            val named = dependencies.associateBy { it.program.sir.name }
+            val named = dependencies.associateBy { it.program.name }
             return program.calls.callbackBindings.mapValues { (instance, callback) ->
                 val target = instance.target
                 if (instance.typeArguments.isNotEmpty()) {
@@ -487,7 +487,7 @@ internal class EffectDispatchImage(
     private fun capturedFactoryAccessLaw(row: BoundMethodRow, base: LymTerm): LymTerm {
         val method = row.method
         val access = row.program.dataAccess ?: reject("bound target '${row.name}' needs its checked access certificate")
-        if (access.linked != null || access.virtualAdmissions.isNotEmpty()) {
+        if (access !is CheckedEffectAccess.Worker || access.linked != null || access.virtualAdmissions.isNotEmpty()) {
             reject("bound target '${row.name}' needs leaf access evidence")
         }
         val boundary = access.policy.boundary
@@ -584,7 +584,7 @@ internal class EffectDispatchImage(
         val environment = EffectCallOperands.argumentType(fields)
         val family = sir.arguments.resultFamily(sir.returnType, ::accessor)
         val parameter = family.domain
-        val owner = preludeText(sir.name.value)
+        val owner = preludeText(program.name.value)
         val signature = computation("Signature.intro", parameter, family)
         val specification = computation("CodeSpec.intro", environment, LymTerm.Lam(environment, signature))
         val captures = EffectCallOperands.unpack(fields, bound(0), ::accessor)
@@ -640,7 +640,7 @@ internal class EffectDispatchImage(
                 val prefix = workerPrefix(sir, exterior, captures + localLoops)
                 val adapter = LymTerm.Lam(environment, LymTerm.Lam(signature.argument,
                     applyWorker(sir, prefix.map { it.weaken(1) } + inputs)))
-                val owner = preludeText(sir.name.value)
+                val owner = preludeText(program.name.value)
                 val member = linking("RecursiveMember.intro", system, error, environment, owner,
                     signature.argument, signature.family, adapter)
                 val code = linking("memberCode", system, error, environment, member)
@@ -727,7 +727,7 @@ internal class EffectLinkBody(
         issuedRows.mapValues { (_, issued) -> issued.value.instantiateArguments(replies.take(issued.depth)) }
 
     fun targetSlots(required: List<LName>): List<Int> {
-        val rows = calls.associateBy { it.program.sir.name }
+        val rows = calls.associateBy { it.program.name }
         return required.map { rows.getValue(it).index }
     }
 

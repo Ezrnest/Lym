@@ -73,7 +73,9 @@ public import lym.math.nat.*
 
 在定义所在的文件内可以展开函数体。另一个文件中的调用者可以使用函数类型、契约和公开定理，包括同包调用者。仅在签名写明 `#transparent` 时，调用者才能在证明或依赖类型转换中展开函数体。可展开函数须为纯、终止且不抛出异常的函数。`.lymx` 默认提供这三项保证，公开其定义体仍需显式写出 `#transparent`。
 
-顶层 `val` 也可按此规则发布。普通值允许调用方按类型读取；需要在其他文件的证明中使用具体取值时，声明如 `public val unitFlag: Bool #transparent = true`。私有的数学辅助定义可以供公开等式展开，仍限于原文件按名字访问。
+顶层 `val` 也可按此规则发布。普通值允许调用方按类型读取。需要在其他文件的证明中使用具体取值时，可声明 `public val unitFlag: Bool #transparent = true`。私有的数学辅助定义可以供公开等式展开，仍限于原文件按名字访问。
+
+类型实参和定理陈述也可以用点号读取导入值的字段。例如 [`Natural.next(n)`](../../src/toolchain/src/test/kotlin/lymc/toolchain/TopLevelValueTest.kt) 直接调用从父接口继承的方法。首段若有局部绑定，按该绑定读取。否则优先查找完整的可见限定名，再尝试以较短的可见值名称为起点逐段读取字段。
 
 ```lym
 public fun model(flag: Bool): Bool #total #transparent = !flag

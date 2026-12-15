@@ -15,8 +15,10 @@ internal sealed interface JvmFunctionSlot {
 class JvmProgram internal constructor(
     roots: List<Int>, slots: Map<Int, JvmFunctionSlot>, layouts: List<JvmNominalLayout> = emptyList(),
     nominalTemplates: List<JvmNominalClassTemplate> = emptyList(),
+    superExports: Set<Int> = emptySet(),
 ) {
     val roots: List<Int> = java.util.List.copyOf(roots)
+    internal val superExports: Set<Int> = java.util.Set.copyOf(superExports)
     internal val slots: Map<Int, JvmFunctionSlot> = java.util.Collections.unmodifiableMap(slots.toSortedMap().mapValues { (_, value) ->
         when (val slot: JvmFunctionSlot = value) {
             is JvmFunctionSlot.PureImport ->
@@ -32,13 +34,29 @@ class JvmProgram internal constructor(
         layout.virtualSlots.mapNotNull { it.worker }
     })
 
+    /** A super call and the ordinary virtual entry share one implementation. Only a directly called
+     * virtual body needs its own static method; the instance method then forwards the same receiver. */
+    internal val directVirtualWorkers: Set<Int> = if (virtualWorkers.isEmpty()) emptySet() else {
+        val virtualByMethod = virtualWorkers.associateBy { localAt(it).method }
+        buildSet {
+            addAll(this@JvmProgram.superExports)
+            for (slot in this@JvmProgram.slots.values) {
+                val function = (slot as? JvmFunctionSlot.Local)?.body ?: continue
+                for (block in function.blocks) for (instruction in block.instructions) {
+                    if (instruction is JvmEffectInstruction.Call) virtualByMethod[instruction.method]?.let(::add)
+                }
+            }
+        }
+    }
+
     internal fun staticWorkers(): Sequence<Pair<Int, JvmFunction>> = slots.asSequence().mapNotNull { (index, slot) ->
-        (slot as? JvmFunctionSlot.Local)?.body?.takeUnless { index in virtualWorkers }?.let { index to it }
+        if (index in virtualWorkers && index !in directVirtualWorkers) null
+        else (slot as? JvmFunctionSlot.Local)?.body?.let { index to it }
     }
 
     internal fun staticCalleesOf(mir: MirProgram, workers: List<Int>): List<JvmPhysicalMethodSignature> =
-        mir.directCalleesOf(workers).mapNotNull { index ->
-            (slots[index] as? JvmFunctionSlot.Local)?.body?.takeUnless { index in virtualWorkers }?.physicalSignature()
+        (mir.directCalleesOf(workers) + workers.filter { it in directVirtualWorkers }).mapNotNull { index ->
+            (slots[index] as? JvmFunctionSlot.Local)?.body?.physicalSignature()
         }
 
     constructor(functions: List<JvmFunction>, externals: List<JvmMethodSignature> = emptyList()) : this(

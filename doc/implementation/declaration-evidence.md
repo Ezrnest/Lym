@@ -34,8 +34,8 @@ constant/function/axiom 条目不会变成成功证据，同名旧声明也不�
 归纳类型的 family、constructor、recursor，以及 record 的投影都保留实际生成结果。
 生成的 `#ensures` theorem 和接口访问函数列在所属 source 记录中。
 
-接口的实际字段和访问函数全部通过后记为 `CHECKED_DEFINITION`。单个未命名的父字段叫 `parent`，
-多个父字段分别按角色名记录，后一个父记录的类型可以依赖已检查的前一个值。接口定理字段及其访问函数也记为
+接口的实际字段和访问函数全部通过后记为 `CHECKED_DEFINITION`。单个未命名的父字段叫 `super`，
+具名父字段分别按角色名记录，后一个父记录的类型可以依赖已检查的前一个值。接口定理字段及其访问函数也记为
 `CHECKED_DEFINITION`，对象的实际证明经检查后才记录为 `VERIFIED_THEOREM`。见[接口规律](checked-interface-laws.md)。
 多个父记录缺少角色名、接口成员带默认实现、没有任何字段的接口和没有显式目标接口类型的对象均报错。失败处理记为
 `FAILED`，尚未进入处理的声明为 `NOT_BRIDGED`。
@@ -97,8 +97,12 @@ formal function/context value 子记录展示该成员对应的真实产物；�
 
 公开子类的父类初始化方程在接口中只保留签名。需要这类布局的工作体随附件提交子类的原始构造参数及其依赖。复核时按顺序重建父类初始化方程，公开部分与原接口逐项比较，构造时传给父类的实参还须与实现摘要一致。[异常子类回归](../roadmap/v0.1.1/acceptance.md#递归的异常出口和处理器)
 
+[互递归读写证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupAccess.kt)与完成证明共用登记顺序、调用句柄、度量及严格下降证据。只有需要跨成员证明的范围进入同时归纳命题。每条边先按被调成员选出假设，代入实参和静态前提，再核对读、写范围。附件保存各成员的归纳步，接收方重新建立整个归纳和每个入口的结论。链接按实际登记表提供全组选择证明，未参与范围证明的成员也须在原位。
+
 互递归的交付单位与登记单位相同。只要到达一个成员，整个组都要按原顺序登记，包括没有直接调用边的成员。实现摘要同时记录组边界和成员次序。复核复用[源模块回放](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt)的组安装路径，逐条核验调用、对应的证明和实际实参。未声明终止的组仍可发散。`#nothrow` 仅约束异常出口。[回归](../roadmap/v0.1.1/acceptance.md#互递归登记与终止证据)覆盖多成员正常退出证明、带度量的自递归和双向严格下降。
 
 [下降子句](../../src/semantics/src/main/kotlin/lymc/sir/EffectRecursionOrder.kt)在[重放编码](../../src/toolchain/src/main/kotlin/lymc/toolchain/ReplaySirCodec.kt)中用 0 表示未指定，用 1 加一个核心项表示自然数度量，用 2 加形参位置、闭合关系和入口见证表示关系下降。复核器在原参数和静态前提的作用域中[检查见证](../../src/semantics/src/main/kotlin/lymc/installation/WorkerInduction.kt)，即使没有递归边也要通过。每个调用点另按解出的实参验证下降。完成证明和访问证明使用同一形参投影和顺序。访问证明的[归纳步骤](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx) `linkedRankedWorkerAccessStep` 以任意上界为参数。调用时按被调成员的实参取得更小的归纳结论，再用登记的工作体选择证明把工作体的访问界转给实际调用。它约束任意有限前缀，不需要先假设调用返回。
+
+[登记调用的访问证明](../../src/semantics/src/main/kotlin/lymc/installation/EffectCallAccessProof.kt)先分别绑定工作体的各个实参和前提，再绑定入口冻结的字段选择值。只有进入实际调用才打包实参。因此[独立入口](../../src/semantics/src/main/kotlin/lymc/installation/EffectLinkContracts.kt)与普通调用都按原顺序逐项应用该证明。无参入口也无需额外传入空包。见[多实参、静态前提和冻结选择值回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectAccessTest.kt)。
 
 跨成员组的 `termination` 附件携带每个工作体的归纳步骤。安装时的[整组归纳](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredWorkerGroup.kt)固定同一组调用句柄、代码表和注册表。每个成员的工作体按自身引用的顺序取用句柄，选择证明始终按声明顺序排列。[完成条件](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)另外指定各成员的入口和退出谓词。对每个上界 `n`，归纳命题是所有成员在严格小于 `n` 的实参上调用完成的合取。自然数组按[阶段秩](../../prelude/lym/math/nat/recursion/Phase.lymx)比较，关系组按成员各自的参数位置取值，并按同一闭合关系比较。[`linkedRankedWorkerStep`](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) 按本次调用时的注册表查找已选工作体，用实际入口堆证据和更小的整组结论执行该成员的步骤。各成员可有不同的参数包和依赖结果。核验器用 `wellFoundedRec` 重新构造整组证明。每个成员的入口要提供实际秩及其可达性见证，自然数秩的见证来自 `natAccessibility`。最后的 `$termination` 定理保留工作体选择和入口条件，不再假定递归调用完成。每个步骤、整组证明和各成员结论都须经 kernel 检查，任一失败则整组不能安装。

@@ -514,7 +514,7 @@ private fun DataInputStream.readQuery(): BindingQuery = when (readCount(3)) {
 }
 
 internal object ProofGroupReplayCodec {
-    private const val formatVersion = 12
+    private const val formatVersion = 13
 
     fun encode(groups: List<ProofGroupReplay>): ByteArray {
         val steps = ModuleReplayCodec.encodeLocal(groups.map { it.step })

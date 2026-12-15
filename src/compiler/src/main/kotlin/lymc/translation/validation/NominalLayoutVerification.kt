@@ -1,6 +1,7 @@
 package lymc.translation.validation
 
 import lymc.installation.CheckedEffectExecutionEntry
+import lymc.installation.CheckedRuntimeVirtualMember
 import lymc.installation.RuntimeNominalArgumentStorage
 import lymc.installation.RuntimeNominalClassTemplate
 import lymc.installation.RuntimeNominalType
@@ -31,7 +32,7 @@ internal fun checkNominalLayout(
     initial: RuntimeNominalType,
     layouts: Map<MirNominalType, MirNominalLayout>,
     checked: MutableMap<MirNominalType, RuntimeNominalType>,
-    followVirtual: ((Int, CheckedEffectExecutionEntry) -> Unit)? = null,
+    followVirtual: ((Int, CheckedEffectExecutionEntry, CheckedRuntimeVirtualMember) -> Unit)? = null,
     reject: (String) -> Nothing,
 ) {
     val pending = ArrayDeque(listOf(initial))
@@ -86,7 +87,7 @@ internal fun checkNominalLayout(
             } else {
                 val index = actual.worker ?: reject("missing worker for virtual slot '${member.slot}'")
                 val follow = followVirtual ?: reject("runtime layout for '${source.name}' needs checked virtual dispatch")
-                follow(index, worker)
+                follow(index, worker, member)
             }
         }
         val usesParentConstructor = source.parent != null && exceptionMessage == null

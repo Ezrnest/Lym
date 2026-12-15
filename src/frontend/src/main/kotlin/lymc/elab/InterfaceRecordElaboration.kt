@@ -67,6 +67,9 @@ internal fun elaborateInterfaceRecord(
             if (parent.role == null) throw LogicDiagnostic(parent.span, "multiple interface parents require an explicit 'as' role for each parent")
         }
     }
+    for (parent in declaration.parents) {
+        if (parent.role == "super") throw LogicDiagnostic(parent.span, "'super' is reserved for an anonymous parent")
+    }
     val members = declaration.recordMembers()
     if (members.isEmpty()) throw LogicDiagnostic(declaration.span, "interface must declare checked members")
     val parameters = terms.bind(LogicScope(), declaration.typeParams, emptyList(), interfaceParameters = true)
@@ -115,6 +118,9 @@ internal fun elaborateInterfaceRecord(
             }
             is UnsupportedFormalMember -> throw LogicDiagnostic(member.span, "unsupported interface member")
         }
+        if (field == "super" && slot >= declaration.parents.size) {
+            throw LogicDiagnostic(member.span, "'super' is reserved for an anonymous parent")
+        }
         if (field == "mk" || field == "rec" || !names.add(field)) {
             throw LogicDiagnostic(member.span, "interface member '$field' conflicts with another member")
         }
@@ -122,6 +128,9 @@ internal fun elaborateInterfaceRecord(
             ?: throw LogicDiagnostic(member.span, "interface member '$field' requires a checked type")
         universe = CoreLevel.Max(universe, sort.level).normalize()
         scope = scope.extend(field, fieldType, isContext = member is FormalContextValMember)
+        if (slot < declaration.parents.size) {
+            scope = scope.copy(interfaceParents = parameters.bindings.size until scope.bindings.size)
+        }
     }
     val universes = terms.usedUniverses()
     val family = LymTerm.Const(name, universes.map(::universeParam))

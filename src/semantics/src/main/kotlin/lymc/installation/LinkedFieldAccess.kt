@@ -44,7 +44,8 @@ internal class LinkedAccessPost(entry: HeapFacts, val proof: LymTerm) {
 }
 
 internal class RecursiveAccessHypothesis(
-    val target: LName, val policy: CheckedAccessPolicy, val slot: Int, val typeSlots: List<Int>,
+    val policy: CheckedAccessPolicy, val typeSlots: List<Int>, val depth: Int, val prior: LymTerm,
+    val decrease: (CheckedRecursiveDescent) -> LymTerm = CheckedRecursiveDescent::proof,
 )
 
 /** Shared by the standalone access proof and call-site frame proofs.
@@ -113,14 +114,14 @@ internal class LinkedFieldAccess private constructor(
     private val qualifierKeys: Set<LymTerm>,
     val context: CoreContext,
     private val callbacks: Map<Int, CallbackAccess>,
-    private val recursive: RecursiveAccessHypothesis? = null,
+    private val recursive: Map<LName, RecursiveAccessHypothesis> = emptyMap(),
 ) {
     private val rank = registry.rank
 
     fun observesQualifier(key: LymTerm): Boolean = key in qualifierKeys
 
-    fun underInduction(hypothesis: RecursiveAccessHypothesis): LinkedFieldAccess =
-        LinkedFieldAccess(calls, requirements, registry, accessor, qualifierKeys, context, callbacks, hypothesis)
+    fun underInduction(hypotheses: Map<LName, RecursiveAccessHypothesis>): LinkedFieldAccess =
+        LinkedFieldAccess(calls, requirements, registry, accessor, qualifierKeys, context, callbacks, hypotheses)
 
     fun parametersAt(scope: CoreContext, operands: List<LymTerm>): List<LymTerm> =
         operands.take(3) + listOf(registry.tableAt(scope), registry.baseAt(scope))
@@ -192,14 +193,15 @@ internal class LinkedFieldAccess private constructor(
                 accessAtCall(computation, terms, law)
             }
         } else if (invocation is EffectProofInvocation.Recursive) {
-            val hypothesis = recursive?.takeIf { it.target == invocation.target }
+            val hypothesis = recursive[invocation.target]
                 ?: throw CoreKernelException("recursive call to '${invocation.target}' needs an access induction premise")
             val descent = invocation.descent
                 ?: throw CoreKernelException("recursive call to '${invocation.target}' needs checked descent for its access premise")
             val typeArguments = hypothesis.typeSlots.map(scope::termAt)
-            instantiateCallAccess(kernel, scope, system, hypothesis.target, hypothesis.policy, invocation.actualArguments,
+            instantiateCallAccess(kernel, scope, system, invocation.target, hypothesis.policy, invocation.actualArguments,
                 typeArguments, emptyMap(), registry.universe, heapFacts, reads, writes, facts) { _, terms ->
-                val law = LymTerm.App(LymTerm.App(scope.termAt(hypothesis.slot), invocation.argument), descent.proof)
+                val prior = hypothesis.prior.weaken(scope.size - hypothesis.depth)
+                val law = LymTerm.App(LymTerm.App(prior, invocation.argument), hypothesis.decrease(descent))
                 accessAtCall(computation, terms, law)
             }
         } else if (selected != null) {
@@ -211,7 +213,7 @@ internal class LinkedFieldAccess private constructor(
                     accessAtCall(program, terms, frozen.fold(atEntry, LymTerm::App))
                 } else {
                     val access = checkNotNull((selected.callee as? CheckedEffectProgram)?.dataAccess)
-                    check(access.linked == null) { "a checked factory targets a leaf method" }
+                    check(access is CheckedEffectAccess.Worker && access.linked == null) { "a checked factory targets a leaf method" }
                     val certificate = applyConstant(access.theorem, emptyList(), selected.workerArguments + frozen)
                     linkPortableWorkerAccess(rank, callParameters, program, terms, certificate, frozen.isNotEmpty())
                 }

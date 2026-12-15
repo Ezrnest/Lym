@@ -23,6 +23,9 @@ internal class ContextParentTest : ReplayCacheFixture() {
             Child.mk<Nat>(Wrapper.mk<Nat>(Tag.mk<Nat>(5), Tag.mk<Nat>(8)))
     """.trimIndent()
 
+    private val namedBase = base.replace(": Tag<A> {", ": Tag<A> as primary {")
+    private val fieldBase = base.replace(": Tag<A> {", " { context val primary: Tag<A>")
+
     private fun publish(): LogicLibraryInput {
         val file = source("api/Tags.lymx", base)
         val library = root.resolve("tags.lymlib")
@@ -47,12 +50,33 @@ internal class ContextParentTest : ReplayCacheFixture() {
                 session.check(listOf(path), roots).selectExport("client.choice").owner.replay(LName("client.choice"))
             }
             val outer = "import api.Child.chosen as first"
-            val inner = "import api.Wrapper.parent as second"
+            val inner = "import api.Wrapper.super as second"
             check("$outer\n$inner")
             for (imports in listOf("", inner, outer, "$outer\nimport api.Wrapper.other as second")) {
                 assertContains(assertFailsWith<LogicDiagnostic> { check(imports) }.message.orEmpty(), "missing lexical context")
             }
             check("import api.*")
+        }
+    }
+
+    @Test fun implicitReadsAndArgumentsRespectTheVisibilityOfEveryPublishedEdge() {
+        val input = publish()
+        val path = source("client/Read.lymx", "")
+        clientSession(listOf(input)).use { session ->
+            val imports = listOf("api.Child.chosen", "api.Wrapper.super", "api.Tag.key")
+            fun check(names: List<String>, expression: String) {
+                val visible = names.joinToString("\n") { "import $it" }
+                path.writeText("package client\nimport api.fetch\nimport api.read\n$visible\n" +
+                    "public theorem projected(): $expression == 5 by proof { @exact(refl) }")
+                session.check(listOf(path), roots).selectExport("client.projected").owner.replay(LName("client.projected"))
+            }
+            for (expression in listOf("fetch().key", "read(fetch())")) {
+                check(imports, expression)
+                for (missing in imports.take(if (expression == "fetch().key") 3 else 2)) {
+                    assertFailsWith<LogicDiagnostic> { check(imports - missing, expression) }
+                }
+                check(imports, expression)
+            }
         }
     }
 
@@ -71,13 +95,13 @@ internal class ContextParentTest : ReplayCacheFixture() {
                 withContext(c, instance fallback, t) { read() }
             public fun built(c: Child<Nat>): Nat #transparent =
                 withContext(c) { withContext(instance other) { read() } }
-            public theorem inner(c: Child<Nat>, t: Tag<Nat>): inherited(t, c) == c.chosen.parent.key by proof { @exact(refl) }
+            public theorem inner(c: Child<Nat>, t: Tag<Nat>): inherited(t, c) == c.key by proof { @exact(refl) }
             public theorem innerExact(c: Child<Nat>, t: Tag<Nat>): exact(t, c) == t.key by proof { @exact(refl) }
             public theorem innerRule(c: Child<Nat>): built(c) == c.chosen.other.key by proof { @exact(refl) }
             public fun explicit(b: Both<Nat>): Nat #transparent = withContext(b) { read(b.direct) }
             public fun merged(c: Child<Nat>): Nat #transparent =
-                withContext(b = Both.mk<Nat>(c.chosen.parent, c)) { read() }
-            public theorem same(c: Child<Nat>): merged(c) == c.chosen.parent.key by proof { @exact(refl) }
+                withContext(b = Both.mk<Nat>(c.chosen.super, c)) { read() }
+            public theorem same(c: Child<Nat>): merged(c) == c.key by proof { @exact(refl) }
         """.trimIndent()
         clientSession(listOf(input)).use { session ->
             fun check(extra: String) {
@@ -92,7 +116,7 @@ internal class ContextParentTest : ReplayCacheFixture() {
                 val failure = assertFailsWith<LogicDiagnostic> {
                     check("public fun conflict(context t: Tag<Nat>, b: Both<Nat>): Nat = withContext($entries) { read() }")
                 }
-                for (part in listOf("ambiguous lexical context", "pair.direct", "pair.deep.chosen.parent")) {
+                for (part in listOf("ambiguous lexical context", "pair.direct", "pair.deep.chosen.super")) {
                     assertContains(failure.message.orEmpty(), part)
                 }
             }
@@ -120,7 +144,7 @@ internal class ContextParentTest : ReplayCacheFixture() {
     }
 
     @Test fun replayDistinguishesAParentFromAnOrdinaryFieldWithTheSameTypeAndName() {
-        val declarations = source("api/Tags.lymx", base)
+        val declarations = source("api/Tags.lymx", namedBase)
         val customer = source("client/Read.lymx", """
             package client
             import api.*
@@ -130,20 +154,21 @@ internal class ContextParentTest : ReplayCacheFixture() {
         fun compileBoth() = compileClient(declarations, customer)
         compileBoth()
         assertEquals(setOf("client", "api"), compileBoth().restoredModules.toSet())
-        declarations.writeText(base.replace(": Tag<A> {", " { context val parent: Tag<A>"))
+        declarations.writeText(fieldBase)
         val failure = assertFailsWith<LogicDiagnostic> { compileBoth() }
         val clean = assertFailsWith<LogicDiagnostic> {
             CompilationSession().use { it.check(listOf(declarations, customer), roots) }
         }
         assertContains(failure.message.orEmpty(), "missing lexical context")
         assertEquals(clean.message, failure.message)
-        declarations.writeText(base)
+        declarations.writeText(namedBase)
         compileBoth().selectExport("client.law").owner.replay(LName("client.law"))
     }
 
     @Test fun aNewParentOutranksTheOldBuilderEvenWhenThePreviousRoleLookupWasEmpty() {
-        val both = base + "\npublic fun second(context w: Wrapper<Nat>): Tag<Nat> #transparent = w.other"
-        val fields = both.replace(": Tag<A> {", " { context val parent: Tag<A>")
+        val builder = "\npublic fun second(context w: Wrapper<Nat>): Tag<Nat> #transparent = w.other"
+        val both = namedBase + builder
+        val fields = fieldBase + builder
         val declarations = source("api/Tags.lymx", fields)
         val customer = source("client/Read.lymx", """
             package client
@@ -189,7 +214,7 @@ internal class ContextParentTest : ReplayCacheFixture() {
             check(32)
             val error = assertFailsWith<LogicDiagnostic> { check(33) }
             assertContains(error.message.orEmpty(), "budget exhausted (parent depth 32)")
-            assertContains(error.message.orEmpty(), "start.parent")
+            assertContains(error.message.orEmpty(), "start.super")
         }
     }
 
@@ -203,7 +228,7 @@ internal class ContextParentTest : ReplayCacheFixture() {
             val target = file.declarations.flatten().single { it.sourceSpelling == invalid }
             val declarations = file.declarations.map { slot -> slot.map { symbol ->
                 when {
-                    symbol.name == LName("api.Wrapper.parent") -> symbol.copy(sourceShape = null)
+                    symbol.name == LName("api.Wrapper.super") -> symbol.copy(sourceShape = null)
                     symbol === target -> symbol.copy(sourceShape = DeclarationShape.Parent)
                     else -> symbol
                 }

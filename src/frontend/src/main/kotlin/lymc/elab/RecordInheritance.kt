@@ -1,0 +1,160 @@
+package lymc.elab
+
+import lymc.core.CoreTypeQueries
+import lymc.core.LName
+import lymc.core.LRecordClass
+import lymc.core.LymTerm
+import lymc.frontend.SourceSpan
+import lymc.sir.RecordFieldBinding
+
+internal const val MAX_SEARCH_DEPTH = 32
+internal const val MAX_SEARCH_ATTEMPTS = 256
+
+/**
+ * Visit only declared, visible parent edges. The next telescope is instantiated at the
+ * actual projected value: later roles may be indexed by earlier ones. A match stops one
+ * branch, never its siblings. The caller budgets each edge and owns the resulting evidence.
+ */
+internal fun <T> walkRecordParents(
+    kernel: CoreTypeQueries, scope: LogicScope, root: T, rootType: LymTerm,
+    parents: (LRecordClass) -> List<RecordFieldBinding>, term: (T) -> LymTerm,
+    project: (T, ResolvedProjection, Int) -> T, accept: (T, LymTerm) -> Boolean,
+) {
+    fun visit(receiver: T, type: LymTerm, depth: Int) {
+        val (head, arguments) = familyApplication(type)
+        val record = head?.let { kernel.environment.lookupInductive(it.name) as? LRecordClass } ?: return
+        for (binding in parents(record)) {
+            val child = project(receiver, ResolvedProjection(binding, head.levels, arguments), depth)
+            val actual = kernel.infer(scope.context, term(child))
+            if (!accept(child, actual)) visit(child, kernel.whnf(scope.context, actual), depth + 1)
+        }
+    }
+    visit(root, rootType, 0)
+}
+
+/** A checked path is lowered in the same order for proofs and executable expressions. */
+internal class RecordPath(val term: LymTerm, val steps: List<ResolvedProjection> = emptyList()) {
+    fun project(step: ResolvedProjection) = RecordPath(step.apply(term), steps + step)
+    fun programValue(value: PureValue): PureValue =
+        PureValue(steps.fold(value.sir) { receiver, step -> step.lower(receiver) }, term)
+}
+
+/** Member lookup and expected-type projection never introduce other lexical dictionaries. */
+internal class RecordInheritance(
+    private val kernel: CoreTypeQueries,
+    private val parents: (LRecordClass, SourceSpan) -> List<RecordFieldBinding>,
+    private val direct: (LymTerm, String, SourceSpan) -> ResolvedProjection?,
+    private val observe: (String, SourceSpan, ResolvedProjection) -> Unit,
+) {
+    private class Candidate(val path: RecordPath, val type: LymTerm, val member: ResolvedProjection?, val origin: String) {
+        fun spelling(): String = (listOf(origin) + path.steps.map { it.field.projection.value.substringAfterLast('.') } +
+            listOfNotNull(member?.field?.projection?.value?.substringAfterLast('.'))).filter { it.isNotEmpty() }.joinToString(".")
+    }
+
+    private inner class Search(val scope: LogicScope, val span: SourceSpan, val description: String) {
+        private val matches = mutableListOf<Candidate>()
+        private var remaining = MAX_SEARCH_ATTEMPTS
+
+        private fun descend(value: LymTerm, type: LymTerm, accept: (RecordPath, LymTerm) -> Boolean) {
+            walkRecordParents(kernel, scope, RecordPath(value), type, { parents(it, span) }, RecordPath::term,
+                { path, edge, depth ->
+                    if (depth >= MAX_SEARCH_DEPTH || --remaining < 0) {
+                        throw IncompleteInstanceSearch(span, "budget", "parent search budget exhausted for $description")
+                    }
+                    path.project(edge)
+                }, accept)
+        }
+
+        fun members(value: LymTerm, type: LymTerm, name: String, origin: String = "") {
+            fun accept(path: RecordPath, actual: LymTerm): Boolean {
+                val field = direct(kernel.whnf(scope.context, actual), name, span) ?: return false
+                matches.add(Candidate(path, actual, field, origin))
+                return true
+            }
+            // In an interface telescope each earlier role is already a parent.
+            if (origin.isNotEmpty() && accept(RecordPath(value), type)) return
+            descend(value, type, ::accept)
+        }
+
+        fun views(value: LymTerm, owner: LName, target: LymTerm?) {
+            val type = kernel.whnf(scope.context, kernel.infer(scope.context, value))
+            if (familyApplication(type).first?.name == owner) return
+            descend(value, type) { path, actual ->
+                val found = if (target == null) familyApplication(kernel.whnf(scope.context, actual)).first?.name == owner
+                    else kernel.isTypeDefEq(scope.context, actual, target)
+                if (found) matches.add(Candidate(path, actual, null, ""))
+                found
+            }
+        }
+
+        fun commonType(): LymTerm? {
+            val first = matches.firstOrNull()?.type ?: return null
+            return first.takeIf { matches.all { kernel.isTypeDefEq(scope.context, first, it.type) } }
+        }
+
+        fun result(): RecordPath? {
+            val first = matches.firstOrNull() ?: return null
+            // Compare owners, not proofs (proof irrelevance) or just the common result type.
+            fun sameOwner(other: Candidate): Boolean =
+                other.member?.field?.projection == first.member?.field?.projection &&
+                    kernel.isTypeDefEq(scope.context, first.type, other.type) &&
+                    kernel.isDefEq(scope.context, first.type, first.path.term, other.path.term)
+            if (matches.drop(1).any { !sameOwner(it) }) {
+                throw AmbiguousInheritance(span, "ambiguous $description via " + matches.joinToString { it.spelling() })
+            }
+            val field = first.member ?: return first.path
+            observe(field.field.projection.value.substringAfterLast('.'), span, field)
+            return first.path.project(field)
+        }
+    }
+
+    fun member(scope: LogicScope, value: LymTerm, type: LymTerm, name: String, span: SourceSpan): RecordPath? {
+        direct(type, name, span)?.let {
+            observe(name, span, it)
+            return RecordPath(value).project(it)
+        }
+        // An explicit super always names an immediate anonymous parent.
+        if (name == "super") return null
+        val search = Search(scope, span, "inherited member '$name'")
+        search.members(value, type, name)
+        return search.result()
+    }
+
+    fun implicitMember(scope: LogicScope, name: String, span: SourceSpan): LymTerm? {
+        val roots = scope.interfaceParents ?: return null
+        if (name == "super") return null
+        val search = Search(scope, span, "inherited member '$name'")
+        for (slot in roots) {
+            val value = scope.valueAt(slot)
+            val type = kernel.whnf(scope.context, kernel.infer(scope.context, value))
+            search.members(value, type, name, checkNotNull(scope.bindings[slot].nameHint))
+        }
+        return search.result()?.term
+    }
+
+    private fun recordOwner(type: LymTerm): LName? {
+        val owner = familyApplication(type).first?.name ?: return null
+        return owner.takeIf { kernel.environment.lookupInductive(it) is LRecordClass }
+    }
+
+    /** Infer a carrier from an unambiguous parent family. Do not select any *value* here:
+     * after specialization the actual operand still has to pass full dependent view lookup. */
+    fun inputHint(scope: LogicScope, name: String, formal: LymTerm, span: SourceSpan): LymTerm? {
+        val owner = recordOwner(formal) ?: return null
+        val value = scope.local(name) ?: return null
+        val search = Search(scope, span, "parent '$owner'")
+        search.views(value, owner, null)
+        return search.commonType()
+    }
+
+    fun view(scope: LogicScope, value: LymTerm, expected: LymTerm?, span: SourceSpan): RecordPath? {
+        if (expected == null || expected is LymTerm.Sort || expected is LymTerm.Pi) return null
+        val target = kernel.whnf(scope.context, expected)
+        val owner = recordOwner(target) ?: return null
+        val search = Search(scope, span, "parent '$owner'")
+        search.views(value, owner, target)
+        return search.result()
+    }
+}
+
+internal class AmbiguousInheritance(span: SourceSpan, message: String) : LogicDiagnostic(span, message)

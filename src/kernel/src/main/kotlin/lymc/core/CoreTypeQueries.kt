@@ -8,6 +8,9 @@ class CoreTypeQueries internal constructor(private val kernel: LymKernel) {
 
     fun whnf(context: CoreContext, term: LymTerm): LymTerm = kernel.whnf(context, term)
 
+    /** Substitute the initial let telescope without unfolding the resulting head. */
+    fun reduceHeadLets(term: LymTerm.Let): LymTerm = kernel.reduceHeadLets(term)
+
     fun hasVisibleEquation(name: LName): Boolean = kernel.hasVisibleEquation(name)
 
     fun implementationQueries(implementation: CheckedCoreImplementation): CoreTypeQueries =

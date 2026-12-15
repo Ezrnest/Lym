@@ -172,7 +172,13 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 [跨库回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt)只为上表的 `algebra.monoidFold` 签发一个泛型 JVM 入口。客户分别构造自然数加法、自然数乘法和布尔列表拼接的幺半群。父记录保留二元运算，外层保留单位元，三条定律均擦除。客户先用 `refl` 核对一个具体输入，再用独立接口编译，移走客户和提供方源码及薄接口后链接。输入 `(2, true)` 得到 `([5, 6, 0, 1], [true, false, true])`，输入 `(0, false)` 得到 `([3, 0, 0, 1], [false, false, true])`，其中后两个自然数是两种空折叠的结果。
 
-一次外部兼容性试验使用 LymStdlib `a98184f` 的六份代数源码及列表算法。原始源码的 `fun <A> name` 被现行语法拒绝。在临时目录调整泛型与接收者、参数分组和运算符声明，推广结构层级并补齐半环定律后，用 `publish-jvm --stdlib-source` 选择 `lym.math.algebra.fold.monoidFold`。冷查 4.94 秒，宿主编译 1.18 秒，整次发布 6.34 秒。客户通过项目清单选定临时扩展，重用折叠拼接律和分配律，用本地全函数构造实例。检查 1.10 秒，编译链接 2.70 秒，启动 0.47 秒，输出 `(5, 6)`，公理摘要为空。此项仅记录迁移试验，原始版本仍须在独立仓库完成源码迁移。
+一次外部兼容性试验使用 LymStdlib `a98184f` 的六份代数源码及列表算法。原始源码的 `fun <A> name` 被现行语法拒绝。在临时目录调整泛型与接收者、参数分组和运算符声明，推广结构层级并补齐半环定律后，用 `publish-jvm --stdlib-source` 选择 `lym.math.algebra.fold.monoidFold`。冷查 4.94 秒，宿主编译 1.18 秒，整次发布 6.34 秒。客户通过项目清单选定临时扩展，重用折叠拼接律和分配律，用本地全函数构造实例。检查 1.10 秒，编译链接 2.70 秒，启动 0.47 秒，输出 `(5, 6)`，公理摘要为空。此项仅记录迁移前的兼容性试验。
+
+### 首批标准库源码
+
+Lym `9199940bd` 与 LymStdlib `a9492fc` 在本地通过 `publish-jvm --stdlib-source` 一同检查 60 份源码，选用 43 个 JVM 入口。源码检查 15.78 秒，宿主编译 2.31 秒，发布命令合计 18.63 秒。独立的 `examples/math` 客户只使用发布目录。项目检查 1.73 秒，接口摘要匹配，公理摘要为空。整数入口编译 3.45 秒，运行 0.11 秒，输出 `[-1, -12, -7, 4, 1]`。错误的多项式交叉项和错误的减法符号均被拒绝。其余入口在各自迁移时分批验证，尚未做本次整版回归。
+
+旧 `lym.proof.plan.intindex` 的 `indexComparisons` 规则组在构造 `ProofAction.solve` 时未能解析，未列入上述 60 份源码。迁移与发行验收仍在进行。
 
 同一份临时标准库由另一个客户用顶层 `val` 构造两种实例，检查、编译链接和启动分别用时 1.16、2.85 和 0.09 秒，也得到 `(5, 6)`，公理摘要为空。仓库内的跨库回归另把 `algebra.NatAddition`、`algebra.NatMultiplication` 和 `algebra.monoidFold` 一同发布。客户只把两种导入的值放入一个私有二元组，通过相应的上下文做两次折叠。输入 3 和 0 分别得到 `(5, 6)` 和 `(2, 0)`。
 
@@ -593,6 +599,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版 `--case relay --case relations --case phases --profile --jobs 3` 共 21.61 秒。移走源码、库及缓存后，13,295 字节的客户附件还缺 `nested.caller` 的实现，补入 88,865 字节的工作体附件后，完整复核用时 1.88 秒，峰值 RSS 476 MiB。未留下公理或不透明依赖。首次、原会话复查、新进程恢复依次为 1,234、2、1,238 毫秒，分别定型 1、0、0 条客户声明。
 
+增加双向读写范围后，同一命令复测用时 29.32 秒。两个成员都声明读两个计数、写两个计数及末次标志，`standby` 未声明范围。移走源码、库及缓存后，13,554 字节的客户附件加上 110,137 字节的工作体附件在 1.97 秒内通过完整复核，无公理和未决依赖。漏列对方的读或写、删去被调成员的范围、重新编码后用另一成员的归纳步替换读写证明均被拒绝。[链接测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectAccessTest.kt)从构建快照恢复，另核验[自然数同度量前向调用](../../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)的两个入口及依赖返回类型。
+
 两条边中任一条保留原距离、把旧游标的可达性见证用于新游标、传入假前提或仅给备用成员换用自然数度量都被拒绝。[重放回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)也检查改用不同的载体或关系、重新编码后换掉下降参数位置和备用成员的入口见证。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)对距离 0、1、2、5、10、23 检查两个计数、返回值和读回的标志。距离 5 时为 `((3, 3), (false, false))`，距离 10 时为 `((6, 5), (true, true))`。这些是给定输入的执行观察，客户定理未断言计数公式。
 
 ### 递归的异常出口和处理器
@@ -735,6 +743,8 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 | `Ring.semiring` 和 `Semiring.parent` | 1 | 2 | 0 | 0 | 1 | 994 | 2 | 962 |
 | 两个包的全部公开声明 | 1 | 3 | 0 | 0 | 1 | 999 | 2 | 967 |
 | 仅扩大为 `coefficients.*` | 5 | 0 | 12 | 4 | 6 | 989 | 2 | 960 |
+
+表中保留验收时的导入名 `Semiring.parent`。当前[查找脚本](../../../tools/check_structure_proofs.py)使用具名父角色 `Semiring.addition`。
 
 最小导入时，半环与加法群两条路径的最终结果定义相等。导入 `coefficients.product` 不改变候选，显式再启用它则有三个结果、两个不同的字典，调用报告歧义。撤回这次修改，查找记录逐项恢复。开放完整父路径后不再尝试构造函数。这是单次小样本，检查总耗时还包括安装依赖等工作，不能据此比较查找算法的速度。
 

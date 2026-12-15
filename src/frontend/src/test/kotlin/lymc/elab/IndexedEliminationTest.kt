@@ -23,6 +23,38 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class IndexedEliminationTest {
+    @Test fun anIndexSharingAParameterKeepsLaterValuesAtTheirWrittenCarrier() {
+        val family = """
+            package lym.core
+            universe u
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Tag: Type { case off: Tag; case on: Tag }
+            public inductive class Same<A: Sort u, x: A, B: Sort u, y: B>: Prop {
+                case witness: Same<A, x, A, x>
+            }
+        """.trimIndent()
+        check(family + "\n" + """
+            public theorem equal<A: Sort u>(x: A, y: A, h: Same<A, x, A, y>): x == y by proof {
+                when (h) { case Same.witness => @assumption() }
+            }
+            public theorem concrete(x: Tag, y: Tag, h: Same<Tag, x, Tag, y>): x == y by proof {
+                @induct(h) { case Same.witness => @assumption() }
+            }
+            public theorem variable<A: Sort u, B: Sort u>(x: A, y: B, h: Same<A, x, B, y>): A == B by proof {
+                when (h) { case Same.witness => @exact(refl) }
+            }
+        """.trimIndent())
+        val bad = family + "\n" + """
+            public theorem other<A: Sort u>(x: A, y: A, z: A, h: Same<A, x, A, y>): x == z by proof {
+                when (h) { case Same.witness => @assumption() }
+            }
+        """.trimIndent()
+        assertFailsWith<LogicDiagnostic> { check(bad) }
+    }
+
     @Test
     fun explicitStructuralUniversesMatchTheFinalDeclarationUniverseOrder() {
         fun install(recursiveCall: String): List<Int> {

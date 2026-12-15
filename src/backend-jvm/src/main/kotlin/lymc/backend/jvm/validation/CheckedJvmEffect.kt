@@ -69,6 +69,7 @@ internal class CheckedJvmEffect private constructor(
             externals: Map<String, JvmPhysicalMethodSignature> = emptyMap(),
         ): CheckedJvmEffect {
             input.requireApplicationEntry()
+            require(target.superExports.isEmpty()) { "an application cannot export parent implementations" }
             verifyProgram(input.program, input.pureBodies, target, config, externals)
             checkSharedNominalFields(input.program, config, target.importIndices())
             val entry = input.entry
@@ -83,8 +84,11 @@ internal class CheckedJvmEffect private constructor(
             externals: Map<String, JvmPhysicalMethodSignature> = emptyMap(),
         ): CheckedJvmEffect {
             input.requireLibraryEntry()
+            require(input.superImplementations.keys.containsAll(target.superExports)) {
+                "direct virtual exports require checked public superclass methods"
+            }
             verifyProgram(input.program, input.pureBodies, target, config, externals)
-            checkSharedNominalFields(input.program, config, target.importIndices() + target.roots, input.publicClasses)
+            checkSharedNominalFields(input.program, config, target.importIndices() + target.roots + target.superExports, input.publicClasses)
             return CheckedJvmEffect(input, target, applicationSignature = null)
         }
 
@@ -107,6 +111,7 @@ internal class CheckedJvmEffect private constructor(
             }
             val linkage = config.linkage(program, program.roots, externals)
             checkJvmLinkage(target, linkage, pureBodies)
+            require(target.superExports == linkage.superExports) { "changed JVM parent implementation exports" }
             val pureIndices = mutableListOf<Int>()
             val pureCallTargets = mutableSetOf<Int>()
             for (index in linkage.locals) {

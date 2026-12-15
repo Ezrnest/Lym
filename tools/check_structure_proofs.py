@@ -99,7 +99,7 @@ def context_case(checker, record, *, profile=False):
                 return roots[0], counts
 
             first = "import algebra.Ring.semiring"
-            chain = first + "\nimport algebra.Semiring.parent"
+            chain = first + "\nimport algebra.Semiring.addition"
             # Every premise has one visible binding. Count those inspections separately from
             # parent traversals, registered rules, attempted builders and unmerged candidates.
             extra = "import coefficients.*"
@@ -116,7 +116,7 @@ def context_case(checker, record, *, profile=False):
                 if tuple(counts.values()) != expected:
                     raise RuntimeError(f"wrong search work at {stage}: {counts}")
                 if stage in ("twoRoles", "all"):
-                    if root["result"] != "parent" or root["choices"] != ["root.semiring.parent"]:
+                    if root["result"] != "parent" or root["choices"] != ["root.semiring.addition"]:
                         raise RuntimeError(f"did not use the inherited monoid at {stage}: {root}")
                 else:
                     left = "algebra.ringSemiring(root)" if stage in ("narrow", "inactive") else "root.semiring"

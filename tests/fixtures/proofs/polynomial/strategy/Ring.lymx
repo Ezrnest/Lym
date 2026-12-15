@@ -37,8 +37,8 @@ private fun same(x: ProofRef, y: ProofRef, next: Bool -> Step): Step =
 private inductive class Operations(kit: ProofRef, zero: ProofRef, one: ProofRef, plus: ProofRef, times: ProofRef): Type
 
 private fun operations(kit: ProofRef, next: Operations -> Step): Step =
-    field(kit, "semiring", { s -> field(s, "parent", { parent ->
-        field(parent, "parent", { add -> field(parent, "multiplication", { mul ->
+    field(kit, "semiring", { s -> field(s, "super", { semiring ->
+        field(semiring, "addition", { add -> field(semiring, "multiplication", { mul ->
             field(add, "identity", { zero -> field(mul, "identity", { one ->
                 field(add, "op", { plus -> field(mul, "op", { times ->
                     next(Operations(kit, zero, one, plus, times))

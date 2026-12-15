@@ -574,6 +574,7 @@ internal fun checkEffectProgramCorrespondence(
     stableFieldAt: StableFieldResolver = { _, _, _ -> null },
     nominalUpcast: NominalUpcastResolver = { _, _, _ -> null },
     referenceIdentity: lymc.sir.ReferenceIdentityResolver = { _, _, _ -> null },
+    superTargets: Map<LName, Boolean> = emptyMap(),
     virtualCalls: Map<SirEffectTerminator.InvokeVirtual, VirtualEffectCall> = emptyMap(),
     virtualBindings: Map<SirEffectTerminator.BindMethod, VirtualEffectCall> = emptyMap(),
     virtualBySlot: Map<LName, VirtualEffectCall> = emptyMap(),
@@ -2051,6 +2052,20 @@ internal fun checkEffectProgramCorrespondence(
                     val protection = if (peer == null) callee?.contract?.access?.noEscape else peerProtection[end.target]
                     publication.invoke(scope, end.target, operands, protection.orEmpty(), ::authoredParameter)
                 }
+                if (end is SirEffectTerminator.Invoke && end.target in superTargets) {
+                    // Only the lexical parent method was admitted. Recheck the operand independently of the
+                    // frontend: a same-typed alias of some other object cannot bypass its virtual dispatch.
+                    val local = end.arguments.firstOrNull() as? SirValue.Local
+                        ?: reject("super call to '${end.target}' needs the current receiver")
+                    val slot = coreSlot(local.index)
+                    val initializer = evaluatedLocals[slot]?.initializer?.weaken(scopeSize - slot)
+                    val self = bound(scopeSize - 1 - firstAuthoredValueSlot)
+                    val targetType = kernel.infer(scope, decoded.values.first())
+                    val view = nominalUpcast(scope, kernel.infer(scope, self), targetType)
+                    if (view == null || initializer != view.apply(self)) {
+                        reject("super call to '${end.target}' must use the parent view of this")
+                    }
+                }
                 val callInstance = (end as? SirEffectTerminator.Invoke)?.instance ?: EffectCallInstance(virtual?.slot ?: end.target)
                 val target = RuntimeGuardCallee.Effect(callInstance)
                 val authoredArguments = when {
@@ -2061,15 +2076,21 @@ internal fun checkEffectProgramCorrespondence(
                     else -> null
                 }
                 val declaredObservations = authoredArguments?.entryObservations.orEmpty()
-                if (virtual?.checksEntryRequirements == true) {
-                    val actual = (listOf(virtual.entryReceiver(checkNotNull(receiver))) + decoded.values).toMutableList()
-                    for (premise in virtual.sourceArguments.requirements) {
+                fun checkEntryPremises(entry: EffectArgumentTelescope, values: List<LymTerm>) {
+                    val actual = values.toMutableList()
+                    for (premise in entry.requirements) {
                         val proposition = premise.proposition.instantiateArguments(actual)
                         val proof = facts.firstOrNull { kernel.isTypeDefEq(scope, it.proposition, proposition) }?.proof
-                            ?: reject("cannot prove requires ${virtual.target} for its actual receiver and arguments")
+                            ?: reject("cannot prove requires ${end.target} for its actual receiver and arguments")
                         kernel.checkTerm(scope, proof, proposition)
                         actual.add(proof)
                     }
+                }
+                if (virtual?.checksEntryRequirements == true) {
+                    checkEntryPremises(virtual.sourceArguments, listOf(virtual.entryReceiver(checkNotNull(receiver))) + decoded.values)
+                } else if (end is SirEffectTerminator.Invoke && superTargets[end.target] == true) {
+                    val signed = callees.getValue(end.target).instantiate(end.instance.typeArguments, end.instance.universeArguments)
+                    checkEntryPremises(signed.weakenAmbient(scopeSize - typeScope).arguments, decoded.values)
                 }
                 val entryReads = checkEntry(target, declaredObservations, decoded.observations, end.arguments,
                     receiverOperand, receiver)

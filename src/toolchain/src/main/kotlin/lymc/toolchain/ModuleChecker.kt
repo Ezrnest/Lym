@@ -1340,6 +1340,7 @@ private fun InstallationTransaction.elaborateSource(
     virtualNominalMember = { owner, spelling -> queryVirtualNominalMember(owner, spelling) != null },
     virtualEffectCall = ::queryVirtualEffectCall,
     nominalWorker = member?.workerName,
+    superMethod = member?.let { it::querySuperMethod },
     inheritedVirtualArguments = member?.inheritedVirtualArguments,
     checksInheritedVirtualEntry = member?.checksInheritedVirtualEntry == true,
     nominalStableField = member?.let { it::queryStableField } ?: ::queryStableField,
@@ -1384,7 +1385,7 @@ private fun DeclarationCandidate.EffectProgram.normalExitProofSearch() =
 internal fun InstallationTransaction.installCandidate(item: DeclarationCandidate, quotientDeclaredHere: Boolean = false) {
     when (item) {
         is DeclarationCandidate.Definition -> define(item.declaration, item.exported, item.exportEquation, item.typeAlias, item.callSignature)
-        is DeclarationCandidate.Theorem -> theorem(item.declaration, item.exported)
+        is DeclarationCandidate.Theorem -> theorem(item.declaration, item.exported, item.callSignature)
         is DeclarationCandidate.RuleGroup -> ruleGroup(item.name, item.members, item.exported)
         is DeclarationCandidate.Quotient -> {
             if (!quotientDeclaredHere) {

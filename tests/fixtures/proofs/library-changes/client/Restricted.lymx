@@ -10,5 +10,5 @@ universe u
 public theorem restricted<A: Type u, H: A -> Prop>(
     g: AddGroup<A>, c: Closed<A, g, H>, x: Subtype<A, H>):
     withContext(g, c, instance subgroupGroup, instance groupAddition) { withUnit(x) } == x by proof {
-    @exact(unitLaw(subgroupGroup(g, c.law).parent, x))
+    @exact(unitLaw(subgroupGroup(g, c.law).super, x))
 }

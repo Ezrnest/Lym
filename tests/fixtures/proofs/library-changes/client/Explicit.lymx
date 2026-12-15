@@ -5,4 +5,4 @@ import algebra.*
 universe u
 
 public theorem explicit<A: Type u>(context r: Ring<A>, x: A):
-    withUnit(r.semiring.parent, x) == x by proof { @exact(unitLaw(r.semiring.parent, x)) }
+    withUnit(r.semiring.addition, x) == x by proof { @exact(unitLaw(r.semiring.addition, x)) }

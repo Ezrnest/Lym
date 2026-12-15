@@ -10,21 +10,21 @@ public inductive class Normal<A: Type u, s: CommSemiring<A>>(
 ): Type u
 
 public ghost fun normalZero<A: Type u>(s: CommSemiring<A>): Normal<A, s> #transparent =
-    Normal<A, s>(s.parent.parent.identity, List.nil<Product<A>>, eqRefl(s.parent.parent.identity))
+    Normal<A, s>(s.identity, List.nil<Product<A>>, eqRefl(s.identity))
 
 public ghost fun normalOne<A: Type u>(s: CommSemiring<A>): Normal<A, s> #transparent =
-    Normal<A, s>(s.parent.multiplication.identity, [List.nil<Factor<A>>],
-        s.parent.parent.rightUnit(s.parent.multiplication.identity))
+    Normal<A, s>(s.multiplication.identity, [List.nil<Factor<A>>],
+        s.rightUnit(s.multiplication.identity))
 
 public ghost fun normalFactor<A: Type u>(s: CommSemiring<A>, rank: Nat, x: A): Normal<A, s> #transparent =
     Normal<A, s>(x, [[Factor<A>(rank, x)]],
-        eqTrans(s.parent.parent.op(s.parent.multiplication.op(x, s.parent.multiplication.identity), s.parent.parent.identity),
-            s.parent.multiplication.op(x, s.parent.multiplication.identity), x,
-            s.parent.parent.rightUnit(s.parent.multiplication.op(x, s.parent.multiplication.identity)),
-            s.parent.multiplication.rightUnit(x)))
+        eqTrans(s.op(s.multiplication.op(x, s.multiplication.identity), s.identity),
+            s.multiplication.op(x, s.multiplication.identity), x,
+            s.rightUnit(s.multiplication.op(x, s.multiplication.identity)),
+            s.multiplication.rightUnit(x)))
 
 public theorem normalizedAdd<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>):
-    evaluate(s, sum(x.form, y.form)) == s.parent.parent.op(x.original, y.original) by proof {
+    evaluate(s, sum(x.form, y.form)) == s.op(x.original, y.original) by proof {
     @rewrite(evaluateSum(s, x.form, y.form))
     @rewrite(x.sound)
     @rewrite(y.sound)
@@ -32,7 +32,7 @@ public theorem normalizedAdd<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: 
 }
 
 public theorem normalizedMul<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>):
-    evaluate(s, expand(x.form, y.form)) == s.parent.multiplication.op(x.original, y.original) by proof {
+    evaluate(s, expand(x.form, y.form)) == s.multiplication.op(x.original, y.original) by proof {
     @rewrite(evaluateExpansion(s, x.form, y.form))
     @rewrite(x.sound)
     @rewrite(y.sound)
@@ -40,10 +40,10 @@ public theorem normalizedMul<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: 
 }
 
 public ghost fun normalAdd<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>): Normal<A, s> #transparent =
-    Normal<A, s>(s.parent.parent.op(x.original, y.original), sum(x.form, y.form), normalizedAdd(s, x, y))
+    Normal<A, s>(s.op(x.original, y.original), sum(x.form, y.form), normalizedAdd(s, x, y))
 
 public ghost fun normalMul<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>): Normal<A, s> #transparent =
-    Normal<A, s>(s.parent.multiplication.op(x.original, y.original), expand(x.form, y.form), normalizedMul(s, x, y))
+    Normal<A, s>(s.multiplication.op(x.original, y.original), expand(x.form, y.form), normalizedMul(s, x, y))
 
 public theorem agree<A: Type u>(s: CommSemiring<A>, x: Normal<A, s>, y: Normal<A, s>,
     same: x.form == y.form): x.original == y.original by proof {

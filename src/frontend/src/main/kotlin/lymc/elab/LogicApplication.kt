@@ -26,7 +26,7 @@ internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm
 /** A missing source argument has no builder. Only solved core terms are passed to kernel queries. */
 internal data class LogicArgument(
     val span: SourceSpan, val source: Expr?, val build: ((LymTerm?) -> LymTerm)?,
-    val contextHint: ((LymTerm, TelescopeInference, Int) -> LymTerm?)?,
+    val inputHint: ((LymTerm, TelescopeInference, Int) -> LymTerm?)?,
 ) {
     constructor(span: SourceSpan, source: Expr?, build: ((LymTerm?) -> LymTerm)?) : this(span, source, build, null)
     constructor(span: SourceSpan, build: ((LymTerm?) -> LymTerm)?) : this(span, null, build)
@@ -193,10 +193,10 @@ internal class LogicApplication(
                 val i = it.next()
                 val arg = arguments[i]
                 try {
-                    // A context can determine generic arguments needed by an earlier operand.
-                    // Collect only its type here. Evaluation still follows the written order.
-                    val hint = if (arg.contextHint != null && domain(i) == null) {
-                        arg.contextHint.invoke(kernel.whnf(declarationScopes[i], domains[i]), inference, i)
+                    // A context or an annotated lambda input can determine a missing carrier.
+                    // Collect only type constraints here. Evaluation still follows the written order.
+                    val hint = if (arg.inputHint != null && domain(i) == null) {
+                        arg.inputHint.invoke(kernel.whnf(declarationScopes[i], domains[i]), inference, i)
                             ?.also { constrainType(domains[i], it, i) }
                     } else null
                     if (waitingForOperand) {
@@ -286,14 +286,12 @@ internal class LogicApplication(
         // principal sort is a hint until all family constraints have been seen.
         val known = if (hint && formal.maxUniverseParameterId >= 0 && levels.size < declaration.universeParameters.size) {
             val candidates = inference.argumentSorts()
-            if (candidates.isEmpty()) return null
-            if (levels.isEmpty()) candidates else levels + candidates
+            if (candidates.isEmpty()) levels else if (levels.isEmpty()) candidates else levels + candidates
         } else levels
-        if (formal.maxUniverseParameterId >= 0 && declaration.universeParameters.any { it !in known }) return null
+        if (formal.maxUniverseParameterId >= 0 && known.size < declaration.universeParameters.size &&
+            formal.universeParameterIds().any { it !in known }) return null
         val specialized = formal.instantiateLevels(known)
-        if (formal.maxLooseBVarIndex < 0) return specialized
-        val preceding = (0 until i).map { terms[it] ?: return null }
-        return specialized.instantiateArguments(preceding)
+        return inference.specialize(specialized, i)
     }
 
 }

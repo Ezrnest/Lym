@@ -22,41 +22,41 @@ public theorem selectedFoldResults(): foldChoices == Pair<Nat, Nat>(5, 6) by pro
 
 public theorem inferredUniverse(prefix: List<Nat>, suffix: List<Nat>):
     monoidFold(NatAddition, listAppend(prefix, suffix)) ==
-        NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, suffix)) by proof {
+        NatAddition.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, suffix)) by proof {
     @have(given, (tail: List<Nat>) -> monoidFold(NatAddition, listAppend(prefix, tail)) ==
-        NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, tail))) {
-        @exact(monoidFoldAppend(NatAddition, prefix))
+        NatAddition.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, tail))) {
+        @exact(withContext(NatAddition) { monoidFoldAppend(prefix) })
     }
     @applyTo<List<Nat>>(given, suffix)
 }
 
 public theorem explicitUniverse(prefix: List<Nat>, suffix: List<Nat>):
     monoidFold(NatAddition, listAppend(prefix, suffix)) ==
-        NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, suffix)) by proof {
+        NatAddition.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, suffix)) by proof {
     @have(given, (tail: List<Nat>) -> monoidFold(NatAddition, listAppend(prefix, tail)) ==
-        NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, tail))) {
+        NatAddition.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, tail))) {
         @exact(monoidFoldAppend(NatAddition, prefix))
     }
     @applyTo.{0}<List<Nat>>(given, suffix)
 }
 
-public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, m.identity) == x by proof {
+public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.op(x, m.identity) == x by proof {
     @applyLaw(A, m, "rightUnit", x)
 }
 
-public theorem additionRightUnit(x: Nat): NatAddition.parent.op(x, NatAddition.identity) == x by proof {
+public theorem additionRightUnit(x: Nat): NatAddition.op(x, NatAddition.identity) == x by proof {
     @applyLaw(Nat, NatAddition, "rightUnit", x)
 }
 
-public theorem multiplicationRightUnit(x: Nat): NatMultiplication.parent.op(x, NatMultiplication.identity) == x by proof {
+public theorem multiplicationRightUnit(x: Nat): NatMultiplication.op(x, NatMultiplication.identity) == x by proof {
     @applyLaw(Nat, NatMultiplication, "rightUnit", x)
 }
 
 public theorem groupedAppend<A: Type u>(m: Monoid<A>, xs: List<A>, ys: List<A>):
-    monoidFold(m, listAppend(xs, ys)) == m.parent.op(monoidFold(m, xs), monoidFold(m, ys)) by proof {
+    monoidFold(m, listAppend(xs, ys)) == m.op(monoidFold(m, xs), monoidFold(m, ys)) by proof {
     @fromGroup(foldRules)
 }
 
-public theorem everyRightUnit<A: Type u>(m: Monoid<A>): (x: A) -> m.parent.op(x, m.identity) == x by proof {
+public theorem everyRightUnit<A: Type u>(m: Monoid<A>): (x: A) -> m.op(x, m.identity) == x by proof {
     @abstractLaw(m, "rightUnit")
 }

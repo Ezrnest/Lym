@@ -41,6 +41,7 @@ public inductive class ProofTermQuery: Type {
     case project(receiver: ProofRef, field: String): ProofTermQuery
     case apply(function: ProofRef, arguments: List<ProofRef>): ProofTermQuery
     case natural(value: Nat): ProofTermQuery
+    case zeta(term: ProofRef): ProofTermQuery
 }
 
 // Level handles belong to the same step and binder scope as the inspected term.

@@ -8,14 +8,14 @@ universe u, v
 
 public inductive class GroupHom<A: Type u, B: Type v, g: AddGroup<A>, k: AddGroup<B>>(
     toFun: A -> B,
-    mapZero: toFun(g.parent.identity) == k.parent.identity,
-    mapAdd: (x: A, y: A) -> toFun(g.parent.op(x, y)) == k.parent.op(toFun(x), toFun(y))
+    mapZero: toFun(g.identity) == k.identity,
+    mapAdd: (x: A, y: A) -> toFun(g.op(x, y)) == k.op(toFun(x), toFun(y))
 ): Type max(u, v)
 
 public fun inclusion<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>):
     GroupHom<Subtype<A, H>, A, subgroupGroup(g, c), g> #transparent =
     GroupHom<Subtype<A, H>, A, subgroupGroup(g, c), g>(
-        { x -> x.value }, eqRefl(g.parent.identity), { x, y -> eqRefl(g.parent.op(x.value, y.value)) })
+        { x -> x.value }, eqRefl(g.identity), { x, y -> eqRefl(g.op(x.value, y.value)) })
 
 public fun asFunction<A: Type u, B: Type v, g: AddGroup<A>, k: AddGroup<B>>(
     f: GroupHom<A, B, g, k>): A -> B #transparent = f.toFun
@@ -29,6 +29,6 @@ public fun restrict<A: Type u, B: Type v, H: A -> Prop>(g: AddGroup<A>, k: AddGr
 
 public theorem mapSubAdd<A: Type u, B: Type v, H: A -> Prop>(g: AddGroup<A>, k: AddGroup<B>,
     c: Subgroup<A, g, H>, f: GroupHom<A, B, g, k>, x: Subtype<A, H>, y: Subtype<A, H>):
-    f.toFun(subAdd(g, c, x, y).value) == k.parent.op(f.toFun(x.value), f.toFun(y.value)) by proof {
+    f.toFun(subAdd(g, c, x, y).value) == k.op(f.toFun(x.value), f.toFun(y.value)) by proof {
     @exact(restrict(g, k, c, f).mapAdd(x, y))
 }

@@ -295,6 +295,8 @@ val inc: Nat -> Nat = { x: Nat -> x + 1 }
 
 lambda 的函数体按预期函数类型的值域检查。依赖参数按实际绑定替换，透明函数类型别名可以展开。构造器可据此推断实参。
 
+调用泛型函数时，lambda 开头连续标注的参数也可确定载体。例如 `subst({ t: Int -> t == x }, x, y, path, eqRefl(x))` 中，`t: Int` 确定载体，`subst` 的谓词参数要求值域为 `Prop`，因此 `t == x` 是核心等式。同样的写法传给需要 `Int -> Bool` 的函数时读取可执行比较。[回归示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CheckedComparisonTest.kt)也检查了替换目标写错时的拒绝结果。
+
 ```lym
 import lym.logic.*
 universe u

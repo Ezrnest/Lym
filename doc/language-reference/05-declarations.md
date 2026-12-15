@@ -198,6 +198,8 @@ theorem identity<A: Type>(x: A): x == x by proof { @exact(refl) }
 
 普通 `interface` 声明方法签名、`context val` 值字段与定理字段，也可声明一个或多个父记录。多个父记录逐个用 `as` 命名，后者可以依赖前者。方法按全函数签名检查，不带默认函数体，不声明前提、后置条件、效果或特殊形参。定理字段声明命题，不带默认证明或 `context` 参数。接口可带类型参数，也可在成员类型或命题中引用前序字段。
 
+继承的成员可以直接按名字使用。例如，`Monoid` 继承 `Semigroup` 后，接口内可直接写 `op(x, y)`，接口外可写 `m.op(x, y)`。需要整个父记录时，单个未命名的父记录用 `super` 或 `m.super`，具名父记录用角色名。 [继承成员与父记录](13-formal-declarations.md#继承成员与父记录)
+
 命名 `object` 须指定一个具体的接口类型，并为每个成员提供相应的实现或受检证明。记录层级由实际字段的 `Sort` 决定，下限为 `Type`。派生规律可写成以该接口值为参数的普通定理。 [接口与定理字段](13-formal-declarations.md)
 
 `context` 参数和词法上下文提供编译期的局部实例选择。`withContext` 可在块内增加候选。成员选择和运算符解析须确定唯一候选。 [上下文参数](13-formal-declarations.md#138-context-参数与-lexical-context)

@@ -121,11 +121,13 @@ class SourceTacticTest {
         useInModule.writeText("""
             package strategies
             public theorem internalUse(flag: Bool, given: flag == true): flag == true by proof { @closeWith(given) }
+            public theorem internalStep(flag: Bool, given: flag == true): flag == true by proof { @stepped(given) }
         """.trimIndent())
         val interfaceFile = root.resolve("strategies.lymlib")
         val input = CompilationSession().use { session ->
             val checked = session.check(listOf(provider, useInModule), listOf(producerRoot))
             checked.modules.single().replay(LName("strategies.internalUse"))
+            checked.modules.single().replay(LName("strategies.internalStep"))
             val result = session.publishInterface(listOf(provider, useInModule), listOf(producerRoot), interfaceFile)
             LogicLibraryInput(interfaceFile, result.sha256)
         }
@@ -142,9 +144,7 @@ class SourceTacticTest {
         assertEquals(true, signatures.getValue(LName("strategies.internalUse")).theorem)
         assertEquals(setOf(opaque, stepped), surface.tacticImplementations.keys)
         assertEquals(true, surface.tacticImplementations.getValue(stepped).any { it is CoreInterfaceEntry.Inductives })
-        Files.delete(provider)
         Files.delete(useInModule)
-
         val consumerRoot = root.resolve("consumer")
         val consumer = consumerRoot.resolve("client").createDirectories().resolve("Proof.lymx")
         val client = """
@@ -158,6 +158,26 @@ class SourceTacticTest {
             public theorem steppedUse(flag: Bool, given: flag == true): flag == true by proof { @stepped(given) }
         """.trimIndent()
         consumer.writeText(client)
+        CompilationSession().use { session ->
+            val roots = listOf(producerRoot, consumerRoot)
+            fun check() = session.check(listOf(consumer, provider), roots)
+            val use = LName("client.steppedUse")
+            check().selectExport(use.value).owner.replay(use)
+            consumer.writeText(client.replace("import strategies.opaque", "import strategies.privatePlan"))
+            assertContains(assertFailsWith<LogicDiagnostic> { check() }.message.orEmpty(), "privatePlan")
+            consumer.writeText(client + "\ntheorem leak(g: ProofRef): opaque(g) == ProofPlan.sequence([ProofAction.exact(g)]) by proof { @exact(refl) }")
+            assertContains(assertFailsWith<LogicDiagnostic> { check() }.message.orEmpty(), "type mismatch")
+            consumer.writeText(client)
+            val original = Files.readString(provider)
+            val helper = "private fun privatePlan(given: ProofRef): ProofPlan ="
+            provider.writeText(original.substringBefore(helper) + helper +
+                original.substringAfter(helper).replaceFirst("[ProofAction.exact(given)]", "[ProofAction.intro]"))
+            session.check(listOf(provider), listOf(producerRoot))
+            assertContains(assertFailsWith<LogicDiagnostic> { check() }.message.orEmpty(), "@intro requires")
+            provider.writeText(original)
+            check().selectExport(use.value).owner.replay(use)
+        }
+        Files.delete(provider)
         CompilationSession(listOf(input)).use { session ->
             val checked = session.check(listOf(consumer), listOf(consumerRoot))
             for (name in listOf("client.externalUse", "client.opaqueUse", "client.steppedUse")) {

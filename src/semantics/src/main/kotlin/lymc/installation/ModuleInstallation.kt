@@ -31,6 +31,7 @@ import lymc.core.level
 import lymc.core.max
 import lymc.core.normalize
 import lymc.core.projectCoreImplementation
+import lymc.core.sourceCoreImplementation
 import lymc.core.projectCoreInterface
 import lymc.core.replayTheoremClosure
 import lymc.core.sameStructure
@@ -71,6 +72,7 @@ import lymc.sir.EffectRegionResult
 import lymc.sir.EffectCallSignature
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.NominalMemberKind
+import lymc.sir.NominalSuperMethod
 import lymc.sir.nominalMemberWorker
 import lymc.sir.ExceptionAncestry
 import lymc.sir.NominalAllocationOperand
@@ -209,13 +211,22 @@ private data class EffectCompletionCertificates(
     val points: List<LymTerm>,
 )
 
-internal data class CheckedEffectAccess(
-    val theorem: LName,
-    val policy: CheckedAccessPolicy,
-    val linked: LinkedWorkerRequirements?,
-    val virtualAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
-    val callbackPolicies: Map<Int, CheckedAccessPolicy> = emptyMap(),
-)
+internal sealed interface CheckedEffectAccess {
+    val theorem: LName
+    val policy: CheckedAccessPolicy
+    val virtualAdmissions: List<PublishedVirtualAccessAdmission> get() = emptyList()
+    val callbackPolicies: Map<Int, CheckedAccessPolicy> get() = emptyMap()
+
+    data class Worker(
+        override val theorem: LName, override val policy: CheckedAccessPolicy, val linked: LinkedWorkerRequirements?,
+        override val virtualAdmissions: List<PublishedVirtualAccessAdmission>,
+        override val callbackPolicies: Map<Int, CheckedAccessPolicy>,
+    ) : CheckedEffectAccess
+
+    data class Group(
+        override val theorem: LName, override val policy: CheckedAccessPolicy, val identity: CheckedEffectGroup,
+    ) : CheckedEffectAccess
+}
 
 internal sealed interface CheckedEffectNormal {
     val theorem: LName
@@ -264,9 +275,10 @@ private class PreparedEffectGroup(
 )
 
 /** Local to the atomic recursive declaration. No member can be published before the induction closes. */
-private class PendingMeasuredPeers {
+private class PendingMeasuredPeers(val jointAccess: Set<LName>) {
     val workers = mutableListOf<CheckedLinkedWorkers>()
     val references = measuredGroupReferences.toMutableSet()
+    val policies = linkedMapOf<LName, CheckedAccessPolicy>()
 }
 
 internal sealed interface EffectCallBinding {
@@ -320,6 +332,8 @@ internal class ImportedEffectCall(
 internal class CheckedStaticEffectWorker(val points: CheckedEffectPoints, val proofReferences: Set<LName>)
 
 internal class CheckedEffectProgram(
+    /** Registration and linking use the signed member name. The implementation remains private. */
+    override val name: LName,
     val sir: SirEffectFunction,
     override val sourceInterface: CheckedEffectInterface,
     directTargets: Collection<LName>,
@@ -362,7 +376,6 @@ internal class CheckedEffectProgram(
     override val returnedClosureDepth get() = returnedClosure?.takeIf { it.measuredField == null }?.depth ?: 0
     override val returnedMeasuredField get() = returnedClosure?.measuredField
     override val hasNormalExitProof get() = normalExits != null
-    override val name get() = sir.name
     /** Targets needing their own published capability in this worker's environment. */
     val directTargets: List<LName> = java.util.List.copyOf(directTargets)
     /** Actual group calls, in order of their hidden handles in the checked worker. */
@@ -496,6 +509,15 @@ class CheckedModule private constructor(
             imports.any { it.checked.environment.lookup(coreName) === declaration }) return null
         return CheckedDeclarationEvidence(declaration.name, declaration.kind, declaration.type,
             coreName in certificates, java.util.Set.copyOf(declarationAxioms(name)))
+    }
+
+    /** A theorem's context slots govern source application only. Its proof
+     * stays opaque and there is no corresponding execution entry. */
+    fun theoremSignatureOf(name: LName): CallableSignature? = logicalSignatures[name]?.takeIf {
+        when (checked.environment.lookup(name)?.kind) {
+            LDeclarationKind.CHECKED_THEOREM, LDeclarationKind.IMPORTED_THEOREM -> true
+            else -> false
+        }
     }
 
     fun effectInterfaceOf(name: LName): CheckedEffectInterface? =
@@ -772,7 +794,7 @@ class CheckedModule private constructor(
         roots: List<Pair<CheckedModule, CheckedEffectProgram>>,
     ): Map<LName, CheckedEffectExecutionEntry> {
         val modules = executionModules()
-        val seen = roots.mapTo(mutableSetOf()) { it.second.sir.name }
+        val seen = roots.mapTo(mutableSetOf()) { it.second.name }
         val pending = ArrayDeque<Pair<CheckedModule, EffectCallBinding>>(roots)
         val workers = mutableListOf<CheckedEffectExecutionGraph.Worker>()
         val scopes = mutableMapOf<CheckedModule, Set<LName>>()
@@ -1461,6 +1483,7 @@ class NominalMemberScope internal constructor(
     val workerName: LName,
     val inheritedVirtualArguments: EffectArgumentTelescope?,
     val checksInheritedVirtualEntry: Boolean,
+    private val superMethod: (CoreContext, LymTerm, String) -> NominalSuperMethod?,
     private val fieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
     private val observationAt: (CoreContext, LymTerm, String) -> NominalObservationOperand?,
     private val stableFieldAt: (CoreContext, LymTerm, String) -> NominalStableFieldOperand?,
@@ -1474,6 +1497,11 @@ class NominalMemberScope internal constructor(
     private var active = true
     internal var installed = false
         private set
+
+    fun querySuperMethod(context: CoreContext, receiver: LymTerm, spelling: String): NominalSuperMethod? {
+        check(active) { "inactive nominal member scope" }
+        return superMethod(context, receiver, spelling)
+    }
 
     fun queryField(context: CoreContext, field: NominalFieldName, type: LymTerm): NominalFieldOperand? {
         check(active) { "inactive nominal member scope" }
@@ -1727,6 +1755,10 @@ class InstallationTransaction internal constructor(
         }
         for ((name, signature) in surface.signatures) {
             val declaration = kernel.environment.lookup(name)
+            if (name in imported && declaration?.kind == LDeclarationKind.IMPORTED_THEOREM) {
+                installTheoremSignature(name, declaration.type, signature)
+                continue
+            }
             if (declaration == null || name !in imported ||
                 declaration.kind !in setOf(LDeclarationKind.IMPORTED_DEFINITION, LDeclarationKind.CHECKED_DEFINITION)) {
                 throw CoreKernelException("invalid public callable '$name'")
@@ -1961,7 +1993,9 @@ class InstallationTransaction internal constructor(
 
     fun queryTacticImplementation(name: LName): CheckedCoreImplementation? {
         ensureOpen()
-        return findTacticImplementation(name)
+        val implementation = findTacticImplementation(name) ?: return null
+        // An entry currently being used in its own file has its ordinary equations.
+        return implementation.takeUnless { it.implements(name) && kernel.hasVisibleEquation(name) }
     }
 
     fun queryRuleGroup(name: LName): List<LName>? {
@@ -2033,11 +2067,16 @@ class InstallationTransaction internal constructor(
         return findEffectCall(name)
     }
 
-    private fun findEffectCall(name: LName, forFactory: Boolean = false): EffectCallSignature? {
+    private fun findEffectCall(
+        name: LName, forFactory: Boolean = false, superFrom: CheckedNominalClass? = null,
+    ): EffectCallSignature? {
         val own = findModuleEffectProgram(name)
         val local = own as? CheckedEffectProgram
         val program = own ?: findImportedEffectProgram(name) ?: return null
-        if (program.virtualMethod != null) throw CoreKernelException("virtual member '$name' needs checked receiver dispatch")
+        if (program.virtualMethod != null) {
+            val selected = if (forFactory) null else findNominalMethod(superFrom?.parent, name.value.substringAfterLast('.'))
+            if (selected?.name != name) throw CoreKernelException("virtual member '$name' needs checked receiver dispatch")
+        }
         val source = program.sourceInterface
         val nominalOwner = program.nominalOwner
         val constructorOwner = program.constructorOwner
@@ -2117,6 +2156,31 @@ class InstallationTransaction internal constructor(
         val selected = findNominalMethod(findNominalClass(ownerName), spelling) ?: return null
         if (selected.phase != CallPhase.EFFECTFUL) return null
         return findEffectCall(selected.name)
+    }
+
+    private fun checksSuperEntry(program: EffectCallBinding): Boolean {
+        val slot = program.virtualMethod ?: return false
+        if (program.sourceInterface.arguments.requirements.isEmpty()) return false
+        val owner = checkNotNull(findNominalClass(checkNotNull(program.nominalOwner)))
+        return program.sourceInterface.arguments.requiresVirtualReceiver() || checksInheritedVirtualEntry(owner, slot)
+    }
+
+    private fun superMethod(
+        owner: CheckedNominalClass, context: CoreContext, receiver: LymTerm, spelling: String,
+    ): NominalSuperMethod? {
+        val selected = findNominalMethod(owner.parent, spelling) ?: return null
+        val instance = CheckedNominalInstance.instantiate(kernel, context, owner, receiver) ?: return null
+        val declaringType = instance.ancestry(kernel, context).first { it.layout === selected.owner }.type
+        return when (selected.phase) {
+            CallPhase.PROGRAM -> {
+                checkReference(selected.name)
+                NominalSuperMethod.Pure(declaringType, PureNominalMember(selected.name, selected.owner.typeParameters.size))
+            }
+            CallPhase.EFFECTFUL -> NominalSuperMethod.Effect(declaringType,
+                checkNotNull(findEffectCall(selected.name, superFrom = owner)),
+                checksSuperEntry(checkNotNull(findEffectProgram(selected.name))))
+            else -> error("invalid class method phase")
+        }
     }
 
     fun queryEffectNominalConstructor(ownerName: LName): NominalConstructorCall? {
@@ -3105,8 +3169,14 @@ class InstallationTransaction internal constructor(
         installDefinition(declaration, exported, exportEquation, typeAlias)
         if (signature != null) {
             checkLogicalSignature(declaration, signature)
-            if (exported && exportEquation && signature.tacticReferenceParameters != null) {
-                checkPublicReferences(declaration.name, checkNotNull(declaration.value), component = "tactic equation")
+            if (exported && signature.tacticReferenceParameters != null) {
+                if (exportEquation) {
+                    checkPublicReferences(declaration.name, checkNotNull(declaration.value), component = "tactic equation")
+                } else {
+                    tacticImplementations[declaration.name] = kernel.sourceCoreImplementation(declaration.name) {
+                        it in localNames || it in outer?.localNames.orEmpty()
+                    }
+                }
             }
             logicalSignatures[declaration.name] = signature
         }
@@ -3190,8 +3260,21 @@ class InstallationTransaction internal constructor(
         ruleGroups[name] = ordered
     }
 
-    fun theorem(declaration: UncheckedDeclaration, exported: Boolean = true): Unit =
-        submit { installTheorem(declaration, exported) }
+    fun theorem(
+        declaration: UncheckedDeclaration, exported: Boolean = true, signature: CallableSignature? = null,
+    ): Unit = submit {
+        installTheorem(declaration, exported)
+        if (signature != null) installTheoremSignature(declaration.name, declaration.type, signature)
+    }
+
+    private fun installTheoremSignature(name: LName, type: LymTerm, signature: CallableSignature) {
+        if (signature.phase != CallPhase.LOGIC_ONLY || signature.contextParameters.isEmpty() ||
+            signature.requirements.isNotEmpty() || signature.tacticReferenceParameters != null) {
+            throw CoreKernelException("invalid theorem context signature for '$name'")
+        }
+        kernel.checkCallableTelescope(name, type, signature)
+        logicalSignatures[name] = signature
+    }
 
     internal fun installTheoremEvidence(
         publication: LymKernel, evidence: List<EvidenceDeclaration>, supplied: Set<LName>,
@@ -3451,20 +3534,16 @@ class InstallationTransaction internal constructor(
                     throw CoreKernelException("mutual effect member '${member.sir.name}' needs the same decrease relation and carrier")
                 }
             }
+            val bounded = candidates.filter { it.access?.reads != null || it.access?.modifies != null }.mapTo(hashSetOf()) { it.sir.name }
             val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet(),
-                candidates.associate { it.sir.name to it.access?.noEscape.orEmpty() })
+                candidates.associate { it.sir.name to it.access?.noEscape.orEmpty() }, bounded)
             val proofs = candidates.map { member ->
                 installEffectProgram(member.sir, member.definition, member.exported, member.noThrow, access = member.access,
                     postconditions = member.postconditions, supplied = member.supplied, loopWorkers = member.loopWorkers,
                     preparedGroup = group, terminating = member.terminating)
             }
             val pending = group.measuredPeers ?: return proofs
-            return try {
-                certifyMeasuredPeers(pending, candidates, proofs)
-            } catch (failure: CoreKernelException) {
-                throw CoreKernelException("group at '${candidates.first().sir.name}' could not establish #terminating: ${failure.message}")
-                    .also { it.initCause(failure) }
-            }
+            return certifyMeasuredPeers(pending, candidates, proofs)
         } catch (failure: Throwable) {
             open = false
             throw failure
@@ -3473,6 +3552,7 @@ class InstallationTransaction internal constructor(
 
     private fun prepareEffectGroup(
         functions: List<SirEffectFunction>, normalClaims: Set<LName>, protections: Map<LName, List<Int>>,
+        bounded: Set<LName> = emptySet(),
     ): PreparedEffectGroup {
         val workers = functions.associateBy { it.name }
         if (workers.isEmpty() || workers.size != functions.size) {
@@ -3533,9 +3613,17 @@ class InstallationTransaction internal constructor(
             }
         }
         val joint = functions.first().measure != null && callers.any { (target, sources) -> sources.any { it != target } }
+        val jointAccess = buildSet {
+            for ((target, sources) in callers) for (source in sources) {
+                if (source != target && source in bounded) {
+                    add(source)
+                    if (target in bounded) add(target)
+                }
+            }
+        }
         return PreparedEffectGroup(CheckedEffectGroup(workers.keys.toList()), workers, escaping, normalClaims, protections,
             workers.mapValues { (_, worker) -> checkedCallbackArguments(kernel, worker.arguments) },
-            if (joint) PendingMeasuredPeers() else null)
+            if (joint) PendingMeasuredPeers(jointAccess) else null)
     }
 
     private fun certifyMeasuredPeers(
@@ -3544,23 +3632,46 @@ class InstallationTransaction internal constructor(
         check(pending.workers.map { it.sir.name } == candidates.map { it.sir.name })
         val references = pending.references
         val admissions = NominalCompletionAdmissions(kernel, ::findNominalClass, false, references::add, ::findRecordAccessor)
-        val workers = MeasuredWorkerGroup(pending.workers, effectArgumentAccessor(references))
-        val group = MeasuredGroupCompletion(kernel, workers, admissions) { name ->
-            effectPrograms.getValue(name).sourceInterface.contract
+        fun <T> establish(contract: String, action: () -> T): T = try {
+            action()
+        } catch (failure: CoreKernelException) {
+            throw CoreKernelException("group at '${candidates.first().sir.name}' could not establish $contract: ${failure.message}")
+                .also { it.initCause(failure) }
         }
+        val workers = establish("#terminating") { MeasuredWorkerGroup(pending.workers, effectArgumentAccessor(references)) }
         fun install(name: LName, goal: MeasuredProofGoal, supplied: LymTerm? = null): LymTerm {
             val certificate = installEffectCertificate(name, goal.context, goal.proposition, references, supplied, prove = goal.prove)
             references.add(name)
             return certificate.proof
         }
-        val steps = group.members.mapIndexed { i, member ->
-            install(member.stepName, group.step(member), candidates[i].supplied?.termination)
+        val steps = establish("#terminating") {
+            val group = MeasuredGroupCompletion(kernel, workers, admissions) { name ->
+                effectPrograms.getValue(name).sourceInterface.contract
+            }
+            val checked = group.members.mapIndexed { i, member ->
+                install(member.stepName, group.step(member), candidates[i].supplied?.termination)
+            }
+            install(group.induction.name, group.induction.goal())
+            for (member in group.members) install(member.name.child("\$termination"), group.completion(member))
+            checked
         }
-        install(group.induction.name, group.induction.goal())
-        group.members.mapIndexed { i, member ->
-            install(member.name.child("\$termination"), group.completion(member))
+        check(pending.policies.keys == pending.jointAccess)
+        val access = if (pending.policies.isEmpty()) emptyMap() else establish("#reads/#modifies") {
+            references.addAll(measuredAccessReferences)
+            references.addAll(effectConditionReferences)
+            for (known in pending.policies.values) recordAccessReferences(references, known)
+            val group = MeasuredGroupAccess(kernel, workers, pending.policies)
+            val supplied = candidates.associate { it.sir.name to it.supplied?.dataAccess }
+            val checked = group.members.associate { member ->
+                member.name to install(member.law.stepName, member.goal(false), supplied.getValue(member.name))
+            }
+            install(group.induction.name, group.induction.goal())
+            for (member in group.members) install(member.name.child("\$dataAccess"), member.goal(true))
+            checked
+        }
+        workers.members.mapIndexed { i, member ->
             val saved = proofs[i]
-            EffectProofs(saved.normalExits, saved.dataAccess, saved.postconditions, saved.purity, saved.publicObservation,
+            EffectProofs(saved.normalExits, access[member.name] ?: saved.dataAccess, saved.postconditions, saved.purity, saved.publicObservation,
                 steps[i], saved.completionPoints, saved.literalWorkers)
         }
     }
@@ -3701,10 +3812,14 @@ class InstallationTransaction internal constructor(
             throw CoreKernelException("recursive effect group at '${sir.name}' requires direct calls to its members")
         }
         val callees = (directTargets + boundTargets).distinct().associateWith {
-            findEffectCall(it, forFactory = it in boundTargets)
+            findEffectCall(it, forFactory = it in boundTargets, superFrom = memberOwner)
                 ?: throw CoreKernelException("no checked effectful declaration '$it'")
         }
         val checkedCallees = callees.keys.associateWith { target -> checkNotNull(findEffectProgram(target)) }
+        val superTargets = checkedCallees.filterValues { it.virtualMethod != null }.mapValues { checksSuperEntry(it.value) }
+        for (binding in terminators.filterIsInstance<SirEffectTerminator.BindFunction>()) {
+            if (binding.target in superTargets) throw CoreKernelException("super needs a direct call to '${binding.target}'")
+        }
         val registeredTargets = effectCallInstances(sir.blocks, sir.staticCalls).mapTo(hashSetOf(), EffectCallInstance::target)
         val staticWorkers = sir.staticCalls.associateWith { target ->
             (checkedCallees[target] as? CheckedEffectProgram)?.staticLeaf?.takeIf {
@@ -3756,8 +3871,9 @@ class InstallationTransaction internal constructor(
                     kernel.checkTerm(callerPrefix, actual, domain.instantiateArguments(instance.typeArguments.take(position)))
                 }
             }
-            if (instance.packsValueIndices) authored.packetize(instance.universeArguments, instance.typeArguments)
-            else signature.instantiate(instance.typeArguments)
+            val selected = if (instance.packsValueIndices) authored.packetize(instance.universeArguments, instance.typeArguments)
+                else signature.instantiate(instance.typeArguments)
+            if (superTargets[instance.target] == true) selected.virtualWorkerSignature() else selected
         }
         // The exact pure application in the definition goes through the normal source and default-decision visibility checks.
         val pureCalls = terminators.mapNotNull {
@@ -4077,7 +4193,10 @@ class InstallationTransaction internal constructor(
         }
         val hasRecursiveDeployment = group != null || callees.keys.any { (findEffectProgram(it) as? CheckedEffectProgram)?.hasRecursiveDeployment == true }
         val measuredRecursion = sir.measure != null && recursiveTargets.isNotEmpty()
-        if (group != null && !measuredRecursion && (sir.pure || boundedAccess != null || postconditions.isNotEmpty())) {
+        // A measured member without outgoing group calls proves its own
+        // footprint directly. It still has a registered invocation at entry.
+        if (group != null && !measuredRecursion &&
+            (sir.pure || postconditions.isNotEmpty() || boundedAccess != null && sir.measure == null)) {
             throw CoreKernelException("program '${sir.name}' needs checked contract composition for its recursive calls")
         }
         if (measuredRecursion && (sir.pure || postconditions.any { it !is SirHeapPost })) {
@@ -4319,6 +4438,7 @@ class InstallationTransaction internal constructor(
             nominalUpcast = { context, source, target -> findNominalUpcast(context, source, target) }, virtualCalls = virtualCalls,
             referenceIdentity = ::findReferenceIdentity,
             virtualBindings = virtualBindings, virtualBySlot = virtualBySlot, callbacks = callbackBindings, recordAccessor = ::findRecordAccessor,
+            superTargets = superTargets,
             directCalls = directCalls, staticWorkers = staticWorkers,
             allocationAt = { scope, type -> findNominalAllocation(type, context = scope) },
             lambdaPureCall = ::executablePureCall, admittedCallees = admittedCallees,
@@ -4560,7 +4680,12 @@ class InstallationTransaction internal constructor(
             throw failure
         }
         val termination = completion?.termination
-        val dataAccess = proveAccess()
+        val jointAccess = pending?.takeIf { sir.name in it.jointAccess }
+        val dataAccess = if (jointAccess == null) proveAccess() else null
+        val accessLaw = if (jointAccess == null) dataAccess?.access else {
+            jointAccess.policies[sir.name] = checkNotNull(accessPolicy)
+            CheckedEffectAccess.Group(sir.name.child("\$dataAccess"), accessPolicy, group.identity)
+        }
         // A straight-line implementation may need a local receipt even when its
         // public #throws admits more exits. Keep the public signature unchanged.
         val localCandidate = !exported && terminating ||
@@ -4650,7 +4775,7 @@ class InstallationTransaction internal constructor(
                     dataAccess?.linkedAccess, valuePosts, valuePostLink, sir.universeParameters)
                 null
             } else {
-                installPublicFieldProjection(name, sir, body, publicUniverse, dataAccess?.access?.policy, normal != null,
+                installPublicFieldProjection(name, sir, body, publicUniverse, accessLaw?.policy, normal != null,
                     certificateReferences, supplied?.publicObservation)
             }
         }
@@ -4704,8 +4829,8 @@ class InstallationTransaction internal constructor(
             CheckedStaticEffectWorker(body.proofPoints.forStaticCall(), references)
         } else null
         effectPrograms[sourceName] = CheckedEffectProgram(
-            sir, source, body.registeredCalls.keys.mapTo(linkedSetOf(), EffectCallInstance::target), recursiveTargets,
-            mayEscape = escapes, normalExits = normal?.normal, dataAccess = dataAccess?.access, postconditions = fieldPosts.toList(),
+            sourceName, sir, source, body.registeredCalls.keys.mapTo(linkedSetOf(), EffectCallInstance::target), recursiveTargets,
+            mayEscape = escapes, normalExits = normal?.normal, dataAccess = accessLaw, postconditions = fieldPosts.toList(),
             requests = body.requests, calls = body.calls, values = body.values, nominalOwner = memberOwner?.name, purity = purity?.purity,
             partialLoops = body.partialLoops.map { it.first }, hasPartialDeployment = hasPartialDeployment,
             recursiveGroup = group?.identity, hasRecursiveDeployment = hasRecursiveDeployment,
@@ -5307,7 +5432,7 @@ class InstallationTransaction internal constructor(
                 ranged
             }
             val linkedAccess = linked?.let { CertifiedLinkedAccess(name, it.calls, goal.context, goal.proposition, references) }
-            EffectAccessCertificate(certificate, CheckedEffectAccess(name, policy, linked?.requirements, goal.virtualAdmissions,
+            EffectAccessCertificate(certificate, CheckedEffectAccess.Worker(name, policy, linked?.requirements, goal.virtualAdmissions,
                 callbackPolicies), linkedAccess)
         } catch (failure: CoreKernelException) {
             throw CoreKernelException("program '${sir.name}' could not establish #reads/#modifies: ${failure.message}").also {
@@ -5895,6 +6020,7 @@ class InstallationTransaction internal constructor(
                 }
                 val workerName = nominalMemberWorker(memberName, member.kind)
                 val scope = NominalMemberScope(memberName, workerName, inheritedVirtualArguments(owner, slot), checksInheritedVirtualEntry(owner, slot),
+                    { context, receiver, spelling -> superMethod(owner, context, receiver, spelling) },
                     { context, field, type ->
                         ensureOpen()
                         findNominalField(field, type, owner, context = context)
@@ -6024,6 +6150,7 @@ class InstallationTransaction internal constructor(
             programs.putAll(child.programs)
             effectPrograms.putAll(child.effectPrograms)
             logicalSignatures.putAll(child.logicalSignatures)
+            tacticImplementations.putAll(child.tacticImplementations)
             ruleGroups.putAll(child.ruleGroups)
             recordAccessors.putAll(child.recordAccessors)
             nominalClasses.putAll(child.nominalClasses)

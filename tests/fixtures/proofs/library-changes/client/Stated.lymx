@@ -12,5 +12,5 @@ public theorem stated<A: Type u, H: A -> Prop>(
     withContext(g, proofOfClosure = c.law, instance subgroupGroup, instance groupAddition) {
         withUnit(x)
     } == x by proof {
-    @exact(unitLaw(subgroupGroup(g, c.law).parent, x))
+    @exact(unitLaw(subgroupGroup(g, c.law).super, x))
 }

@@ -32,6 +32,83 @@ import org.junit.jupiter.api.io.TempDir
 class EffectAccessTest {
     @TempDir lateinit var root: Path
 
+    @Test fun accessOfPeersUsesTheRegisteredOrderAndAllActualArguments() {
+        for ((path, pkg, entries) in listOf(
+            Triple("fixtures/proofs/worker-evidence/relay/nested/Relay.lym", "nested", listOf("left")),
+            Triple("fixtures/program-contracts/surface/MeasuredHeapPeers.lym", "ranked", listOf("left", "right")),
+        )) {
+            val source = file("provider/$pkg/Group.lym", testResource(path).readText())
+            val snapshot = root.resolve("$pkg.snapshot")
+            val digest = CompilationSession().use { session ->
+                session.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), snapshot)
+            }
+            Files.delete(source)
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { session ->
+                val checked = session.checkLibraryFor("$pkg.left")
+                for (member in entries) {
+                    val entry = checked.selectExport("$pkg.$member")
+                    val access = entry.owner.linkedEffectAccessOf(entry.name)
+                    assertTrue(access.axioms.isEmpty())
+                    assertContains(termDependencies(access.proof, null), entry.name.child("\$dataAccess"))
+                    assertTrue(entry.owner.linkedEffectNormalExitsOf(entry.name).axioms.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test fun aRegisteredAccessLawAcceptsEachSourceArgumentAndItsProof() {
+        val fixture = testResource("fixtures/proofs/worker-evidence/relations/nested/Route.lym")
+        val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
+        val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        Files.delete(source)
+        val entry = checked.selectExport("nested.walk")
+        val access = entry.owner.linkedEffectAccessOf(entry.name)
+        assertTrue(access.axioms.isEmpty())
+        assertContains(termDependencies(access.proof, null), entry.name.child("\$dataAccess"))
+        assertTrue(entry.owner.linkedEffectNormalExitsOf(entry.name).axioms.isEmpty())
+    }
+
+    @Test fun groupAccessBindsNoPacketForANullaryWorkerAndFreezesSelectorsAfterValues() {
+        val source = file("provider/api/Group.lym", """
+            package api
+            public class Cell(var value: Nat)
+            public class Head(var next: Cell, var value: Nat)
+            mutual {
+                public fun empty(): Nat #terminating #nothrow #decreases { 0 }
+                    #reads {} #modifies {} = 0
+                public fun set(head: Head, value: Nat): Nat #terminating #nothrow #decreases { value }
+                    #reads { head.next } #modifies { head.value, head.next.value } {
+                    head.value = value
+                    return value
+                }
+            }
+        """.trimIndent())
+        val snapshot = root.resolve("group.snapshot")
+        val digest = CompilationSession().use { session ->
+            val providers = listOf(root.resolve("provider"))
+            val simple = source.readText()
+            session.check(listOf(source), providers)
+            // The frozen selector supplies a location for the actual nested receiver.
+            val nested = simple.replace("head.value = value", "head.next.value = value")
+            source.writeText(nested)
+            val pin = session.writeLocalBuildSnapshot(listOf(source), providers, snapshot)
+            source.writeText(nested.replace("head.value, head.next.value", "head.value"))
+            val missing = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), providers) }
+            assertContains(missing.message.orEmpty(), "no witnessed allocation")
+            pin
+        }
+        Files.delete(source)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { session ->
+            val checked = session.checkLibraryFor("api.empty")
+            for (method in listOf("api.empty", "api.set")) {
+                val entry = checked.selectExport(method)
+                val access = entry.owner.linkedEffectAccessOf(entry.name)
+                assertTrue(access.axioms.isEmpty())
+                assertContains(termDependencies(access.proof, null), entry.name.child("\$dataAccess"))
+            }
+        }
+    }
+
     @Test fun projectedEffectChecksEveryEntryPathAndBothExitKinds() {
         val src = root.resolve("bounds").createDirectories().resolve("Library.lym")
         val source = Files.readString(testResource("fixtures/program-contracts/surface/EffectBounds.lym"))

@@ -4,15 +4,21 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 现有能力
 
-- 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、`context val` 和依赖前序字段的规律。`.parent` 读取构造时提供的实际值。[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)要求后者依赖前者时显式提供类型实参。[语言参考](../../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
+- 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、`context val` 和依赖前序字段的规律。继承成员可直接按名字访问。单个未命名的父记录用 `.super` 读取，具名父记录用角色名读取。后一个父记录依赖先前的父记录时，[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)要求显式提供类型实参。[语言参考](../../language-reference/13-formal-declarations.md#继承成员与父记录) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
 - [幺半群](../../../tests/fixtures/proofs/formalization/provider/algebra/Monoid.lymx)已用 `Semigroup` 父记录、单位元和实际运算的单位律定义 `Monoid`。[客户](../../../tests/fixtures/proofs/formalization/client/customer/Fold.lymx)在同一词法层显式选择两个实例，折叠 `[2,3]` 分别得到 `5` 和 `6`。省略实参应报告歧义。v0.1.0 在父记录和 `context val` 上的旧报错仅说明当时的限制。
 - 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口已支持父投影查找、显式启用的函数和[输出参数](#由输入选择字典)。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
 
-## 代数库的下一步
+## 标准库迁移与代数结构
 
-现有 `Semiring<A: Type>` 将载体固定在 `Type 0`。它声明了加法、乘法、零、一、两种结合律、加法交换律和左右分配律。要支撑泛型多项式正规化，标准库还须把载体推广到 `A : Type u`，给出加法单位律、乘法单位律及零对乘法的左右吸收律。交换半环再提供乘法交换律。各规律可以复用共享父结构，证明须针对本结构的实际运算。 [现有 Semiring 声明](https://github.com/Ezrnest/LymStdlib/blob/a98184ff181a3f157ff8692ccc44f86a53c7a83b/stdlib/lym/math/algebra/Semiring.lymx) · [mathlib 的半环层级](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Algebra/Ring/Defs.html)
+独立仓库 LymStdlib 在本地 `v0.1.1` 分支开始正式迁移。提交 `a9492fc` 的 `tools/stdlib.py` 选入原库 208 份源码中的 40 份及新增的 20 份。幺半群、群、半环、环、域均允许 `Type u` 载体。半环用两个具名父接口区分加法和乘法，并提供两侧单位律和零吸收律。群同态、子群与核复用实际群实例。二元域约定零的逆为零，乘法消去要求非零证据。
 
-[代数提供方](../../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx)已在 `A : Type u` 上给出上述规律。半环的父记录是加法幺半群，乘法幺半群另存。只有 `CommSemiring` 要求乘法交换。定理 `squareSum` 先用右分配律，再用两次左分配律，最后交换一个交叉项的因子。[独立客户](../../../tests/fixtures/proofs/polynomial/client/Ring.lymx)用 Prelude 的自然数定理构造实例，复用该定理证明平方展开，并用 `refl` 核对 `(2 + 3)² = 25`。LymStdlib 尚未迁移。
+可判定线序给出格，自然数整除偏序的下确界是最大公因数。以零为最大元构造交换幺半群后，列表折叠满足共同整除的双向刻画。整数交换环的乘法结合律和分配律化为自然数恒等式，使用库内的多项式策略生成证明。跨包客户可直接在含 `withContext` 的目标上调用该策略。[本地验收记录](acceptance.md#首批标准库源码)
+
+### 迁移前的基线和独立用例
+
+原库 `a98184f` 的 `Semiring<A: Type>` 将载体固定在 `Type 0`。它声明了加法、乘法、零、一、两种结合律、加法交换律和左右分配律。要支撑泛型多项式正规化，标准库还须把载体推广到 `A : Type u`，给出加法单位律、乘法单位律及零对乘法的左右吸收律。交换半环再提供乘法交换律。各规律可以复用共享父结构，证明须针对本结构的实际运算。 [现有 Semiring 声明](https://github.com/Ezrnest/LymStdlib/blob/a98184ff181a3f157ff8692ccc44f86a53c7a83b/stdlib/lym/math/algebra/Semiring.lymx) · [mathlib 的半环层级](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Algebra/Ring/Defs.html)
+
+[代数提供方](../../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx)已在 `A : Type u` 上给出上述规律。半环的加法幺半群是具名父记录 `addition`，乘法幺半群存放在普通字段 `multiplication` 中。只有 `CommSemiring` 要求乘法交换。定理 `squareSum` 先用右分配律，再用两次左分配律，最后交换一个交叉项的因子。[独立客户](../../../tests/fixtures/proofs/polynomial/client/Ring.lymx)用 Prelude 的自然数定理构造实例，复用该定理证明平方展开，并用 `refl` 核对 `(2 + 3)² = 25`。这一用例独立于标准库迁移，可单独回归。
 
 [多项式](../../../tests/fixtures/proofs/polynomial/algebra/Polynomial.lymx)用乘积的列表表示和，每个因子保留编号和原值。零是空和，一是只含空积的和。乘法递归分配到两边的每一项，两层排序复用[插入引理](../../../tests/fixtures/proofs/polynomial/algebra/SortedFold.lymx)。任意比较函数都保持交换幺半群中的折叠结果。比较函数决定能否得到相同的表示，不影响求值等式的有效性。
 
@@ -20,13 +26,13 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 共享父接口
 
-[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SharedParentProjectionTest.kt)使用两个具名父记录。`Ring<A>` 的 `semiring` 保存半环，`additive` 的类型 `Inverses<A, semiring.parent>` 将取负和两条逆元律绑定到半环的实际加法。`asSemiring(r).parent` 和 `asAddGroup(r).parent` 都归约为 `r.semiring.parent`。移走提供方源码后，客户在抽象环上用 `refl` 验证两条路径，沿加法群路径复用单位律，并结合分配律、逆元律和零吸收律证明 `x * y + x * (-y) = 0`。
+[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SharedParentProjectionTest.kt)使用两个具名父记录。`Ring<A>` 的 `semiring` 保存半环，`additive` 的类型 `Inverses<A, semiring.addition>` 将取负和两条逆元律绑定到半环的实际加法。`asSemiring(r).addition` 和 `asAddGroup(r).super` 都归约为 `r.semiring.addition`。移走提供方源码后，客户在抽象环上用 `refl` 验证两条路径，沿加法群路径复用单位律，并结合分配律、逆元律和零吸收律证明 `x * y + x * (-y) = 0`。
 
 [独立复核](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)再移走客户源码及库。`client.multiplyInverse` 单凭客户附件通过完整复核。`client.reuse` 先报告缺少 `algebra.unitLaw`，补入对应发布的证明后通过，两者均不依赖额外公理。
 
 构造反例覆盖把加法逆元律用于乘法、缺少单位律或任一零吸收律、左右零吸收律调换、遗漏乘法交换律和用加法交换律代替它。客户也不能用 `refl` 合并两个运算，同时启用它们时须显式选择。两个同类型的父角色可以分别保存加法和乘法。共享由声明中对前序父记录的引用指定。
 
-[独立客户](../../../tests/fixtures/proofs/polynomial/client/Ring.lymx)用 `inverseLaws(g)` 取出以 `g.parent` 为参数的逆元结构。构造时必须与 `s.parent` 定义相等，否则报告 `Ring.semiring.parent.op` 与 `Ring.additive.base.op` 冲突。另一个用例中运算相同、零元不同，定位到 `zero`。两条共享投影用 `refl` 闭合。整环拆出再构造的 `roundTrip` 分别消去环和逆元结构后用 `refl` 收尾。这里采用显式依赖的布局，以下是验收要求。
+[独立客户](../../../tests/fixtures/proofs/polynomial/client/Ring.lymx)用 `inverseLaws(g)` 取出以 `g.super` 为参数的逆元结构。构造时必须与 `s.addition` 定义相等，否则报告 `Ring.semiring.addition.op` 与 `Ring.additive.base.op` 冲突。另一个用例中运算相同、零元不同，定位到 `zero`。两条共享投影用 `refl` 闭合。整环拆出再构造的 `roundTrip` 分别消去环和逆元结构后用 `refl` 收尾。这里采用显式依赖的布局，以下是验收要求。
 
 1. 结构声明标出共享的父角色。可以只存一份加法幺半群，让两条路径的其余字段依赖这份值，再由受检投影构造两个父视图。另一种布局也须给出同样的公开归约。后续规律引用这些实际投影。
 2. 若构造者分别给出两个父结构，在构造处比较共享部分。不同加法或零元须报冲突，列出两条路径和首个不一致字段。仅附上一条命题等式，不能让两个独立的投影自动定义相等。
@@ -35,7 +41,7 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 自动父投影
 
-[环客户](../../../tests/fixtures/proofs/polynomial/client/Ring.lymx)只写 `withContext(r) { withUnit(x) }` 即可取得 `r.semiring.parent`。实际应用与从加法群显式取得的应用由 `refl` 闭合。安装版移走两端源码和完整库后，`client.inheritedParent` 单凭 81,094 字节的附件通过完整复核，无待证定理和公理。这次代数项目的八份附件及策略检查共用时 44.61 秒。
+[环客户](../../../tests/fixtures/proofs/polynomial/client/Ring.lymx)只写 `withContext(r) { withUnit(x) }` 即可取得 `r.semiring.addition`。实际应用与从加法群显式取得的应用由 `refl` 闭合。此前的安装版验收移走两端源码和完整库后，`client.inheritedParent` 单凭 81,094 字节的附件通过完整复核，无待证定理和公理。这次代数项目的八份附件及策略检查共用时 44.61 秒。
 
 [父投影回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)核对逐段导入、别名、依赖于首个父值的第二个角色、不同长度的等优路径以及查找的深度限制。把父角色改写成同名同型的普通字段后，恢复旧缓存也会报告缺少字典。重算摘要不能让普通函数、未确定类型的字段或不连续的父字段通过接口检查。[字典查找的声明依赖](acceptance.md#字典查找的声明依赖)比较自动选择和显式选择在换库后的定型与回放。
 
