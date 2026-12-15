@@ -3319,6 +3319,14 @@ internal fun elaborateEffectBody(
                 groups, 1, scope.bindings.size, span)
         }
 
+        // The receiver was evaluated before dispatch. A stable local lets the ordinary call checker
+        // infer its type arguments and apply its contract without evaluating the source expression again.
+        fun evaluatedMember(selection: Expr.Field, receiver: CheckedLocal): Expr.Field {
+            val alias = Expr.Name("\$memberReceiver${receiver.operand.index}", selection.target.span)
+            scope = scope.withAlias(alias.value, receiver.term)
+            return selection.copy(target = alias)
+        }
+
         fun selectMember(
             selection: Expr.Field, expected: LymTerm?, binding: String?,
             bindReceiver: (EffectGroupPrefix, LymTerm, String?, SourceSpan) -> CheckedLocal,
@@ -3332,15 +3340,10 @@ internal fun elaborateEffectBody(
                 return reply()
             }
             val hinted = expected?.weaken(scope.bindings.size - depth)
-            if (terms.hasGetter(selection.name)) {
-                val getter = terms.nominalEffectMember(selection, receiverType, scope.context, pendingCalls)
-                if (getter != null && terms.isGetter(getter.name)) {
-                    // Reuse the evaluated receiver, including its identity and current heap version.
-                    val alias = Expr.Name("\$memberReceiver${receiver.operand.index}", selection.target.span)
-                    scope = scope.withAlias(alias.value, receiver.term)
-                    val read = Expr.Call(selection.copy(target = alias), emptyList(), selection.span)
-                    return invoke(read, listOf(EffectInvocation.Named(getter, listOf(alias))), hinted, binding)
-                }
+            terms.effectGetter(selection, receiverType, scope.context, pendingCalls)?.let { getter ->
+                val selected = evaluatedMember(selection, receiver)
+                val read = Expr.Call(selected, emptyList(), selection.span)
+                return invoke(read, listOf(EffectInvocation.Named(getter, listOf(selected.target))), hinted, binding)
             }
             val receiverContext = scope.context
             val property = terms.programEvaluatedRead(
@@ -3647,11 +3650,9 @@ internal fun elaborateEffectBody(
                                 shape.weaken(1), scope.bindings.size, call.args)
                             return@stageEffectCall call to invocation
                         }
-                        val alias = Expr.Name("\$memberReceiver${receiver.operand.index}", member.target.span)
-                        val selected = member.copy(target = alias)
+                        val selected = evaluatedMember(member, receiver)
                         val rebound = call.copy(callee = applied?.copy(callee = selected) ?: selected)
                         val invocation = effectMember(rebound, selected, type) ?: return@stageEffectCall null
-                        scope = scope.withAlias(alias.value, receiver.term)
                         rebound to invocation
                     }
                 }
@@ -5568,12 +5569,10 @@ internal fun elaborateEffectBody(
                         val target = statement.target
                         val receiver = evaluateOperand(target.target, null)
                         val member = checkedField(scope, receiver.term, target.name) ?: run {
-                            if (terms.hasGetter(target.name)) {
-                                val type = kernel.infer(scope.context, receiver.term)
-                                if (terms.nominalEffectMember(target, type, scope.context, pendingCalls)?.let { terms.isGetter(it.name) } == true ||
-                                    terms.hasOrdinaryNominalMember(target, type, scope)) {
-                                    throw LogicDiagnostic(target.span, "computed property '${target.name}' is read-only")
-                                }
+                            val type = kernel.infer(scope.context, receiver.term)
+                            if (terms.effectGetter(target, type, scope.context, pendingCalls) != null ||
+                                terms.pureGetter(scope, type, target) != null) {
+                                throw LogicDiagnostic(target.span, "computed property '${target.name}' is read-only")
                             }
                             throw LogicDiagnostic(target.span, "no checked nominal field '${target.name}' on the receiver type")
                         }

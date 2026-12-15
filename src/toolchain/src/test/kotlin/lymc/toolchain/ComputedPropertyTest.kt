@@ -31,6 +31,7 @@ class ComputedPropertyTest {
                 public val current: A
                     get() #nothrow #terminating #reads {this} #ensures { result == old(this.model) } = this.stored
                 public val identity: A -> A get() #total #transparent = { x: A -> x }
+                public val copy: A -> A get() #nothrow = this.identity
                 public fun peek(): A #nothrow = this.current
             }
         """.trimIndent())
@@ -63,6 +64,8 @@ class ComputedPropertyTest {
                 public fun make(n: Nat): Cell<Nat> #nothrow = Cell<Nat>(n)
                 public fun run(n: Nat): Nat #nothrow = make(n).current
                 public fun pass(box: Cell<Nat>, n: Nat): Nat #total #ensures { result == n } = box.identity(n)
+                public fun apply(box: Cell<Nat>, n: Nat): Nat #nothrow = box.copy(n)
+                public fun fromTemporary(n: Nat): Nat #nothrow = make(n).copy(n)
                 public theorem law(box: Cell<Nat>, n: Nat): box.identity(n) == n by proof { @exact(refl) }
             """.trimIndent())
             val read = checked.selectExport("use.read")
@@ -70,6 +73,9 @@ class ComputedPropertyTest {
             val run = assertNotNull(read.owner.effectProgramOf(checked.selectExport("use.run").name))
             assertEquals(listOf(checked.selectExport("use.make").name, LName("api.Box.current")),
                 run.blocks.mapNotNull { (it.end as? SirEffectTerminator.Invoke)?.target })
+            val temporary = assertNotNull(read.owner.effectProgramOf(checked.selectExport("use.fromTemporary").name))
+            assertEquals(listOf(checked.selectExport("use.make").name, LName("api.Box.copy")),
+                temporary.blocks.mapNotNull { (it.end as? SirEffectTerminator.Invoke)?.target })
             val denied = assertFailsWith<LogicDiagnostic> {
                 check("public fun bad(box: Cell<Nat>): Nat #reads {} = box.current")
             }
@@ -86,7 +92,7 @@ class ComputedPropertyTest {
 
     @Test fun boundedGettersCannotWriteOrAdvertiseWrites() {
         for (getter in listOf("var value: Nat get()", "val value: Nat get(x: Nat)", "ghost val value: Nat get()",
-            "val value: Nat get() #modifies *", "val value: Nat get() #modifies {this}")) {
+            "val value: Nat get() #modifies *", "val value: Nat get() #modifies {this}", "val n: Nat get()")) {
             val text = "class Cell(var n: Nat) { $getter = this.n }"
             assertTrue(Parser(Lexer(SourceFile("Cell.lym", text)).lex()).parseProgram().second.isNotEmpty(), text)
         }

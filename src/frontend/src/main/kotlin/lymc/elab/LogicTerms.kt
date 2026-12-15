@@ -918,13 +918,13 @@ internal class LogicTerms(
     /** Receiver syntax is a source contract, independent of the worker's zero-argument ABI. */
     fun isGetter(name: LName): Boolean {
         val member = sourceBindings[name]?.member ?: return false
-        if (!member.nominal) return false
+        if (!member.nominal || member.arity != 0) return false
         // Changing a method into a getter invalidates cached access even if the worker type is unchanged.
         if (reads != null) receiverCandidates(name.value.substringAfterLast('.'), 0, property = true)
         return member.property
     }
 
-    fun hasGetter(spelling: String): Boolean =
+    private fun hasGetter(spelling: String): Boolean =
         receiverNames[spelling].orEmpty().any { it.member?.kind == ReceiverMemberKind.NOMINAL_PROPERTY }
 
     private fun rejectVirtualCall(name: LName, span: SourceSpan): Nothing =
@@ -2151,6 +2151,11 @@ internal class LogicTerms(
         return pureNominalMember(owner, name)
     }
 
+    fun pureGetter(scope: LogicScope, receiver: LymTerm, field: Expr.Field): PureNominalMember? {
+        if (!hasGetter(field.name)) return null
+        return lookupPureNominalMember(scope, receiver, field.name, field.span)?.takeIf { isGetter(it.name) }
+    }
+
     fun hasOrdinaryNominalMember(field: Expr.Field, receiver: LymTerm, scope: LogicScope): Boolean =
         lookupPureNominalMember(scope, receiver, field.name, field.span) != null
 
@@ -3220,6 +3225,13 @@ internal class LogicTerms(
         return virtualEffectCall(type, field.name)?.also { onLookup(field.name, field.span, listOf(it.target)) }
     }
 
+    fun effectGetter(
+        field: Expr.Field, receiverType: LymTerm, scope: CoreContext, pending: Set<LName>,
+    ): EffectCallSignature? {
+        if (!hasGetter(field.name) || virtualEffectMember(field, receiverType, scope) != null) return null
+        return nominalEffectMember(field, receiverType, scope, pending)?.takeIf { isGetter(it.name) }
+    }
+
     fun nominalEffectMember(
         field: Expr.Field, receiverType: LymTerm, scope: CoreContext, pending: Set<LName>,
     ): EffectCallSignature? = nominalEffectMember(field.name, field.span, receiverType, scope, pending)
@@ -4176,7 +4188,7 @@ internal class LogicTerms(
         if (receiver != null) {
             val receiverType = kernel.whnf(scope.context, kernel.infer(scope.context, receiver.term))
             if (applied == null) {
-                programStoredProperty(scope, field, receiver, receiverType, receiver, expected)?.let { return it.first }
+                programDeclaredProperty(scope, field, receiver, receiverType, receiver, expected)?.let { return it.first }
             } else {
                 val path = inheritance.member(scope, receiver.term, receiverType, field.name, field.span)
                 if (path?.derived != null) return programDerived(scope, path, receiver, field.span, expected, applied)
@@ -4194,7 +4206,7 @@ internal class LogicTerms(
         field: Expr.Field, receiver: PureValue, receiverType: LymTerm, logicalReceiver: PureValue,
         scope: LogicScope, expected: LymTerm?, evaluation: ProgramCallEvaluation,
     ): Pair<PureValue, LymTerm?>? {
-        programStoredProperty(scope, field, receiver, receiverType, logicalReceiver, expected, evaluation)?.let { return it }
+        programDeclaredProperty(scope, field, receiver, receiverType, logicalReceiver, expected, evaluation)?.let { return it }
         val argument = ProgramOperand(field.target.span) { type ->
             val view = programView(scope, receiver, type, field.target.span, evaluation)
             if (view == null) logicalReceiver else evaluation.retain(view, field.target.span)
@@ -4203,14 +4215,13 @@ internal class LogicTerms(
         return programExtensionProperty(field, null, scope, expected, argument, ordered, fallback = { null })?.let { it to null }
     }
 
-    private fun programStoredProperty(
+    private fun programDeclaredProperty(
         scope: LogicScope, field: Expr.Field, receiver: PureValue, receiverType: LymTerm, logicalReceiver: PureValue,
         expected: LymTerm?, evaluation: ProgramCallEvaluation? = null,
     ): Pair<PureValue, LymTerm?>? {
         programRecordField(scope, logicalReceiver, receiverType, field, expected, evaluation)?.let { return it to null }
         programStableField(scope, receiver, receiverType, field)?.let { return it }
-        if (!hasGetter(field.name)) return null
-        val getter = lookupPureNominalMember(scope, receiverType, field.name, field.span)?.takeIf { isGetter(it.name) } ?: return null
+        val getter = pureGetter(scope, receiverType, field) ?: return null
         onLookup(field.name, field.span, listOf(getter.name))
         val argument = ProgramOperand(field.target.span) { type ->
             val view = programView(scope, receiver, type, field.target.span, evaluation)
