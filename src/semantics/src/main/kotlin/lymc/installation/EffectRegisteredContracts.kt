@@ -299,14 +299,29 @@ internal class EffectRegisteredContracts(
         val program = LymTerm.App(worker, packed)
         val terms = access.terms
         val limits = listOf(terms.reads, terms.writes)
-        val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, access.arguments, depth) + frozen)
-        val requirements = checked.linked
         val selected = select(index).weaken(depth)
-        val child = if (requirements == null) {
-            linkPortableWorkerAccess(call.rank, access.parameters, program, terms, certificate, frozen.isNotEmpty())
-        } else {
-            val specialized = applyPremises(certificate, call, row, requirements, depth, ::access)
-            if (requirements.requiresWorkerSelection) LymTerm.App(specialized, selected) else specialized
+        val child = when (checked) {
+            is CheckedEffectAccess.Worker -> {
+                val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, access.arguments, depth) + frozen)
+                val requirements = checked.linked
+                if (requirements == null) {
+                    linkPortableWorkerAccess(call.rank, access.parameters, program, terms, certificate, frozen.isNotEmpty())
+                } else {
+                    val specialized = applyPremises(certificate, call, row, requirements, depth, ::access)
+                    if (requirements.requiresWorkerSelection) LymTerm.App(specialized, selected) else specialized
+                }
+            }
+            is CheckedEffectAccess.Group -> {
+                val members = groupAt(index).members.filterIsInstance<EffectRecursiveRow>()
+                if (members.map { it.name } != checked.identity.members ||
+                    members.any { it.program.recursiveGroup !== checked.identity } || frozen.isNotEmpty()) {
+                    reject(row, "requires its original registered access group")
+                }
+                val ambient = if (row.program.sir.coreErrorType == null) image.ambient else listOf(image.system)
+                val arguments = ambient + members.map { reference(it.index).handle() } + image.table + base +
+                    members.map { select(it.index) }
+                applyConstant(checked.theorem, emptyList(), arguments.map { it.weaken(depth) } + packed)
+            }
         }
         val proof = applyConstant(linkedWorkerInvokeAccess, rank, invokeArguments(call, worker, packed) + limits +
             listOf(terms.pre, selected, child))

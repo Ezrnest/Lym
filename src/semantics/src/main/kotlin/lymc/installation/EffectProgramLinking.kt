@@ -463,7 +463,7 @@ internal class EffectDispatchImage(
     private fun capturedFactoryAccessLaw(row: BoundMethodRow, base: LymTerm): LymTerm {
         val method = row.method
         val access = row.program.dataAccess ?: reject("bound target '${row.name}' needs its checked access certificate")
-        if (access.linked != null || access.virtualAdmissions.isNotEmpty()) {
+        if (access !is CheckedEffectAccess.Worker || access.linked != null || access.virtualAdmissions.isNotEmpty()) {
             reject("bound target '${row.name}' needs leaf access evidence")
         }
         val boundary = access.policy.boundary

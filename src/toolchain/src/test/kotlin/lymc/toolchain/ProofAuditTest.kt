@@ -13,6 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import lymc.artifact.ArtifactIdentity
@@ -757,6 +758,17 @@ class ProofAuditTest {
         val (left, right, standby) = group
         assertNotEquals(measure(left).relation, measure(right).relation)
         group.forEach { assertNotNull(it.effectProofs?.termination) }
+        val first = checkNotNull(left.effectProofs)
+        val second = checkNotNull(right.effectProofs)
+        assertNotNull(first.dataAccess)
+        assertNotNull(second.dataAccess)
+        assertNull(standby.effectProofs?.dataAccess)
+        // Each member stays within its own local bounds under this edit.
+        // The call into right still needs its write to the other counter.
+        fixture.rejectSource(fixture.original.replace("#modifies { m.left, m.right, m.last }",
+            "#modifies { m.left, m.last }"), "#reads/#modifies")
+        fixture.rejectSource(fixture.original.replace("#reads { m.right, m.left } #modifies { m.right, m.left, m.last }",
+            ""), "access induction premise")
         val sameDistance = "right(m, (k, !light), c)"
         fixture.rejectSource(fixture.original.replace("right(m, c, (k, !light))", sameDistance), "declared decrease")
         val zero = "private type Flat(y: Cursor, x: Cursor) = Lt<0, 0>\n\n"
@@ -768,6 +780,9 @@ class ProofAuditTest {
             .replace("standby(at: Cursor)", "standby(at: Nat)").replace("at, Nearer, access(at)", "at, Lt, natAccessibility(at)"),
             "same decrease relation")
         fixture.verifyInIsolation()
+        val swapped = EffectProofs(second.normalExits, first.dataAccess, second.postconditions, termination = second.termination)
+        val forged = selected.copy(steps = selected.steps.map { if (it === right) it.copy(effectProofs = swapped) else it })
+        assertContains(fixture.check(forged), "#reads/#modifies")
         fun changed(step: ModuleReplayStep, order: EffectMeasure): String {
             val candidate = step.candidate as DeclarationCandidate.EffectProgram
             val sir = candidate.sir

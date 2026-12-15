@@ -19,6 +19,7 @@ public class Meter(var left: Nat, var right: Nat, var last: Bool)
 
 mutual {
     public fun left(c: Cursor, m: Meter, enabled: Bool): Bool #terminating #nothrow
+        #reads { m.left, m.right } #modifies { m.left, m.right, m.last }
         #requires static { enabled == true } #decreases (c, Nearer, access(c)) {
         m.left = Succ(m.left)
         return when (c) {
@@ -37,6 +38,7 @@ mutual {
 
     // Both cursors have the same type. Only the third argument decreases.
     private fun right(m: Meter, previous: Cursor, current: Cursor): Bool #terminating #nothrow
+        #reads { m.right, m.left } #modifies { m.right, m.left, m.last }
         #decreases (current, Earlier, access(current)) {
         m.right = Succ(m.right)
         return when (current) {

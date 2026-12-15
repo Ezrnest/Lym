@@ -97,6 +97,8 @@ formal function/context value 子记录展示该成员对应的真实产物；�
 
 公开子类的父类初始化方程在接口中只保留签名。需要这类布局的工作体随附件提交子类的原始构造参数及其依赖。复核时按顺序重建父类初始化方程，公开部分与原接口逐项比较，构造时传给父类的实参还须与实现摘要一致。[异常子类回归](../roadmap/v0.1.1/acceptance.md#递归的异常出口和处理器)
 
+[互递归读写证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupAccess.kt)与完成证明共用登记顺序、调用句柄、度量及严格下降证据。只有需要跨成员证明的范围进入同时归纳命题。每条边先按被调成员选出假设，代入实参和静态前提，再核对读、写范围。附件保存各成员的归纳步，接收方重新建立整个归纳和每个入口的结论。链接按实际登记表提供全组选择证明，未参与范围证明的成员也须在原位。
+
 互递归的交付单位与登记单位相同。只要到达一个成员，整个组都要按原顺序登记，包括没有直接调用边的成员。实现摘要同时记录组边界和成员次序。复核复用[源模块回放](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleChecker.kt)的组安装路径，逐条核验调用、对应的证明和实际实参。未声明终止的组仍可发散。`#nothrow` 仅约束异常出口。[回归](../roadmap/v0.1.1/acceptance.md#互递归登记与终止证据)覆盖多成员正常退出证明、带度量的自递归和双向严格下降。
 
 [下降子句](../../src/semantics/src/main/kotlin/lymc/sir/EffectRecursionOrder.kt)在[重放编码](../../src/toolchain/src/main/kotlin/lymc/toolchain/ReplaySirCodec.kt)中用 0 表示未指定，用 1 加一个核心项表示自然数度量，用 2 加形参位置、闭合关系和入口见证表示关系下降。复核器在原参数和静态前提的作用域中[检查见证](../../src/semantics/src/main/kotlin/lymc/installation/WorkerInduction.kt)，即使没有递归边也要通过。每个调用点另按解出的实参验证下降。完成证明和访问证明使用同一形参投影和顺序。访问证明的[归纳步骤](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx) `linkedRankedWorkerAccessStep` 以任意上界为参数。调用时按被调成员的实参取得更小的归纳结论，再用登记的工作体选择证明把工作体的访问界转给实际调用。它约束任意有限前缀，不需要先假设调用返回。

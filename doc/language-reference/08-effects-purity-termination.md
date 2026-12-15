@@ -84,6 +84,8 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。例如[三阶段程序](../../tests/installed-toolchain/worker-evidence/phases/nested/Phases.lym)先以同一度量依次调用两个靠后的成员，最后在后继分支以直接前驱调用首个成员。检查器可以用反身性证明同度量边和直接前驱的下降。更一般的界可由静态前提或局部证明提供。[跨成员的完成性证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)在一组共享的函数句柄上按所选关系做良基归纳。各成员保留自己的参数和结果类型。当前跨成员组只允许组内调用句柄，尚未接入组外调用句柄、虚方法和需要共同证明的堆后件。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
 
+带度量的组内调用可声明直接字段的 `#reads` 和 `#modifies`。调用者有范围约束时，每个被调成员都须给出能证明调用者范围的契约。检查器将被调成员的范围代入实际对象，分别检查读、写许可。组内未被这些调用到达的成员不必声明范围。[计数器示例](../../tests/installed-toolchain/worker-evidence/relay/nested/Relay.lym)中，`left` 自己只增加左计数，但调用 `right` 还会写右计数，所以两条声明都要包含右计数。跨成员的访问证明当前不支持需要冻结入口选择器的路径。
+
 下例两个方向都从 `Succ(k)` 降到 `k`。Prelude 的 [`ltSucc`](../../prelude/lym/math/nat/order/Strict.lymx) 直接证明这一步下降。
 
 ```lym

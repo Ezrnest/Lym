@@ -203,12 +203,20 @@ private data class EffectCompletionCertificates(
     val points: List<LymTerm>,
 )
 
-internal data class CheckedEffectAccess(
-    val theorem: LName,
-    val policy: CheckedAccessPolicy,
-    val linked: LinkedWorkerRequirements?,
-    val virtualAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
-)
+internal sealed interface CheckedEffectAccess {
+    val theorem: LName
+    val policy: CheckedAccessPolicy
+    val virtualAdmissions: List<PublishedVirtualAccessAdmission> get() = emptyList()
+
+    data class Worker(
+        override val theorem: LName, override val policy: CheckedAccessPolicy, val linked: LinkedWorkerRequirements?,
+        override val virtualAdmissions: List<PublishedVirtualAccessAdmission>,
+    ) : CheckedEffectAccess
+
+    data class Group(
+        override val theorem: LName, override val policy: CheckedAccessPolicy, val identity: CheckedEffectGroup,
+    ) : CheckedEffectAccess
+}
 
 internal sealed interface CheckedEffectNormal {
     val theorem: LName
@@ -256,9 +264,10 @@ private class PreparedEffectGroup(
 )
 
 /** Local to the atomic recursive declaration. No member can be published before the induction closes. */
-private class PendingMeasuredPeers {
+private class PendingMeasuredPeers(val jointAccess: Set<LName>) {
     val workers = mutableListOf<CheckedLinkedWorkers>()
     val references = measuredGroupReferences.toMutableSet()
+    val policies = linkedMapOf<LName, CheckedAccessPolicy>()
 }
 
 internal sealed interface EffectCallBinding {
@@ -3275,26 +3284,24 @@ class InstallationTransaction internal constructor(
                     throw CoreKernelException("mutual effect member '${member.sir.name}' needs the same decrease relation and carrier")
                 }
             }
-            val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet())
+            val bounded = candidates.filter { it.access?.reads != null || it.access?.modifies != null }.mapTo(hashSetOf()) { it.sir.name }
+            val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet(), bounded)
             val proofs = candidates.map { member ->
                 installEffectProgram(member.sir, member.definition, member.exported, member.noThrow, access = member.access,
                     postconditions = member.postconditions, supplied = member.supplied, loopWorkers = member.loopWorkers,
                     preparedGroup = group, terminating = member.terminating)
             }
             val pending = group.measuredPeers ?: return proofs
-            return try {
-                certifyMeasuredPeers(pending, candidates, proofs)
-            } catch (failure: CoreKernelException) {
-                throw CoreKernelException("group at '${candidates.first().sir.name}' could not establish #terminating: ${failure.message}")
-                    .also { it.initCause(failure) }
-            }
+            return certifyMeasuredPeers(pending, candidates, proofs)
         } catch (failure: Throwable) {
             open = false
             throw failure
         }
     }
 
-    private fun prepareEffectGroup(functions: List<SirEffectFunction>, normalClaims: Set<LName>): PreparedEffectGroup {
+    private fun prepareEffectGroup(
+        functions: List<SirEffectFunction>, normalClaims: Set<LName>, bounded: Set<LName> = emptySet(),
+    ): PreparedEffectGroup {
         val workers = functions.associateBy { it.name }
         if (workers.isEmpty() || workers.size != functions.size) {
             throw CoreKernelException("a recursive effect group needs distinct worker identities")
@@ -3354,9 +3361,17 @@ class InstallationTransaction internal constructor(
             }
         }
         val joint = functions.first().measure != null && callers.any { (target, sources) -> sources.any { it != target } }
+        val jointAccess = buildSet {
+            for ((target, sources) in callers) for (source in sources) {
+                if (source != target && source in bounded) {
+                    add(source)
+                    if (target in bounded) add(target)
+                }
+            }
+        }
         return PreparedEffectGroup(CheckedEffectGroup(workers.keys.toList()), workers, escaping, normalClaims,
             workers.mapValues { (_, worker) -> checkedCallbackArguments(kernel, worker.arguments) },
-            if (joint) PendingMeasuredPeers() else null)
+            if (joint) PendingMeasuredPeers(jointAccess) else null)
     }
 
     private fun certifyMeasuredPeers(
@@ -3365,21 +3380,44 @@ class InstallationTransaction internal constructor(
         check(pending.workers.map { it.sir.name } == candidates.map { it.sir.name })
         val references = pending.references
         val admissions = NominalCompletionAdmissions(kernel, ::findNominalClass, false, references::add)
-        val workers = MeasuredWorkerGroup(pending.workers, effectArgumentAccessor(references))
-        val group = MeasuredGroupCompletion(kernel, workers, admissions)
+        fun <T> establish(contract: String, action: () -> T): T = try {
+            action()
+        } catch (failure: CoreKernelException) {
+            throw CoreKernelException("group at '${candidates.first().sir.name}' could not establish $contract: ${failure.message}")
+                .also { it.initCause(failure) }
+        }
+        val workers = establish("#terminating") { MeasuredWorkerGroup(pending.workers, effectArgumentAccessor(references)) }
         fun install(name: LName, goal: MeasuredProofGoal, supplied: LymTerm? = null): LymTerm {
             val certificate = installEffectCertificate(name, goal.context, goal.proposition, references, supplied, prove = goal.prove)
             references.add(name)
             return certificate.proof
         }
-        val steps = group.members.mapIndexed { i, member ->
-            install(member.stepName, group.step(member), candidates[i].supplied?.termination)
+        val steps = establish("#terminating") {
+            val group = MeasuredGroupCompletion(kernel, workers, admissions)
+            val checked = group.members.mapIndexed { i, member ->
+                install(member.stepName, group.step(member), candidates[i].supplied?.termination)
+            }
+            install(group.induction.name, group.induction.goal())
+            for (member in group.members) install(member.name.child("\$termination"), group.completion(member))
+            checked
         }
-        install(group.induction.name, group.induction.goal())
-        group.members.mapIndexed { i, member ->
-            install(member.name.child("\$termination"), group.completion(member))
+        check(pending.policies.keys == pending.jointAccess)
+        val access = if (pending.policies.isEmpty()) emptyMap() else establish("#reads/#modifies") {
+            references.addAll(measuredAccessReferences)
+            references.addAll(effectConditionReferences)
+            allowAccessReferences(pending.policies.values, references)
+            val group = MeasuredGroupAccess(kernel, workers, pending.policies)
+            val supplied = candidates.associate { it.sir.name to it.supplied?.dataAccess }
+            val checked = group.members.associate { member ->
+                member.name to install(member.law.stepName, member.goal(false), supplied.getValue(member.name))
+            }
+            install(group.induction.name, group.induction.goal())
+            for (member in group.members) install(member.name.child("\$dataAccess"), member.goal(true))
+            checked
+        }
+        workers.members.mapIndexed { i, member ->
             val saved = proofs[i]
-            EffectProofs(saved.normalExits, saved.dataAccess, saved.postconditions, saved.purity, saved.publicObservation,
+            EffectProofs(saved.normalExits, access[member.name] ?: saved.dataAccess, saved.postconditions, saved.purity, saved.publicObservation,
                 steps[i], saved.completionPoints, saved.literalWorkers)
         }
     }
@@ -4285,8 +4323,13 @@ class InstallationTransaction internal constructor(
         val completion = if (needsCompletion && pending == null) certifyCompletion(kernel, linkedWorkers, certificateReferences,
             supplied, jointHeapClaims, parameterAdmissions.completionAdmissions(), provesTermination, boundedAccess, jointValueClaims) else null
         val termination = completion?.termination
-        val dataAccess = accessPolicy?.let {
+        val jointAccess = pending?.takeIf { sir.name in it.jointAccess }
+        val dataAccess = accessPolicy?.takeIf { jointAccess == null }?.let {
             certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess)
+        }
+        val accessLaw = if (jointAccess == null) dataAccess?.access else {
+            jointAccess.policies[sir.name] = checkNotNull(accessPolicy)
+            CheckedEffectAccess.Group(sir.name.child("\$dataAccess"), accessPolicy, group.identity)
         }
         // A private straight-line worker may have a checked local normal law under a wider authored upper bound.
         val localNormal = localReceiptProof || !exported && terminating && group == null && sir.coreErrorType == null && sir.blocks.all { block ->
@@ -4376,7 +4419,7 @@ class InstallationTransaction internal constructor(
                     dataAccess?.linkedAccess, valuePosts, valuePostLink, sir.universeParameters)
                 null
             } else {
-                installPublicFieldProjection(name, sir, body, publicUniverse, dataAccess?.access?.policy, normal != null,
+                installPublicFieldProjection(name, sir, body, publicUniverse, accessLaw?.policy, normal != null,
                     certificateReferences, supplied?.publicObservation)
             }
         }
@@ -4434,7 +4477,7 @@ class InstallationTransaction internal constructor(
         } else null
         effectPrograms[sourceName] = CheckedEffectProgram(
             sir, source, body.registeredCalls.keys.mapTo(linkedSetOf(), EffectCallInstance::target), recursiveTargets,
-            mayEscape = escapes, normalExits = normal?.normal, dataAccess = dataAccess?.access, postconditions = fieldPosts.toList(),
+            mayEscape = escapes, normalExits = normal?.normal, dataAccess = accessLaw, postconditions = fieldPosts.toList(),
             requests = body.requests, calls = body.calls, values = body.values, nominalOwner = memberOwner?.name, purity = purity?.purity,
             partialLoops = body.partialLoops.map { it.first }, hasPartialDeployment = hasPartialDeployment,
             recursiveGroup = group?.identity, hasRecursiveDeployment = hasRecursiveDeployment,
@@ -4891,6 +4934,19 @@ class InstallationTransaction internal constructor(
         return tails.asReversed()
     }
 
+    private fun allowAccessReferences(policies: Collection<CheckedAccessPolicy>, references: MutableSet<LName>) {
+        for (known in policies) {
+            for (address in known.rootAddresses) references.addAll(termDependencies(address, null))
+            for (field in known.fields.values) {
+                references.addAll(termDependencies(field.addressAccessor, field.key))
+                references.addAll(termDependencies(field.type, null))
+            }
+            if ((known.contract.reads.orEmpty() + known.contract.modifies.orEmpty()).any { it.selector != null }) {
+                references.addAll(nominalArraySlotAddressReferences)
+            }
+        }
+    }
+
     private fun certifyDataAccess(
         proofKernel: LymKernel, linkedWorkers: CheckedLinkedWorkers, policy: CheckedAccessPolicy,
         compilerReferences: Set<LName>, supplied: LymTerm?,
@@ -4913,16 +4969,7 @@ class InstallationTransaction internal constructor(
                 forwarded.values.flatMap { it.admissions }.map { it.call }).distinct()
                 .associateWith(::checkedVirtualAccess)
             val policies = listOf(policy) + linkedWorkers.callees.values.mapNotNull { it.accessPolicy } + virtual.values.map { it.policy }
-            for (known in policies) {
-                for (address in known.rootAddresses) references.addAll(termDependencies(address, null))
-                for (field in known.fields.values) {
-                    references.addAll(termDependencies(field.addressAccessor, field.key))
-                    references.addAll(termDependencies(field.type, null))
-                }
-                if ((known.contract.reads.orEmpty() + known.contract.modifies.orEmpty()).any { it.selector != null }) {
-                    references.addAll(nominalArraySlotAddressReferences)
-                }
-            }
+            allowAccessReferences(policies, references)
             val accessor = effectArgumentAccessor(references)
             val goal = if (virtual.isEmpty()) fieldAccessGoal(proofKernel, linkedWorkers, policy, accessor) else {
                 references.addAll(virtualFieldAccessReferences)
@@ -4957,7 +5004,7 @@ class InstallationTransaction internal constructor(
                 ranged
             }
             val linkedAccess = linked?.let { CertifiedLinkedAccess(name, it.calls, goal.context, goal.proposition, references) }
-            EffectAccessCertificate(certificate, CheckedEffectAccess(name, policy, linked?.requirements, goal.virtualAdmissions), linkedAccess)
+            EffectAccessCertificate(certificate, CheckedEffectAccess.Worker(name, policy, linked?.requirements, goal.virtualAdmissions), linkedAccess)
         } catch (failure: CoreKernelException) {
             throw CoreKernelException("program '${sir.name}' could not establish #reads/#modifies: ${failure.message}").also {
                 it.initCause(failure)

@@ -802,6 +802,9 @@ CASES = {
         ("backEdge", "left((k, !light), m, true)", "left(current, m, true)", ["declared decrease"]),
         ("wrongPremise", "(k, !light), m, true)", "(k, !light), m, false)", ["precondition"]),
         ("mixed", "(at, Nearer, access(at))", "{ at.first }", ["same decrease relation"]),
+        ("peerWrite", "#modifies { m.left, m.right, m.last }", "#modifies { m.left, m.last }", ["#reads/#modifies"]),
+        ("peerRead", "#reads { m.right, m.left }", "#reads { m.right }", ["#reads/#modifies"]),
+        ("missingBounds", "#reads { m.right, m.left } #modifies { m.right, m.left, m.last }", "", ["access induction premise"]),
     ]),
     "exceptions": implementation_case("exceptions", "nested/Recover.lym", "used/Recovered.lymx", "used.recovered", [
         ("wrongClientCarrier", "Unit, RuntimeException", "Unit, Nothing", ["type mismatch"]),

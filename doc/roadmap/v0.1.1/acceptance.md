@@ -593,6 +593,8 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版 `--case relay --case relations --case phases --profile --jobs 3` 共 21.61 秒。移走源码、库及缓存后，13,295 字节的客户附件还缺 `nested.caller` 的实现，补入 88,865 字节的工作体附件后，完整复核用时 1.88 秒，峰值 RSS 476 MiB。未留下公理或不透明依赖。首次、原会话复查、新进程恢复依次为 1,234、2、1,238 毫秒，分别定型 1、0、0 条客户声明。
 
+增加双向读写范围后，同一命令复测用时 29.32 秒。两个成员都声明读两个计数、写两个计数及末次标志，`standby` 未声明范围。移走源码、库及缓存后，13,554 字节的客户附件加上 110,137 字节的工作体附件在 1.97 秒内通过完整复核，无公理和未决依赖。漏列对方的读或写、删去被调成员的范围、重新编码后用另一成员的归纳步替换读写证明均被拒绝。[链接测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectAccessTest.kt)从构建快照恢复，另核验[自然数同度量前向调用](../../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym)的两个入口及依赖返回类型。
+
 两条边中任一条保留原距离、把旧游标的可达性见证用于新游标、传入假前提或仅给备用成员换用自然数度量都被拒绝。[重放回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)也检查改用不同的载体或关系、重新编码后换掉下降参数位置和备用成员的入口见证。[JVM 回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt)对距离 0、1、2、5、10、23 检查两个计数、返回值和读回的标志。距离 5 时为 `((3, 3), (false, false))`，距离 10 时为 `((6, 5), (true, true))`。这些是给定输入的执行观察，客户定理未断言计数公式。
 
 ### 递归的异常出口和处理器

@@ -31,6 +31,30 @@ import org.junit.jupiter.api.io.TempDir
 class EffectAccessTest {
     @TempDir lateinit var root: Path
 
+    @Test fun accessOfPeersUsesTheRegisteredOrderAndAllActualArguments() {
+        for ((path, pkg, entries) in listOf(
+            Triple("tests/installed-toolchain/worker-evidence/relay/nested/Relay.lym", "nested", listOf("left")),
+            Triple("tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym", "ranked", listOf("left", "right")),
+        )) {
+            val source = file("provider/$pkg/Group.lym", Path.of("../../$path").readText())
+            val snapshot = root.resolve("$pkg.snapshot")
+            val digest = CompilationSession().use { session ->
+                session.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), snapshot)
+            }
+            Files.delete(source)
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { session ->
+                val checked = session.checkLibraryFor("$pkg.left")
+                for (member in entries) {
+                    val entry = checked.selectExport("$pkg.$member")
+                    val access = entry.owner.linkedEffectAccessOf(entry.name)
+                    assertTrue(access.axioms.isEmpty())
+                    assertContains(termDependencies(access.proof, null), entry.name.child("\$dataAccess"))
+                    assertTrue(entry.owner.linkedEffectNormalExitsOf(entry.name).axioms.isEmpty())
+                }
+            }
+        }
+    }
+
     @Test fun aRegisteredAccessLawAcceptsEachSourceArgumentAndItsProof() {
         val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))

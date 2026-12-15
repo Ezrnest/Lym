@@ -439,24 +439,37 @@ private fun measuredFieldAccessGoal(
         fun atSmaller(term: LymTerm): LymTerm = term.weaken(1, 1).weaken(1)
         val actual = unpacked.map(::atSmaller)
         val substitutions = List(first, inside::termAt) + actual.workerOperands
-        val code = linkedWorkers.entry(0).specialize { it.instantiateArguments(substitutions) }
         val reads = atSmaller(packetTerms.reads)
         val writes = if (packetTerms.writes === packetTerms.reads) reads else atSmaller(packetTerms.writes)
         val pre = atSmaller(packetTerms.pre)
         val actualResult = family.weaken(3).applyKnownLambdas(listOf(bound(1)))
-        val hypothesis = RecursiveAccessHypothesis(sir.name, policy, atPacket.size, body.typeSlots)
-        val requirements = telescope.proofSlots.map { slot ->
-            val binder = checkNotNull(body.context.lookup(telescope.workerDomains.lastIndex - slot))
-            val claim = binder.type.instantiateArguments(substitutions.take(first + slot))
-            CheckedEffectStaticFact(claim, actual.workerOperands[slot])
-        }
-        val step = proveFrozenAccess(kernel, inside, listOf(system.weaken(3), error.weaken(3), actualResult, reads, writes), code,
-            HeapFacts(pre, emptyList()), linked.underInduction(hypothesis), body.workUniverse, requirements)
+        val hypothesis = RecursiveAccessHypothesis(policy, body.typeSlots, inside.size, bound(0))
+        val step = proveMeasuredAccessStep(kernel, inside, linkedWorkers, linked.underInduction(mapOf(sir.name to hypothesis)),
+            substitutions, listOf(system.weaken(3), error.weaken(3), actualResult, reads, writes), pre)
         val each = LymTerm.Lam(domain.weaken(1), LymTerm.Lam(smaller, step))
         applyConstant(linkedMeasuredWorkerAccess, theoremLevels,
             (parameters + listOf(worker, base) + measures + boundary).map { it.weaken(1) } +
                 listOf(bound(0), each, packet.weaken(1), induction.witness(sir, indices + actualArguments).weaken(1)))
     }
+}
+
+/** Substitute the actual packet in both the program and the static premises.
+ * The recursive hypotheses must refer to the same registry as the step. */
+internal fun proveMeasuredAccessStep(
+    kernel: LymKernel, scope: CoreContext, workers: CheckedLinkedWorkers, linked: LinkedFieldAccess,
+    substitutions: List<LymTerm>, operands: List<LymTerm>, pre: LymTerm,
+): LymTerm {
+    val body = workers.body
+    val telescope = body.arguments
+    val first = body.context.size - telescope.workerDomains.size
+    check(substitutions.size == body.context.size)
+    val code = workers.entry(0).specialize { it.instantiateArguments(substitutions) }
+    val requirements = telescope.proofSlots.map { slot ->
+        val binder = checkNotNull(body.context.lookup(telescope.workerDomains.lastIndex - slot))
+        val claim = binder.type.instantiateArguments(substitutions.take(first + slot))
+        CheckedEffectStaticFact(claim, substitutions[first + slot])
+    }
+    return proveFrozenAccess(kernel, scope, operands, code, HeapFacts(pre, emptyList()), linked, body.workUniverse, requirements)
 }
 
 private fun rangeValidity(

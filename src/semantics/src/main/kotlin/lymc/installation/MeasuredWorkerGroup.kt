@@ -40,7 +40,7 @@ internal class MeasuredWorkerGroup(workers: List<CheckedLinkedWorkers>, val acce
     private val positions = workers.mapIndexed { index, worker -> worker.sir.name to index }.toMap()
     val order = WorkerInduction.forWorker(first.sir, workers.map { it.sir.name })
     private val families = workers.map { it.body.arguments.resultFamily(it.sir.returnType, accessor) }
-    private val handles = families.fold(ambient) { scope, family ->
+    val handles = families.fold(ambient) { scope, family ->
         scope.extend("handle", EffectCore.functionHandle(first.systemAt(scope), family, rank))
     }
     val registry = first.registry(handles)
