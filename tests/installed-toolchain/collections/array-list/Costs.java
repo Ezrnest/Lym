@@ -1,6 +1,5 @@
 package audit;
 
-import lym.abi.Pair$IO;
 import lym.collections.arraylist.$Fns;
 import lym.collections.arraylist.ArrayList;
 import lym.collections.arraylist.VisitState;
@@ -12,9 +11,9 @@ import static audit.Meter.*;
 
 public final class Costs {
     private static Object[] backing(ArrayList xs) {
-        var store = (Pair$IO) xs.f0;
-        var data = (Object[]) store.f1;
-        require(store.f0 == data.length && $Fns.capacity(xs) == data.length, "capacity");
+        require(xs.f0 instanceof Object[], "backing must be the array itself");
+        var data = (Object[]) xs.f0;
+        require($Fns.capacity(xs) == data.length, "capacity");
         return data;
     }
 
