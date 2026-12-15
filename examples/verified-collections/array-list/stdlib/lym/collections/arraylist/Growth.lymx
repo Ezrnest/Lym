@@ -175,7 +175,7 @@ private theorem chargedStep(k: Size,c: Size,m: Nat,s: Nat,d: Size,prior: Account
                 @rewriteBack(room) @exact(fits)
             }
             @rewrite(pay) @rewrite(create(c)) @rewrite(fits)
-            @rewrite(plusZeroRight(m)) @rewrite(plusZeroRight(s)) @rewrite(next)
+            @rewrite(next) @rewrite(plusZeroRight(m)) @rewrite(plusZeroRight(s))
             @exact(accountStep(k.toNat,Work(c.toNat,m,s),prior,true,ok))
         }
         case Reserved.extend(full) => {
