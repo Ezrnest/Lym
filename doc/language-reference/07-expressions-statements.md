@@ -390,6 +390,21 @@ fun example(boxed: Box<4>): Nat #total = index(boxed = boxed)
 fun fromExpected(): Box<4> #total = Box(value = true)
 ```
 
+接口的 `.mk` 和其他记录构造器按字段名接受具名实参。给定 `plus` 和 `times` 两个自然数运算，可以从结果类型确定外层和内层构造器的类型参数。
+
+```lym
+import lym.math.nat.*
+
+interface Add<A: Type> { fun plus(x: A, y: A): A }
+interface Mul<A: Type> { fun times(x: A, y: A): A }
+interface Operations<A: Type>: Add<A> as add, Mul<A> as mul {}
+
+fun naturalOps(): Operations<Nat> #total =
+    Operations.mk(mul = Mul.mk(times), add = Add.mk(plus))
+```
+
+具名标签对应构造器的直接字段。具名父记录用角色名，单个未命名的父记录用 `super`。例如，构造[幺半群](13-formal-declarations.md#继承成员与父记录)时用 `super` 传入半群，`op` 是半群的字段。每个字段都须给出一次，包含定理字段。编译器按声明顺序确定后序字段所依赖的实际值，在程序中按实参的书写顺序求值。导入构造器即可使用形参名，字段读取另按投影的可见性检查。 [跨包构造示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/NamedRecordConstructionTest.kt)
+
 具名应用在检查后是按原声明参数顺序构造的完整核心应用。参数名依据实际选中的声明解析。扩展函数中，接收者以外的参数可以具名。例如第 5 章的 [`choose`](05-declarations.md#泛型与接收者) 可写成 `flag.choose(yes = 1, no = 2)` 或 `choose(flag, yes = 1, no = 2)`。回调和类方法派发使用位置实参。
 
 调用可根据实参和结果预期类型推断泛型参数。例如下例从接收者推出 `item: Nat`。

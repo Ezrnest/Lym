@@ -1951,6 +1951,12 @@ internal class LogicTerms(
             }
         }
         if (labels.isNotEmpty()) {
+            val record = if (valueCall) constructorFamily(decl) as? LRecordClass else null
+            if (record != null) {
+                if (generics.size > count) throw LogicDiagnostic(where, "wrong number of type arguments for '$name'")
+                val fields = recordArguments(record, labels, operands.map { it.span }, where).byField.map(operands::get)
+                return solve(generics + List(count - generics.size) { LogicArgument(where, null) } + fields)
+            }
             val contexts = signature?.contextParameters.orEmpty().toSet()
             val arguments = bindNamedArguments(decl, sourceBindings[global]?.parameterNames, count, generics, operands, labels, where,
                 contexts, ::context)
@@ -1975,6 +1981,29 @@ internal class LogicTerms(
 
     private fun rejectNamedArguments(labels: List<String?>, span: SourceSpan) {
         if (labels.isNotEmpty()) throw LogicDiagnostic(span, "named arguments require a directly named checked declaration")
+    }
+
+    private fun constructorFamily(declaration: LDeclaration, type: LymTerm = declaration.type): LInductiveClass? {
+        var result = type
+        while (result is LymTerm.Pi) result = result.codomain
+        return head(result)?.let { kernel.environment.lookupInductive(it.name) }
+            ?.takeIf { family -> family.constructors.any { it.name == declaration.name } }
+    }
+
+    private class RecordArguments(val writtenSlots: List<Int>, val byField: List<Int>)
+
+    /** A visible record constructor binds its checked fields, independently of projection imports. */
+    private fun recordArguments(
+        record: LRecordClass, labels: List<String?>, spans: List<SourceSpan>, span: SourceSpan,
+    ): RecordArguments {
+        val slots = bindAuthoredArgumentSlots(record.constructorName, record.fieldNames, 0, labels.zip(spans))
+        val byField = MutableList(record.fieldCount) { -1 }
+        slots.forEachIndexed { index, slot -> byField[slot] = index }
+        val missing = byField.indexOf(-1)
+        if (missing >= 0) {
+            throw LogicDiagnostic(span, "missing argument '${record.fieldNames[missing]}' for '${record.constructorName}'")
+        }
+        return RecordArguments(slots, byField)
     }
 
     fun bindRequirements(
@@ -3842,12 +3871,11 @@ internal class LogicTerms(
             telescopeSize++
             result = result.codomain
         }
-        val family = head(result)?.let { kernel.environment.lookupInductive(it.name) }
-            ?.takeIf { data -> data.constructors.any { it.name == target } }
+        val family = constructorFamily(declaration, result)
         val signature = callable.takeIf { family == null }
         val theorem = declaration.kind.theorem
         val logicalCall = theorem || signature?.phase == CallPhase.LOGIC_ONLY
-        if (labels.isNotEmpty() && !logicalCall && signature?.phase != CallPhase.PROGRAM) {
+        if (labels.isNotEmpty() && family !is LRecordClass && !logicalCall && signature?.phase != CallPhase.PROGRAM) {
             throw LogicDiagnostic(span, "named arguments require a checked function call")
         }
         if (!explicitCall) {
@@ -3908,6 +3936,11 @@ internal class LogicTerms(
         val contextPlan = when {
             labels.isEmpty() -> signature?.let { contextArgumentPlan(it, arguments.size, span) }
             logicalCall -> null
+            family is LRecordClass -> {
+                val record = recordArguments(family, labels, arguments.map { it.span }, span)
+                writtenSlots = record.writtenSlots
+                record.byField
+            }
             else -> {
                 val contexts = checkNotNull(signature).contextParameters.mapTo(mutableSetOf()) { it - staticCount }
                 val slots = namedCallSlots(target, span, labels, arguments.map { it.span }, directCount, contexts, staticCount)
