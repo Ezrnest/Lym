@@ -73,3 +73,22 @@ public theorem witnessedEntryTerminates<S: Type,E: Type,A: Type h,entry: LinkedC
     @destruct(completed,Exists(observed,_))
     @exact(completedEntryTerminates<S,E,A>(entry,before,observed.outcome,observed.after,observed.evidence))
 }
+
+// Prefix permissions, termination, the observed result and the final state
+// must all refer to this deployment and this invocation.
+public type EntryWpAt(S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
+    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: Exit<E,A> -> EntryState<S,E,entry.table> -> Prop) =
+    Wp<S,CodeKey<S,E,entry.table>,tableShape<S,E>(entry.table),E,EntryState<S,E,entry.table>,entryMachine<S,E>(entry.table),
+        A,entryProgram(entry,before),before,permit,post>
+
+public theorem completedEntryWp<S: Type,E: Type,A: Type h,entry: LinkedComputation.{h}<S,E,A>,before: EntryState<S,E,entry.table>,
+    permit: Cursor<S,E,EntryState<S,E,entry.table>,A> -> Prop,post: (Exit<E,A>, EntryState<S,E,entry.table>) -> Prop>(
+    completed: EntryHasCompletion(S,E,A,entry,before),
+    allowed: EntryEvery<S,E,A,entry,permit,entryCursor(entry,before)>,
+    exits: (ex: Exit<E,A>) -> (after: EntryState<S,E,entry.table>) ->
+        EntryRuns<S,E,A,entry,entryRegistration.{h}<S,E,entry.table>,before,ex,after> -> post(ex,after)):
+    EntryWpAt(S,E,A,entry,before,permit,post) by proof {
+    @exact(And(enabledEntryWlp<S,E,A,entry,before,permit,post>(
+        witnessedEntryInputs<S,E,A,entry,before>(completed),allowed,exits),
+        witnessedEntryTerminates<S,E,A,entry,before>(completed)))
+}

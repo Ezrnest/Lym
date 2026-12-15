@@ -191,6 +191,7 @@ lym/program/semantics/FunctionContract.lymx
 lym/program/semantics/CallerStack.lymx
 lym/program/semantics/ExitPrefixFrame.lymx
 lym/program/semantics/ControlContracts.lymx
+lym/program/semantics/TotalContracts.lymx
 lym/program/semantics/RegistryGrowth.lymx
 lym/program/semantics/Heap.lymx
 lym/program/semantics/RegisteredExecution.lymx

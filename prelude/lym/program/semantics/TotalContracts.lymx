@@ -1,0 +1,97 @@
+package lym.program.semantics
+
+import lym.core.*
+import lym.logic.And
+import lym.logic.Exists
+import lym.logic.wellfounded.AccessibilityTree
+import lym.program.computation.CodeSpec
+import lym.program.computation.Computation
+import lym.program.computation.Exit
+import lym.program.identity.Fn
+
+universe h,w
+
+private theorem finishOrStep<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    p: Computation<S,E,A>,s: St,at: Cursor<S,E,St,A>>(progress: Progress<S,K,spec,E,St,m,A,at>):
+    Reaches<S,K,spec,E,St,m,A,start(p,s),at> ->
+    ((next: Cursor<S,E,St,A>) -> Step<S,K,spec,E,St,m,A,at,next> -> HasCompletion(S,K,spec,E,St,m,A,p,s)) ->
+    HasCompletion(S,K,spec,E,St,m,A,p,s) by proof {
+    when (progress) {
+        case Progress.finalValue(out,after) => { @intro(path) @intro(rest)
+            @exact(Exists(Completed<S,K,spec,E,St,m,A,p,s>(out,after,prefixCompletion(path)),True.intro)) }
+        case Progress.advances(before,after,edge) => { @intro(path) @intro(rest) @exact(rest(after,edge)) }
+    }
+}
+
+private theorem finishTree<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,m: Machine<S,K,spec,E,St>,A: Type h,
+    p: Computation<S,E,A>,s: St,at: Cursor<S,E,St,A>>(progress: AtEveryPrefix<S,K,spec,E,St,m,A,start(p,s),
+        { c: Cursor<S,E,St,A> -> Progress<S,K,spec,E,St,m,A,c> }>,tree: StepTree<S,K,spec,E,St,m,A,at>):
+    Reaches<S,K,spec,E,St,m,A,start(p,s),at> -> HasCompletion(S,K,spec,E,St,m,A,p,s) by proof {
+    @induct(tree) { case AccessibilityTree.step(current,below) with ih => {
+        @intro(path)
+        @exact(finishOrStep<S,K,spec,E,St,m,A,p,s,current>(progress(current,path))(path,
+            { next,edge -> ih(next,edge,joinPrefixes(path,singleStep(edge))) }))
+    } }
+}
+
+// Accessibility alone also admits a stuck cursor. Progress at every
+// reachable prefix supplies the step or the actual final outcome.
+public theorem progressCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,s: St>(
+    progress: AtEveryPrefix<S,K,spec,E,St,m,A,start(p,s),{ c: Cursor<S,E,St,A> -> Progress<S,K,spec,E,St,m,A,c> }>,
+    terminates: Terminates<S,K,spec,E,St,m,A,start(p,s)>): HasCompletion(S,K,spec,E,St,m,A,p,s) by proof {
+    @destruct(terminates,Exists(tree,_))
+    @exact(finishTree<S,K,spec,E,St,m,A,p,s,start(p,s)>(progress,tree)(reflexivePrefix<S,K,spec,E,St,m,A>(start(p,s))))
+}
+
+public theorem wpCompletion<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,p: Computation<S,E,A>,s: St,
+    permit: Cursor<S,E,St,A> -> Prop,post: (Exit<E,A>, St) -> Prop>(
+    total: Wp<S,K,spec,E,St,m,A,p,s,permit,post>): CompletionPost(S,K,spec,E,St,m,A,p,s,post) by proof {
+    @exact(observeCompletedExit<S,K,spec,E,St,m,A,p,s,post>(
+        progressCompletion<S,K,spec,E,St,m,A,p,s>({ c,path -> total.left.left(c,path).left },total.right),
+        total.left.right))
+}
+
+// The second termination obligation is conditional on a successful first
+// return. Both the permission and the exit relation use that actual state.
+public theorem composeTerminatingCalls<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
+    m: Machine<S,K,spec,E,St>,A: Type h,B: Type h,C: Type h>(
+    f: Fn<S,A,{ _: A -> B }>,g: Fn<S,B,{ _: B -> C }>,
+    first: CallContract<S,E,St,A,{ _: A -> B }>,second: CallContract<S,E,St,B,{ _: B -> C }>,
+    left: FnSatisfies<S,K,spec,E,St,m,A,{ _: A -> B },f,first>,
+    right: FnSatisfies<S,K,spec,E,St,m,B,{ _: B -> C },g,second>,
+    x: A,s: St,admit: requiresEntry(first,x,s),unique: atomicUnique(m),
+    policy: RequestPolicy.{h,w}<S,St>,post: (Exit<E,C>, St) -> Prop,
+    prefix: (c: Cursor<S,E,St,B>, permits(first,x,s)(c)) -> requestPermitted(policy,c),
+    ready: (y: B, t: St, ensuresExit(first,x,s)(Exit.ok<E,B>(y))(t)) -> requiresEntry(second,y,t),
+    suffix: (y: B, t: St, ensuresExit(first,x,s)(Exit.ok<E,B>(y))(t), c: Cursor<S,E,St,C>,
+        permits(second,y,t)(c)) -> requestPermitted(policy,c),
+    finish: (y: B, t: St, ensuresExit(first,x,s)(Exit.ok<E,B>(y))(t), ex: Exit<E,C>, u: St,
+        ensuresExit(second,y,t)(ex)(u)) -> post(ex,u),
+    failed: (e: E, t: St, ensuresExit(first,x,s)(Exit.failed<E,B>(e))(t)) -> post(Exit.failed<E,C>(e),t),
+    initial: requiresTermination(first,x,s),
+    later: (y: B, t: St, ensuresExit(first,x,s)(Exit.ok<E,B>(y))(t)) -> requiresTermination(second,y,t)):
+    Wp<S,K,spec,E,St,m,C,Computation.bind<S,E,B,C>(
+        Computation.invoke<S,E,A,{ _: A -> B }>(f,x),{ y: B -> Computation.invoke<S,E,B,{ _: B -> C }>(g,y) }),s,
+        { c: Cursor<S,E,St,C> -> requestPermitted(policy,c) },post> by proof {
+    @exact({
+        val safe = composeCallContracts<S,K,spec,E,St,m,A,B,C>(f,g,first,second,left,right,x,s,admit,unique,
+            policy,post,prefix,ready,suffix,finish,failed)
+        val begin = Computation.invoke<S,E,A,{ _: A -> B }>(f,x)
+        val next = { y: B -> Computation.invoke<S,E,B,{ _: B -> C }>(g,y) }
+        val middle = ensuresExit(first,x,s)
+        val firstLaw = left(x,s,admit).right
+        val done = wpCompletion<S,K,spec,E,St,m,B,begin,s,permits(first,x,s),middle>(
+            And(firstLaw.left,firstLaw.right(initial)))
+        val ended = bindCompletionWithPost<S,K,spec,E,St,m,B,C,middle,post,begin,next,s>(done,
+            { y,t,holds -> {
+                val secondLaw = right(y,t,ready(y,t,holds)).right
+                val completed = wpCompletion<S,K,spec,E,St,m,C,next(y),t,permits(second,y,t),ensuresExit(second,y,t)>(
+                    And(secondLaw.left,secondLaw.right(later(y,t,holds))))
+                mapCompletionPost<S,K,spec,E,St,m,C>(next(y),t,ensuresExit(second,y,t),post,completed,
+                    { ex,u,known -> finish(y,t,holds,ex,u,known) })
+            } },failed)
+        And(safe,postCompletionTerminates<S,K,spec,E,St,m,C,Computation.bind<S,E,B,C>(begin,next),s>(post,unique,ended))
+    })
+}
