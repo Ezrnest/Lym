@@ -86,6 +86,11 @@ The launcher prints `result: false`, the second element of the example list. The
 
 This branch builds an alpha candidate for Lym **0.1.2** with source and proof checking, a bundled Prelude, and JVM compilation, execution, and library publication. Syntax, diagnostics, and artifact formats can change. Use matching toolchain builds when sharing compiled artifacts.
 
+The [collection examples](examples/verified-collections/README.en.md) show how clients use public contracts to verify updates to a resizable list and a red-black tree. If you used an earlier 0.1.2 build, rebuild [LymStdlib](doc/stdlib/README.en.md#optional-lymstdlib-extension) with the matching compiler and update your clients.
+
+- Read `xs.size`, `xs.capacity` and `tree.size` without parentheses. Lists also support `xs.isEmpty` and `for (i in xs.indices)`.
+- Importing the corresponding [operator declarations](doc/language-reference/07-expressions-statements.md#运算符优先级与结合性) enables `4!`, `48 gcd 18` and `card s`. Ordinary functions still take parenthesized argument groups.
+
 The JVM toolchain uses an early-access JDK and requires supported runtime representations for the entry point and the code it uses. Source tactics have a bounded planning API. Checked theorems depend on their stated assumptions and imported axioms, and execution also relies on the compiler and host environment. [Supported features and limits (Chinese)](doc/language-reference/capabilities.md) · [Execution and trust](doc/introduction.en.md#execution-and-trust)
 
 ## Documentation and Examples

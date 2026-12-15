@@ -20,7 +20,8 @@ python3 tools/check_collections.py array-list
 脚本用 JDK 28 的类文件接口给[临时副本插入计数器](../../tests/installed-toolchain/collections/Meter.java)。原始发布物仍由独立客户直接执行和重新链接。计数器记录实际走到的 JVM 指令，包含局部辅助函数，不计测试程序自身。对本轮新分配的数组按身份记录每个槽的首次成功写入，后续写入单独计数。直接数组赋值和反射赋值采用同一规则。这里没有测量 JIT 优化后的物理分配字节数。探针耗时包括计数和断言开销。
 
 - [列表探针](../../tests/installed-toolchain/collections/array-list/Costs.java)从容量零起连续尾插，分别统计扩容次数、搬移量、初始化槽数和新建的 `some` 包装。逐次核对容量、有效槽身份和读写次数，另查重叠视图、原地转换、首尾及中间插删、自身追加、快照和空闲槽释放。空表的初始分配单独排除。尾插 65,537 次时扩容 18 次，搬移 131,071 项，共初始化 262,143 个槽，没有额外的整段复制。
-- [树探针](../../tests/installed-toolchain/collections/tree-map/Costs.java)按升序和固定种子的乱序插入、查询、覆盖和删除。每次新插入恰建一个节点，覆盖、读取、删除与遍历不建树节点。按节点身份去重统计读过的节点，另计字段读写、比较、旋转与 `some` 包装。16,384 个键时两组查询最多分别读 26、17 个不同节点。两次 `forEach` 均读 98,303 次节点字段，没有构造列表。显式快照各分配 16,384 个列表单元。
+- [树探针](../../tests/installed-toolchain/collections/tree-map/Costs.java)按升序和固定种子的乱序插入、查询、覆盖和删除。主实现 [`TreeMap`](#带黑高和条目证明的可变树) 在更新时重建路径，按页统计访问和分配。
+- [双向链接的对照实现](#原地更新的双向节点) `LinkedTreeMap` 每次插入新键恰建一个节点，覆盖、读取、删除与遍历不建树节点。探针按节点身份去重统计读过的节点，另计字段读写、比较、旋转与 `some` 包装。16,384 个键时两组查询最多分别读 26、17 个不同节点。两次 `forEach` 均读 98,303 次节点字段，没有构造列表。显式快照各分配 16,384 个列表单元。
 
 这些结果只覆盖探针给定的规模和次序。宿主探针直接使用 JVM 入口，输入满足本次测试的调用条件。普通 Lym 客户仍须通过独立的源码和契约检查。
 
@@ -144,7 +145,7 @@ JVM 探针检查空表及 1、4、257、4097 项的首次、中间、末次失�
 
 ### 查询保证
 
-列表提供[只读计算属性](../../doc/language-reference/09-state-heap-snapshots.md#只读计算属性)。直接读取 `xs.size`、`xs.capacity` 和 `xs.isEmpty`，循环 `for (i in xs.indices)` 在进入循环时取得一次范围。修改操作保留方法写法，例如 `xs.clear()`。
+两个容器都提供[只读计算属性](../../doc/language-reference/09-state-heap-snapshots.md#只读计算属性)。用 `xs.size` 和 `tree.size` 读取当前元素数，用 `xs.capacity` 读取容量，用 `xs.isEmpty` 判空。[列表客户](array-list-client/src/app/Main.lym)的 `lengths` 用 `for (i in xs.indices)` 在进入循环时取得一次范围。之后改变列表长度也不会改变已取得的范围。修改操作仍用方法调用，例如 `xs.clear()`。
 
 两个容器的 `size` 和列表的 `capacity` 都承诺终止、无异常、不发布接收者、仅读取接收者且不写入。两个客户的 `count` 分别重用这些保证。列表客户还证明取大小前后容量相等，只需公开的只读保证，无需查看 `capacityOf` 如何解释存储。
 

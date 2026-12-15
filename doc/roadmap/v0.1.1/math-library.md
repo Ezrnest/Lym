@@ -10,15 +10,15 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 标准库迁移与代数结构
 
-独立仓库 LymStdlib 在本地 `v0.1.1` 分支开始正式迁移。提交 `a9492fc` 的 `tools/stdlib.py` 选入原库 208 份源码中的 40 份及新增的 20 份。幺半群、群、半环、环、域均允许 `Type u` 载体。半环用两个具名父接口区分加法和乘法，并提供两侧单位律和零吸收律。群同态、子群与核复用实际群实例。二元域约定零的逆为零，乘法消去要求非零证据。
+独立仓库 LymStdlib 在本地 `v0.1.1` 分支开始正式迁移。提交 `0fd0138` 的 `tools/stdlib.py` 选入原库 208 份源码中的 40 份及新增的 20 份。幺半群、群、半环、环、域均允许 `Type u` 载体。半环用两个具名父接口区分加法和乘法，并提供两侧单位律和零吸收律。群同态、子群与核复用实际群实例。二元域约定零的逆为零，乘法消去要求非零证据。
 
 可判定线序给出格，自然数整除偏序的下确界是最大公因数。以零为最大元构造交换幺半群后，列表折叠满足共同整除的双向刻画。整数交换环的乘法结合律和分配律化为自然数恒等式，使用库内的多项式策略生成证明。跨包客户可直接在含 `withContext` 的目标上调用该策略。[本地验收记录](acceptance.md#首批标准库源码)
 
 ### 值字段、运算与定律
 
-LymStdlib `bbb214f` 把加、减、乘、除、余数与取负的符号直接写在[接口方法](interface-members.md)上。`Semiring.addZero` 由 `addComm` 和 `zeroAdd` 证明。构造半环时少交一条证明，构造加法幺半群时仍可直接传递 `s.addZero`。`Ring.subtraction` 与 `Field.division` 用 `instance val` 声明。反射比较仍由带证明的顶层函数提供。[发布与运行记录](acceptance.md#接口运算符和派生成员)
+LymStdlib `02254f8` 把加、减、乘、除、余数与取负的符号直接写在[接口方法](interface-members.md)上。`Semiring.addZero` 由 `addComm` 和 `zeroAdd` 证明。构造半环时少交一条证明，构造加法幺半群时仍可直接传递 `s.addZero`。`Ring.subtraction` 与 `Field.division` 用 `instance val` 声明。反射比较仍由带证明的顶层函数提供。[发布与运行记录](acceptance.md#接口运算符和派生成员)
 
-LymStdlib `32fabe0` 用 `LE` 和 `LT` 替换 `Ord`。预序派生严格比较，`DecidableOrder` 在可执行线序中只要求实现 `decideLe`。`Semiring` 用乘法幺半群提供自然数次幂，可用独立的 `Pow<A, B, out R>` 定义其他指数类型。[幂运算、序关系与跨库记号](acceptance.md#幂运算序关系与跨库记号)
+LymStdlib `e6658d5` 用 `LE` 和 `LT` 替换 `Ord`。预序派生严格比较，`DecidableOrder` 在可执行线序中只要求实现 `decideLe`。`Semiring` 用乘法幺半群提供自然数次幂，可用独立的 `Pow<A, B, out R>` 定义其他指数类型。[幂运算、序关系与跨库记号](acceptance.md#幂运算序关系与跨库记号)
 
 在 LymStdlib 中，`Semiring` 的 `zero`、`one` 与 `Monoid` 的 `identity` 是普通 `val`。只有需要为后续成员提供词法候选的值才写 `context val`。带操作数的运算用 `fun`，规律用 `theorem`。域的两条无参规律写作 `theorem nontrivial: Not<one == zero>` 和 `theorem invZero: inv(zero) == zero`，所用的值都来自继承的同一个半环。
 
@@ -26,7 +26,7 @@ LymStdlib `32fabe0` 用 `LE` 和 `LT` 替换 `Ord`。预序派生严格比较，
 
 ### 泛型数字与代数分层
 
-[泛型数字与词法派生](literal-instances.md)由语言的 [`OfNat<A, n>`](../../../prelude/lym/core/OfNat.lymx) 和定义方的 [`public instance fun`](../../language-reference/13-formal-declarations.md#实例构造函数) 共同提供。LymStdlib `e5967b5` 在 `lym.math.algebra` 中给出了半环到数字、环到减法及域到除法的构造。调用者可直接写出下列函数。
+[泛型数字与词法派生](literal-instances.md)由语言的 [`OfNat<A, n>`](../../../prelude/lym/core/OfNat.lymx) 和定义方的 [`public instance fun`](../../language-reference/13-formal-declarations.md#实例构造函数) 共同提供。LymStdlib `44c4e7d` 在 `lym.math.algebra` 中给出了半环到数字、环到减法及域到除法的构造。调用者可直接写出下列函数。
 
 ```lym
 import lym.math.algebra.*
@@ -146,7 +146,7 @@ public fun applyMatrix<A: Type u, r: Nat, c: Nat>(context s: Semiring<A>, m: Mat
 
 ## 有限集与判定
 
-LymStdlib `5575b2a` 在 `lym.collections.multiset` 中将列表按相邻交换取商。定义 `ofList`、`card` 和 `has` 时分别使用商构造、长度不变性和可判定命题的双向蕴含，无需公理。`SwapQuotient<A>` 提供交换产生等值代表元的证明。由此可将拼接提升为加法，构造交换幺半群 `multisetMonoid`，并用 `cardHom` 复用幺半群同态的定理。
+LymStdlib `787df5b` 在 `lym.collections.multiset` 中将列表按相邻交换取商。定义 `ofList`、`card` 和 `has` 时分别使用商构造、长度不变性和可判定命题的双向蕴含，无需公理。`SwapQuotient<A>` 提供交换产生等值代表元的证明。由此可将拼接提升为加法，构造交换幺半群 `multisetMonoid`，并用 `cardHom` 复用幺半群同态的定理。
 
 `lym.collections.finset.Finset<A>` 要求每个代表列表无重复。该类型不包含比较器或任何外延性假设。将成员与无重复命题提升到商时用 `PropositionExtensionality` 将等价变为相等。插入复用 `DecidableEq<A>`，已证明成员关系、重复插入不变、新元素使基数增加一和两次插入的交换律。[客户的实际假设](acceptance.md#线性代数范畴与有限集)与下述独立验收项目分别核对。
 

@@ -85,6 +85,11 @@ out=$(mktemp -d)
 
 本分支构建 Lym **0.1.2** 的 alpha 候选版，支持源码与证明检查，附带 Prelude，并提供 JVM 编译、执行和库发布。语法、诊断和工件格式可能随版本变化。共享编译工件时，请使用相匹配的工具链构建。
 
+[集合示例](examples/verified-collections/README.md)展示客户如何凭公开契约验证可扩容列表和红黑树的更新。从较早的 0.1.2 构建迁移时，请用配套编译器重建 [LymStdlib](doc/stdlib/README.md#扩展库)，并更新客户源码。
+
+- 读取 `xs.size`、`xs.capacity` 和 `tree.size` 时去掉圆括号。列表还支持 `xs.isEmpty` 和 `for (i in xs.indices)`。
+- 导入对应的[运算符声明](doc/language-reference/07-expressions-statements.md#运算符优先级与结合性)后，可以写 `4!`、`48 gcd 18` 和 `card s`。普通函数仍用圆括号传入各组实参。
+
 JVM 工具链使用早期访问版 JDK，入口及其执行依赖须具有受支持的运行表示。源码策略使用有预算限制的证明计划接口。受检定理依赖其声明的前提和导入的公理，执行还依赖编译器和宿主环境。 [支持范围与限制](doc/language-reference/capabilities.md) · [执行与信任](doc/introduction.md#执行与信任)
 
 ## 文档与示例

@@ -68,7 +68,16 @@
       "patterns": [
         {
           "name": "keyword.other.contract.lym",
-          "match": "#[ \\t]*(?:requires|ensures(?:[ \\t]+throws)?|reads|modifies|throws|nothrow|pure|terminating|total|invariant|decreases|exits)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+          "match": "#[ \\t]*(?:requires|ensures(?:[ \\t]+throws)?|reads|modifies|effects|noescape|throws|nothrow|pure|terminating|total|transparent|satisfies|invariant|decreases|exits)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+        },
+        {
+          "comment": "Only color get() after a typed val on the same line. Leave ordinary get calls and method names alone.",
+          "match": "(val)([ \\t]+[_\\p{L}][_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}]*[ \\t]*:[^=;/{}\\r\\n]+?[ \\t]+)(get)(?=[ \\t]*\\([ \\t]*\\))",
+          "captures": {
+            "1": { "name": "storage.type.lym" },
+            "2": { "patterns": [{ "include": "#keywords" }, { "include": "#tokens" }] },
+            "3": { "name": "storage.modifier.lym" }
+          }
         },
         { "include": "#operator-spec" },
         { "include": "#for-header" },
@@ -114,7 +123,7 @@
         { "include": "#strings" },
         {
           "name": "keyword.other.operator-fixity.lym",
-          "match": "(?:prefix|infix|infixl|infixr)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+          "match": "(?:prefix|postfix|infix|infixl|infixr)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
         },
         { "include": "#tokens" }
       ]
@@ -188,7 +197,7 @@
         },
         {
           "name": "support.type.lym",
-          "match": "(?:Prop|Type|Sort|Unit|Nothing|False|Bool|Int|Nat|UInt8|UInt16|Int32|Int64|Float64|String|Char|Sigma|Pair|List|Option|Result|Decidable|RuntimeException|Array)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
+          "match": "(?:Prop|Type|Sort|Unit|Nothing|False|Bool|Int|Nat|Size|Index|UInt8|UInt16|Int32|Int64|Float64|String|Char|Sigma|Pair|List|Option|Result|Decidable|RuntimeException|Array)(?![_'₀-₉⁰-⁹¹²³\\p{L}\\p{Nd}&&[\\x{0}-\\x{FFFF}]])"
         },
         {
           "name": "constant.language.lym",
