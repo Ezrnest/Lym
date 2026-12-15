@@ -485,6 +485,16 @@ internal class ExitObservationProofs(
                     candidate.proof.takeIf { kernel.isTypeDefEq(scope, body.instantiateArguments(listOf(to)), target) }
                 }?.let { return it }
             }
+            // The reached packet can contain projections through a refinement
+            // wrapper. Abstract the requested endpoint instead, before unfolding
+            // the predicate, and compare the premise by conversion.
+            val motive = goal.abstractOccurrences(to)
+            if (motive != null) {
+                val premise = motive.instantiateArguments(listOf(from))
+                transportAcross(motive) {
+                    candidates.firstOrNull { kernel.isTypeDefEq(scope, it.type, premise) }?.proof
+                }?.let { return it }
+            }
             if (equality == null || to is LymTerm.Const) continue
             val body = target.abstractOccurrences(to) ?: continue
             transportAcross(body) {

@@ -163,6 +163,7 @@ lym/program/iteration/StepPreservation.lymx
 lym/program/iteration/TraversalLaws.lymx
 lym/program/iteration/NatRange.lymx
 lym/program/iteration/SizeRange.lymx
+lym/program/iteration/RankedTraversal.lymx
 lym/program/iteration/ListTraversal.lymx
 lym/program/loop/Basic.lymx
 lym/program/loop/WitnessedRank.lymx

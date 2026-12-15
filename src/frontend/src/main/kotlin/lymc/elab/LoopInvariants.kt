@@ -106,8 +106,11 @@ internal class CheckedLoopExits(
     clauses: List<Pair<Exits, LymTerm>>, data: LymTerm, private val entryDepth: Int,
     private val ghosts: GhostLoopClaims? = null, bind: (LymTerm) -> LymTerm.Lam,
 ) {
+    // Retain the source telescope for the heap checker. Reopening the packed
+    // proof alone would leave tuple projections in place of the cursor.
+    val claims = if (ghosts == null) clauses.map { it.second } else emptyList()
     private val parts = clauses.map { (source, proposition) -> source to bind(proposition) }
-    private val refinement = EffectValueRefinement(data, bind(ghosts?.proposition ?: ContractConjunction(clauses.map { it.second }).type))
+    private val refinement = EffectValueRefinement(data, bind(ghosts?.proposition ?: ContractConjunction(claims).type))
 
     fun refinementAt(depth: Int): EffectValueRefinement = refinement.weaken(depth - entryDepth)
 

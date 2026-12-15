@@ -1,0 +1,48 @@
+package lym.program.iteration
+
+import lym.core.*
+import lym.collections.SizeRange
+import lym.math.nat.minus
+import lym.math.nat.order.*
+
+// Select the view once. Its operations are ordinary receiver calls, so a
+// first-order range does not have to store (or allocate) function values.
+public inductive class RankedTraversal<V: Type>(view: V): Type
+
+public fun traversal<V: Type>(this: RankedTraversal<V>): RankedTraversal<V> #transparent = this
+
+public inductive class AscendingIndices(initial: Size, end: Size): Type
+public inductive class DescendingIndices(start: Size, initial: Size): Type
+
+public fun ascending(this: SizeRange): RankedTraversal<AscendingIndices> #transparent =
+    RankedTraversal<AscendingIndices>(AscendingIndices(this.start, this.end))
+
+public val indices(this: Size): RankedTraversal<AscendingIndices> #transparent =
+    RankedTraversal<AscendingIndices>(AscendingIndices(0, this))
+
+public fun more(this: AscendingIndices, p: Size): Bool #transparent = sizeLess(p, this.end)
+public fun advance(this: AscendingIndices, p: Size): Size #transparent = Size(Nat.Succ(p.toNat))
+public fun item(this: AscendingIndices, p: Size, q: Size): Size #transparent = p
+public fun rank(this: AscendingIndices, p: Size): Nat #transparent = minus(this.end.toNat, p.toNat)
+public fun descends(this: AscendingIndices, p: Size, live: this.more(p) == true):
+    Lt<this.rank(this.advance(p)), this.rank(p)> =
+    rangeRemainingDecreases(p.toNat, this.end.toNat, natLeBoolTrue(Nat.Succ(p.toNat), this.end.toNat, live))
+
+public fun descending(this: SizeRange): RankedTraversal<DescendingIndices> #transparent =
+    RankedTraversal<DescendingIndices>(DescendingIndices(this.start, this.end))
+
+private theorem previousSmaller(p: Nat): Lt<0,p> -> Lt<minus(p,1),p> by proof {
+    when (p) {
+        case Nat.Zero => { @intro(impossible) when (impossible) {} }
+        case Nat.Succ(k) => { @intro(positive) @exact(ltSucc(k)) }
+    }
+}
+
+public fun more(this: DescendingIndices, p: Size): Bool #transparent = sizeLess(this.start, p)
+public fun advance(this: DescendingIndices, p: Size): Size #transparent = p - 1
+public fun item(this: DescendingIndices, p: Size, q: Size): Size #transparent = q
+public fun rank(this: DescendingIndices, p: Size): Nat #transparent = p.toNat
+public fun descends(this: DescendingIndices, p: Size, live: this.more(p) == true):
+    Lt<this.rank(this.advance(p)), this.rank(p)> =
+    previousSmaller(p.toNat)(natLeTransitive(1, Nat.Succ(this.start.toNat), p.toNat,
+        leZero(this.start.toNat), natLeBoolTrue(Nat.Succ(this.start.toNat), p.toNat, live)))

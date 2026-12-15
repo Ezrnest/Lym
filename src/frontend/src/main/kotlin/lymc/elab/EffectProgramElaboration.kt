@@ -308,6 +308,7 @@ private val finiteIteratorWrappers = setOf(
     LName("lym.program.iteration.TraversalWithLaws"),
 )
 private val iteratorWrappers = iteratorLawWrappers + finiteIteratorWrappers
+private val rankedTraversalFamily = LName("lym.program.iteration.RankedTraversal")
 private val specifiedPullFamily = LName("lym.program.iteration.SpecifiedPull")
 private val effectTraversalViewFamily = LName("lym.program.iteration.EffectTraversalView")
 
@@ -4628,6 +4629,7 @@ internal fun elaborateEffectBody(
             controlled: List<MutableLocal> = emptyList(),
             accessibility: LoopAccessibility? = null,
             witnesses: List<GhostVariable> = emptyList(),
+            position: String? = null,
         ): LoopExitEvidence? {
             val iterationBody = loopBody.expression
             val variables = mutable.values.filter { !it.loopControlled || it in controlled }
@@ -4639,7 +4641,9 @@ internal fun elaborateEffectBody(
                 check(slot >= 0) { "a finite loop must carry its cursor" }
                 SirLoopAccessibility(slot, it.relation, it.initial)
             }
-            val carried = variables.fold(scope) { current, variable -> current.extend(variable.name, variable.typeAt(current.bindings.size)) }
+            val header = variables.fold(scope) { current, variable -> current.extend(variable.name, variable.typeAt(current.bindings.size)) }
+            val carried = if (position == null) header else
+                header.withAlias(position, checkNotNull(header.local(controlled.single().name)))
             val packet = EffectCallOperands.argumentType(types)
             val initialValues = initial.map { it.term }
             val rawInitial = EffectCallOperands.pack(types, initialValues)
@@ -4843,17 +4847,27 @@ internal fun elaborateEffectBody(
             for ((variable, slot) in carriedVersions) {
                 update(variable, CheckedLocal(SirValue.Local(slot), bound(scope.bindings.lastIndex - slot)))
             }
+            // The paired exit proof is an ordinary local fact. Make its components
+            // available to heap completion too, without retaining loop-local names.
+            if (heap != null && conclusion != null && conclusion.claims.isNotEmpty()) {
+                val goals = conclusion.claims.map { it.weaken(1) }
+                for ((goal, proof) in goals.zip(ContractConjunction(goals).open(bound(0)))) {
+                    noteProofDirective(SirEffectProofDirective.StaticFact(goal, proof))
+                }
+            }
             return conclusion?.let { LoopExitEvidence(it, checkNotNull(exitPacket), carried.bindings.size) }
         }
 
-        fun whileLoop(statement: WhileStmt, inFunctionFlow: Boolean) {
+        fun measuredBody(
+            statement: WhileStmt, inFunctionFlow: Boolean, cursor: MutableLocal? = null, position: String? = null,
+        ): LoopExitEvidence? {
             val invariants = statement.contracts.filterIsInstance<Invariant>()
             val exits = statement.contracts.filterIsInstance<Exits>()
             if (statement.contracts.size != invariants.size + exits.size) {
                 throw LogicDiagnostic(statement.span, "this loop fragment supports exit conditions and invariants")
             }
             val stopped = Expr.Block(emptyList(), null, statement.span)
-            val concluded = emitLoop(LoopIteration.Conditional(Expr.If(statement.condition, statement.body, stopped, statement.span)),
+            return emitLoop(LoopIteration.Conditional(Expr.If(statement.condition, statement.body, stopped, statement.span)),
                 statement.decreases, inFunctionFlow,
                 { at ->
                     val planned = heapProof.plan(invariants.map(Invariant::expr), at)
@@ -4873,8 +4887,8 @@ internal fun elaborateEffectBody(
                         planned.close(proposition).predicate
                     }
                     LoopClauseSet(ordinary, heap)
-                }, exits, witnesses = if (ghosts.hasVariables) ghostWrites(statement.body, scope) else emptyList())
-            if (concluded != null) scope = concluded.expose(scope)
+                }, exits, controlled = listOfNotNull(cursor), position = position,
+                witnesses = if (ghosts.hasVariables) ghostWrites(statement.body, scope) else emptyList())
         }
 
         fun forLoop(statement: ForStmt, inFunctionFlow: Boolean) {
@@ -4910,6 +4924,24 @@ internal fun elaborateEffectBody(
                 val selectedType = kernel.whnf(scope.context, kernel.infer(scope.context, selected.term))
                 val (familyHead, viewTypes) = familyApplication(selectedType)
                 val family = familyHead?.name
+                if (family == rankedTraversalFamily) {
+                    if (countName != null || statement.completion != null) {
+                        throw LogicDiagnostic(span, "a ranked traversal exposes the current cursor with progress (_, position)")
+                    }
+                    val definition = selected.definition
+                    scope = if (definition == null) scope.withAlias(traversal.value, selected.term) else
+                        scope.withProgramLocalAlias(traversal.value, selected.operand.index, definition)
+                    val receiver = evaluateOperand(Expr.Field(traversal, "view", span), null)
+                    scope = scope.withProgramLocalAlias(view.value, receiver.operand.index, checkNotNull(receiver.definition))
+                    val initial = evaluateOperand(Expr.Field(view, "initial", span), null)
+                    val start = observeEvaluation(initial)?.local(scope) ?: initial
+                    val type = kernel.infer(scope.context, start.term)
+                    requireClosedDataType(type, span)
+                    val state = MutableLocal(cursor.value, type, writeScope, loopControlled = true)
+                    mutable = mutable.put(cursor.value, state)
+                    update(state, start)
+                    return@inValueScope measuredBody(statement.rankedLoop(view, cursor), inFunctionFlow, state, positionName)
+                }
                 val effectView = family == effectTraversalViewFamily
                 val selectedDepth = scope.bindings.size
                 val evidence = statement.yielded?.evidence
@@ -5433,7 +5465,7 @@ internal fun elaborateEffectBody(
                     rememberInitializer(statement.name, assigned, observe = !carried)
                     if (carried) observeEvaluation(assigned)
                 }
-                is WhileStmt -> whileLoop(statement, inFunctionFlow)
+                is WhileStmt -> measuredBody(statement, inFunctionFlow)?.let { scope = it.expose(scope) }
                 is ForStmt -> forLoop(statement, inFunctionFlow)
                 is BreakStmt, is ContinueStmt -> throw LogicDiagnostic(statement.span, "loop transfer cannot leave a value block")
                 is ValStmt -> {
