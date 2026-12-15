@@ -300,6 +300,10 @@ class JvmRecordLayoutTest {
         val application = GeneratedJvmApplication.generate(input)
         val verified = assertIs<CheckedJvmReturn>(application.checked)
         val plan = assertIs<JvmCommandResult.Record>(lowerJvmCommandResult(verified.input, verified.config))
+        val unadapted = JvmCommandResult.Record(plan.format, plan.fields.map { it.copy(recordRead = null) })
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            CheckedJvmCommandLine.verify(verified, unadapted)
+        }.message.orEmpty(), "changes the record field conversion")
         val reversed = JvmCommandResult.Record(plan.format, plan.fields.reversed())
         assertContains(assertFailsWith<IllegalArgumentException> {
             CheckedJvmCommandLine.verify(verified, reversed)

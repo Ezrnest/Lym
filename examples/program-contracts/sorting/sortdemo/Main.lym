@@ -9,12 +9,12 @@ import insertion.insertionSort
 import selection.selectionSort
 
 public fun ascending(): Order<Nat> #total = Order<Nat>(natLeBool,
-    { x,y,h -> natLeBoolComplete(y,x,natLeBoolFalse(x,y,h)) },
-    { x,y,z,xy,yz -> natLeBoolTransitive(x,y,z,xy,yz) })
+    { x,y -> { h -> natLeBoolComplete(y,x,natLeBoolFalse(x,y,h)) } },
+    { x,y,z -> { xy -> { yz -> natLeBoolTransitive(x,y,z,xy,yz) } } })
 
 public fun descending(): Order<Nat> #total = Order<Nat>({ x,y -> natLeBool(y,x) },
-    { x,y,h -> natLeBoolComplete(x,y,natLeBoolFalse(y,x,h)) },
-    { x,y,z,xy,yz -> natLeBoolTransitive(z,y,x,yz,xy) })
+    { x,y -> { h -> natLeBoolComplete(x,y,natLeBoolFalse(y,x,h)) } },
+    { x,y,z -> { xy -> { yz -> natLeBoolTransitive(z,y,x,yz,xy) } } })
 
 public fun compare(o: Order<Nat>,xs: List<Nat>): List<List<Nat>> #total =
     [process(o,xs,insertionSort(o)),preserving(o,xs,selectionSort(o))]

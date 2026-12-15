@@ -26,7 +26,7 @@ tasks.test {
     inputs.files(rootProject.fileTree("tests") {
         include("installed-toolchain/**/*.lymx", "installed-toolchain/**/*.lym")
         include("fixtures/language/packages/**/*.lymx", "fixtures/language/checked-well-founded-recursion.lym")
-        include("fixtures/program-contracts/surface/MeasuredPeerReturns.lym", "fixtures/program-contracts/surface/SumMapped*.lym")
+        include("fixtures/program-contracts/surface/*.lym", "fixtures/program-contracts/factories/**/*.lym")
         exclude("installed-toolchain/polynomial/**", "installed-toolchain/structures/**")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
 }

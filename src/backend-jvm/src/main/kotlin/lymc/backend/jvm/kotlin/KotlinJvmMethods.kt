@@ -99,7 +99,7 @@ internal fun renderKotlin(
     val display = commandLine?.result ?: displayedResult
     if (display != null) {
         val resultType = target.entry.result?.let(values::typeName) ?: "kotlin.Unit"
-        writeJvmResultFormatter(display, resultType, values::typeName, values::variantCasePattern, values::variantField)
+        writeJvmResultFormatter(display, resultType, values)
     }
     if (commandLine != null) writeCommandLineEntry(
         commandLine.arguments, target.entry.method, convertsSize || sharesCapacityError, values::typeName, values::constructVariant,

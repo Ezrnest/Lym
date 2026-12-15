@@ -360,7 +360,7 @@ class JvmReturnIntegrationTest {
                 }
             }
             public fun entry(at: Nat): Nat = natStrongRec<Answer>({ current, call ->
-                step(current, { k -> { edge -> call(k, edge) } })
+                step(current, { k, edge -> call(k, edge) })
             }, at)
         """.trimIndent())
         val entry = CompilationSession().use { it.check(listOf(source)).program("recursion.entry").prepare() }

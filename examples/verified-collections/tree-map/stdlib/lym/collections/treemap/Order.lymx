@@ -25,10 +25,10 @@ public ghost fun equivalent<K>(before: Order<K>,x: K,y: K): Prop #transparent =
 public theorem naturalOrder(): lawful<Nat>(natLess) by proof {
     @exact(OrderLaws<Nat,natLess>(
         { x -> natLeBoolFalseOfLt(Succ(x),x,natLeBoolComplete(x,x,natLeReflexive(x))) },
-        { x,y,z,xy,yz -> natLeBoolComplete(Succ(x),z,ltTrans(x,y,z,
-            natLeBoolTrue(Succ(x),y,xy),natLeBoolTrue(Succ(y),z,yz))) },
-        { x,y,z,xy,yz -> natLeBoolFalseOfLt(Succ(x),z,natLeBoolComplete(z,x,
-            natLeTransitive(z,y,x,natLeBoolFalseLt(Succ(y),z,yz),natLeBoolFalseLt(Succ(x),y,xy)))) }))
+        { x,y,z -> { xy -> { yz -> natLeBoolComplete(Succ(x),z,ltTrans(x,y,z,
+            natLeBoolTrue(Succ(x),y,xy),natLeBoolTrue(Succ(y),z,yz))) } } },
+        { x,y,z -> { xy -> { yz -> natLeBoolFalseOfLt(Succ(x),z,natLeBoolComplete(z,x,
+            natLeTransitive(z,y,x,natLeBoolFalseLt(Succ(y),z,yz),natLeBoolFalseLt(Succ(x),y,xy)))) } } }))
 }
 
 public fun reverseOrder<K>(before: Order<K>): Order<K> #transparent =
@@ -40,16 +40,16 @@ public fun projectOrder<K,A>(key: K -> A,before: Order<A>): Order<K> #transparen
 public theorem reversedOrder<K>(before: Order<K>,laws: lawful(before)):
     lawful<K>(reverseOrder(before)) by proof {
     @exact(OrderLaws<K,reverseOrder(before)>(laws.irreflexive,
-        { x,y,z,xy,yz -> laws.transitive(z,y,x,yz,xy) },
-        { x,y,z,xy,yz -> laws.negative(z,y,x,yz,xy) }))
+        { x,y,z -> { xy -> { yz -> laws.transitive(z,y,x,yz,xy) } } },
+        { x,y,z -> { xy -> { yz -> laws.negative(z,y,x,yz,xy) } } }))
 }
 
 public theorem projectedOrder<K,A>(key: K -> A,before: Order<A>,laws: lawful(before)):
     lawful<K>(projectOrder(key,before)) by proof {
     @exact(OrderLaws<K,projectOrder(key,before)>(
         { x -> laws.irreflexive(key(x)) },
-        { x,y,z,xy,yz -> laws.transitive(key(x),key(y),key(z),xy,yz) },
-        { x,y,z,xy,yz -> laws.negative(key(x),key(y),key(z),xy,yz) }))
+        { x,y,z -> { xy -> { yz -> laws.transitive(key(x),key(y),key(z),xy,yz) } } },
+        { x,y,z -> { xy -> { yz -> laws.negative(key(x),key(y),key(z),xy,yz) } } }))
 }
 
 public theorem selectedOrder<K>(before: Order<K>,laws: lawful(before),reverse: Bool):

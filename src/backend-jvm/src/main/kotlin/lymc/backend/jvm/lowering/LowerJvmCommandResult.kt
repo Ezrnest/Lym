@@ -7,6 +7,7 @@ import lymc.backend.jvm.ir.canonicalJvmDecidableLayout
 import lymc.backend.jvm.ir.canonicalJvmDecidableType
 import lymc.backend.jvm.ir.commandScalar
 import lymc.backend.jvm.ir.displayConstructor
+import lymc.backend.jvm.ir.fieldStorageAdapter
 import lymc.backend.jvm.ir.hostDescription
 import lymc.backend.jvm.ir.listDisplay
 import lymc.backend.jvm.ir.recordFormat
@@ -57,7 +58,8 @@ internal fun lowerJvmCommandResult(result: MirResultType, config: JvmTargetConfi
         require(layout is JvmDataLayout.Record && type is MirDataType) { "no host result adapter for ${type.hostDescription()}" }
         val record = checkNotNull(type.record)
         val fields = record.fields.mapIndexed { slot, field ->
-            JvmCommandResult.Field(slot.takeIf { layout is JvmDataLayout.Product }, lower(field))
+            JvmCommandResult.Field(slot.takeIf { layout is JvmDataLayout.Product }, lower(field),
+                layout.fieldStorageAdapter(slot)?.reverse())
         }
         return JvmCommandResult.Record(type.recordFormat(record.constructor.name), fields)
     }

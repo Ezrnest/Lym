@@ -477,9 +477,9 @@ private fun LymKernel.runtimeType(
     }
     if (bindings.nominalLayouts.contains(head.name)) {
         if (!admitsNominal) return null
-        return if (normalized.maxLooseBVarIndex < 0) bindings.nominalLayouts.resolve(normalized)
-        else if (nominalSlots.isNotEmpty()) bindings.nominalLayouts.resolveScoped(context, normalized, nominalSlots)
-        else null
+        // An inferred index can mention a local in an unused let. Resolve the
+        // checked arguments before requiring an open slot for a surviving binder.
+        return bindings.nominalLayouts.resolveScoped(context, normalized, nominalSlots)
     }
     val family = environment.lookupInductive(head.name) ?: return null
     if (family.name == preludeTextType && (family !is LRecordClass || !environment.isRegisteredText(family))) return null

@@ -36,8 +36,14 @@ tasks.register<Test>(integrationTest.name) {
         include("quicksort/jvm/**/*.lym", "measured-linked-loop/**/*.lym", "sorting/**/*.lymx",
             "surface/*.lym", "factories/**/*.lym")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.files(rootProject.fileTree("examples/program-contracts/sorting") {
-        include("**/*.lym", "**/*.lymx")
+    inputs.files(rootProject.fileTree("examples/program-contracts") {
+        for (example in listOf("buffer", "composition", "sorting")) {
+            include("$example/**/*.lym", "$example/**/*.lymx")
+        }
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree("examples/verified-collections") {
+        include("tree-map/stdlib/**/*.lym", "tree-map/stdlib/**/*.lymx")
+        include("tree-map/lym-stdlib.properties", "tree-map-client/lym.project")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(rootProject.fileTree("tests/installed-toolchain") {
         include("formalization/**/*.lymx", "indexed/**/*.lymx", "recursion/**/*.lymx")

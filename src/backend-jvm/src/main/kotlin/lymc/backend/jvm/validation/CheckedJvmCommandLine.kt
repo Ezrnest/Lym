@@ -8,6 +8,7 @@ import lymc.backend.jvm.ir.canonicalJvmDecidableLayout
 import lymc.backend.jvm.ir.canonicalJvmDecidableType
 import lymc.backend.jvm.ir.commandScalar
 import lymc.backend.jvm.ir.displayConstructor
+import lymc.backend.jvm.ir.fieldStorageAdapter
 import lymc.backend.jvm.ir.listDisplay
 import lymc.backend.jvm.ir.recordFormat
 import lymc.backend.jvm.ir.stringArguments
@@ -84,6 +85,9 @@ internal fun checkJvmResultEncoding(type: MirValueType, config: JvmTargetConfig,
                     require(if (layout is JvmDataLayout.Product) slot == index else slot == null) {
                         "JVM result encoding changes the retained field order"
                     }
+                    require(field.recordRead == layout.fieldStorageAdapter(index)?.reverse()) {
+                        "JVM result encoding changes the record field conversion"
+                    }
                     check(record.fields[index], field.result)
                 }
             }
@@ -114,6 +118,7 @@ internal fun checkJvmResultEncoding(type: MirValueType, config: JvmTargetConfig,
                         require(case.fields.size == constructor.fields.size) { "JVM result encoding changes the retained field count" }
                         for ((index, field) in case.fields.withIndex()) {
                             require(field.slot == index) { "JVM result encoding changes the retained field order" }
+                            require(field.recordRead == null) { "JVM variant result cannot apply a record field conversion" }
                             when (val expected = constructor.fields[index]) {
                                 is MirVariantField.Stored -> check(expected.type, field.result)
                                 is MirVariantField.Peer -> require(field.result == JvmCommandResult.Peer(expected.classifier)) {

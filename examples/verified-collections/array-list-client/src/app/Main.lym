@@ -513,12 +513,12 @@ private fun transformations(): List<List<Nat>> #nothrow = try {
 } catch { case err: Exception => [[99]] }
 
 private fun ascending(): Order<Nat> #total = Order<Nat>(natLeBool,
-    { x,y,h -> natLeBoolComplete(y,x,natLeBoolFalse(x,y,h)) },
-    { x,y,z,xy,yz -> natLeBoolTransitive(x,y,z,xy,yz) })
+    { x,y -> { h -> natLeBoolComplete(y,x,natLeBoolFalse(x,y,h)) } },
+    { x,y,z -> { xy -> { yz -> natLeBoolTransitive(x,y,z,xy,yz) } } })
 
 private fun descending(): Order<Nat> #total = Order<Nat>({ x,y -> natLeBool(y,x) },
-    { x,y,h -> natLeBoolComplete(x,y,natLeBoolFalse(y,x,h)) },
-    { x,y,z,xy,yz -> natLeBoolTransitive(z,y,x,yz,xy) })
+    { x,y -> { h -> natLeBoolComplete(x,y,natLeBoolFalse(y,x,h)) } },
+    { x,y,z -> { xy -> { yz -> natLeBoolTransitive(z,y,x,yz,xy) } } })
 
 private fun sortedAlias<A: Type>(xs: ArrayList<A>,o: Order<A>): Unit #terminating
     #reads {xs,xs.contents} #modifies {storageData<A>(xs.allocation)}
