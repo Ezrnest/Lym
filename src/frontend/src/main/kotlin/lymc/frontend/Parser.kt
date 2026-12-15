@@ -1240,8 +1240,14 @@ class Parser private constructor(
             }
             expectSymbol("}")
         }
-        return ClassDecl(name, typeParams, parameters, SourceSpan(start, previousOrCurrent().span.end), visibility, members,
-            modality, parent, interfaces)
+        val declaration = ClassDecl(name, typeParams, parameters, SourceSpan(start, previousOrCurrent().span.end), visibility,
+            members, modality, parent, interfaces)
+        for (method in declaration.methods) {
+            if (method.isGetter && declaration.fields.any { it.name == method.name }) {
+                diagnostics.error("computed property '${method.name}' conflicts with a field of '$name'", method.span)
+            }
+        }
+        return declaration
     }
 
     private fun parseClassMutualGroup(ownerVisibility: Visibility, modality: ClassModality): List<ClassMethod> {
