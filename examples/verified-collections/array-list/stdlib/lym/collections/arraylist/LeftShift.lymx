@@ -4,7 +4,6 @@ import lym.core.*
 import lym.logic.*
 import lym.math.nat.order.*
 import lym.math.nat.compare.*
-import lym.math.nat.minus
 import lym.collections.array.*
 
 // Reversing the gap relation describes a left shift. The part that will
@@ -120,15 +119,4 @@ internal theorem releaseLast<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<O
         @exact(tail(j)(first)(high))
     }
     @exact(And(front,back))
-}
-
-internal theorem leftDecreases(end: Nat,k: Nat): Lt<k,end> -> Lt<minus(end,Nat.Succ(k)),minus(end,k)> by proof {
-    when (end) {
-        case Nat.Zero => { @intro(impossible) when (impossible) {} }
-        case Nat.Succ(last) => {
-            @intro(more)
-            @rewrite(natSuccMinusOfLe(k,last,more))
-            @exact(ltSucc(minus(last,k)))
-        }
-    }
 }

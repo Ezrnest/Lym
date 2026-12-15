@@ -5,27 +5,11 @@ import lym.logic.*
 import lym.math.nat.order.*
 import lym.math.nat.plus
 import lym.math.nat.plusComm
-import lym.math.nat.plusSuccRight
-import lym.math.nat.plusZeroRight
-import lym.math.nat.minus
 import lym.math.nat.compare.*
 import lym.logic.decidable.*
 import lym.collections.isSome
 import lym.collections.SizeRange
 import lym.program.iteration.sizeRangeEnd
-
-internal theorem nextPosition(i: Size): i + 1 == Size(Nat.Succ(i.toNat)) by proof {
-    @have(one, plus(i.toNat,1) == Nat.Succ(i.toNat)) {
-        @rewrite(plusSuccRight(i.toNat,0)) @rewrite(plusZeroRight(i.toNat)) @exact(refl)
-    }
-    @exact(congrArg({ t: Nat -> Size(t) },plus(i.toNat,1),Nat.Succ(i.toNat),one))
-}
-
-internal theorem lessRemaining(i: Size,end: Size,test: sizeLess(i,end) == true):
-    Lt<minus(end.toNat,(i + 1).toNat),minus(end.toNat,i.toNat)> by proof {
-    @rewrite(nextPosition(i))
-    @exact(leftDecreases(end.toNat,i.toNat)(natLeBoolTrue(Nat.Succ(i.toNat),end.toNat,test)))
-}
 
 internal theorem positionAtEnd(i: Size,end: Size,bound: natLe(i.toNat,end.toNat),stopped: sizeLess(i,end) == false):
     i.toNat == end.toNat by proof {
@@ -59,8 +43,7 @@ internal theorem nextVisit<A: Type,S: Type>(at: Size -> Option<A>,initial: S,ste
 
 internal theorem nextVisitAt<A: Type,S: Type>(at: Size -> Option<A>,initial: S,step: (S,A) -> S,i: Size,x: A,s: S,
     seen: at(i) == Option.some<A>(x),prior: s == visits(at,initial,step,i.toNat)):
-    step(s,x) == visits(at,initial,step,(i + 1).toNat) by proof {
-    @rewrite(nextPosition(i))
+    step(s,x) == visits(at,initial,step,Nat.Succ(i.toNat)) by proof {
     @have(found, at(Size(i.toNat)) == Option.some<A>(x)) { @rewrite(sizeFromNatProjection(i)) @exact(seen) }
     @exact(nextVisit<A,S>(at,initial,step,i.toNat,x,s,found,prior))
 }
