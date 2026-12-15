@@ -3423,7 +3423,10 @@ internal class LogicTerms(
                 }
             }
             if (!valueCall) rejectNamedArguments(labels, span)
-            val parent = if (valueCall) pureSuperCall(base, scope) else null
+            val parent = pureSuperCall(base, scope)
+            if (!valueCall && parent != null && !isGetter(parent.method.name)) {
+                throw LogicDiagnostic(span, "super.${base.name} needs a direct method call")
+            }
             val receiver = if (parent == null) operand(base.target, scope) else LogicArgument(base.target.span) {
                 val self = checkNotNull(scope.local("this"))
                 checkNotNull(parentView(scope, self, parent.receiverType)).term
@@ -3591,7 +3594,7 @@ internal class LogicTerms(
             is Expr.Lambda -> programLambda(ast, scope, expected, genericCount)
             is Expr.Field -> {
                 val spelling = logicName(ast)
-                if (spelling != null && qualifiedField(spelling, scope, ast.span)) {
+                if (isClassSuperCall(ast) || spelling != null && qualifiedField(spelling, scope, ast.span)) {
                     programApplication(ast, emptyList(), ast.span, scope, expected, genericCount)
                 } else programRead(ast, null, scope, expected, genericCount)
             }
@@ -4522,8 +4525,11 @@ internal class LogicTerms(
         val operands = arguments.map { programOperand(it, scope, genericCount) }
         if (base is Expr.Field && head?.isQualified != true) {
             if (!explicitCall) rejectNamedArguments(labels, span)
-            if (!explicitCall) return programRead(base, applied, scope, expected, genericCount)
             val parent = pureSuperCall(base, scope)
+            if (!explicitCall) {
+                if (parent == null) return programRead(base, applied, scope, expected, genericCount)
+                if (!isGetter(parent.method.name)) throw LogicDiagnostic(span, "super.${base.name} needs a direct method call")
+            }
             val target = if (parent == null) base.target else Expr.Name("this", base.target.span)
             val argument = programOperand(target, scope, genericCount)
             val ordered = callEvaluation?.let { OrderedCall(it, listOf(target) + arguments) }
@@ -4548,7 +4554,7 @@ internal class LogicTerms(
             }
             if (method != null) {
                 rejectNamedArguments(labels, span)
-                if (isGetter(method.name)) {
+                if (explicitCall && isGetter(method.name)) {
                     rejectUsing(using)
                     if (operands.isEmpty()) throw LogicDiagnostic(span, "read computed property '${base.name}' without parentheses")
                     return programApply(Expr.Call(callee, arguments, span), scope, genericCount, callEvaluation)
@@ -5491,7 +5497,8 @@ internal class LogicTerms(
         is Expr.Name -> application(ast.value, null, emptyList(), emptyList(), scope, ast.span, expected)
         is Expr.Field -> {
             val spelling = logicName(ast)
-            if (spelling != null && qualifiedField(spelling, scope, ast.span)) {
+            if (isClassSuperCall(ast)) call(ast, emptyList(), scope, ast.span, expected, false)
+            else if (spelling != null && qualifiedField(spelling, scope, ast.span)) {
                 application(spelling, null, emptyList(), emptyList(), scope, ast.span, expected)
             } else logicalRead(operand(ast.target, scope), ast.name, scope, ast.span, expected)
         }
