@@ -47,6 +47,7 @@ import lymc.backend.jvm.kotlin.renderKotlin
 import lymc.backend.jvm.lowering.lowerJvmCommandResult
 import lymc.backend.jvm.lowering.lowerJvmEffect
 import lymc.backend.jvm.validation.CheckedJvmEffect
+import lymc.backend.jvm.validation.applicationSignature
 import lymc.backend.jvm.validation.checkJvmResultEncoding
 import lymc.compiler.backend.KotlinBackendException
 import lymc.core.CorePrelude
@@ -852,8 +853,9 @@ class JvmEffectValidationTest {
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         val entry = assertNotNull(compilation.effectExecutionEntry("projections.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val application = generateJvmFixture(checked)
+        val target = application.checked.target
+        val config = application.checked.applicationSignature().config
         val worker = target.entry
         val block = worker.blocks.single { it.terminator is JvmEffectTerminator.Match }
         val match = assertIs<JvmEffectTerminator.Match>(block.terminator)
@@ -874,7 +876,6 @@ class JvmEffectValidationTest {
         }.message.orEmpty(), "changes the retained constructor fields")
 
         val jar = root.resolve("projections.jar")
-        val application = generateJvmFixture(checked)
         assertContains(application.source, "val v${pair.bindings[0].slot} = matchSubject${block.id}.f0")
         assertFalse(application.source.contains("val v${pair.bindings[1].slot} = matchSubject${block.id}.f1"))
         application.compile().writeJar(jar)
@@ -918,8 +919,9 @@ class JvmEffectValidationTest {
             CheckedEffectMir.verifyErasure(entry, changedMir)
         }.message.orEmpty(), "changed return operand")
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.functions.single { it.sourceName == worker.name }
         val other = target.layouts.indexOfFirst { it.owner == "nominalreturns.Other" }
         assertTrue(other >= 0)
@@ -931,7 +933,7 @@ class JvmEffectValidationTest {
         }.message.orEmpty(), "changes the effect signature")
 
         val archive = root.resolve("nominal-returns.jar")
-        generateJvmFixture(checked).compile().writeJar(archive)
+        generated.compile().writeJar(archive)
         withJvmFixture(archive) { assertEquals("37", it.display(37)) }
     }
 
@@ -1035,8 +1037,9 @@ class JvmEffectValidationTest {
             CheckedEffectMir.verifyErasure(entry, MirProgram(listOf(wrong) + mir.functions.drop(1), mir.layouts))
         }.message.orEmpty(), "changed checked value binding")
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.entry
         val first = emitted.blocks.first()
         val bound = assertIs<JvmEffectInstruction.Bind>(first.instructions.first())
@@ -1065,7 +1068,7 @@ class JvmEffectValidationTest {
         assertEquals(JvmValue.Local(read.target), check.operand)
 
         val jar = root.resolve("bindings.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(17, 18)", executable.display(false))
             val failure = assertFailsWith<LymExecutionError> { executable.display(true) }
@@ -1224,9 +1227,8 @@ class JvmEffectValidationTest {
         val mirHandler = mir.filterIsInstance<MirEffectTerminator.Handle>().single()
         assertEquals(List(3) { mirHandler.handler }, mir.filterIsInstance<MirEffectTerminator.Raise>().map { it.exceptional?.target })
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
-        CheckedJvmEffect.verify(checked, target, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
         val jvm = target.entry.blocks.map { it.terminator }
         val jvmBranches = jvm.filterIsInstance<JvmEffectTerminator.Branch>()
         assertEquals(2, jvmBranches.size)
@@ -1236,7 +1238,7 @@ class JvmEffectValidationTest {
         assertEquals(List(3) { jvmHandler.handler }, jvm.filterIsInstance<JvmEffectTerminator.Raise>().map { it.exceptional?.target })
 
         val jar = root.resolve("terminal-conditions.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(73, 17)", executable.display(true, false, false))
             assertEquals("(19, 31)", executable.display(false, true, true))
@@ -1366,9 +1368,9 @@ class JvmEffectValidationTest {
         assertEquals(innerMir.handler, assertIs<MirEffectTerminator.Raise>(mir.getValue(innerMir.protected).terminator).exceptional?.target)
         assertEquals(outerMir.handler, assertIs<MirEffectTerminator.Raise>(mir.getValue(innerMir.handler).terminator).exceptional?.target)
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
-        CheckedJvmEffect.verify(checked, target, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.entry
         val jvm = emitted.blocks.associateBy { it.id }
         val outerJvm = jvm.values.map { it.terminator }.filterIsInstance<JvmEffectTerminator.Handle>().single { it.join != null }
@@ -1388,7 +1390,7 @@ class JvmEffectValidationTest {
         }.message.orEmpty(), "changes the protected region, handler, normal join or carrier")
 
         val jar = root.resolve("terminal-handlers.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(73, (11, 17))", executable.display())
         }
@@ -1426,8 +1428,9 @@ class JvmEffectValidationTest {
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         val entry = assertNotNull(compilation.effectExecutionEntry("cleanup.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.entry
         val owner = emitted.blocks.single { block ->
             (block.terminator as? JvmEffectTerminator.Cleanup)?.captures.orEmpty().any { it.resume is JvmCleanupResume.Next }
@@ -1451,7 +1454,7 @@ class JvmEffectValidationTest {
         rejectCapture(normal.copy(resume = JvmCleanupResume.Next(normal.port, resume.takesSavedValue, resume.stateSlots)))
 
         val jar = root.resolve("cleanup.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(37, (38, (19, 73)))", executable.display(false, false))
             assertEquals("(19, (38, (99, 73)))", executable.display(true, false))
@@ -1492,8 +1495,9 @@ class JvmEffectValidationTest {
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         val entry = assertNotNull(compilation.effectExecutionEntry("returncleanup.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val runName = compilation.declarationName("returncleanup.run").value
         val worker = target.functions.single { it.sourceName == runName }
         val inner = worker.blocks.single { block ->
@@ -1514,7 +1518,7 @@ class JvmEffectValidationTest {
         }.message.orEmpty(), "changes a cleanup capture or resume destination")
 
         val jar = root.resolve("return-cleanup.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(9, 11)", executable.display(true, false))
             assertEquals("(25, 25)", executable.display(false, false))
@@ -1553,8 +1557,9 @@ class JvmEffectValidationTest {
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         val entry = assertNotNull(compilation.effectExecutionEntry("catchstate.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val worker = target.entry
         val handling = worker.blocks.map { it.terminator }.filterIsInstance<JvmEffectTerminator.Handle>().single()
         val recovered = worker.blocks.single { it.id == handling.handler }
@@ -1570,7 +1575,7 @@ class JvmEffectValidationTest {
             .message.orEmpty(), "changes an operand of jump in block ${recovered.id}")
 
         val jar = root.resolve("catch-state.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(8, (8, (11, 31)))", executable.display(7, false))
             assertEquals("(8, (11, (10, 8)))", executable.display(7, true))
@@ -1614,8 +1619,9 @@ class JvmEffectValidationTest {
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         val entry = assertNotNull(compilation.effectExecutionEntry("statecleanup.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val runName = compilation.declarationName("statecleanup.run").value
         val worker = target.functions.single { it.sourceName == runName }
         val inner = worker.blocks.single { block ->
@@ -1649,7 +1655,7 @@ class JvmEffectValidationTest {
         rejectReturn(returning.copy(payload = next.payload), "changes saved cleanup operands")
 
         val jar = root.resolve("state-cleanup.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(9, (9, 10))", executable.display(7, true, false))
             assertEquals("(8, (9, 10))", executable.display(7, true, true))
@@ -1731,8 +1737,9 @@ class JvmEffectValidationTest {
         assertContains(assertFailsWith<IllegalArgumentException> { CheckedEffectMir.verifyErasure(entry, candidate) }
             .message.orEmpty(), "changed direct call exceptional state operand")
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.entry
         val owner = emitted.blocks.single { (it.terminator as? JvmEffectTerminator.Cleanup)?.failureCapture?.port == exceptional.target }
         val failingCleanup = assertIs<JvmEffectTerminator.Cleanup>(owner.terminator)
@@ -1747,7 +1754,7 @@ class JvmEffectValidationTest {
         }.message.orEmpty(), "changes how cleanup restores the failed exit")
 
         val jar = root.resolve("failure-cleanup.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(19, ((17, 18), (11, (99, 37))))", executable.display(5, true))
             assertEquals("(37, ((29, 30), (73, (19, 99))))", executable.display(5, false))
@@ -2228,8 +2235,9 @@ class JvmEffectValidationTest {
         assertContains(assertFailsWith<IllegalArgumentException> { CheckedEffectMir.verifyErasure(entry, wrongMir) }
             .message.orEmpty(), "changed callable operand")
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.entry
         val jvmBlock = emitted.blocks.single()
         val (firstInvoke, secondInvoke) = jvmBlock.instructions.filterIsInstance<JvmEffectInstruction.Bind>()
@@ -2248,7 +2256,7 @@ class JvmEffectValidationTest {
             .message.orEmpty(), "changes the operand of value binding")
 
         val jar = root.resolve("effect-closures.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(11, 17)", executable.display(true))
             assertEquals("(0, 0)", executable.display(false))
@@ -2289,8 +2297,9 @@ class JvmEffectValidationTest {
         assertEquals(FixtureFunctions(source)["unitclosures.put"], mir.functions[put.function].name)
         assertEquals(listOf(MirValue.BlockLocal(assertNotNull(put.target).slot)), assertIs<MirValue.Invoke>(application.value).arguments)
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.entry
         val block = emitted.blocks.single()
         val evaluate = block.instructions.filterIsInstance<JvmEffectInstruction.Evaluate>().single()
@@ -2306,7 +2315,7 @@ class JvmEffectValidationTest {
         }.message.orEmpty(), "drops or binds a Unit evaluation")
 
         val jar = root.resolve("unit-closures.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("23", executable.display(23))
             assertFailsWith<LymExecutionError> { executable.display(2147483648L) }
@@ -2356,8 +2365,9 @@ class JvmEffectValidationTest {
         rejectMir(first, MirEffectInstruction.InvokeBound(first.target, first.type, second.handle,
             first.arguments, first.exceptional, first.publicException), "changed bound method handle")
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.entry
         val block = emitted.blocks.single()
         val boundMethod = target.localAt(left.function).method
@@ -2376,7 +2386,7 @@ class JvmEffectValidationTest {
         }.message.orEmpty(), "changes the bound handle")
 
         val jar = root.resolve("bound-methods.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable -> assertEquals("(73, 17)", executable.display(73)) }
     }
 
@@ -3091,8 +3101,9 @@ class JvmEffectValidationTest {
         assertContains(assertFailsWith<IllegalArgumentException> { mirWithOperand(distinctInstance) }
             .message.orEmpty(), "edge arguments do not match the block parameters")
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val emitted = target.entry
         fun rejectsJvmOperand(slot: Int) {
             val blocks = emitted.blocks.map {
@@ -3111,7 +3122,7 @@ class JvmEffectValidationTest {
         rejectsJvmOperand(distinctInstance)
 
         val jar = root.resolve("loop-references.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(3, (5, 17))", executable.display(0, false))
             assertEquals("(5, (1, 17))", executable.display(1, false))
@@ -3191,8 +3202,9 @@ class JvmEffectValidationTest {
         val wrongSourceIndex = assertFailsWith<IllegalArgumentException> { CheckedEffectMir.verifyErasure(entry, changedMir) }
         assertContains(wrongSourceIndex.message.orEmpty(), "changed array field index")
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val body = target.entry
         val operations = body.blocks.flatMap { it.instructions }
         val write = operations.filterIsInstance<JvmEffectInstruction.UpdateArrayField>().single()
@@ -3200,7 +3212,6 @@ class JvmEffectValidationTest {
         val other = operations.filterIsInstance<JvmEffectInstruction.Allocate>().last()
         assertIs<JvmValue.Local>(write.index)
         assertNotEquals(write.index, read.index)
-        CheckedJvmEffect.verify(checked, target, config)
 
         fun rejects(replacement: JvmEffectInstruction, message: String) {
             val blocks = body.blocks.map { block ->
@@ -3220,7 +3231,7 @@ class JvmEffectValidationTest {
         rejects(JvmEffectInstruction.Write(write.field, write.receiver, write.replacement), "changes the persistent array slot update")
 
         val jar = root.resolve("indexed.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { assertEquals("((2, (0, 1)), (Array(9, 17), (37, 17)))", it.display(37)) }
     }
 
@@ -3299,8 +3310,9 @@ class JvmEffectValidationTest {
         val wrongMir = MirProgram(listOf(wrongSource) + mir.functions.drop(1), mir.layouts)
         assertFailsWith<IllegalArgumentException> { CheckedEffectMir.verifyErasure(entry, wrongMir) }
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val functions = target.functions
         val replacement = functions.single { it.sourceName == names["mixed.replace"] }.method
         val original = functions.single { it.sourceName == names["mixed.keep"] }.method
@@ -3328,7 +3340,7 @@ class JvmEffectValidationTest {
             .message.orEmpty(), "changes the operand of value binding")
 
         val jar = root.resolve("mixed.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(23, 17)", executable.display(23))
             assertFailsWith<LymExecutionError> { executable.display(2147483648L) }
@@ -3465,8 +3477,9 @@ class JvmEffectValidationTest {
         val state = entry.sir.blocks.map { it.end }.filterIsInstance<SirEffectTerminator.Conditional>().single().state
         assertEquals(3, assertNotNull(state).types.size)
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val worker = target.entry
         val branch = worker.blocks.map { it.terminator }.filterIsInstance<JvmEffectTerminator.Branch>().single()
         val join = worker.blocks.single { it.id == branch.join }
@@ -3492,7 +3505,7 @@ class JvmEffectValidationTest {
         }.message.orEmpty(), "JVM lowering changes an operand of jump in block ${arm.id}")
 
         val jar = root.resolve("state-join.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(9, (7, 8))", executable.display(7, true))
             assertEquals("(7, (8, 9))", executable.display(7, false))
@@ -3535,8 +3548,9 @@ class JvmEffectValidationTest {
             .filterIsInstance<MirEffectInstruction.Bind>().mapNotNull { it.value as? MirValue.Call }
             .single { mir.functions[it.target].name == "lym.logic.bool.boolDecidableEq" }
         assertEquals(listOf(MirValue.BlockLocal(0), MirValue.BlockLocal(1)), decision.arguments)
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val worker = target.entry
         val block = worker.blocks.single { it.terminator is JvmEffectTerminator.Branch }
         val branch = assertIs<JvmEffectTerminator.Branch>(block.terminator)
@@ -3550,7 +3564,7 @@ class JvmEffectValidationTest {
             .message.orEmpty(), "changes the conditional guard")
 
         val jar = root.resolve("decisions.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(5, 37)", executable.display(true, true))
             assertEquals("(5, 73)", executable.display(true, false))
@@ -3576,8 +3590,9 @@ class JvmEffectValidationTest {
             assertNotNull(session.check(listOf(source), listOf(root)).effectExecutionEntry("stablefields.entry"))
         }
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val worker = target.entry
         val blocks = worker.blocks.map { block ->
             val instructions = block.instructions.map { instruction ->
@@ -3594,7 +3609,7 @@ class JvmEffectValidationTest {
         assertContains(mismatch.message.orEmpty(), "changes the projected stable field")
 
         val jar = root.resolve("stable-fields.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { assertEquals("(17, 9)", it.display()) }
     }
 
@@ -3634,8 +3649,9 @@ class JvmEffectValidationTest {
         val mir = lowerEffectToMir(entry)
         val checked = CheckedEffectMir.verifyErasure(entry, mir)
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val box = target.layouts.withIndex().single { it.value.owner == "aggregates.Box" }
         val (contents, spare) = box.value.fields
         assertEquals(contents.type, spare.type)
@@ -3654,7 +3670,7 @@ class JvmEffectValidationTest {
         assertContains(mismatch.message.orEmpty(), "changes the field 'aggregates.Box.contents'")
 
         val jar = root.resolve("snapshots.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { assertEquals("((3, 17), ((9, 17), 3))", it.display()) }
 
         val read = assertNotNull(compilation.effectExecutionEntry("aggregates.read"))
@@ -3723,8 +3739,9 @@ class JvmEffectValidationTest {
         val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         val entry = assertNotNull(compilation.effectExecutionEntry("instances.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val worker = target.entry
         val operations = worker.blocks.flatMap { it.instructions }
         val (first, second) = operations.filterIsInstance<JvmEffectInstruction.Allocate>()
@@ -3733,7 +3750,6 @@ class JvmEffectValidationTest {
         assertEquals(firstLayout.owner, secondLayout.owner)
         assertEquals(firstLayout.fields, secondLayout.fields)
         assertNotEquals(assertNotNull(firstLayout.instance), assertNotNull(secondLayout.instance))
-        CheckedJvmEffect.verify(checked, target, config)
 
         fun rejects(original: JvmEffectInstruction, replacement: JvmEffectInstruction): String {
             val blocks = worker.blocks.map { block ->
@@ -3754,7 +3770,7 @@ class JvmEffectValidationTest {
         assertContains(rejects(write, write.copy(field = write.field.copy(layout = second.layout))), "changes the field 'instances.Stamp.value'")
 
         val jar = root.resolve("instances.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { assertEquals("[9, 5]", it.display()) }
     }
 

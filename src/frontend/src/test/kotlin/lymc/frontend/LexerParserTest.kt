@@ -1114,11 +1114,14 @@ class LexerParserTest {
         val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
 
         assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+        assertEquals(2, program.declarations.size)
         val inductiveClass = assertIs<InductiveClassDecl>(program.declarations.first())
         assertEquals("Vec", inductiveClass.name)
         assertEquals(listOf("T", "len"), inductiveClass.typeParams.map { it.name })
         assertEquals("Type", inductiveClass.sort?.render())
         assertEquals(listOf("Vec.Nil", "Vec.Cons"), inductiveClass.constructors.map { it.name })
+        assertEquals(listOf("n"), inductiveClass.constructors.last().typeParams.map { it.name })
+        assertEquals(listOf("head", "tail"), inductiveClass.constructors.last().fields.map { it.name })
 
         val function = assertIs<FunDecl>(program.declarations.last())
         val body = assertIs<Expr.Block>(function.body)
@@ -1174,30 +1177,6 @@ class LexerParserTest {
         val function = assertIs<FunDecl>(program.declarations.single())
         val whenExpr = assertIs<Expr.When>(function.body)
         assertIs<Pattern.Wildcard>(whenExpr.cases.single().pattern)
-    }
-
-    @Test
-    fun parserBuildsInductiveClassAstForSource() {
-        val source = SourceFile(
-            "test.lym",
-            """
-            package test
-            inductive class Vec<T: Type, len: Nat> : Type {
-                case Nil : Vec<T, Nat.Zero>
-                case Cons<n: Nat>(head: T, tail: Vec<T, n>) : Vec<T, Nat.Succ(n)>
-            }
-            """.trimIndent(),
-        )
-
-        val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
-
-        assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
-        val inductiveClass = assertIs<InductiveClassDecl>(program.declarations.single())
-        assertEquals("Vec", inductiveClass.name)
-        assertEquals(listOf("T", "len"), inductiveClass.typeParams.map { it.name })
-        assertEquals(listOf("Vec.Nil", "Vec.Cons"), inductiveClass.constructors.map { it.name })
-        assertEquals(listOf("n"), inductiveClass.constructors.last().typeParams.map { it.name })
-        assertEquals(listOf("head", "tail"), inductiveClass.constructors.last().fields.map { it.name })
     }
 
     @Test
@@ -1272,42 +1251,17 @@ class LexerParserTest {
     }
 
     @Test
-    fun parserRejectsLegacyIndexListWhenItIsFollowedByExplicitCaseBlock() {
-        val source = SourceFile(
-            "test.lym",
-            """
-            package test
-            inductive class Vec<T: Type>(len: Nat) : Type {
-                case Nil : Vec<T, Nat.Zero>
-            }
-            """.trimIndent(),
-        )
-
-        val (_, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
-
-        assertTrue(
-            diagnostics.any { it.message.contains("primary constructor") && it.message.contains("explicit cases") },
-            diagnostics.joinToString("\n"),
-        )
-    }
-
-    @Test
     fun parserRejectsPrimaryConstructorAndExplicitCaseBlockMix() {
-        val source = SourceFile(
-            "test.lym",
-            """
-            package test
-            inductive class Box(value: Nat) : Type {
-                case other : Box
-            }
-            """.trimIndent(),
-        )
-
-        val (_, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
-
-        assertTrue(
-            diagnostics.any { it.message.contains("primary constructor") && it.message.contains("explicit cases") },
-            diagnostics.joinToString("\n"),
-        )
+        for (declaration in listOf(
+            "inductive class Vec<T: Type>(len: Nat) : Type { case Nil : Vec<T, Nat.Zero> }",
+            "inductive class Box(value: Nat) : Type { case other : Box }",
+        )) {
+            val source = SourceFile("test.lym", "package test\n$declaration")
+            val (_, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
+            assertTrue(
+                diagnostics.any { it.message.contains("primary constructor") && it.message.contains("explicit cases") },
+                "$declaration\n" + diagnostics.joinToString("\n"),
+            )
+        }
     }
 }

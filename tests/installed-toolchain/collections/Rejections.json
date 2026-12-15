@@ -1,0 +1,118 @@
+[
+  {
+    "reason": "no checked nominal field 'count'",
+    "sources": [
+      "array-list/Rejected.lym"
+    ]
+  },
+  {
+    "reason": "could not establish #ensures",
+    "sources": [
+      "array-list/RejectedAdjacent.lym",
+      "array-list/RejectedAppend.lym",
+      "array-list/RejectedDroppedValues.lym",
+      "array-list/RejectedExceptionIdentity.lym",
+      "array-list/RejectedFailedSlot.lym",
+      "array-list/RejectedFailedWrite.lym",
+      "array-list/RejectedFailureCount.lym",
+      "array-list/RejectedFoldInitial.lym",
+      "array-list/RejectedFrameAlias.lym",
+      "array-list/RejectedFrameFailure.lym",
+      "array-list/RejectedGrowth.lym",
+      "array-list/RejectedGrowthTrace.lym",
+      "array-list/RejectedInsertion.lym",
+      "array-list/RejectedJoin.lym",
+      "array-list/RejectedOccupancy.lym",
+      "array-list/RejectedOtherOrder.lym",
+      "array-list/RejectedOtherState.lym",
+      "array-list/RejectedPosition.lym",
+      "array-list/RejectedQuota.lym",
+      "array-list/RejectedRelease.lym",
+      "array-list/RejectedRemoval.lym",
+      "array-list/RejectedReserve.lym",
+      "array-list/RejectedSkippedTests.lym",
+      "array-list/RejectedSnapshot.lym",
+      "array-list/RejectedStep.lym",
+      "array-list/RejectedVisitStop.lym",
+      "array-list/RejectedVisitor.lym",
+      "array-list/RejectedWindow.lym",
+      "tree-map/RejectedComparisonError.lym",
+      "tree-map/RejectedGrowth.lym",
+      "tree-map/RejectedMissingUpdate.lym",
+      "tree-map/RejectedRankedGrowth.lym",
+      "tree-map/RejectedVisitCount.lym",
+      "tree-map/RejectedVisitValue.lym"
+    ]
+  },
+  {
+    "reason": "callee #reads is not contained in the caller's entry #reads range",
+    "sources": [
+      "array-list/RejectedFilterRead.lym",
+      "array-list/RejectedGrowthRead.lym",
+      "tree-map/RejectedTraversalWrite.lym"
+    ]
+  },
+  {
+    "reason": "callee #modifies is not contained in the caller's entry #modifies range",
+    "sources": [
+      "array-list/RejectedGrowthWrite.lym",
+      "array-list/RejectedJoinWrite.lym"
+    ]
+  },
+  {
+    "reason": "check failed: type mismatch",
+    "sources": [
+      "array-list/RejectedMappedSum.lym",
+      "array-list/RejectedOmitDuplicate.lym"
+    ]
+  },
+  {
+    "reason": "could not establish #reads/#modifies",
+    "sources": [
+      "array-list/RejectedReentry.lym",
+      "array-list/RejectedVisitRead.lym"
+    ]
+  },
+  {
+    "reason": "no checked nominal field 'storage'",
+    "sources": [
+      "tree-map/Rejected.lym"
+    ]
+  },
+  {
+    "reason": "type mismatch: inferred ((lym.collections.treemap.Verdict",
+    "sources": [
+      "tree-map/RejectedComparisonOrder.lym"
+    ]
+  },
+  {
+    "reason": "could not establish #reads/#modifies: call to 'lym.collections.treemap.TreeMap.contains'",
+    "sources": [
+      "tree-map/RejectedComparisonRead.lym"
+    ]
+  },
+  {
+    "reason": "invalid using proof: type mismatch",
+    "sources": [
+      "tree-map/RejectedOrder.lym"
+    ]
+  },
+  {
+    "reason": "type mismatch",
+    "sources": [
+      "tree-map/RejectedRepresentative.lym"
+    ]
+  },
+  {
+    "reason": "no checked nominal field 'state'",
+    "sources": [
+      "tree-map/RejectedState.lym"
+    ]
+  },
+  {
+    "reason": "no applicable declaration for 'reversed'",
+    "sources": [
+      "tree-map/RejectedSwitch.lym"
+    ]
+  }
+]

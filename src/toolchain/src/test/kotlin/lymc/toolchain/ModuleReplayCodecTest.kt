@@ -255,9 +255,13 @@ class ModuleReplayCodecTest {
         fun read(bytes: ByteArray) = DataInputStream(bytes.inputStream()).use { LogicLibraryCodec.readContents(it) }
         val individual = effectArchive(plain)
         assertEquals(0x4C594D35, ByteBuffer.wrap(individual).int)
-        val oldFormat = individual.copyOf()
-        ByteBuffer.wrap(oldFormat).putInt(0x4C594D34)
-        assertContains(assertFailsWith<IOException> { read(oldFormat) }.message.orEmpty(), "republish")
+        // 0x4C594D33 identifies a local snapshot and has its own CLI rejection test.
+        for (version in (0x4C594D2B..0x4C594D32) + 0x4C594D34) {
+            val oldFormat = individual.copyOf()
+            ByteBuffer.wrap(oldFormat).putInt(version)
+            val failure = assertFailsWith<IOException>(version.toString(16)) { read(oldFormat) }
+            assertContains(failure.message.orEmpty(), "unsupported logic library format; republish with this toolchain")
+        }
         val combined = effectArchive(plain, caller)
         assertEquals(0x4C594D35, ByteBuffer.wrap(combined).int)
         val restored = read(combined).modules

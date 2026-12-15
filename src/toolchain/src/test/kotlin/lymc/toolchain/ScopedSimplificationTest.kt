@@ -12,11 +12,16 @@ import lymc.elab.LogicDiagnostic
 import lymc.frontend.TacticLimits
 import lymc.testing.testResource
 
+private val simplificationProviders = FixedProviders()
+
 internal class ScopedSimplificationTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
     private val fixture = testResource("fixtures/proofs/simplification")
 
-    private fun publish(relative: String, sourceText: String = fixture.resolve(relative).readText()): LogicLibraryInput {
+    private fun publish(relative: String) =
+        simplificationProviders.publish(root, relative, source(relative, fixture.resolve(relative).readText()))
+
+    private fun publish(relative: String, sourceText: String): LogicLibraryInput {
         val module = relative.substringBefore('/')
         val file = source(relative, sourceText)
         val library = root.resolve("$module.lymlib")

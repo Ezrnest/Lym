@@ -51,6 +51,12 @@ tasks.jar {
     from(compileBundledPrelude) { into("META-INF") }
 }
 
+// JVM integration checks compile sources with ordinary sessions. Only distributions need the replay.
+configurations.consumable("integrationTestElements") {
+    extendsFrom(configurations.implementation.get(), configurations.runtimeOnly.get())
+    outgoing.artifacts(sourceSets.main.map { it.output }) { builtBy(tasks.named("classes")) }
+}
+
 val maintenanceScripts = tasks.register<CreateStartScripts>("maintenanceStartScripts") {
     applicationName = "lym-maintenance"
     mainClass.set("lymc.cli.check.MaintenanceKt")

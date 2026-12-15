@@ -9,15 +9,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
-import lymc.backend.jvm.application.defaultJvmTarget
 import lymc.backend.jvm.ir.JvmEffectBlock
 import lymc.backend.jvm.ir.JvmEffectTerminator
 import lymc.backend.jvm.ir.JvmFunction
-import lymc.backend.jvm.ir.JvmStaticMethod
-import lymc.backend.jvm.lowering.lowerJvmEffect
 import lymc.backend.jvm.validation.CheckedJvmEffect
+import lymc.backend.jvm.validation.applicationSignature
 import lymc.erasure.lowerEffectToMir
-import lymc.launcher.JVM_ENTRY_CLASS
 import lymc.mir.MirEffectBlock
 import lymc.mir.MirEffectTerminator
 import lymc.mir.MirFunction
@@ -55,8 +52,9 @@ class JvmIndexedCoverageTest {
             CheckedEffectMir.verifyErasure(entry, changed(selection.excluded.reversed()))
         }.message.orEmpty(), "changed constructor match")
 
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(verified, config)
+        val application = generateJvmFixture(verified)
+        val target = application.checked.target
+        val config = application.checked.applicationSignature().config
         val worker = target.entry
         val emitted = worker.blocks.single { it.terminator is JvmEffectTerminator.Match }
         val match = assertIs<JvmEffectTerminator.Match>(emitted.terminator)
@@ -71,7 +69,6 @@ class JvmIndexedCoverageTest {
         }.message.orEmpty(), "changes the match layout")
 
         val jar = root.resolve("queue.jar")
-        val application = generateJvmFixture(verified)
         assertContains(application.source, "unreachable indexed constructor")
         application.compile().writeJar(jar)
         withJvmFixture(jar) { runtime ->

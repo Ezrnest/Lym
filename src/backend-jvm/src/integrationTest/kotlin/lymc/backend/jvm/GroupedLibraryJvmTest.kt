@@ -28,12 +28,19 @@ import org.jetbrains.org.objectweb.asm.ClassReader
 import org.jetbrains.org.objectweb.asm.Opcodes
 import org.jetbrains.org.objectweb.asm.tree.ClassNode
 import org.jetbrains.org.objectweb.asm.tree.MethodInsnNode
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class GroupedLibraryJvmTest {
-    @TempDir lateinit var root: Path
+    private lateinit var published: PublishedJvmFixture
 
-    private fun publish(name: String, selected: String): PublishedJvmFixture {
+    @BeforeAll fun publishBaseline(@TempDir root: Path) {
+        published = publish(root, "library", "a")
+    }
+
+    private fun publish(root: Path, name: String, selected: String): PublishedJvmFixture {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("groups").createDirectories().resolve("Operations.lym")
         provider.writeText("""
@@ -78,8 +85,7 @@ class GroupedLibraryJvmTest {
         }
     }
 
-    @Test fun totalClientReusesPrefixesOfAnIndependentlyCompiledLibrary() {
-        val published = publish("library", "a")
+    @Test fun totalClientReusesPrefixesOfAnIndependentlyCompiledLibrary(@TempDir root: Path) {
         val exports = LibrarySnapshot.read(published.jvm).exports
         val clientRoot = root.resolve("client")
         val source = clientRoot.resolve("client").createDirectories().resolve("Entry.lym")
@@ -111,8 +117,7 @@ class GroupedLibraryJvmTest {
         }
     }
 
-    @Test fun independentlyCompiledGroupsLinkToStaticMethodsAndKeepTheirClosureAbi() {
-        val published = publish("library", "a")
+    @Test fun independentlyCompiledGroupsLinkToStaticMethodsAndKeepTheirClosureAbi(@TempDir root: Path) {
         val library = LibrarySnapshot.read(published.jvm)
         val exports = library.exports
         val digestSuffix = Regex("[0-9a-f]{64}|_[A-Za-z0-9]{22}")
@@ -188,7 +193,7 @@ class GroupedLibraryJvmTest {
             assertEquals("[42, 3, 6, 8, 6]", it.display(false))
         }
 
-        val replacement = publish("replacement", "b")
+        val replacement = publish(root, "replacement", "b")
         assertEquals(published.logic.sha256, replacement.logic.sha256)
         val changedJar = root.resolve("relinked.jar")
         application.relink(listOf(replacement.jvm)).writeJar(changedJar)
