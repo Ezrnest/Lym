@@ -176,9 +176,9 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 ### 首批标准库源码
 
-Lym `9199940bd` 与 LymStdlib `a9492fc` 在本地通过 `publish-jvm --stdlib-source` 一同检查 60 份源码，选用 43 个 JVM 入口。源码检查 15.78 秒，宿主编译 2.31 秒，发布命令合计 18.63 秒。独立的 `examples/math` 客户只使用发布目录。项目检查 1.73 秒，接口摘要匹配，公理摘要为空。整数入口编译 3.45 秒，运行 0.11 秒，输出 `[-1, -12, -7, 4, 1]`。错误的多项式交叉项和错误的减法符号均被拒绝。其余入口在各自迁移时分批验证，尚未做本次整版回归。
+Lym `6a4181bde` 与 LymStdlib `0fd0138` 在本地通过 `publish-jvm --stdlib-source` 一同检查 60 份源码，选用 43 个 JVM 入口。源码检查 15.78 秒，宿主编译 2.31 秒，发布命令合计 18.63 秒。独立的 `examples/math` 客户只使用发布目录。项目检查 1.73 秒，接口摘要匹配，公理摘要为空。整数入口编译 3.45 秒，运行 0.11 秒，输出 `[-1, -12, -7, 4, 1]`。错误的多项式交叉项和错误的减法符号均被拒绝。其余入口在各自迁移时分批验证，尚未做本次整版回归。
 
-使用 Lym `463c7552c` 的工具链与 LymStdlib `e94ec6e` 再次验证上述 60 份源码和 43 个 JVM 入口。半环和幺半群采用普通值字段，代数和序结构按字段名构造。发布耗时 13.16 秒。独立客户通过 `tools/stdlib.py --verify` 只加载该次发布的接口和 JVM 库，检查耗时 1.54 秒，接口摘要匹配，无新增信任项。下表给出同一轮六个入口的结果。并行核验了安装版折叠用例，耗时只作本地记录。
+使用 Lym `5caf9ab0e` 的工具链与 LymStdlib `f8323bc` 再次验证上述 60 份源码和 43 个 JVM 入口。半环和幺半群采用普通值字段，代数和序结构按字段名构造。发布耗时 13.16 秒。独立客户通过 `tools/stdlib.py --verify` 只加载该次发布的接口和 JVM 库，检查耗时 1.54 秒，接口摘要匹配，无新增信任项。下表给出同一轮六个入口的结果。并行核验了安装版折叠用例，耗时只作本地记录。
 
 | 入口 | 编译（秒） | 运行（秒） | 结果 |
 | --- | ---: | ---: | --- |
@@ -201,9 +201,9 @@ Lym `9199940bd` 与 LymStdlib `a9492fc` 在本地通过 `publish-jvm --stdlib-so
 
 ### 泛型数字与跨库派生
 
-Lym `0c3e5d87e` 通过 1 项分层检查、16 项前端测试和 49 项工具链测试，含编译、安装共 25.77 秒。[规则加载](../../../src/toolchain/src/test/kotlin/lymc/toolchain/AttachedInstanceTest.kt)核对别名、撤销、添加竞争规则和篡改的来源记录。[字面量](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)覆盖负号、精确索引、内建范围和效果调用。[运算输入](../../../src/toolchain/src/test/kotlin/lymc/toolchain/LiteralOperatorInputTest.kt)覆盖两侧数字、异构输入、已知类型与歧义。[共同来源](../../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedNumeralTest.kt)在删除提供方源码后重放证明，验证沿父角色取得的运算与派生运算均不能使用冲突的数字解释。
+Lym `bac1bb971` 通过 1 项分层检查、16 项前端测试和 49 项工具链测试，含编译、安装共 25.77 秒。[规则加载](../../../src/toolchain/src/test/kotlin/lymc/toolchain/AttachedInstanceTest.kt)核对别名、撤销、添加竞争规则和篡改的来源记录。[字面量](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)覆盖负号、精确索引、内建范围和效果调用。[运算输入](../../../src/toolchain/src/test/kotlin/lymc/toolchain/LiteralOperatorInputTest.kt)覆盖两侧数字、异构输入、已知类型与歧义。[共同来源](../../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedNumeralTest.kt)在删除提供方源码后重放证明，验证沿父角色取得的运算与派生运算均不能使用冲突的数字解释。
 
-LymStdlib `e5967b5` 使用本轮工具链发布 61 份源码、47 个 JVM 入口，耗时 12.61 秒。独立客户只加载已发布的接口和 JVM 库，接口摘要匹配，无新增信任项。分批检查七个执行入口与十六个拒绝例。下表前三行是最后一次 `tools/stdlib.py --verify` 复查的数据，客户检查用时 1.63 秒，连同六个拒绝例共 21.27 秒。后四行来自此前同一份库的分批检查。
+LymStdlib `44c4e7d` 使用本轮工具链发布 61 份源码、47 个 JVM 入口，耗时 12.61 秒。独立客户只加载已发布的接口和 JVM 库，接口摘要匹配，无新增信任项。分批检查七个执行入口与十六个拒绝例。下表前三行是最后一次 `tools/stdlib.py --verify` 复查的数据，客户检查用时 1.63 秒，连同六个拒绝例共 21.27 秒。后四行来自此前同一份库的分批检查。
 
 | 入口 | 编译（秒） | 运行（秒） | 结果 |
 | --- | ---: | ---: | --- |
@@ -221,20 +221,20 @@ LymStdlib `e5967b5` 使用本轮工具链发布 61 份源码、47 个 JVM 入口
 
 ### 接口运算符和派生成员
 
-Lym `2539bc02f` 的定向检查覆盖[直接运算与投影校验](../../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceOperatorTest.kt)、[派生定义和证明](../../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedMemberTest.kt)及[已选来源与目标输入联合推断](../../../src/toolchain/src/test/kotlin/lymc/toolchain/InstanceInputTest.kt)。联合运行的 1 项分层检查、35 项前端测试和 68 项工具链测试通过。移走提供方源码后，客户仍能导入接口别名，调用继承的派生方法并重放证明。篡改派生成员的元数或把不合法的运算符标记附在投影上，即使重新编码并计算摘要，装载时也会拒绝。[示例中的 Sum](interface-members.md) 另用安装版独立检查，空缓存进程发布成功，下一进程从缓存恢复，信任摘要为空。
+Lym `d272acebf` 的定向检查覆盖[直接运算与投影校验](../../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceOperatorTest.kt)、[派生定义和证明](../../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedMemberTest.kt)及[已选来源与目标输入联合推断](../../../src/toolchain/src/test/kotlin/lymc/toolchain/InstanceInputTest.kt)。联合运行的 1 项分层检查、35 项前端测试和 68 项工具链测试通过。移走提供方源码后，客户仍能导入接口别名，调用继承的派生方法并重放证明。篡改派生成员的元数或把不合法的运算符标记附在投影上，即使重新编码并计算摘要，装载时也会拒绝。[示例中的 Sum](interface-members.md) 另用安装版独立检查，空缓存进程发布成功，下一进程从缓存恢复，信任摘要为空。
 
-LymStdlib `bbb214f` 使用配套工具链的 `544945376` 发布 61 份源码、42 个 JVM 入口，耗时 12.81 秒。发布标识为 `f0b46e0b55c48c6969e7c01c3cf325e8851a5131523a371a97954d02b6e86939`。通过 `tools/stdlib.py --verify` 让独立客户只读取发布物。分批复核了上表七组计算和 19 个不同的拒绝例，包括把两个幺半群同时用于折叠、覆盖派生减法和缺少非零证据。构造半环时省去右单位律，构造加法幺半群时仍将 `s.addZero` 整项传入。
+LymStdlib `02254f8` 使用配套工具链的 `dbc0e494a` 发布 61 份源码、42 个 JVM 入口，耗时 12.81 秒。发布标识为 `f0b46e0b55c48c6969e7c01c3cf325e8851a5131523a371a97954d02b6e86939`。通过 `tools/stdlib.py --verify` 让独立客户只读取发布物。分批复核了上表七组计算和 19 个不同的拒绝例，包括把两个幺半群同时用于折叠、覆盖派生减法和缺少非零证据。构造半环时省去右单位律，构造加法幺半群时仍将 `s.addZero` 整项传入。
 
-最终安装版 `2539bc02f` 再次读取同一份发布物。独立客户检查用时 1.86 秒。`algebra` 编译和运行分别用时 3.36、0.09 秒，`binary` 分别用时 3.54、0.09 秒。两组结果与上表一致，关联的 8 个拒绝例也通过。本轮未做全量回归。
+最终安装版 `d272acebf` 再次读取同一份发布物。独立客户检查用时 1.86 秒。`algebra` 编译和运行分别用时 3.36、0.09 秒，`binary` 分别用时 3.54、0.09 秒。两组结果与上表一致，关联的 8 个拒绝例也通过。本轮未做全量回归。
 
 ### 幂运算、序关系与跨库记号
 
-Lym `f14c5800e` 通过 1 项分层检查、77 项前端测试和 67 项工具链测试，安装和联合验证共用时 25.53 秒。随后在同一实现上补入两个拒绝例，重跑的 14 项工具链测试通过，用时 11.46 秒。两批合计 147 项不同的检查。安装版另用 1.29 秒检查[关系判定示例](../../language-reference/13-formal-declarations.md#关系运算符与判定)和同时使用 `@`、`**`、`⊗⊗` 的等式证明，公理列表为空。未运行全量回归。
+Lym `7f3db8ebd` 通过 1 项分层检查、77 项前端测试和 67 项工具链测试，安装和联合验证共用时 25.53 秒。随后在同一实现上补入两个拒绝例，重跑的 14 项工具链测试通过，用时 11.46 秒。两批合计 147 项不同的检查。安装版另用 1.29 秒检查[关系判定示例](../../language-reference/13-formal-declarations.md#关系运算符与判定)和同时使用 `@`、`**`、`⊗⊗` 的等式证明，公理列表为空。未运行全量回归。
 
 - [解析](../../../src/frontend/src/test/kotlin/lymc/frontend/OperatorSyntaxTest.kt)覆盖右结合的 `^`、负号、`**`、同行中缀 `@` 和连续 Unicode 符号。[跨库查找](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ImportedOperatorTest.kt)覆盖移除源码后的导入、语法冲突、包内及导入的优先级变化和旧缓存失效。
 - [关系判定](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RelationOperatorTest.kt)检查接口签名、固定实现、判定接收者和有序计算的操作数。对调或固定操作数、借用另一个序的判定、保留两个同级判定均失败。篡改已发布判定方法所关联的关系后，即使重新编码并计算摘要，装载也会拒绝。
 
-使用整合后的安装版重新发布 LymStdlib `32fabe0`，62 份源码、47 个 JVM 入口，发布用时 9.53 秒。逻辑库与 JVM 库和上一轮同源发布逐字节一致。8 个客户程序和 24 项不同的拒绝例分批通过。最终安装版使用 `tools/stdlib.py --verify` 选取下列两组客户及其 7 项拒绝例复核，客户检查用时 1.63 秒，无新增信任项。
+使用整合后的安装版重新发布 LymStdlib `e6658d5`，62 份源码、47 个 JVM 入口，发布用时 9.53 秒。逻辑库与 JVM 库和上一轮同源发布逐字节一致。8 个客户程序和 24 项不同的拒绝例分批通过。最终安装版使用 `tools/stdlib.py --verify` 选取下列两组客户及其 7 项拒绝例复核，客户检查用时 1.63 秒，无新增信任项。
 
 | 客户 | 编译 | JVM 运行 | 实际结果 |
 | --- | ---: | ---: | --- |
@@ -245,7 +245,7 @@ Lym `f14c5800e` 通过 1 项分层检查、77 项前端测试和 67 项工具链
 
 ### 自然数映射和紧凑系数
 
-Lym `6b2d94938` 与 LymStdlib `6481d82` 采用[同一个自然数映射](literal-instances.md#计算和证明)。标准库证明了任意半环上的 `fromNatZero`、`fromNatOne`、`fromNatAdd` 和 `fromNatMul`。多项式证明通过这组定理合并系数。内核在[替换中保留共享](../../implementation/checked-source-sharing.md#内核替换中的共享)，并让具体记录的[字段投影](../../../src/kernel/src/test/kotlin/lymc/core/ProjectionConversionTest.kt)先归约，避免为比较正规形而求值记录中的原表达式。两项改动都沿用原有的定义相等规则。
+Lym `503111bae` 与 LymStdlib `f452882` 采用[同一个自然数映射](literal-instances.md#计算和证明)。标准库证明了任意半环上的 `fromNatZero`、`fromNatOne`、`fromNatAdd` 和 `fromNatMul`。多项式证明通过这组定理合并系数。内核在[替换中保留共享](../../implementation/checked-source-sharing.md#内核替换中的共享)，并让具体记录的[字段投影](../../../src/kernel/src/test/kotlin/lymc/core/ProjectionConversionTest.kt)先归约，避免为比较正规形而求值记录中的原表达式。两项改动都沿用原有的定义相等规则。
 
 此前在 1536 MiB 堆上耗尽内存的 `largeLiteral<Int>(IntSemiring) == 65537` 现在用 `@exact(refl)` 通过检查，改为 `65536` 则被拒绝。加入大系数后，客户检查一度超时。调整投影比较顺序后，独立客户在同样的堆上用 2.05 秒检查完整项目，接口摘要匹配，信任摘要为空。安装版发布 62 份源码和 47 个 JVM 入口，用时 8.68 秒。逻辑库的 SHA-256 为 `a5bfc4245da310bb6d9a16dc1d471ed455072e3bc8d97592869a082a5faeaa30`。
 
@@ -266,7 +266,7 @@ Lym `6b2d94938` 与 LymStdlib `6481d82` 采用[同一个自然数映射](literal
 
 ### 向量、矩阵、映射和整数下标
 
-Lym `c8d9534c1`、LymStdlib `d2427f0`。安装版按 `tools/stdlib.py` 的清单调用 `publish-jvm --cold`，从源码检查 Prelude，发布 71 份库源码、70 个 JVM 入口，用时 14.71 秒。逻辑接口的 SHA-256 为 `81fd756d9ad43b726694893951b53b834c48fc9edeb7992c9f4ff50e989639c9`，JVM 库的 SHA-256 为 `2a1398b2c96004cb8cb61366fee52e288ad7ad014545a346da5d6c77efdc006d`。
+Lym `67c3563c7`、LymStdlib `874a3de`。安装版按 `tools/stdlib.py` 的清单调用 `publish-jvm --cold`，从源码检查 Prelude，发布 71 份库源码、70 个 JVM 入口，用时 14.71 秒。逻辑接口的 SHA-256 为 `81fd756d9ad43b726694893951b53b834c48fc9edeb7992c9f4ff50e989639c9`，JVM 库的 SHA-256 为 `2a1398b2c96004cb8cb61366fee52e288ad7ad014545a346da5d6c77efdc006d`。
 
 独立客户只安装本次发布的接口、JVM 库和清单。运行 `tools/stdlib.py --verify DIR --case linear --case maps --case indices`，检查项目用时 2.11 秒，接口摘要相符，信任摘要为空。连同下列三次编译、运行及 12 个拒绝例共 35.11 秒。
 
@@ -290,23 +290,23 @@ Lym `c8d9534c1`、LymStdlib `d2427f0`。安装版按 `tools/stdlib.py` 的清单
 
 | LymStdlib | 入口 | 冷发布 | 编译 | JVM | 实际结果 |
 | --- | --- | ---: | ---: | ---: | --- |
-| `f5ac427` | `coordinates` | 16.20 秒 | 3.61 秒 | 0.09 秒 | `[5, 5, 2, 4, 10, 3, 0]` |
-| `8c7a778` | `products` | 24.90 秒 | 3.89 秒 | 0.10 秒 | `[14, 32, 32, 77, 18, 6, 2, 3, 0, 0]` |
-| `a7cde6d` | `spaces` | 25.41 秒 | 4.45 秒 | 0.10 秒 | `([46, 109, 3, 12], [true, false, true, false])` |
-| `db1f344` | `kernels` | 28.64 秒 | 4.24 秒 | 0.12 秒 | `[true, true, false, false, false, true]` |
-| `6b9f48f` | `squares` | 26.36 秒 | 4.47 秒 | 0.11 秒 | `([1, 0, 1, 1, 2, 0], [-1, -1])` |
-| `112c73f` | `categories` | 26.76 秒 | 4.02 秒 | 0.10 秒 | `[1, 4, 7, 16]` |
-| `5575b2a` | `bags` | 27.25 秒 | 3.74 秒 | 0.09 秒 | `([3, 0], [true, false, false])` |
+| `5f03ebc` | `coordinates` | 16.20 秒 | 3.61 秒 | 0.09 秒 | `[5, 5, 2, 4, 10, 3, 0]` |
+| `8961ff6` | `products` | 24.90 秒 | 3.89 秒 | 0.10 秒 | `[14, 32, 32, 77, 18, 6, 2, 3, 0, 0]` |
+| `b7ff4b1` | `spaces` | 25.41 秒 | 4.45 秒 | 0.10 秒 | `([46, 109, 3, 12], [true, false, true, false])` |
+| `5a94128` | `kernels` | 28.64 秒 | 4.24 秒 | 0.12 秒 | `[true, true, false, false, false, true]` |
+| `0ee77b3` | `squares` | 26.36 秒 | 4.47 秒 | 0.11 秒 | `([1, 0, 1, 1, 2, 0], [-1, -1])` |
+| `cafd837` | `categories` | 26.76 秒 | 4.02 秒 | 0.10 秒 | `[1, 4, 7, 16]` |
+| `787df5b` | `bags` | 27.25 秒 | 3.74 秒 | 0.09 秒 | `([3, 0], [true, false, false])` |
 | 同一发布物 | `finite` | 同上 | 3.09 秒 | 0.09 秒 | `([2, 2, 3, 1, 4], [true, false, true, false])` |
 
 - 坐标与矩阵乘法覆盖零行、零列和空内维，拒绝交换坐标、错传结果宽度和把空和改成非零值。空间、核与方阵的反例包括把异或换成逻辑或、传入核外的向量、对调乘法因子和把方阵数字填在非对角位置。
 - 普通数学客户的信任摘要为空。矩阵范畴客户交换复合端点、错用恒等函子、漏掉转置均失败。单独检查 `examples/functor` 时，`ComponentExtensionality` 由 `lym.logic.extensionality.function.funExt` 提供，信任摘要只含这一项，换成自反性证明会失败。
-- Lym `acc272afe` 和 LymStdlib `5575b2a` 冷发布 98 份源码、110 个 JVM 入口。逻辑接口和 JVM 库的 SHA-256 分别为 `5722f6bb5e993e2370561754bfa747e6c5de180e748627d27124be4211f5441b` 和 `fd0c5ef01cfcf5cf7b84249fe95376945c2da699a400621ab9d028745ee0fc7e`。以 `--verify DIR --case bags --case finite` 检查两个客户用时 2.30 和 1.44 秒，含编译、运行和六个拒绝例共 20.40 秒。有限集客户只依赖 `lym.logic.extensionality.propExt` 和 `lym.quotient.quotSound`。误删重复元素、改错两个成员查询、换序时丢失成员、重复插入导致基数增加和漏传商相等证据均失败。
+- Lym `d3107cfc8` 和 LymStdlib `787df5b` 冷发布 98 份源码、110 个 JVM 入口。逻辑接口和 JVM 库的 SHA-256 分别为 `5722f6bb5e993e2370561754bfa747e6c5de180e748627d27124be4211f5441b` 和 `fd0c5ef01cfcf5cf7b84249fe95376945c2da699a400621ab9d028745ee0fc7e`。以 `--verify DIR --case bags --case finite` 检查两个客户用时 2.30 和 1.44 秒，含编译、运行和六个拒绝例共 20.40 秒。有限集客户只依赖 `lym.logic.extensionality.propExt` 和 `lym.quotient.quotSound`。误删重复元素、改错两个成员查询、换序时丢失成员、重复插入导致基数增加和漏传商相等证据均失败。
 - 由上述客户发现并修复的编译问题覆盖[单字段泛型记录](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt)、[私有证明与等式重写](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)、[依赖实参与父投影](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)及[有状态调用的返回值](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)。两次调用计数器分别取回 `7` 和 `8`，最终计数器为 `9`。第二个调用给先写出的匿名函数提供类型线索。
 
 ### 标准库全量源码与质数客户
 
-Lym `9476e46ed` 与 LymStdlib `8a8e780` 在隔离环境中用安装版 `publish-jvm --stdlib-source .` 冷发布全部 253 份源码，选取 239 个 JVM 入口，用时 32.64 秒。逻辑接口和 JVM 库的 SHA-256 分别为 `59a08de1a6fab94905927e9776e3a47ddb0a3cbd9deaf1543b6a1d816d3f2b71` 和 `10e8185c49f93daacec9c8950463acb802206360ea88e372090070504f21c6b8`。工具链版本号仍为 0.1.0。
+Lym `f1abbca76` 与 LymStdlib `36bbef8` 在隔离环境中用安装版 `publish-jvm --stdlib-source .` 冷发布全部 253 份源码，选取 239 个 JVM 入口，用时 32.64 秒。逻辑接口和 JVM 库的 SHA-256 分别为 `59a08de1a6fab94905927e9776e3a47ddb0a3cbd9deaf1543b6a1d816d3f2b71` 和 `10e8185c49f93daacec9c8950463acb802206360ea88e372090070504f21c6b8`。工具链版本号仍为 0.1.0。
 
 - `leastFactorCorrect` 证明最小非平凡因子的整除性与最小性，试除只在候选的平方严格大于输入时提前结束。由阶乘的整除性推出 `euclidPrime(n)` 大于 `n`，并用其最小因子性质证明它是质数。`infinitePrimes(n)` 只接受自然数参数。
 - `tools/stdlib.py --verify DIR --case primes` 共 14.86 秒。独立数学客户检查 2.79 秒，编译 4.47 秒，执行 0.10 秒。客户核验了 `leastFactor(49) == 7` 和 `Prime<13>`，信任摘要为空。`euclidPrime(5)` 返回 11。颠倒上界、把 49 的最小因子写成 49、用判定结果证明 15 为质数均被拒绝。`--case arithmetic` 共 10.34 秒，客户检查 2.70 秒，编译 4.20 秒，执行 0.10 秒，两个反例均被拒绝。
@@ -314,7 +314,7 @@ Lym `9476e46ed` 与 LymStdlib `8a8e780` 在隔离环境中用安装版 `publish-
 
 ### 质数客户的跨包判定与后继归约
 
-Lym `c2d345093` 统一原生运算对自然数实参的读取，`471118f12` 在薄接口中保留并重新核验公开默认判定。LymStdlib `4230e12` 恢复 `Succ(previous)`。客户从质数包按名导入 `Prime` 和所用的函数、定理，未导入 `primeDecision`。
+Lym `e1fdebe62` 统一原生运算对自然数实参的读取，`dae0d6c5b` 在薄接口中保留并重新核验公开默认判定。LymStdlib `d87b568` 恢复 `Succ(previous)`。客户从质数包按名导入 `Prime` 和所用的函数、定理，未导入 `primeDecision`。
 
 - [归约测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalOperandTest.kt)在限定步数内核验两个实参带不同后继层数的除余，覆盖大整数、4096 层嵌套计算、不透明定义、含变量的方程以及错误结论。183 项内核测试通过。
 - [跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedDecisionTest.kt)覆盖只导入命题别名、只导入操作数类型、公开重导出、私有隔离、歧义、无效登记、缓存失效和移走提供方后的独立复核。无登记的旧接口仍可读取，须重新生成才能带上默认判定。
@@ -661,7 +661,7 @@ Lym `c2d345093` 统一原生运算对自然数实参的读取，`471118f12` 在�
 | 另给实现 | 两条均待核 | 无 |
 | 同时给作者定理和实现 | 无 | 无 |
 
-用 `bfc88a1aa` 的检查器和三个并行任务实测，三份证明分别为 20,966、18,477、18,801 字节，所需实现为 4,457 字节。最后一项用时 2.30 秒，实际公理与申报公理均为空。四次报告都保留从客户经 `act.recordEntry` 到规范计算入口的路径。要求完整复核时，漏交实现和额外交付 `act.clear` 都被拒绝。这组结果只核对[受检实现](proof-audit.md#工作体与使用条件)，不涉及 JVM 链接。
+用 `15cab38eb` 的检查器和三个并行任务实测，三份证明分别为 20,966、18,477、18,801 字节，所需实现为 4,457 字节。最后一项用时 2.30 秒，实际公理与申报公理均为空。四次报告都保留从客户经 `act.recordEntry` 到规范计算入口的路径。要求完整复核时，漏交实现和额外交付 `act.clear` 都被拒绝。这组结果只核对[受检实现](proof-audit.md#工作体与使用条件)，不涉及 JVM 链接。
 
 ### 实现所需的私有类
 
@@ -798,7 +798,7 @@ Lym `c2d345093` 统一原生运算对自然数实参的读取，`471118f12` 在�
 
 [外层程序](../../../tests/fixtures/proofs/worker-evidence/linked/outer/Claim.lym)调用本地的 `accept`，传入静态证明，证明中引用[另一发布的计算入口](../../../tests/fixtures/proofs/worker-evidence/linked/origin/Advance.lym)。该证据编译后擦除。把证明里的 `begin(n)` 换为 `begin(0)` 会在源码处失败。
 
-`--case linkedWorker --profile --jobs 1` 使用检查器 `2fa2895f0`。移走三方源码、两份库和缓存后，[客户证明](../../../tests/fixtures/proofs/worker-evidence/linked/used/Prepared.lymx)起初只要求 `outer.caller` 的实现，单交内层实现会被判为无关。核对外层实现后，报告沿 `used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller → origin.begin → origin.advance.$linkedEntry` 要求另一份实现及其发布身份。此时 `--complete` 拒绝。补齐两层实现后，两种提交顺序都保留两条路径，待核清单和公理依赖均为空。完整复核的独立进程分别耗时 1764 和 1811 毫秒。
+`--case linkedWorker --profile --jobs 1` 使用检查器 `d19adf266`。移走三方源码、两份库和缓存后，[客户证明](../../../tests/fixtures/proofs/worker-evidence/linked/used/Prepared.lymx)起初只要求 `outer.caller` 的实现，单交内层实现会被判为无关。核对外层实现后，报告沿 `used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller → origin.begin → origin.advance.$linkedEntry` 要求另一份实现及其发布身份。此时 `--complete` 拒绝。补齐两层实现后，两种提交顺序都保留两条路径，待核清单和公理依赖均为空。完整复核的独立进程分别耗时 1764 和 1811 毫秒。
 
 此处的第二个入口出现在静态前提中。运行时直接调用外部程序还要在同一张代码表中核对被调工作体和登记参数。
 
@@ -1021,7 +1021,7 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 [客户](../../../tests/fixtures/proofs/heuristic/client/Pick.lymx)有两条定理。`unchanged` 直接用自反性，`pick` 用两个独立规则包和一个策略包，从 `P(0)`、`P(1)` 证明存在满足 `P` 的自然数。[换库脚本](../../../tools/check_library_changes.py)保持源码、定理目标、模块名和提供方文件位置不变。每次仅替换一个包，并逐项核对发布摘要、定理类型摘要、实际引用和公理。
 
-检查器 `32eea2aed`，`--case changes --profile --jobs 1`。下表给出一次检查请求的墙钟毫秒数，含安装或复用 Prelude，独立提取证明依赖的时间另记。前三列时间来自同一 JVM。后两列分别用新进程读取换库后的缓存和从空缓存重建。
+检查器 `308c09626`，`--case changes --profile --jobs 1`。下表给出一次检查请求的墙钟毫秒数，含安装或复用 Prelude，独立提取证明依赖的时间另记。前三列时间来自同一 JVM。后两列分别用新进程读取换库后的缓存和从空缓存重建。
 
 | 变化 | 实际引用或诊断 | 首次 | 重复 | 换库 | 原缓存 | 空缓存 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1108,7 +1108,7 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 ### 签发和预检共用基础模块
 
-安装版 `--case rewrite --case simplification --profile --jobs 2`。两次均含六份成功导出的普通定理附件，各附件的发布身份、摘要和字节数逐一相同。前次为 `cd7dae15b` 的已有记录。随后把完整 Prelude 检查放在源文件检查阶段，并让同次导出的预检复用该模块。两次整组墙钟分别为 40.86、37.39 秒。下表取三次成功导出，阶段耗时为毫秒，全进程为秒。
+安装版 `--case rewrite --case simplification --profile --jobs 2`。两次均含六份成功导出的普通定理附件，各附件的发布身份、摘要和字节数逐一相同。前次为 `b3e72e466` 的已有记录。随后把完整 Prelude 检查放在源文件检查阶段，并让同次导出的预检复用该模块。两次整组墙钟分别为 40.86、37.39 秒。下表取三次成功导出，阶段耗时为毫秒，全进程为秒。
 
 | 导出目标 | 源文件检查 | 接口预检 | 导出全进程 |
 | --- | --- | --- | --- |
@@ -1124,7 +1124,7 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 [提供方](../../../tests/fixtures/proofs/library-changes/operators/Image.lymx)公开透明的 `image(n: Nat) = n` 和定理 `self(n): n == n`。[客户](../../../tests/fixtures/proofs/library-changes/client/Image.lymx)的 `untouched` 没有提及 `image`，`sameCall` 只需两边是同一个调用，`evaluates` 需展开方程才能用 `self(n)` 证明 `image(n) == n`。
 
-检查器 `32eea2aed`，`--case changes --case equations --profile --jobs 2`。时间列与上一节口径相同，单位为毫秒。回放列只统计换库时复核通过的声明组，失败检查没有完整的模块计数。
+检查器 `308c09626`，`--case changes --case equations --profile --jobs 2`。时间列与上一节口径相同，单位为毫秒。回放列只统计换库时复核通过的声明组，失败检查没有完整的模块计数。
 
 | 改动 | 重新定型 | 回放 | 首次 | 重复 | 换库 | 原缓存 | 空缓存 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1142,7 +1142,7 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 ### 父角色和子群前提的替换
 
-[换库检查](../../../tools/check_library_changes.py)以[抽象环](../../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx)和[子群](../../../tests/fixtures/proofs/structures/subgroup/Subgroup.lymx)为基础。每一行的客户文件保持不变，只更换一份库。检查器 `2fa2895f0`，`--case parents --case premises --profile --jobs 2`。时间列与前两节相同，单位为毫秒。
+[换库检查](../../../tools/check_library_changes.py)以[抽象环](../../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx)和[子群](../../../tests/fixtures/proofs/structures/subgroup/Subgroup.lymx)为基础。每一行的客户文件保持不变，只更换一份库。检查器 `d19adf266`，`--case parents --case premises --profile --jobs 2`。时间列与前两节相同，单位为毫秒。
 
 | 改动与客户 | 结果 | 首次 | 重复 | 换库 | 原缓存 | 空缓存 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1176,7 +1176,7 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 
 ## 安装版复核的资源记录
 
-使用 `d001ad2a9` 构建的检查器，安装目录摘要 `ae2c047834c6258cb161b14f32702a57be756f256cc8f20dbda60a55b2a718ca`，macOS arm64、OpenJDK 28 ea、默认 512 MiB 堆上限。用[资源脚本](../../../tools/README.md#复核阶段的资源与会话)的 `--profile --jobs 3` 在各项目独立的临时用户目录中运行。以下是单次并发运行的观察，阶段计时已开启。
+使用 `8159d5322` 构建的检查器，安装目录摘要 `ae2c047834c6258cb161b14f32702a57be756f256cc8f20dbda60a55b2a718ca`，macOS arm64、OpenJDK 28 ea、默认 512 MiB 堆上限。用[资源脚本](../../../tools/README.md#复核阶段的资源与会话)的 `--profile --jobs 3` 在各项目独立的临时用户目录中运行。以下是单次并发运行的观察，阶段计时已开启。
 
 客户输入按字节计。定型列只计客户模块的定型尝试次数。首次和复查列是同一 JVM 的两次检查请求。恢复列是另起进程的 `source-check`。首次保留随包 Prelude 且没有客户缓存，随后两次的客户定型尝试及契约条件生成均为零。三次结果的公开声明、内核规则、依赖摘要和信任汇总相同。
 

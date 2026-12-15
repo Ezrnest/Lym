@@ -1,6 +1,16 @@
 # v0.1.2 统一契约系统、依赖状态与高阶程序验证
 
-本目录记录 v0.1.2 的设计决定、实施顺序和验收要求。已核验的性质和保留限制见[分阶段验收记录](acceptance.md)。标为目标写法的片段用于说明语义，具体文法随实现核定。当前可用的语法和限制见[语言参考](../../language-reference/README.md)。v0.1.1 的数学库和数学证明能力独立推进。
+本目录记录 v0.1.2 的设计决定、实施顺序和验收要求。已核验的性质和保留限制见[分阶段验收记录](acceptance.md)。标为目标写法的片段用于说明语义。当前可用的语法和限制见[语言参考](../../language-reference/README.md)。
+
+## 源码与库的变化
+
+[v0.1.1 的形式化能力](../v0.1.1/README.md)已并入本版，包含[跨库默认判定和自然数归约](../v0.1.1/acceptance.md#质数客户的跨包判定与后继归约)。从早期 0.1.2 构建升级时，用同一套工具链[重建标准库](../../implementation/stdlib-check.md#状态与证据)并重新检查客户。公开接口变化时还须更新客户固定的摘要。
+
+| 场景 | 当前写法与边界 |
+| --- | --- |
+| [集合查询](../../../examples/verified-collections/README.md#查询保证) | 把 `xs.size()`、`xs.capacity()` 和 `tree.size()` 改为 `xs.size`、`xs.capacity` 和 `tree.size`。取值器读取当前状态。列表新增 `xs.isEmpty` 和 `xs.indices`。进入 `for (i in xs.indices)` 时只取一次范围 |
+| [运算符](../../language-reference/05-declarations.md#运算符声明) | 导入 LymStdlib 中的 `lym.math.nat.factorial.factorial`、`lym.math.nat.gcd.natGcd` 和 `lym.collections.multiset.card` 后，可分别写 `4!`、`48 gcd 18` 和 `card s`。后缀符号紧贴左操作数，单词运算符与相邻操作数同行并留有间隔。普通函数仍按参数组调用 |
+| [调用证据](../../language-reference/10-contracts.md#传入和取得证据) | 分组全函数经局部别名调用时，仍可在最后一组完成后用 `gives` 取得值后件。分组程序函数的[前提和后件](../../language-reference/10-contracts.md#分组程序函数的契约)写在末组之后 |
 
 ## 核心目标
 
@@ -72,7 +82,7 @@
 
 ### 容器独立发布进度
 
-[两个容器的独立客户](../../../examples/verified-collections/README.md)已覆盖移走源码后的编译、替换私有实现并复用客户字节码、错配摘要拒绝和缓存失效。在保持 JVM 描述符的条件下，分别削弱列表 `capacity()` 和树 `size()` 的后件，检查旧客户拒绝链接、重新检查时也不能沿用旧证明。[字节码计数](../../../examples/verified-collections/README.md#运行成本)已核对给定规模下的扩容与搬移、节点分配与访问、旋转和遍历成本。列表客户还已从公开契约推出自身追加的内容、重叠窗口的写入结果和相邻区间的保持。扩容后的窗口读写另有[保留旧数组的对照检查](../../../tests/installed-toolchain/collections/array-list/Costs.java)。[列表](array-list.md)用实际扩容步骤证明连续尾插的线性总搬移量，也能为失败遍历确定已完成的前缀。[树](tree-map.md)的主实现用序列和黑高索引验证查找、插入、覆盖、删除及有序遍历，完整遍历时每个绑定恰好入栈一次。双向链接的原地实现另有局部证明与有限执行检查。
+[两个容器的独立客户](../../../examples/verified-collections/README.md)已覆盖移走源码后的编译、替换私有实现并复用客户字节码、错配摘要拒绝和缓存失效。在保持 JVM 描述符的条件下，分别削弱列表属性 `capacity` 和树属性 `size` 的后件，检查旧客户拒绝链接、重新检查时也不能沿用旧证明。[字节码计数](../../../examples/verified-collections/README.md#运行成本)已核对给定规模下的扩容与搬移、节点分配与访问、旋转和遍历成本。列表客户还已从公开契约推出自身追加的内容、重叠窗口的写入结果和相邻区间的保持。扩容后的窗口读写另有[保留旧数组的对照检查](../../../tests/installed-toolchain/collections/array-list/Costs.java)。[列表](array-list.md)用实际扩容步骤证明连续尾插的线性总搬移量，也能为失败遍历确定已完成的前缀。[树](tree-map.md)的主实现用序列和黑高索引验证查找、插入、覆盖、删除及有序遍历，完整遍历时每个绑定恰好入栈一次。双向链接的原地实现另有局部证明与有限执行检查。
 
 ## 配套验收
 

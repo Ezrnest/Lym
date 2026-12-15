@@ -7,4 +7,6 @@
 
 两个后缀共用 `source.lym`。高亮覆盖函数签名后的内置规格（如 `#total`）、具名前提 `#requires { h: P }`、调用证据 `f(x) using (p) gives (h)`、循环契约和函数效果。声明注解 `@decisionFor(P)`、`@intrinsic("…")`、`@tactic` 与证明动作 `@exact(given)`、`@closeWith(given)` 使用不同的 TextMate scope。
 
+在 `operator("!", postfix, 90)` 中，`postfix` 与 `prefix`、`infixl` 等共用运算符位置的高亮。单词运算符的可见性由编译器确定，`48 gcd 18` 中的 `gcd` 按普通标识符显示。`val size: Size get()` 的取值器标记与声明写在同一行时，`get` 按修饰符显示。`fun get()` 和 `xs.get(i)` 仍按普通名字显示。可用 [ArrayList](../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym) 对照两种用法。
+
 TextMate 根据词法和相邻标记着色，部分上下文关键字依赖同一行的相邻标记。IDEA 使用当前配色方案显示这些 scope。前提证据和 `.lymx` 的全函数约束由 Lym 编译器检查。 [Lym 词法规则](../../doc/language-reference/03-lexical-conventions.md) · [函数契约](../../doc/language-reference/10-contracts.md)

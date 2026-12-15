@@ -4,12 +4,12 @@ v0.1.1 的目标是让第三方库用 Lym 定义数学结构、证明定理、�
 
 ## 当前进展
 
-下表按本分支的生产入口和回归用例记录进展。**已有实现**表示能在源码中找到检查路径，**跨包回归**表示有独立定义方和客户的测试，**安装版记录**保留已执行过的场景。接口格式或内核规则变化后，发行验收须用候选工具链重做。下文的设计目标按里程碑验收，现行行为见[语言参考](../../language-reference/capabilities.md)和[内核规范](../../kernel-rule-spec.md)。
+v0.1.1 的改动已并入 [v0.1.2](../v0.1.2/README.md#源码与库的变化)。下表按 v0.1.1 阶段的生产入口和回归用例记录进展。**已有实现**表示能在源码中找到检查路径，**跨包回归**表示有独立定义方和客户的测试，**安装版记录**保留已执行过的场景。接口格式或内核规则变化后，发行验收须用候选工具链重做。下文的设计目标按里程碑验收，现行行为见[语言参考](../../language-reference/capabilities.md)和[内核规范](../../kernel-rule-spec.md)。
 
 | 方向 | 已有证据 | 尚缺的关键证据 |
 | --- | --- | --- |
 | [依赖类型与内核](dependent-types.md) | 已有符号层级比较、全实例消去权限和传递严格正性检查。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)覆盖可取零的族。[互归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)和[列表形嵌套归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt)已有源码入口。[四层级函子回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt)覆盖同族符号最大值和带条件的层级传播。[函子范畴](dependent-types.md#函子复合与函子范畴)已有跨包证明和独立复核记录 | 继续扩充复合索引与递归方程。[混合容器](acceptance.md#同一棵树中的不同容器)已区分两种遍历和四种普通字段，后者没有内部假设 |
-| [数学结构与实例](math-library.md) | 支持多个具名父记录、[自动父投影](math-library.md#自动父投影)、`context val`、[输出参数](math-library.md#由输入选择字典)、[带前提的实例构造](math-library.md#从词法上下文构造实例)和[泛型数字](math-library.md#泛型数字与代数分层)。[跨包回归](math-library.md#共享父接口)核对完整环的两条加法父路径、泛型交换半环的平方展开和自然数实例。[子群与同态](math-library.md#子群同态与转换)验证对实际群字典的依赖、三种转换和[安装版多库附件组合](acceptance.md#代数层级子群与多项式策略)。安装版记录覆盖[幺半群折叠与同载体双实例](acceptance.md#首个跨包用例) | [LymStdlib 全库冷发布](acceptance.md#标准库全量源码与质数客户)覆盖 253 份源码和 239 个 JVM 入口。[跨包默认判定与自然数归约](acceptance.md#质数客户的跨包判定与后继归约)已通过定向验证。全套客户和候选工具链仍待复核 |
+| [数学结构与实例](math-library.md) | 支持多个具名父记录、[自动父投影](math-library.md#自动父投影)、`context val`、[输出参数](math-library.md#由输入选择字典)、[带前提的实例构造](math-library.md#从词法上下文构造实例)和[泛型数字](math-library.md#泛型数字与代数分层)。[跨包回归](math-library.md#共享父接口)核对完整环的两条加法父路径、泛型交换半环的平方展开和自然数实例。[子群与同态](math-library.md#子群同态与转换)验证对实际群字典的依赖、三种转换和[安装版多库附件组合](acceptance.md#代数层级子群与多项式策略)。安装版记录覆盖[幺半群折叠与同载体双实例](acceptance.md#首个跨包用例) | [LymStdlib 全库冷发布](acceptance.md#标准库全量源码与质数客户)覆盖 253 份源码和 239 个 JVM 入口。[跨包默认判定与自然数归约](acceptance.md#质数客户的跨包判定与后继归约)已通过定向验证。完整验收还须固定[配套工具链和标准库](../v0.1.2/acceptance.md)复核全套客户 |
 | [证明语言与策略](proof-automation.md) | [泛型策略](proof-automation.md#2-提供受检的项操作和泛型策略)在开放上下文中使用实际字典。[跨库搜索](acceptance.md#用户自定义启发式求解器)按目标查询所选组、预览前提依赖、给新前提评分，保存与恢复未完成分支并[按子额度重试](proof-automation.md#预算与搜索结果)。[绑定器查询](../../language-reference/11-proof-language.md#在绑定器内构造项)已覆盖两层依赖和跨包字典，[条件简化](acceptance.md#局部规则组与条件简化)已覆盖两份独立规则包和局部证据。[索引归纳](acceptance.md#索引归纳与多条递归假设)覆盖向量与等高树。[多动机归纳](acceptance.md#多动机归纳)覆盖互归纳和列表嵌套。[多项式策略](acceptance.md#代数层级子群与多项式策略)已在任意层级的交换半环和自然数上生成可独立复核的证明。[两层存在量词](acceptance.md#依赖的两层见证)已能从目标推断依赖类型和条件，在首次尝试失败后替换整对见证。[重复条件](acceptance.md#从重复条件取回见证)可由函数体取回两个依赖实参。[复合条件](acceptance.md#从复合条件逐层推断函数)可逐层推断多个函数 | [调用候选与策略替换](acceptance.md#多项式策略的替换)已可按实际查询复用部分证明。[归纳、备选与尾随证明块](acceptance.md#嵌套证明块的声明依赖)已有换库对照。[局部证据和策略配置](acceptance.md#局部证据与策略配置)已核对显式和隐式选择。缺少独立实现段的本地策略仍重查 |
 | [独立证明复核](proof-audit.md) | [独立复核回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)和[安装版记录](acceptance.md#从现有记录到独立复核)覆盖移走源码和库后的 Fold、Tree、多重集和[有限集](acceptance.md#有限集的独立复核)。独立作用域可交错检查[私有计算定义](proof-audit.md#私有计算定义)、[归纳声明组](proof-audit.md#私有归纳类型)和引理。依赖路径区分商归约、签发方申报和实际公理。[工作体补证](proof-audit.md#工作体与使用条件)覆盖[安装版三方证明](acceptance.md#第三方证明与实现附件)、字段更新、闭包捕获、读写契约、本地全函数、[私有类布局](acceptance.md#实现所需的私有类)、[非虚成员方法](acceptance.md#成员方法的实现证据)、[递归组](acceptance.md#互递归登记与终止证据)、[跨发布直接调用](acceptance.md#分别发布的直接调用)及[私有归纳类型](acceptance.md#跨发布调用中的私有归纳类型)。证明接口已可[按模块](acceptance.md#按模块裁剪证明材料)和[按声明](acceptance.md#按声明裁剪目标模块)选取，复核时按模块列出[实际引用](proof-audit.md#核心声明的实际引用) | [用到工作体或对象布局](acceptance.md#混合模块的声明选取)的模块与外部依赖仍保留完整逻辑接口 |
 
@@ -24,7 +24,7 @@ v0.1.1 的目标是让第三方库用 Lym 定义数学结构、证明定理、�
 
 ## 近期验收与待办
 
-**下一批工作**沿标准库的实际依赖继续迁移，补齐同一发行候选上的验收记录。[跨发布的直接调用](acceptance.md#分别发布的直接调用)和[工作体使用的外部证明](acceptance.md#跨发布调用中的私有泛型函数和证明)已能分别补证。[父角色和子群前提](acceptance.md#父角色和子群前提的替换)、[透明方程与重载](acceptance.md#透明方程和普通函数重载)和[规则库与策略](acceptance.md#规则库和策略替换)已比较冷查、同会话换库和独立进程恢复，逐条记录[定型和回放](../../implementation/compiler-sessions.md)。三组数学项目和搜索策略已有[安装版资源记录](acceptance.md#安装版复核的资源记录)。
+**跨库验收。** 发行前须在同一候选版本上核对标准库和实际客户。[跨发布的直接调用](acceptance.md#分别发布的直接调用)和[工作体使用的外部证明](acceptance.md#跨发布调用中的私有泛型函数和证明)已能分别补证。[父角色和子群前提](acceptance.md#父角色和子群前提的替换)、[透明方程与重载](acceptance.md#透明方程和普通函数重载)和[规则库与策略](acceptance.md#规则库和策略替换)已比较冷查、同会话换库和独立进程恢复，逐条记录[定型和回放](../../implementation/compiler-sessions.md)。三组数学项目和搜索策略已有[安装版资源记录](acceptance.md#安装版复核的资源记录)。
 
 - **类型与递归。** [层级推断](dependent-types.md#层级比较与源码推断)能[联合多个上界](acceptance.md#联合层级约束)，区分条件最大值的唯一解、多解和部分矛盾，并列出实参与预期结果提供的条件。[多个索引与后续参数](acceptance.md#多索引与重复变量)、[带阶段的帧](acceptance.md#阶段帧头与返回字段)和[传输方向与共享长度](acceptance.md#传输方向与共享长度)均有跨包复核和带状态的 JVM 执行。[三索引历史](acceptance.md#三个相依索引上的递归)已核对分支重写、递归映射和独立发布后的 JVM 执行。[对话与消息](acceptance.md#对话与消息的互归纳)还核对互归纳中的复合索引、两条递归方程和独立策略。[良基递归方程](acceptance.md#良基递归的展开方程)、[自定义关系上的直接递归](acceptance.md#自定义关系与直接递归)和[按距离递归的游标](acceptance.md#按距离递归的游标)均有独立复核和 JVM 回归。
 - **数学结构。** [实例查找](acceptance.md#导入范围与实例查找)已比较六种导入范围的候选数和检查成本。[有限集](math-library.md#有限集与判定)已证明外延性、插入的成员和基数定理，并通过两层库的 JVM 验收。外延性、插入次序、基数和具体观察均可独立补证。
@@ -33,9 +33,9 @@ v0.1.1 的目标是让第三方库用 Lym 定义数学结构、证明定理、�
 
 ### 标准库迁移与待复核项
 
-LymStdlib `8a8e780` 的 `tools/stdlib.py` 通过 `library_sources()` 递归收齐 `stdlib/lym` 下的全部源码。数学 125 份、逻辑 44 份、集合 43 份、程序 20 份、文本 16 份、核心 3 份、证明 2 份，共 253 份。旧清单中的有符号字、查找与排序、缓冲区、文件及增量解码已纳入发布。精简时删除了重复的转发函数和要求调用方先提供结论的质数证明接口。
+v0.1.1 阶段，LymStdlib `36bbef8` 的 `tools/stdlib.py` 通过 `library_sources()` 递归收齐 `stdlib/lym` 下的全部源码。数学 125 份、逻辑 44 份、集合 43 份、程序 20 份、文本 16 份、核心 3 份、证明 2 份，共 253 份。旧清单中的有符号字、查找与排序、缓冲区、文件及增量解码已纳入发布。精简时删除了重复的转发函数和要求调用方先提供结论的质数证明接口。
 
-[全库发布记录](acceptance.md#标准库全量源码与质数客户)之后，LymStdlib `4230e12` 已恢复 `Succ(previous)`，独立客户可以在普通 `#requires` 中直接使用 `Prime<n>`。[定向验证](acceptance.md#质数客户的跨包判定与后继归约)只重建质数包及其依赖。旧接口缺少默认判定登记，全套客户验证前须用新工具链重建标准库。
+[全库发布记录](acceptance.md#标准库全量源码与质数客户)之后，LymStdlib `d87b568` 已恢复 `Succ(previous)`，独立客户可以在普通 `#requires` 中直接使用 `Prime<n>`。[定向验证](acceptance.md#质数客户的跨包判定与后继归约)只重建质数包及其依赖。缺少默认判定登记的旧接口须用配套工具链从源码重建。
 
 **发行前复核。** 固定同一份候选工具链、Prelude 与标准库，分开记录开发期间的定向检查和候选版本的完整验证。需重做[跨库证明与独立复核](acceptance.md#跨库证明与独立复核)、[依赖变化与增量复验](acceptance.md#依赖变化与增量复验)，核对三组数学项目和纯 Lym 搜索策略的资源记录，按[验证工具](../../../tools/README.md)检查发行包与安装版。历史用例通过只说明当时的实现。源码文件数不作为发行通过的判据。
 
