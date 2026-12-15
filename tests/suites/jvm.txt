@@ -13,6 +13,11 @@ examples/program-contracts/composition/**/*.lym
 examples/program-contracts/composition/**/*.lymx
 examples/program-contracts/sorting/**/*.lym
 examples/program-contracts/sorting/**/*.lymx
+examples/verified-collections/array-list/stdlib/**/*.lym
+examples/verified-collections/array-list/stdlib/**/*.lymx
+examples/verified-collections/array-list/lym-stdlib.properties
+examples/verified-collections/array-list-client/lym.project
+examples/verified-collections/array-list-client/src/**/*.lym
 examples/verified-collections/tree-map/stdlib/**/*.lym
 examples/verified-collections/tree-map/stdlib/**/*.lymx
 examples/verified-collections/tree-map/lym-stdlib.properties
