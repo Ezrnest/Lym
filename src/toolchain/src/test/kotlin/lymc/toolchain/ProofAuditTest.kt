@@ -747,6 +747,49 @@ class ProofAuditTest {
         assertContains(changed(measure.copy(witness = bound(0))), "type mismatch")
     }
 
+    @Test fun workerEvidenceChecksTheDecreasingSlotAndOrderOfEachPeer() {
+        val fixture = WorkerFixture("relay", "Relay.lym", "Relay.lymx", "relayed")
+        val selected = fixture.selected
+        val group = selected.steps.filter { (it.candidate as? DeclarationCandidate.EffectProgram)?.sir?.measure != null }
+        fun measure(step: ModuleReplayStep) =
+            assertIs<EffectMeasure.Relational>((step.candidate as DeclarationCandidate.EffectProgram).sir.measure)
+        assertEquals(listOf(0, 2, 0), group.map { measure(it).parameter })
+        val (left, right, standby) = group
+        assertNotEquals(measure(left).relation, measure(right).relation)
+        group.forEach { assertNotNull(it.effectProofs?.termination) }
+        val sameDistance = "right(m, (k, !light), c)"
+        fixture.rejectSource(fixture.original.replace("right(m, c, (k, !light))", sameDistance), "declared decrease")
+        val zero = "private type Flat(y: Cursor, x: Cursor) = Lt<0, 0>\n\n"
+        fixture.rejectSource(fixture.original.replace("mutual {", zero + "mutual {")
+            .replace("at, Nearer, access(at)", "at, Flat, measureAccessibility<Cursor>({ x -> 0 }, at)"),
+            "same decrease relation")
+        fixture.rejectSource(fixture.original.replace("import lym.math.nat.order.*",
+            "import lym.math.nat.order.*\nimport lym.math.nat.recursion.natAccessibility")
+            .replace("standby(at: Cursor)", "standby(at: Nat)").replace("at, Nearer, access(at)", "at, Lt, natAccessibility(at)"),
+            "same decrease relation")
+        fixture.verifyInIsolation()
+        fun changed(step: ModuleReplayStep, order: EffectMeasure): String {
+            val candidate = step.candidate as DeclarationCandidate.EffectProgram
+            val sir = candidate.sir
+            val edited = SirEffectFunction(sir.name, sir.parameterTypes, sir.returnType, sir.blocks,
+                sir.errorType, sir.arguments.requirements, coreErrorType = sir.coreErrorType, measure = order)
+            val revised = step.copy(candidate = candidate.copy(sir = edited))
+            return fixture.check(selected.copy(steps = selected.steps.map { if (it === step) revised else it }))
+        }
+        // The old cursor is well typed and accessible too. Its incoming call
+        // still needs a proof of descent at the actual second argument.
+        val access = assertIs<LymTerm.App>(measure(right).witness)
+        assertEquals(bound(0), access.argument)
+        val previous = measure(right).copy(parameter = 1, witness = LymTerm.App(access.function, bound(1)))
+        assertContains(changed(right, previous), "type mismatch")
+        assertContains(changed(right, measure(right).copy(parameter = 3)), "fixed value parameter")
+        val cursor = (standby.candidate as DeclarationCandidate.EffectProgram).sir.parameterTypes.single()
+        val reversed = LymTerm.Lam(cursor, LymTerm.Lam(cursor, measure(standby).goal(bound(0), bound(1))))
+        assertContains(changed(standby, measure(standby).copy(relation = reversed)), "same decrease relation")
+        assertContains(changed(standby, EffectMeasure.Natural(bound(0))), "same decrease relation")
+        assertContains(changed(standby, measure(standby).copy(witness = bound(0))), "type mismatch")
+    }
+
     @Test fun workerEvidenceRebuildsSimultaneousDescentForDistinctPackets() {
         val fixture = WorkerFixture("peers", "Peers.lym", "Peers.lymx", "decreasing")
         val selected = fixture.selected

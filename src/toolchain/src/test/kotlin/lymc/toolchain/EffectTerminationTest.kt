@@ -298,6 +298,33 @@ class EffectTerminationTest {
         assertContains(failure.message.orEmpty(), "needs evidence that its actual measure decreases")
     }
 
+    @Test fun aComputedSmallerArgumentKeepsItsDefinitionWithoutAnIndexedResultOrPrecondition() {
+        val source = root.resolve("smaller").createDirectories().resolve("Step.lym")
+        val body = """
+            package smaller
+            import lym.core.*
+            import lym.math.nat.order.*
+            public fun step(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                case Zero => 0
+                case Succ(k) => when (k) {
+                    case Zero => 1
+                    case Succ(j) => {
+                        check { Lt<Nat.Succ(j), Nat.Succ(Nat.Succ(j))> } by proof { @exact(ltSucc(Nat.Succ(j))) }
+                        step(Nat.Succ(j))
+                    }
+                }
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            source.writeText(body)
+            val (name, owner) = session.check(listOf(source), listOf(root)).selectExport("smaller.step")
+            assertTrue(assertNotNull(owner.localDeclarationEvidence(name.child("\$termination"))).trustedAxioms.isEmpty())
+            source.writeText(body.replace("step(Nat.Succ(j))", "step(Nat.Succ(Nat.Succ(j)))"))
+            val rejected = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(root)) }
+            assertContains(rejected.message.orEmpty(), "actual measure decreases")
+        }
+    }
+
     @Test fun measuredGroupClosesEveryCallPremiseAtTheActualSelectedWorkers() {
         val source = root.resolve("joint").createDirectories().resolve("Proof.lym")
         val authored = """

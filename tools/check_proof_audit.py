@@ -794,6 +794,15 @@ CASES = {
         ("wrongExit", "m.light = light", "m.light = !light", ["#ensures"]),
         ("wrongFootprint", "#modifies { m.count, m.light }", "#modifies { m.light }", ["#reads/#modifies"]),
     ]),
+    "relay": implementation_case("relay", "nested/Relay.lym", "used/Relay.lymx", "used.relayed", [
+        ("wrongPreparation", "entry(m).prepare)(base)", "entry(m).prepare)(Nat.Succ(base))", ["type mismatch"]),
+    ], provider_rejections=[
+        ("wrongWitness", "Earlier, access(current)", "Earlier, access(previous)", ["AccessibilityTree"]),
+        ("forwardEdge", "right(m, c, (k, !light))", "right(m, (k, !light), c)", ["declared decrease"]),
+        ("backEdge", "left((k, !light), m, true)", "left(current, m, true)", ["declared decrease"]),
+        ("wrongPremise", "(k, !light), m, true)", "(k, !light), m, false)", ["precondition"]),
+        ("mixed", "(at, Nearer, access(at))", "{ at.first }", ["same decrease relation"]),
+    ]),
     "exceptions": implementation_case("exceptions", "nested/Recover.lym", "used/Recovered.lymx", "used.recovered", [
         ("wrongClientCarrier", "Unit, RuntimeException", "Unit, Nothing", ["type mismatch"]),
         ("wrongInvocation", "entry(n, fail)", "entry(Nat.Succ(n), fail)", ["type mismatch"]),

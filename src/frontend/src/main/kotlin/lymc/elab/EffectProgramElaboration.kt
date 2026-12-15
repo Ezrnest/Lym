@@ -432,6 +432,7 @@ private sealed interface EffectInvocation : CallCandidate {
     val telescope: EffectArgumentTelescope
 
     fun usesLogicalArgument(slot: Int): Boolean = telescope.requirements.isNotEmpty() ||
+        this is Peer && target.measure?.uses(slot, telescope.workerDomains.size) == true ||
         this is Virtual && call.sourceArguments.requirements.isNotEmpty() ||
         (this is Named || this is Peer || this is Virtual || this is Bound && captured is LocalBoundEffectMethod.Virtual) &&
             (returnType.usesOuterBinder(telescope.parameterTypes.lastIndex - slot) ||
@@ -716,8 +717,8 @@ internal fun prepareEffectSource(
         !declaration.requiresTermination -> throw LogicDiagnostic(declaration.span, "an effect #decreases needs #terminating")
         declaration.wellFoundedDecrease != null -> {
             val clause = declaration.wellFoundedDecrease
-            if (virtual || typeParameters.isNotEmpty() || declaration.extensionMemberName != null || declaration.mutualGroup != null) {
-                throw LogicDiagnostic(clause.span, "an effect relation needs a single monomorphic top-level function")
+            if (virtual || typeParameters.isNotEmpty() || declaration.extensionMemberName != null) {
+                throw LogicDiagnostic(clause.span, "an effect relation needs a monomorphic top-level function")
             }
             val parameter = parameters.lastNamedPosition(clause.parameter)
             if (parameter !in valueParameters.indices) {

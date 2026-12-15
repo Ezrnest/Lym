@@ -419,8 +419,8 @@ class SourceElaborator(
             if (!declaration.usesEffectWorker || declaration.extensionMemberName != null) {
                 throw LogicDiagnostic(declaration.span, "this mutual group needs ordinary effect function members")
             }
-            if (measured && (!declaration.requiresTermination || declaration.decreases == null)) {
-                throw LogicDiagnostic(declaration.span, "a measured mutual effect group needs #terminating and a Nat #decreases on every member")
+            if (measured && (!declaration.requiresTermination || !declaration.hasDecreaseClause)) {
+                throw LogicDiagnostic(declaration.span, "a measured mutual effect group needs #terminating and #decreases on every member")
             }
             if (declaration.isPure) {
                 throw LogicDiagnostic(declaration.span, "this mutual effect group does not support #pure")
@@ -463,6 +463,15 @@ class SourceElaborator(
         }
         val peers = members.associate { it.signature.name to it.signature }
         if (peers.size != members.size) throw LogicDiagnostic(group, "mutual group has duplicate members")
+        val order = members.first().signature.measure
+        if (order != null) for (member in members.drop(1)) {
+            checkMember(member.declaration) {
+                if (!order.sharesOrder(kernel, checkNotNull(member.signature.measure))) {
+                    val where = member.declaration.wellFoundedDecrease?.span ?: member.declaration.span
+                    throw LogicDiagnostic(where, "mutual effect members need the same decrease relation and carrier")
+                }
+            }
+        }
         return elaborateEffectBodies(members) { member, carrier, observations ->
             checkMember(member.declaration) {
                 elaborateEffectBody(member, newTerms(observations), kernel, nominalField, nominalAllocation,

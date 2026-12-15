@@ -341,9 +341,9 @@ class Parser private constructor(
             }
             val member = parseFunDecl(modifiers.modifiers, memberStart, visibility ?: if (local) Visibility.PRIVATE else Visibility.INTERNAL,
                 operatorSpec = modifiers.operatorSpec, requireResultType = true)
-            if (member.wellFoundedDecrease != null) {
-                diagnostics.error("mutual functions support Nat decreases clauses", member.wellFoundedDecrease.span)
-            } else if (member.decreases == null && member.requiresTermination) {
+            if (member.wellFoundedDecrease != null && (local || member.isTotal)) {
+                diagnostics.error("a mutual relation needs top-level effect functions", member.wellFoundedDecrease.span)
+            } else if (!member.hasDecreaseClause && member.requiresTermination) {
                 diagnostics.error("mutual function '${member.name}' requires a decreases clause", member.span)
             }
             members += member

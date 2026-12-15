@@ -1,0 +1,65 @@
+package nested
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.logic.wellfounded.AccessibilityTree
+import lym.math.nat.order.*
+import lym.math.nat.recursion.measureAccessibility
+import lym.program.linking.LinkedComputation
+
+public type Cursor = Pair<Nat, Bool>
+public type Nearer(next: Cursor, at: Cursor) = Lt<next.first, at.first>
+private type Earlier(y: Cursor, x: Cursor) = Nearer(y, x)
+
+private fun access(c: Cursor): AccessibilityTree<Cursor, Nearer, c> #total =
+    measureAccessibility<Cursor>({ x -> x.first }, c)
+
+public class Meter(var left: Nat, var right: Nat, var last: Bool)
+
+mutual {
+    public fun left(c: Cursor, m: Meter, enabled: Bool): Bool #terminating #nothrow
+        #requires static { enabled == true } #decreases (c, Nearer, access(c)) {
+        m.left = Succ(m.left)
+        return when (c) {
+            case Pair(distance, light) => when (distance) {
+                case Zero => {
+                    m.last = light
+                    light
+                }
+                case Succ(k) => {
+                    check { Nearer((k, !light), (Succ(k), light)) } by proof { @exact(ltSucc(k)) }
+                    right(m, c, (k, !light))
+                }
+            }
+        }
+    }
+
+    private fun right(m: Meter, previous: Cursor, current: Cursor): Bool #terminating #nothrow
+        #decreases (current, Earlier, access(current)) {
+        m.right = Succ(m.right)
+        return when (current) {
+            case Pair(distance, light) => when (distance) {
+                case Zero => {
+                    m.last = light
+                    light
+                }
+                case Succ(k) => {
+                    check { Earlier((k, !light), (Succ(k), light)) } by proof { @exact(ltSucc(k)) }
+                    left((k, !light), m, true)
+                }
+            }
+        }
+    }
+
+    private fun standby(at: Cursor): Bool #terminating #nothrow #decreases (at, Nearer, access(at)) = false
+}
+
+public fun caller(n: Nat): Pair<Pair<Nat, Nat>, Pair<Bool, Bool>> #terminating #nothrow {
+    val meter = Meter(0, 0, false)
+    val result = left((n, true), meter, true)
+    return ((meter.left, meter.right), (result, meter.last))
+}
+
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Pair<Pair<Nat, Nat>, Pair<Bool, Bool>>> #transparent =
+    caller(n)

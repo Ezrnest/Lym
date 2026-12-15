@@ -386,6 +386,27 @@ class LexerParserTest {
         assertTrue(tokens.all { it.kind == TokenKind.IDENT })
     }
 
+    @Test fun mutualWorkersCanNameTheirOwnDecreasingArguments() {
+        val source = """
+            mutual {
+                fun f(n: Nat): Nat #terminating #decreases (n, Lt, proofOf(n)) = n
+                fun g(x: Nat, k: Nat): Nat #terminating #decreases (k, Lt, proofOf(k)) = x
+            }
+        """.trimIndent()
+        fun parse(text: String) = Parser(Lexer(SourceFile("group.lym", text)).lex()).parseProgram()
+        val (program, diagnostics) = parse(source)
+        assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+        assertEquals(listOf("n", "k"), program.declarations.map { assertIs<FunDecl>(it).wellFoundedDecrease?.parameter })
+        fun reject(text: String, message: String) {
+            val (_, errors) = parse(text)
+            assertTrue(errors.any { message in it.message }, errors.joinToString("\n"))
+        }
+        reject(source.replace("#terminating", "#total"), "top-level effect functions")
+        reject("fun outer(): Nat { $source return 0 }", "top-level effect functions")
+        reject(source.replace("#decreases (k, Lt, proofOf(k))", ""), "requires a decreases clause")
+        reject(source.replace("= n", "#decreases { n } = n"), "only one decreases clause")
+    }
+
     @Test
     fun whileCarriesOneContextualDecreasesClause() {
         val source = SourceFile("measure.lym", """
