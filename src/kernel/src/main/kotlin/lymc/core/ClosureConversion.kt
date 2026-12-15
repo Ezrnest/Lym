@@ -91,6 +91,36 @@ internal class ClosureConversion(
         }
     }
 
+    /** Scheduling hint only. The kernel still reduces both complete applications.
+     * A saturated accessor is a parameter telescope followed by a recursor awaiting
+     * its target. Probe through transparent wrappers, stopping at the constructor. */
+    fun projectsFields(body: LymTerm, arity: Int, left: LymTerm, right: LymTerm): Boolean {
+        remaining = limit
+        var computation = body
+        repeat(arity - 1) {
+            if (!step()) return false
+            computation = (computation as? LymTerm.Lam)?.body ?: return false
+        }
+        if (computation !is LymTerm.App) return false
+        val projection = expose(computation, null) ?: return false
+        val head = projection.term as? LymTerm.Const ?: return false
+        val rule = recursor(head.name) ?: return false
+        if (projection.arity != rule.targetArgumentOffset || head.levels.size != rule.universeParameters.size) return false
+        val case = rule.constructorCases.singleOrNull() ?: return false
+        val branch = projection.arguments?.drop(rule.caseArgumentOffset) ?: return false
+        if (LymInductionRecursion.directCaseField(case, branch.term) == null) return false
+        fun concrete(term: LymTerm): Boolean {
+            var receiver = expose(term, null) ?: return false
+            while (step()) {
+                if ((receiver.term as? LymTerm.Const)?.name == case.constructorName)
+                    return receiver.arity == rule.parameterCount + case.fieldCount
+                receiver = advance(receiver, 0) ?: return false
+            }
+            return false
+        }
+        return concrete(left) && concrete(right)
+    }
+
     private fun step(): Boolean {
         charge()
         return remaining-- > 0

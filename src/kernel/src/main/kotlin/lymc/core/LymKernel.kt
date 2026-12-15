@@ -2194,15 +2194,24 @@ class LymKernel private constructor(
     ): Boolean? {
         if (aligningApplications || !checked && !bothInferred(context, left, right)) return null
         if (checkedClosuresEqual(left, right)) return true
-        // A common neutral or definition has one declared telescope. Decide
-        // proof irrelevance and eta on its original operands before delta
-        // reduction could duplicate them in a large recursor.
         val first = AlignedHead(left)
         val second = AlignedHead(right)
         first.inspect()
         second.inspect()
         if (first.arity != second.arity || !first.head.sameStructure(second.head) ||
             first.head !is LymTerm.Const && first.head !is LymTerm.BVar) return null
+        // Congruence on a field accessor would compare entire receivers, including
+        // fields the recursor discards. Let ordinary WHNF compute the two projections.
+        val head = first.head
+        if (head is LymTerm.Const && left.argument !== right.argument) {
+            val body = unfoldableDefinition(head.name)?.value
+            if (body != null && tryAlignment {
+                    closureConversion.projectsFields(body, first.arity, left.argument, right.argument)
+                }) return null
+        }
+        // A common neutral or definition has one declared telescope. Decide
+        // proof irrelevance and eta on its original operands before delta
+        // reduction could duplicate them in a large recursor.
         return defEqSpine(context, first, second, checkedApplications = true)
     }
 
@@ -2219,10 +2228,10 @@ class LymKernel private constructor(
 
     private fun checkedClosuresEqual(
         left: LymTerm, right: LymTerm, arguments: List<LymTerm> = emptyList(), start: Int = 0, end: Int = 0,
-    ): Boolean {
-        val ownsBudget = speculativeTransforms?.active() == null
-        fun compare(): Boolean = closureConversion.equal(left, right, arguments, start, end)
+    ): Boolean = tryAlignment { closureConversion.equal(left, right, arguments, start, end) }
 
+    private fun tryAlignment(compare: () -> Boolean): Boolean {
+        val ownsBudget = speculativeTransforms?.active() == null
         aligningApplications = true
         return try {
             if (ownsBudget) withSpeculativeNormalizationLimit(APPLICATION_ALIGNMENT_LIMIT, APPLICATION_ALIGNMENT_LIMIT) {
