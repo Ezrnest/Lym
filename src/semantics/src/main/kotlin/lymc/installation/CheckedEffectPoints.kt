@@ -376,10 +376,11 @@ internal data class EffectProofMethodCreation(
 /** A checked named callback factory captures the actual registered name. */
 internal data class EffectProofCallbackCreation(
     val origin: SirEffectTerminator.BindFunction, val adapter: CheckedCallbackAdapter,
-    val ticket: LymTerm, val capture: LymTerm,
+    val ticket: LymTerm, val capture: LymTerm, val capturedArguments: List<LymTerm>,
 ) {
     fun map(transform: (LymTerm) -> LymTerm): EffectProofCallbackCreation =
-        copy(adapter = adapter.map(transform), ticket = transform(ticket), capture = transform(capture))
+        copy(adapter = adapter.map(transform), ticket = transform(ticket), capture = transform(capture),
+            capturedArguments = capturedArguments.map(transform))
 }
 
 /** A checked packet adapter captures the actual previously issued callback. */

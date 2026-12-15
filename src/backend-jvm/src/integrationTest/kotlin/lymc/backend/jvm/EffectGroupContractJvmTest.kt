@@ -21,6 +21,42 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun aPublishedFactoryCanCaptureCallbacksAndItsOwnPreviousResult() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("factories").createDirectories().resolve("Compose.lym")
+        provider.writeText("""
+            package factories
+            import lym.core.*
+            public type Stage = fun(x: Nat): Nat #nothrow
+            public fun compose(f: Stage,g: Stage): Stage #nothrow = { x -> g(f(x)) }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("factory.jar"),
+            listOf("factories.compose")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("client").createDirectories().resolve("Main.lym")
+        client.writeText("""
+            package client
+            import lym.core.*
+            import factories.compose
+            import factories.Stage
+            public class Counter(var n: Nat)
+            public fun sample(): Pair<Nat,Nat> #nothrow {
+                val c = Counter(0)
+                val step = compose({ x -> c.n = Nat.Succ(c.n); 41 },{ x -> c.n = Nat.Succ(c.n); Nat.Succ(x) })
+                val twice = compose(step,step)
+                val value = twice(0)
+                return (value,c.n)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("client.sample"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(42, 4)", runtime.display()) }
+    }
+
     @Test fun anIssuedPipelineKeepsBothExitLawsAndHandsTheActualReplyToTheSecondStage() {
         val example = Path.of("../../examples/program-contracts/composition")
         val providerRoot = root.resolve("provider")

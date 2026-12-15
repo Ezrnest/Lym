@@ -117,6 +117,8 @@ fun compose<A, B, D, F: Contract<Unary<A, B>>, G: Contract<Unary<B, D>>>(
 
 `composeContract` 必须证明 `f` 的每个可达正常结果及其后堆足以满足 `g` 的入口条件。`f` 抛出时跳过 `g`。`g` 抛出时保留两次已发生的效果。若有动态判定或调用适配，还要计入相应的读取和失败分支。创建闭包时产生的效果单独计入外层。
 
+[返回程序闭包的工厂](../../language-reference/10-contracts.md#程序回调的正常后件)已能捕获两个有 `#nothrow` 保证的程序回调。独立客户可把工厂返回的同一句柄作为下一次组合的两个实参。链接证明检查每个实际捕获的来源和每次登记后的调用，运行时检查调用顺序与计数。
+
 [状态组合器](../../../examples/program-contracts/composition/pipeline/Compose.lym)用两组参数实现这条规则。第一组接收共享的 `Cell<S>` 和两个回调，第二组接收实际输入。组合引理使用第一步返回的稳定证据建立下一步的静态前提。两次调用分别满足自身的状态关系，核对中间值和中间状态后才可推出[组合后件](../../language-reference/10-contracts.md#有状态的自定义契约)。这个实例要求回调终止，允许改写同一个字段并抛出 `RuntimeException`。它没有假定任意两份协议总能衔接。
 
 [独立客户](../../../examples/program-contracts/composition/issueclient/Client.lym)将部分应用保存为带契约的回调，再传给 `verify`。成功时计数增加两次。失败时可证明增加一次或两次。执行时让两个回调分别捕获不同的异常对象，由处理器核对身份。再让两者都准备抛出，验证第一步失败时只增加一次并保留第一个异常。

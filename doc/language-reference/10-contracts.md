@@ -333,6 +333,14 @@ public fun twice(f: Keep, n: Nat): Nat #nothrow #ensures { result == n } =
 
 两次应用各自使用实际输入和实际返回值。把内层改成 `f(0)`，就无法证明任意 `n` 都满足最后的后件。传入具名函数或 lambda 时，绑定处必须证明回调的后件。客户可以把 `f` 存入局部 `val` 或继续转发。放弃后件的类型转换不能反向用于恢复后件。
 
+返回的闭包可以捕获传入的程序回调。例如，设 `Stage` 为 `fun(x: Nat): Nat #nothrow`，则工厂可以写成
+
+```lym
+public fun compose(f: Stage,g: Stage): Stage #nothrow = { x -> g(f(x)) }
+```
+
+[独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)先得到 `step`，再调用 `compose(step,step)`。两次构造只登记闭包。对最后的闭包输入一个值，才依次执行四次回调。每次登记和调用都核对实际传入的句柄及其不抛出保证。[重放检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt)会拒绝在发布材料中交换两个同型捕获。若客户需要逐次证明状态关系，可以使用[两组参数的组合器](#有状态的自定义契约)。
+
 当回调既有前提又有稳定的值后件，后件还可以为下一次调用提供静态证据。例如，导入 `lym.math.nat.order.*` 后可以写
 
 ```lym

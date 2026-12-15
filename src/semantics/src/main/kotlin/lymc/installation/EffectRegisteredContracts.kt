@@ -108,10 +108,7 @@ internal class EffectRegisteredContracts(
             val row = named(index)
             val arguments = call.arguments.decode(binding.packet, image::accessor)
             val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, arguments, depth))
-            val premises = workerPremises(row, checked.requirements, call.base,
-                dependencyLaw = { normalAfterGrowth(it, binding.scope, call.base, binding.growth) },
-                returnedClosure = { returnedClosureAfterGrowth(it, binding.scope, call.base, binding.growth) },
-                loopLaw = { selectionAfterGrowth(it, binding.scope, call.base, binding.growth) })
+            val premises = receiptPremises(row, checked.requirements, binding)
             val selectHere = selectionAfterGrowth(index, binding.scope, call.base, binding.growth)
             val before = binding.before
             if (before != null) {
@@ -127,6 +124,12 @@ internal class EffectRegisteredContracts(
             val child = (premises + binding.receipts).fold(certificate, LymTerm::App)
             applyConstant(linkedWorkerInvokeNormal, call.rank, invokeArguments(call, worker, binding.packet) + listOf(selectHere, child))
         }
+
+    private fun receiptPremises(row: EffectNamedRow, requirements: LinkedWorkerRequirements, binding: ReceiptCall): List<LymTerm> =
+        workerPremises(row, requirements, binding.registry,
+            dependencyLaw = { normalAfterGrowth(it, binding.scope, binding.registry, binding.growth) },
+            returnedClosure = { returnedClosureAfterGrowth(it, binding.scope, binding.registry, binding.growth) },
+            loopLaw = { selectionAfterGrowth(it, binding.scope, binding.registry, binding.growth) })
 
     private fun registrySame(registry: LymTerm): LymTerm = applyConstant(sameNormalRegistry, rank,
         linkedNormalRegistryIndices(image.system, image.error, image.table, level(0)) + registry)
@@ -144,6 +147,12 @@ internal class EffectRegisteredContracts(
                     LymTerm.App(law.weaken(1), packet), growth.weaken(1)))
             return LymTerm.Lam("argument", previous.argumentType, transported)
         }
+        return carryReceiptLaw(context, previous, registry, growth, law)
+    }
+
+    private fun carryReceiptLaw(
+        context: CoreContext, previous: LinkedCallReference, registry: LymTerm, growth: LymTerm, law: LymTerm,
+    ): LymTerm {
         return abstractReceiptCall(context, previous.copy(base = registry)) { binding ->
             val added = binding.scope.size - context.size
             val call = previous.weaken(added)
@@ -158,24 +167,40 @@ internal class EffectRegisteredContracts(
         val row = named(index)
         val checked = row.program.returnedClosure ?: reject(row, "missing its returned callback evidence")
         val reference = reference(index)
-        val call = reference.weaken(1)
-        val packet = bound(0)
-        val arguments = call.arguments.decode(packet, image::accessor)
-        val worker = capturedWorker(index).weaken(1)
-        val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, arguments, 1))
-        val checkedWorker = applyPremises(certificate, call, row, checked.requirements, 1, ::normal)
-        val argumentsScope = scope.extend("argument", reference.argumentType)
-        val signature = call.returnedClosureSignature(image.kernel, argumentsScope, packet, image::accessor, checked.depth)
-        val measured = call.returnedFieldGuarantee(image.kernel, argumentsScope, packet, image::accessor)
-        val post = ReturnedClosureContract(signature, checked.depth, measured?.property()).observation()
-        val law = applyConstant(callable.child("linkedWorkerInvokeExitPostFrom"), call.rank,
-            invokeArguments(call, worker, packet) + listOf(select(index).weaken(1), post, checkedWorker))
-        LymTerm.Lam("argument", reference.argumentType, law)
+        fun prove(binding: ReceiptCall?): LymTerm {
+            val context = binding?.scope ?: scope.extend("argument", reference.argumentType)
+            val depth = context.size - scope.size
+            val call = reference.weaken(depth).let { if (binding == null) it else it.copy(base = binding.registry) }
+            val packet = binding?.packet ?: bound(0)
+            val arguments = call.arguments.decode(packet, image::accessor)
+            val worker = capturedWorker(index).weaken(depth)
+            val certificate = applyConstant(checked.theorem, emptyList(), certificateArguments(row, arguments, depth))
+            val selection: LymTerm
+            val child: LymTerm
+            if (binding == null) {
+                selection = select(index).weaken(depth)
+                child = applyPremises(certificate, call, row, checked.requirements, depth, ::normal)
+            } else {
+                selection = selectionAfterGrowth(index, context, call.base, binding.growth)
+                val premises = receiptPremises(row, checked.requirements, binding)
+                child = (premises + binding.receipts).fold(certificate, LymTerm::App)
+            }
+            val signature = call.returnedClosureSignature(image.kernel, context, packet, image::accessor, checked.depth)
+            val measured = call.returnedFieldGuarantee(image.kernel, context, packet, image::accessor)
+            val post = ReturnedClosureContract(signature, checked.depth, measured?.property()).observation()
+            return applyConstant(callable.child("linkedWorkerInvokeExitPostFrom"), call.rank,
+                invokeArguments(call, worker, packet) + listOf(selection, post, child))
+        }
+        if (reference.callbackParameters.isEmpty()) LymTerm.Lam("argument", reference.argumentType, prove(null))
+        else abstractReceiptCall(scope, reference, ::prove)
     }
 
     fun returnedClosureAfterGrowth(index: Int, context: CoreContext, registry: LymTerm, growth: LymTerm): LymTerm {
         val depth = context.size - scope.size
         val reference = reference(index).weaken(depth)
+        if (reference.callbackParameters.isNotEmpty()) {
+            return carryReceiptLaw(context, reference, registry, growth, returnedClosure(index).weaken(depth))
+        }
         val call = reference.weaken(1)
         val packet = bound(0)
         val argumentsScope = context.extend("argument", reference.argumentType)

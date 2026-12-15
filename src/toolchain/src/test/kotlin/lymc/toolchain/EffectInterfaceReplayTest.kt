@@ -355,6 +355,57 @@ class EffectInterfaceReplayTest {
         }.message.orEmpty(), "changes the registered function, factory or actual captures")
     }
 
+    @Test fun aFactoryReusesTheReceiptsOfTheCallbacksItActuallyCaptures() {
+        val source = file("provider/pipeline/Compose.lym", """
+            package pipeline
+            import lym.core.*
+            public type Add = fun(x: Nat): Nat #nothrow
+            public fun compose(f: Add,g: Add): Add #nothrow = { x -> g(f(x)) }
+            public fun use(n: Nat): Nat #nothrow {
+                val f = compose({ x -> Nat.Succ(x) },{ x -> Nat.Succ(x) })
+                val step = compose(f,f)
+                return step(n)
+            }
+        """.trimIndent())
+        val declared = source.functionNames()
+        val entry = declared("pipeline.use")
+        val factory = declared("pipeline.compose")
+        val archive = root.resolve("pipeline.snapshot")
+        val input = CompilationSession().use { session ->
+            LogicLibraryInput.localSnapshot(archive, session.writeLocalBuildSnapshot(listOf(source), listOf(root.resolve("provider")), archive))
+        }
+        Files.delete(source)
+        fun read(selected: LogicLibraryInput) = CompilationSession(listOf(selected)).use {
+            it.checkLibraryFor(entry.value).selectExport(entry.value).owner
+        }
+        val checked = read(input)
+        val linked = checked.linkedEffectNormalExitsOf(entry)
+        assertContains(termDependencies(linked.proof, null), factory.child("\$returnedClosure"))
+        assertEquals(emptySet(), linked.axioms)
+
+        val contents = PublishedLogicLibrary.read(input).contents
+        val module = contents.modules.getValue("pipeline")
+        val changed = module.steps.map { step ->
+            val worker = step.candidate as? DeclarationCandidate.EffectProgram
+            if (worker?.sir?.name != factory) step else {
+                val sir = worker.sir
+                val blocks = sir.blocks.map { block ->
+                    val end = block.end
+                    if (end !is SirEffectTerminator.BindFunction) block else {
+                        assertEquals(2, end.captures.distinct().size)
+                        block.copy(end = SirEffectTerminator.BindFunction(end.instance, end.next, end.captures.reversed()))
+                    }
+                }
+                step.copy(candidate = worker.copy(sir = SirEffectFunction(sir.name, sir.parameterTypes, sir.returnType, blocks)))
+            }
+        }
+        val forged = LogicLibraryCodec.encode(contents.copy(modules = mapOf("pipeline" to module.copy(steps = changed))))
+        val path = Files.write(root.resolve("swapped.snapshot"), forged)
+        assertContains(assertFailsWith<LogicInputError> {
+            read(LogicLibraryInput.localSnapshot(path, ArtifactIdentity.content(forged).hex))
+        }.message.orEmpty(), "changes the registered function, factory or actual captures")
+    }
+
     @Test fun rejectsReplacingOneReturnedCallbackWithAnotherActualReply() {
         val sourceRoot = root.resolve("provider")
         val source = file("provider/replies/Main.lym", """

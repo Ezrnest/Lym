@@ -3006,7 +3006,7 @@ internal fun checkEffectProgramCorrespondence(
                         callback.worker(world, failure, code, argumentAccessor),
                         callback.unpackCapture(world, failure, code, capture, argumentAccessor), callback.invocationShape(argumentAccessor, boundType))
                     enterInvocation(candidate, creation, callback.handleType(argumentAccessor, boundType), false, emptyList(), null)
-                        .copy(callbackCreation = EffectProofCallbackCreation(end, adapter, factory, capture))
+                        .copy(callbackCreation = EffectProofCallbackCreation(end, adapter, factory, capture, captures))
                 }
                 is SirEffectTerminator.AdaptCallback -> {
                     if (end.next.target != index + 1 || index == blocks.lastIndex) reject("invalid callback adapter continuation")

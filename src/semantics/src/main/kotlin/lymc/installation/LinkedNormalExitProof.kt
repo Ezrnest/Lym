@@ -294,15 +294,27 @@ internal fun linkedInvocationNormalType(
             call.universe, accessor, call.nominalAdmissions, underPacket.arguments.decode(packet, accessor).values, callbackFields)
         return LymTerm.Pi("argument", call.argumentType, entry.type(LymTerm.App(underPacket.resultFamily, packet), underPacket.invoke(packet)))
     }
+    return linkedInvocationWithReceipts(call, accessor) { added, at ->
+        conclusion(underPacket.weaken(added), bound(added), at)
+    }
+}
+
+/** Open the actual packet. A worker accepting callbacks is available in every
+ * later registry where each supplied handle has a receipt. The conclusion
+ * can describe the run itself or the particular handle returned by that run. */
+internal fun linkedInvocationWithReceipts(
+    call: LinkedCallReference, accessor: (LName) -> LName, conclusion: (addedUnderPacket: Int, registry: LymTerm) -> LymTerm,
+): LymTerm {
+    val underPacket = call.weaken(1)
     if (call.callbackParameters.isEmpty()) {
-        return LymTerm.Pi("argument", call.argumentType, conclusion(underPacket, bound(0), underPacket.base))
+        return LymTerm.Pi("argument", call.argumentType, conclusion(0, underPacket.base))
     }
     val underRegistry = call.weaken(2)
     val underGrowth = call.weaken(3)
     val projected = underGrowth.arguments.decode(bound(2), accessor)
     val receipts = linkedCallbackReceiptTypes(underGrowth.arguments, projected, underGrowth.system, underGrowth.error,
         underGrowth.table, bound(1), underGrowth.universe, call.callbackParameters)
-    val result = receipts.withIndex().reversed().fold(conclusion(underGrowth, bound(2), bound(1)).weaken(receipts.size)) { body, (index, type) ->
+    val result = receipts.withIndex().reversed().fold(conclusion(2, bound(1)).weaken(receipts.size)) { body, (index, type) ->
         LymTerm.Pi("callbackNormal", type.weaken(index), body)
     }
     return LymTerm.Pi("argument", call.argumentType,
@@ -2076,7 +2088,7 @@ internal class NormalExitProof(
                         }
                     if (head != null) {
                         val issued = when (val site = next.invocation) {
-                            is EffectProofInvocation.Named -> currentRegistry.returnedClosureAt(kernel, inner, site, before) {
+                            is EffectProofInvocation.Named -> currentRegistry.returnedClosureAt(kernel, inner, site, before, growth) {
                                 currentRegistry.growthAt(inner, world, failure, registryAt(before), growth)
                             }
                             is EffectProofInvocation.Callback -> currentRegistry.nestedClosureAt(kernel, inner, site, next.reply,

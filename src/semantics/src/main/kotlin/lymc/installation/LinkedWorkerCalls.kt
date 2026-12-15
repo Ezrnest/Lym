@@ -264,22 +264,13 @@ internal class LinkedWorkerCalls private constructor(
     fun registeredAccessLaw(scope: CoreContext, target: EffectCallInstance): LymTerm? =
         laws[target]?.accessSlot?.let(scope::termAt)
 
+    fun hasReturnedClosure(target: EffectCallInstance): Boolean = laws[target]?.returnedClosureSlot != null
+
     fun returnedDepth(target: EffectCallInstance): Int =
-        if (laws[target]?.returnedClosureSlot == null) 0 else callees.getValue(target.target).returnedClosureDepth
+        if (hasReturnedClosure(target)) callees.getValue(target.target).returnedClosureDepth else 0
 
     fun returnedClosureLaw(scope: CoreContext, target: EffectCallInstance): LymTerm =
         scope.termAt(checkNotNull(laws.getValue(target).returnedClosureSlot))
-
-    fun returnedClosureAt(
-        kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Named, before: LymTerm, entryGrowth: () -> LymTerm,
-    ): ReturnedClosureAt? {
-        val slot = laws[site.instance]?.returnedClosureSlot ?: return null
-        val call = matchInvocation(scope, site)
-        val signature = call.reference.returnedClosureSignature(kernel, scope, call.argument, accessor, call.callee.returnedClosureDepth)
-        val measured = call.reference.returnedFieldGuarantee(kernel, scope, call.argument, accessor)
-        val post = listOf(call.argument, before, entryGrowth()).fold(scope.termAt(slot), LymTerm::App)
-        return ReturnedClosureAt(signature, post, measured, call.callee.returnedClosureDepth)
-    }
 
     fun hasNominalLaw(target: EffectCallInstance): Boolean = laws[target]?.call?.hasEntryAdmissions == true
 
@@ -641,8 +632,21 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
     ): LinkedProofRegistry = LinkedProofRegistry(calls, issued + ReceivedCallback(scope.size, signature, handle, registry, growth, receipt, depth))
     fun registered(scope: CoreContext, site: EffectProofInvocation.Named): RegisteredProofCall = calls.matchInvocation(scope, site)
     fun returnedClosureAt(
-        kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Named, before: LymTerm, entryGrowth: () -> LymTerm,
-    ): ReturnedClosureAt? = calls.returnedClosureAt(kernel, scope, site, before, entryGrowth)
+        kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Named, before: LymTerm, growth: LymTerm,
+        entryGrowth: () -> LymTerm,
+    ): ReturnedClosureAt? {
+        val target = site.instance ?: return null
+        if (!calls.hasReturnedClosure(target)) return null
+        val call = calls.matchInvocation(scope, site)
+        val signature = call.reference.returnedClosureSignature(kernel, scope, call.argument, calls.accessor, call.callee.returnedClosureDepth)
+        val measured = call.reference.returnedFieldGuarantee(kernel, scope, call.argument, calls.accessor)
+        val premises = callbackPremises(scope, call.reference, site.actualArguments)
+        val law = LymTerm.App(calls.returnedClosureLaw(scope, target), call.argument)
+        val observed = premises.fold(law, LymTerm::App)
+        val post = LymTerm.App(LymTerm.App(observed, before), if (premises.isEmpty()) entryGrowth() else growth)
+        return ReturnedClosureAt(signature, post, measured, call.callee.returnedClosureDepth)
+    }
+
     /** Apply the postcondition attached to this exact handle, with growth from its issuance. */
     fun nestedClosureAt(
         kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Callback, reply: LymTerm,
@@ -671,9 +675,10 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
             // starts at worker entry, while the selection starts at issuance.
             check(handle is IssuedCallback)
             val creation = checkNotNull(handle.creationAt(scope))
-            val packet = LymTerm.App(creation.adapter.unpack, site.argument)
-            val law = calls.returnedClosureLaw(scope, creation.origin.instance)
-            val checked = listOf(packet, before, growthAt(scope, system, error, registry, growth)).fold(law, LymTerm::App)
+            val law = callbackWorkerReturnsClosure(scope, creation)
+            val registered = calls.registeredLaw(scope, creation.origin.instance).first
+            val admitted = if (registered.callbackParameters.isEmpty()) growthAt(scope, system, error, registry, growth) else growth
+            val checked = listOf(site.argument, before, admitted).fold(law, LymTerm::App)
             val worker = LymTerm.App(creation.adapter.worker, creation.capture)
             applyConstant(selectedClosureExitPostAt, outer.levels, outer.indices + listOf(
                 handle.registry(scope), worker, site.handle, handle.handle(scope), handle.invokes(scope),
@@ -923,15 +928,19 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
             throw CoreKernelException("call to '${registered.callee.name}' needs normal-exit evidence at its actual entry state")
         }
         val law = LymTerm.App(registered.law, registered.argument)
-        val parameters = registered.reference.callbackParameters
-        if (parameters.isEmpty()) return advanceNormalFromEntry(scope, system, error, reply, first, law)
-        val receipts = parameters.map { parameter ->
-            val actual = site.actualArguments.getOrNull(parameter)
-                ?: throw CoreKernelException("call to '${registered.callee.name}' needs its checked callback argument $parameter")
+        val premises = callbackPremises(scope, registered.reference, site.actualArguments)
+        return if (premises.isEmpty()) advanceNormalFromEntry(scope, system, error, reply, first, law)
+        else premises.fold(law, LymTerm::App)
+    }
+
+    private fun callbackPremises(scope: CoreContext, target: LinkedCallReference, actuals: List<LymTerm>): List<LymTerm> {
+        if (target.callbackParameters.isEmpty()) return emptyList()
+        val receipts = target.callbackParameters.map { parameter ->
+            val actual = actuals.getOrNull(parameter)
+                ?: throw CoreKernelException("call to '${target.instance.target}' needs its checked callback argument $parameter")
             callbackReceipt(scope, actual).second
         }
-        val current = baseAt(scope)
-        return (listOf(current, growthToCurrentBase(scope, system, error, calls.baseAt(scope))) + receipts).fold(law, LymTerm::App)
+        return listOf(baseAt(scope), growthToCurrentBase(scope, target.system, target.error, target.base)) + receipts
     }
 
     fun growthToCurrentBase(scope: CoreContext, system: LymTerm, error: LymTerm, from: LymTerm): LymTerm {
@@ -999,20 +1008,32 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         return issueCallbackReceipt(scope, created, LymTerm.App(site.adapter.worker, site.capture), callbackWorkerNormal(scope, site))
     }
 
+    fun callbackWorkerReturnsClosure(scope: CoreContext, site: EffectProofCallbackCreation): LymTerm {
+        val target = calls.registeredLaw(scope, site.origin.instance).first
+        return applyCapturedLaw(scope, site, target, calls.returnedClosureLaw(scope, site.origin.instance))
+    }
+
     fun callbackWorkerNormal(scope: CoreContext, site: EffectProofCallbackCreation): LymTerm {
         val (target, law) = calls.registeredLaw(scope, site.origin.instance)
-        if (target.callbackParameters.isNotEmpty()) {
-            throw CoreKernelException("#nothrow callback adapter requires its own callback argument receipts")
-        }
+        if (target.callbackParameters.isNotEmpty()) return applyCapturedLaw(scope, site, target, law)
         val argumentScope = scope.extend("argument", target.argumentType)
         val under = target.weaken(1)
         val argument = bound(0)
         val reply = LymTerm.App(under.resultFamily, argument)
         val child = advanceNormalFromEntry(argumentScope, under.system, under.error, reply, under.invoke(argument),
             LymTerm.App(law.weaken(1), argument))
-        val normal = LymTerm.Lam(target.argumentType, child)
+        return applyCapturedLaw(scope, site, target, LymTerm.Lam(target.argumentType, child))
+    }
+
+    private fun applyCapturedLaw(
+        scope: CoreContext, site: EffectProofCallbackCreation, target: LinkedCallReference, law: LymTerm,
+    ): LymTerm {
         val packet = LymTerm.App(site.adapter.unpack.weaken(1), bound(0))
-        return LymTerm.Lam(site.adapter.signature.first(), LymTerm.App(normal.weaken(1), packet))
+        val premises = callbackPremises(scope, target, site.capturedArguments)
+        val applied = premises.fold(LymTerm.App(law.weaken(1), packet) as LymTerm) { term, premise ->
+            LymTerm.App(term, premise.weaken(1))
+        }
+        return LymTerm.Lam(site.adapter.signature.first(), applied)
     }
 
     private fun issueCallbackReceipt(scope: CoreContext, created: IssuedCallback, worker: LymTerm, normal: LymTerm): LymTerm {
