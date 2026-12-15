@@ -189,7 +189,7 @@ Lym `9199940bd` 与 LymStdlib `a9492fc` 在本地通过 `publish-jvm --stdlib-so
 | `order` | 3.78 | 0.12 | `([true, false, true], ((2, 5), (5, 2)))` |
 | `arithmetic` | 4.21 | 0.10 | `([6, 6, 0, 120], (4, 3))` |
 
-客户检查、编译、运行与 13 个拒绝例共 46.50 秒。移除 [自然数映射](math-library.md#泛型数字与代数分层的候选设计) 的局部转换后，返回 `Nat` 值的表达式无法满足任意 `A` 的预期类型。其余拒绝例覆盖实例歧义、缺失证明、依赖索引不符和错误的计算结果。
+客户检查、编译、运行与 13 个拒绝例共 46.50 秒。移除 [自然数映射](math-library.md#泛型数字与代数分层) 的局部转换后，返回 `Nat` 值的表达式无法满足任意 `A` 的预期类型。其余拒绝例覆盖实例歧义、缺失证明、依赖索引不符和错误的计算结果。
 
 旧 `lym.proof.plan.intindex` 的 `indexComparisons` 规则组在构造 `ProofAction.solve` 时未能解析，未列入上述 60 份源码。迁移与发行验收仍在进行。
 
@@ -198,6 +198,26 @@ Lym `9199940bd` 与 LymStdlib `a9492fc` 在本地通过 `publish-jvm --stdlib-so
 [安装版](../../../tools/check_installed_toolchain.py)直接选取[原客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)中的顶层值 `customer.foldChoices` 作为 JVM 入口。用 `refl` 证明结果后，从原源码生成独立链接输入。另从同一份提供方源码签发两个 JVM 库，核对二者的逻辑接口摘要都等于检查器发布的摘要。移走双方源码和所有接口文件，只给出折叠函数和加法字典时，链接明确指出缺少 `algebra.NatMultiplication`，没有生成应用。改用还含乘法字典的库，链接成功。移走实现库再启动应用，输出 `(5, 6)`。
 
 本次共 32.00 秒，包含提供方和客户的证明重放、十个源码拒绝例和 JVM 验收。两个 JVM 库发布分别为 2.45 和 2.47 秒，客户编译 2.64 秒，拒绝缺项 0.12 秒，完整链接 0.13 秒，启动 0.09 秒。此处比较同一声明的已证计算结果和具体执行，未建立 JVM 编译链的普遍正确性。
+
+### 泛型数字与跨库派生
+
+Lym `0c3e5d87e` 通过 1 项分层检查、16 项前端测试和 49 项工具链测试，含编译、安装共 25.77 秒。[规则加载](../../../src/toolchain/src/test/kotlin/lymc/toolchain/AttachedInstanceTest.kt)核对别名、撤销、添加竞争规则和篡改的来源记录。[字面量](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)覆盖负号、精确索引、内建范围和效果调用。[运算输入](../../../src/toolchain/src/test/kotlin/lymc/toolchain/LiteralOperatorInputTest.kt)覆盖两侧数字、异构输入、已知类型与歧义。[共同来源](../../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedNumeralTest.kt)在删除提供方源码后重放证明，验证沿父角色取得的运算与派生运算均不能使用冲突的数字解释。
+
+LymStdlib `e5967b5` 使用本轮工具链发布 61 份源码、47 个 JVM 入口，耗时 12.61 秒。独立客户只加载已发布的接口和 JVM 库，接口摘要匹配，无新增信任项。分批检查七个执行入口与十六个拒绝例。下表前三行是最后一次 `tools/stdlib.py --verify` 复查的数据，客户检查用时 1.63 秒，连同六个拒绝例共 21.27 秒。后四行来自此前同一份库的分批检查。
+
+| 入口 | 编译（秒） | 运行（秒） | 结果 |
+| --- | ---: | ---: | --- |
+| `numerals` | 3.42 | 0.09 | `([false, true, false, true], [false, true, true, true])` |
+| `integers` | 3.65 | 0.10 | `[-1, -12, -7, 4, 1, -5, 7, 42, 17]` |
+| `large` | 3.03 | 0.10 | `65537` |
+| `binary` | 3.69 | 0.09 | `([false, true, true, false], [false, true, false, true])` |
+| `algebra` | 3.46 | 0.09 | `((5, 6), 25)` |
+| `arithmetic` | 3.51 | 0.09 | `([6, 6, 0, 120], (4, 3))` |
+| `order` | 3.61 | 0.09 | `([true, false, true], ((2, 5), (5, 2)))` |
+
+`numerals` 分别用异或与析取解释加法，二的取值不同。客户证明了零、一、二的归约式和两组布尔结果。多项式策略证明了 `2 * x + 0 == x * 1 + x` 和 `3 * x == x + (x + x)`，并保留带自然数参数的普通函数项。错误系数、同层两个半环和移除普通自然数转换的程序均被拒绝。
+
+**大数的证据范围**　`integers` 的具体结果含泛型构造的 17，已有 `refl` 证明。用同一方法直接归约泛型构造的 65537 时，检查进程耗尽了 1536 MiB 的堆空间。单独的 `large` 入口验证了跨库传值和 JVM 计算结果，尚未验证该等式的大数归约。以上为定向检查，未运行整版回归。
 
 ### 从现有记录到独立复核
 
