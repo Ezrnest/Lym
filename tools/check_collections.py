@@ -60,7 +60,7 @@ def check_representation(name, compiler, launcher, provider, directory, environm
     print(f"{name} representation checks compiled in {compiled:.2f}s, ran in {executed:.2f}s ({expected})", flush=True)
 
 
-def check_costs(name, library, launcher, directory, environment):
+def check_costs(name, library, compatible, launcher, directory, environment):
     """Probe a separate copy. The launcher and relinker use the exact original bytes."""
     output = directory / "probes"
     output.mkdir()
@@ -81,7 +81,7 @@ def check_costs(name, library, launcher, directory, environment):
     ], directory, environment)
     args = ["--enable-preview", "-Xmx512m", "-cp", classpath]
     _, instrumented = run(jdk("java"), args + ["audit.Meter", str(library), str(output)], directory, environment)
-    counts, executed = run(jdk("java"), args + ["audit.Costs"], directory, environment)
+    counts, executed = run(jdk("java"), args + ["audit.Costs", str(library), str(compatible)], directory, environment)
     if not counts or any(not line.startswith(name + " n=") for line in counts):
         raise RuntimeError(f"unexpected {name} instruction counts {counts}")
     print(*counts, sep="\n", flush=True)
@@ -194,6 +194,14 @@ def publish(name, compiler, directory, release, version, variant):
         body = provider.read_text(encoding="utf-8")
         if variant == "compatible":
             provider.write_text(alternative(name, body), encoding="utf-8")
+            if name == "tree-map":
+                # Exercise the verified root as well as the linked implementation.
+                primary = provider.with_name("TreeMap.lym")
+                text = primary.read_text(encoding="utf-8")
+                lookup = "queryIndex(this.state,k).isSome()"
+                if text.count(lookup) != 1:
+                    raise RuntimeError("tree membership replacement no longer matches the implementation")
+                primary.write_text(text.replace(lookup, "this.get(k).isSome()"), encoding="utf-8")
         elif variant == "weaker":
             # ArrayView.length uses ArrayList.size internally. Weaken a
             # result guarantee that the independent client alone depends on.
@@ -375,7 +383,8 @@ def check_collection(name, compiler, launcher, directory):
         representation.result()
         mutations.result()
 
-        check_costs(name, release / descriptor["jvm"], launcher, directory, env)
+        compatible = locations["compatible"] / replacements["compatible"][0]["jvm"]
+        check_costs(name, release / descriptor["jvm"], compatible, launcher, directory, env)
         check_replacements(name, compiler, launcher, directory, env, release, descriptor, identity,
                            program, expected, replacements)
         reject_clients(name, compiler, client, consumer)

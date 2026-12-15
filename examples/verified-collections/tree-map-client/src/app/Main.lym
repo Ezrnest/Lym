@@ -230,6 +230,7 @@ private fun certified(): List<List<Nat>> #nothrow #terminating {
     val hit = tree.contains(2)
     val removed = tree.remove(2)
     val missing = tree.get(2)
+    val afterRemoval = tree.contains(2)
     val reached: List<Nat> = when (staged()) {
         case List.cons(a,tail) => when (tail) {
             case List.cons(b,more) => [a.key,a.value,b.key,b.value]
@@ -237,7 +238,8 @@ private fun certified(): List<List<Nat>> #nothrow #terminating {
         }
         case List.nil => [89]
     };
-    [reached,[fromOption(v),if (hit) 1 else 0,fromOption(removed),fromOption(missing),measured(tree).toNat]]
+    [reached,[fromOption(v),if (hit) 1 else 0,fromOption(removed),fromOption(missing),
+              if (afterRemoval) 1 else 0,measured(tree).toNat]]
 }
 
 private ghost fun record(stop: Bool): VisitPlan<Entry<Nat,Nat>,List<Nat>> #transparent =

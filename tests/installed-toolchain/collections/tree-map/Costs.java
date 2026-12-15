@@ -1,8 +1,11 @@
 package audit;
 
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Random;
+import java.util.jar.JarFile;
 import lym.abi.Pair$OO;
 import lym.collections.treemap.$Fns;
 import lym.collections.treemap.TreeMap;
@@ -280,7 +283,23 @@ public final class Costs {
                 maxInsert, maxLookup, maxRemove, maxCompared, maxPages);
     }
 
-    public static void main(String[] args) {
+    // A changed archive digest alone would also pass for a change confined to LinkedTreeMap.
+    private static boolean delegatesMembership(String path) throws Exception {
+        String owner = "lym/collections/treemap/$Fns";
+        String parameters = "(Llym/collections/treemap/TreeMap;Ljava/lang/Object;)";
+        try (var jar = new JarFile(path)) {
+            var code = jar.getInputStream(jar.getJarEntry(owner + ".class")).readAllBytes();
+            var contains = ClassFile.of().parse(code).methods().stream()
+                .filter(m -> m.methodName().equalsString("contains") && m.methodType().equalsString(parameters + "Z"))
+                .findFirst().orElseThrow();
+            return contains.code().orElseThrow().elementStream().anyMatch(e ->
+                e instanceof InvokeInstruction call && call.owner().asInternalName().equals(owner) &&
+                    call.name().equalsString("get") && call.type().equalsString(parameters + "Llym/core/Option;"));
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        require(!delegatesMembership(args[0]) && delegatesMembership(args[1]), "TreeMap membership replacement");
         for (int n : new int[]{0, 1, 2, 3, 17, 256, 4096, 16384}) {
             check(n, false);
             check(n, true);
