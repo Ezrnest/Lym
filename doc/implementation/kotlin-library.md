@@ -18,7 +18,7 @@ lymc link-jvm Client.link "$clientSha" --jvm-library api.jar "$jvmSha" --jar Cli
 lym Client.jar
 ~~~
 
-`link-jvm` 省略 `--jar` 时只核对链接。运行约定由提供方签发，宿主通过普通的类型化 JVM 库入口调用。兼容的私有实现更换后，已有客户可以复用定型和证明并重新链接。 [独立 JVM 库](logical-bootstrap.md#独立-jvm-库) · [公开接口和 ABI](architecture.md#数据与运行布局) · [私有实现更换复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L890)
+`link-jvm` 省略 `--jar` 时只核对链接。运行约定由提供方签发，宿主通过普通的类型化 JVM 库入口调用。兼容的私有实现更换后，已有客户可以复用定型和证明并重新链接。 [独立 JVM 库](logical-bootstrap.md#独立-jvm-库) · [公开接口和 ABI](architecture.md#数据与运行布局) · [私有实现更换复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L944 "relinksTheCompiledClientAfterPrivateLibraryReplacement")
 
 库方法绑定到公开接口身份和完整的声明身份。两个参数类型分别为 `Nat` 与 `Int` 的同名函数可以具有相同的 JVM 描述符。它们的规范化签名不同，导出方法名和链接要求也各自独立。客户即使用别名导入，也按实际选中的声明链接。 [重载跨库执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmOverloadIntegrationTest.kt)
 
@@ -28,7 +28,7 @@ JVM 库签发记录按完整属性名排序后写入，避免不同进程枚举�
 
 JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总量包括清单、签发记录、许可证和类文件。发布时先核对展开总量，再检查临时归档的实际大小，任一超限都不会替换目标。读取时对实际输入重新执行这两项检查。 [库发布和读取](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/application/GeneratedJvmLibrary.kt) · [限额测试](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmLibraryArchiveTest.kt)
 
-独立客户端可凭薄接口构造公开异常并处理已签发的异常类型。处理器看到提供方抛出的同一对象及抛出前的写入。 [跨库异常复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L2219)
+独立客户端可凭薄接口构造公开异常并处理已签发的异常类型。处理器看到提供方抛出的同一对象及抛出前的写入。 [跨库异常复验](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L2371 "aPublishedExceptionConstructorAndCatchUseTheSameProviderObjectAfterAWrite")
 
 ## 运行布局与跨库调用
 
@@ -46,8 +46,10 @@ JVM 库的 JAR 文件和所有条目展开后的总量各限 64 MiB。展开总�
 
 独立发布时，薄接口区分声明中的参数组与显式返回的函数。例如 `fun f(a: Nat)(b: Nat): Nat` 声明了两组，`fun g(a: Nat): (fun(Nat): Nat)` 只声明了一组。调用 `g(a)` 可能先修改状态或抛出异常，客户必须在求值 `b` 之前取得它返回的函数。生成器只为明确声明的分组提供跨库直调。程序函数的薄接口还记录已核验的连续回调返回层数。导入时会逐层核对回调类型和异常上界。这个记录允许继续应用，调用方自身的 `#nothrow` 仍须单独证明。
 
-- 对返回闭包的分组函数，发布方保留原入口供部分应用使用。发布方核对每个中间步骤只构造或转发函数后，再导出以 `_direct` 结尾的全参静态方法。带契约的程序分组已有接收全部参数的受检入口，直接沿用它。
+- 对返回闭包的分组函数，发布方保留原入口供部分应用使用。发布方核对每个中间步骤只构造或转发函数后，再导出全参静态方法。带契约的程序分组已有接收全部参数的受检入口，直接沿用它。
 - 客户编译 `f(a)(b)` 时可只凭薄接口生成两个方法的签名桩。完整应用可以调用全参入口。泛型实参可直接传入擦除后的 `Object` 槽位，结果按受检类型转换。需要改变实参位置或引入额外转换时保留闭包路径。全参签名超过 JVM 的 255 个参数槽位时只提供原入口。
+
+导出方法位于包的 `$Fns` 类中。原入口和全参入口的 JVM 参数描述符不同时，可以用同一个方法名重载。只有所属类、基础方法名和擦除后的参数列表都相同时，才需要消歧。唯一的非部分应用入口优先保留原名。其余入口可用 `$p` 标记部分应用，或用 `$Nat`、`$Int` 等类型提示区分。提示缺失或重复时，按规范声明顺序分配 `$1`、`$2` 等编号。链接器按签发记录核对入口，全参部分的 `directMethod`、`directDescriptor`、`directGeneric` 和 `directHint` 都参与 ABI 身份计算。 [命名规则](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/application/JvmExportNames.kt) · [分组调用字节码测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/GroupedLibraryJvmTest.kt)
 
 例如，客户先保存 `val g = f(next())`，再分别调用 `g(x)` 和 `g(y)`。若两处都能使用全参入口，生成代码在绑定处将 `next()` 的结果保存到局部变量。两次调用复用这个值，分别执行一次函数体，省去中间闭包。即使运行时跳过两次调用，`next()` 也仍在绑定处执行一次。
 

@@ -22,11 +22,11 @@
 
 从 LymStdlib 的 `lym.text.operations` 导入 `String.parseInt` 后，可用 `text.parseInt()` 得到 `Result<Int, ParseError>`。接口接受 ASCII 十进制数字及可选的前导正负号。前导零与负零按整数值归一化。 [十进制解析与错误位置](checked-decimal-text.md)
 
-动态宽度二进制表示（LymStdlib 的 `lym/math/int/binary/Basic.lymx`） 将低位数和对应的 `SignedWord` 一起保存为 `BinaryInteger`。加减接收相同低位数的两个操作数，多保留一位来容纳结果。比较直接按符号和位扫描。`binaryIntegerExtend` 按指定宽度保值扩展，`binaryIntegerNarrow` 返回窄值或溢出方向。宽度按位数计，表示和运算无需把数值展开为一元自然数。
+动态宽度二进制表示（LymStdlib 的 `lym/math/int/binary/Basic.lymx`）将低位数和对应的 `SignedWord` 一起保存为 `BinaryInteger`。`binaryIntegerAdd` 和 `binaryIntegerSubtract` 接收相同低位数的两个 `SignedWord`，多保留一位来容纳结果。`binaryIntegerExtend` 按指定宽度保值扩展，`binaryIntegerNarrow` 返回窄值或溢出方向。宽度按位数计，表示和运算无需把数值展开为一元自然数。
 
-数学规格（LymStdlib 的 `lym/math/int/binary/spec/Addition.lymx`） 通过 `wordInteger` 将任意宽度的加法解释为 `intAdd`。`binaryIntegerAddCandidateExact` 消费完整二进制结果的等式证书，把它传递到这个数学命题。减法和比较（LymStdlib 的 `lym/math/int/binary/spec/Operations.lymx`） 分别对应 `intSub` 和差为负。位宽转换（LymStdlib 的 `lym/math/int/binary/spec/conversion/Basic.lymx`） 证明成功时值保持，缩窄失败时核验上溢或下溢。
+[`Arithmetic.lymx`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/binary/spec/Arithmetic.lymx) 用 `binaryIntegerValue` 解释结果的数学整数值。`binaryIntegerAddExact` 和 `binaryIntegerSubtractExact` 分别证明结果等于两个操作数的 `wordInteger` 值经 `intAdd` 和 `intSub` 得到的值。`binaryIntegerAddCandidateExact` 将完整二进制结果的等式证书转换为候选值的加法等式。位宽转换（LymStdlib 的 `lym/math/int/binary/spec/conversion/Basic.lymx`）证明成功时值保持，缩窄失败时核验上溢或下溢。
 
-内部认证检查的完整 `BinaryInteger` 结果包含符号、位和宽度。
+内部认证检查的完整 `BinaryInteger` 结果包含符号、位和宽度。同宽 `SignedWord` 的比较使用 `wordLess`，[`wordLessExact`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/spec/comparison/Exact.lymx) 证明该判定等价于两数之差为负。
 
 ## 定宽算术的源码基础
 
@@ -42,29 +42,29 @@
 
 加法与减法复用同一个从低位开始的进位过程。减法在读取右操作数时逐位取反，以真作为初始进位，并在两个符号列上也使用取反后的右符号。`wordFullAdder` 与 `wordFullSubtractor` 分别证明单个位的进位与借位算术等式。`wordAddCheckedSpec` 和 `wordSubCheckedSpec` 证明任意位宽上，直接计算低位并检查符号等价于先扩宽运算再缩窄。`wordNarrowSignExtend` 证明扩展再缩窄取得原值。缩窄失败时，数学库通过 `Result` 返回 `WordRangeFailure`，供规格区分上溢和下溢。
 
-独立的数学解释包（LymStdlib 的 `lym/math/int/word/spec/Basic.lymx`）通过 `wordInteger` 将低位的无符号值与符号权重之差规范化为 `Int`。`wordIntegerBalance` 给出该差的自然数平衡等式，`wordIntegerSignExtend` 证明任意宽度上符号扩展保持整数值。`wordRippleCarryExact` 证明低位电路输出的无符号值（包含额外进位）等于左输入、按模式逐位取反的右输入与输入进位之和。`wordAddWithCarryExact` 对应加法的原样读取模式。这些定义供规格与证明使用。实际定宽运算不依赖这一包，也不在执行 64 位边界检查时展开大的一元自然数。
+独立的数学解释包（LymStdlib 的 `lym/math/int/word/spec/Basic.lymx`）通过 `wordInteger` 将低位的无符号值与符号权重之差规范化为 `Int`。`wordIntegerBalance` 给出该差的自然数平衡等式，`wordIntegerSignExtend` 证明任意宽度上符号扩展保持整数值。`lym.math.int.word.spec.column` 的 `wordRippleCarryExact` 证明低位电路输出的无符号值（包含额外进位）等于左输入、按模式逐位取反的右输入与输入进位之和。`wordAddWithCarryExact` 对应加法的原样读取模式。这些定义供规格与证明使用。
 
 `wordAddWideExact` 与 `wordSubWideExact`（LymStdlib 的 `lym/math/int/word/spec/addition/AWide.lymx`） 证明任意位宽的扩宽加减法在 `wordInteger` 下分别等于 `intAdd` 与 `intSub`。自然数差的规范化定理允许直接交换符号分量并计算，证明适用于有共同偏移的输入。`wordAddCheckedExact` 和 `wordSubCheckedExact` 将该规格应用到实际成功的定宽结果。 定宽加减规格（LymStdlib 的 `lym/math/int/word/spec/addition/Basic.lymx`）
 
-任意多位的转换由 `wordExtendTo` 和 `wordNarrowTo` 提供。缩窄保留指定数量的低位，并检查略去的各位与原符号一致。`wordNarrowExactlyWhenExtended` 证明缩窄得到指定结果的充要条件是把该结果符号扩展后等于原值。`wordIntegerExtendTo` 和 `wordIntegerNarrowTo` 证明扩宽及成功缩窄保持数学整数值。转换和其数值规格分别按需导入。边界示例认证 64 位值缩窄后恰好等于 32 位的上下界，以及分别超出上下界一个单位时的错误。 [转换源码](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/conversion/Basic.lymx) · 数值规格（LymStdlib 的 `lym/math/int/word/spec/conversion/Basic.lymx`）
+任意多位的转换由 `wordExtendTo` 和 `wordNarrowTo` 提供。缩窄保留指定数量的低位，并检查略去的各位与原符号一致。`wordNarrowExactlyWhenExtended` 证明缩窄得到指定结果的充要条件是把该结果符号扩展后等于原值。`wordIntegerExtendTo` 和 `wordIntegerNarrowTo` 证明扩宽及成功缩窄保持数学整数值。转换和其数值规格分别按需导入。 [转换源码](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/conversion/Basic.lymx) · 数值规格（LymStdlib 的 `lym/math/int/word/spec/conversion/Basic.lymx`）
 
 缩窄到含 `width` 个低位和一个符号位的目标时，`wordIntegerNarrowInRange` 证明成功结果对应 `[-2^width, 2^width)`。`wordIntegerNarrowAbove` 证明上溢时原值大于等于 `2^width`，`wordIntegerNarrowBelow` 证明下溢时原值严格小于 `-2^width`。这些证明针对实际转换的 `Result`。 成功区间（LymStdlib 的 `lym/math/int/word/spec/conversion/Interval.lymx`） · 溢出方向（LymStdlib 的 `lym/math/int/word/spec/conversion/failure/Basic.lymx`）
 
-`lym.math.int.word.range`（LymStdlib 的 `lym/math/int/word/range/Checked.lymx`） 提供带 `#nothrow` 证书的正数减一，以及非负且小于最大值时的加一。调用者须证明对应范围判定为真。判定直接检查符号位和低位向量。
+[`lym.math.int.word.range`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/range/Checked.lymx) 的 `wordDecrementPositive` 和 `wordIncrementInRange` 通过 `#requires static` 要求调用者分别证明输入为正，或非负且小于最大值。两者利用范围定理证明减一或加一得到的 `Result` 必成功，再用 `resultSuccess` 提取同宽结果。
 
-`wordLessZeroPositive` 把定宽 `>` 使用的比较 `wordLess(零, value)` 连接到正数位判定。`wordDecrementAboveZero` 在通用位宽上消费正数分支的实际比较证据，调用 `#nothrow` 减一。零和负数保持原值。32 位和 64 位入口使用同一个已检查定义。
+`lym.math.int.word.range.comparison` 中的 `wordLessZeroPositive` 证明 `wordLess(width, wordZero(width), value)` 与 `wordPositive(width, value)` 相等。[`wordDecrementAboveZero`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/range/comparison/Guarded.lymx) 用正数分支的比较证据满足 `wordDecrementPositive` 的前提。零和负数保持原值。
 
-对带明确范围前提的 `SignedWord` 运算，程序可用范围定理证明实际 `Result` 成功，再证明匹配并传播该结果的函数为 `#nothrow`。
+[`wordMulWide(width, left, right)`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/multiplication/Basic.lymx) 直接返回 `SignedWord<plus(width, Succ(width))>`。`width` 只计低位，加上符号位后，乘积的总位数是输入的两倍。`wordMulWideExact` 证明乘积按 `wordInteger` 解释等于两输入数学整数值的 `intMul` 结果。
 
-`wordMulWide` 以输入宽度的两倍表示乘积。它先去掉两边幅值的前导零，再在从低位到高位的位列表上计算。每轮将上一轮的积左移一位，并在当前乘数位为一时加上被乘数的幅值。列表保留全部进位，完成后才补齐到双宽位向量，并检查输出符号位的容量。若任一操作数为零，直接返回双宽零。`wordMulWideSame` 证明含零值短路的实现与通用位列表实现返回相同的 `Result`。负值编码保留从最低位到第一位一的各位，并取反更高位。这个过程等价于取反加一的进位电路。 [乘法定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/multiplication/Basic.lymx)
+底层的 [`wordProductCandidate`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/multiplication/algorithm/Basic.lymx) 返回 `Result`。任一操作数为零时直接返回双宽零。其余情况先去掉两边幅值的前导零，在位列表上用移位与加法计算乘积，保留全部进位，再补齐到双宽位向量并检查符号位容量。[`wordProductCandidateSame` 和 `wordProductCandidateExact`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/spec/multiplication/WordZeroMultiplication.lymx) 分别证明零值短路与通用位列表实现结果相同，以及候选结果必成功且数值精确。`wordMulWide` 据此用 `resultSuccess` 提取乘积。
 
 `wordListMultiplyExact` 证明位列表的无符号值等于输入幅值的自然数乘积。`wordPadBitsExact` 证明当该值小于输出位权时，补位必成功且保持数值。`intMulDifferences` 给出整数乘法对自然数差表示的一致性。 位列表规格（LymStdlib 的 `lym/math/int/word/bits/spec/Basic.lymx`） · 补位规格（LymStdlib 的 `lym/math/int/word/bits/spec/Width.lymx`） · [整数乘积](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/product/Basic.lymx)
 
-`wordMulWideExact`（LymStdlib 的 `lym/math/int/word/spec/multiplication/WordZeroMultiplication.lymx`） 证明双宽乘法在任意输入位宽上都返回成功，且结果按 `wordInteger` 解释等于数学整数乘积。`wordMulCheckedExact`（LymStdlib 的 `lym/math/int/word/spec/product/Basic.lymx`） 将双宽定理与成功缩窄保持整数值的定理组合，证明定宽乘法成功时返回精确乘积。数学规格使用紧凑的自然数和整数。 [定宽乘法示例](../../tests/fixtures/language/checked-fixed-multiplication.lym)
+`wordMulChecked(width, left, right)` 将双宽乘积缩窄到原位宽，返回 `Result<SignedWord<width>, WordRangeFailure>`。[`Bounds.lymx`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/multiplication/Bounds.lymx) 中的 `wordMulCheckedExact` 将双宽定理与成功缩窄保持整数值的定理组合，证明定宽乘法成功时返回精确乘积。
 
-对实际返回的乘法错误，`wordMulCheckedAbove` 证明 `intMul` 的乘积大于等于 `2^width`，`wordMulCheckedBelow` 证明乘积严格小于 `-2^width`。`width` 是目标低位数，符号位单独存放。 乘法错误规格（LymStdlib 的 `lym/math/int/word/spec/product/failure/Basic.lymx`）
+对实际返回的乘法错误，`wordMulCheckedAbove` 证明 `intMul` 的乘积大于等于 `2^width`，`wordMulCheckedBelow` 证明乘积严格小于 `-2^width`。[三位补码示例](https://github.com/Ezrnest/LymStdlib/blob/main/examples/math/src/examples/Words.lymx) 的范围为 `[-4, 3]`，`2 × 2` 上溢，`(-4) × 2` 下溢。
 
-`wordNarrowFitsExactlyInRange` 和 `wordMulCheckedFitsExactlyInRange` 证明实际缩窄以及实际定宽乘法恰在相应数学整数落入目标区间时成功。调用方可用这些定理将数学范围证据转成对应 `Result` 的成功证据。 缩窄成功条件（LymStdlib 的 `lym/math/int/word/spec/conversion/range/Basic.lymx`） · 乘法成功条件（LymStdlib 的 `lym/math/int/word/spec/product/range/Basic.lymx`）
+[`wordNarrowFitsExactlyInRange`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/int/word/spec/conversion/range/Basic.lymx) 和 `wordMulCheckedFitsExactlyInRange` 证明实际缩窄以及实际定宽乘法恰在相应数学整数落入目标区间时成功。调用方可用这些定理将数学范围证据转成对应 `Result` 的成功证据。
 
 `wordAddCheckedFitsExactlyInRange` 和 `wordSubCheckedFitsExactlyInRange` 对实际加减法给出同样的充要条件。`wordAddCheckedErrorBound` 和 `wordSubCheckedErrorBound` 证明实际错误对应数学和或差的上下界，复用一位缩窄的错误方向证明。 加减法成功条件（LymStdlib 的 `lym/math/int/word/spec/addition/range/Basic.lymx`） · 加减法错误规格（LymStdlib 的 `lym/math/int/word/spec/addition/failure/Basic.lymx`）
 
@@ -72,7 +72,7 @@
 
 `lym.core` 提供 `UInt16`、`Int32` 和 `Int64`。导入 `lym.core.*` 可用同宽加、减、乘、一元取负及数值比较。精确结果模 `2^位宽`，再按无符号或有符号补码解释。源码通过 `uint16ToNat`、`int32ToInt` 和 `int64ToInt` 取得数学值。`*Wraps` 定理连接实际运算与回绕公式，`*Exact` 定理在结果满足范围时给出精确值等式。 [无符号定义](../../prelude/lym/core/UInt16.lymx) · [有符号定义](../../prelude/lym/core/Int32.lymx)
 
-`int32AddChecked`、`int64MultiplyChecked` 等显式接口返回范围内的精确计算结果，超出目标类型上下界时抛出原生 `ArithmeticException`。`UInt16` 的范围为 `0..65535`。扩宽保持数值。缩窄可选保留低位的 `narrowInt64Wrapping`，或可失败的 `narrowInt64Checked`。整数源码字面量按目标位宽检查。 [Java `Math.addExact`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#addExact(int,int)) · [受检恢复示例](../../tests/fixtures/language/checked-fixed-integers.lym) · [回绕转换](../../prelude/lym/core/WordConversions.lymx) · [抛出溢出的转换](../../prelude/lym/core/WordConversionsChecked.lym)
+`int32AddChecked`、`int64MultiplyChecked` 等显式接口返回范围内的精确计算结果，超出目标类型上下界时抛出原生 `ArithmeticException`。`UInt16` 的范围为 `0..65535`。扩宽保持数值。缩窄可选保留低位的 `narrowInt64Wrapping`，或可失败的 `narrowInt64Checked`。整数源码字面量按目标位宽检查。 [Java `Math.addExact`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#addExact(int,int)) · [定宽乘法示例](../../tests/fixtures/language/checked-fixed-multiplication.lym) · [受检恢复示例](../../tests/fixtures/language/checked-fixed-integers.lym) · [回绕转换](../../prelude/lym/core/WordConversions.lymx) · [抛出溢出的转换](../../prelude/lym/core/WordConversionsChecked.lym)
 
 `uint16DivRem`、`int32DivRem`、`int64DivRem` 同时返回同宽商余，前提是除数非零。符号规则对齐 JVM，`-7` 除以 `3` 得到 `(-2, -1)`，有符号最小值除以负一得到最小值和零。 [Java 商余规则](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.17.2)
 

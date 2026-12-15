@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-LINK = re.compile(r"\[([^]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+\"[^\"]*\")?\)")
+LINK = re.compile(r'\[([^]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+"([^"]*)")?\)')
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 
 
@@ -56,14 +56,22 @@ def anchors(path):
     return found
 
 
-def valid_target(path, fragment):
+def valid_target(path, fragment, title=None):
     if not path.is_relative_to(ROOT) or not path.exists():
         return False
     if not fragment:
         return True
     lines = re.fullmatch(r"L(\d+)(?:-L(\d+))?", fragment)
     if lines and path.is_file():
-        return 1 <= int(lines[1]) <= int(lines[2] or lines[1]) <= len(path.read_bytes().splitlines())
+        content = path.read_bytes().splitlines()
+        start = int(lines[1])
+        if not 1 <= start <= int(lines[2] or lines[1]) <= len(content):
+            return False
+        if path.name.endswith("Test.kt"):
+            # A line can still exist after the test that it used to identify has moved.
+            declaration = re.match(r"\s*(?:@Test\s+)?fun\s+(\w+)\s*\(", content[start - 1].decode("utf-8"))
+            return declaration is not None and declaration[1] == title
+        return True
     return path.suffix != ".md" or fragment in anchors(path)
 
 
@@ -98,8 +106,8 @@ def main():
                     continue
                 target = (path.parent / unquote(url.path)).resolve() if url.path else path
                 links += 1
-                if not valid_target(target, unquote(url.fragment)):
-                    errors.append(f"{path.relative_to(ROOT)}:{number}: broken link {address}")
+                if not valid_target(target, unquote(url.fragment), link[4]):
+                    errors.append(f"{path.relative_to(ROOT)}:{number}: broken link {link[0]}")
     for error in errors:
         print(error)
     print(f"{links} local links, {excerpts} source excerpts, {len(errors)} errors")

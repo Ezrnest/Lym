@@ -4,7 +4,7 @@
 
 日常接口提供 `map`、`mapError`、`flatMap`、`getOrElse` 和 `fold`。每个操作都有描述对应载荷的分支规律。`result.isOk()` 在 `Result.ok` 上为 `true`，在 `Result.err` 上为 `false`。
 
-LymStdlib 的 `lym.collections.result` 提供 `result.flatMap(transform)`、`result.mapError(transform)` 和 `result.fold(onOk, onErr)`。`flatMap` 在 `Ok` 上调用回调，`mapError` 在 `Err` 上转换错误值。`fold` 把实际载荷传给选中的回调。
+LymStdlib 的 `lym.collections.result` 提供 `result.flatMap(transform)`、`result.mapError(transform)` 和 `result.fold(onOk, onErr)`。`flatMap` 在 `Result.ok` 上调用回调，`mapError` 在 `Result.err` 上转换错误值。`fold` 把实际载荷传给选中的回调。
 
 `result.getOrElse(fallback)` 接收 `E -> A`。遇到 `Result.ok(value)` 时直接返回 `value`。遇到 `Result.err(error)` 时用实际错误值调用一次 `fallback(error)`。`resultGetOrElseOk` 和 `resultGetOrElseErr` 证明这两条返回值等式。 [源码定义](../../prelude/lym/collections/Result.lymx)
 

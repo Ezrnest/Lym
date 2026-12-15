@@ -6,7 +6,7 @@
 
 层级、定义等价和 Prop 消去用 `./gradlew :kernel:test`，词法和语法用 `./gradlew :frontend:test`。分别在 `semantics`、`compiler` 和 `toolchain` 的 `test` 任务中验证安装事务、中端和检查器入口。`./gradlew :foundationTest` 直接读取生产源码，检查项目之间和项目内包之间的依赖方向。`src/reference` 留存参考执行和单次运行认证的源码及测试，当前 Gradle 构建和验收不装配这个项目。
 
-根工程的 `:check` 运行依赖边界测试与七个子项目的测试。用 `./gradlew :模块:test --tests <类或方法>` 定向复验；JVM 跨模块源码回归属于 `:backend-jvm:integrationTest`。运行器独立核对链接索引和归档内容，跨库用例分别发布提供方与调用方。共享源码和示例的选取规则见[测试资源清单](../tests/README.md#共享资源按测试任务选取)。
+根工程的 `:check` 运行依赖边界测试与七个子项目的测试。用 `./gradlew :模块:test --tests <类或方法>` 定向复验；JVM 跨模块源码回归属于 `:backend-jvm:integrationTest`。单独运行 JVM 集成测试时，直接使用 `:toolchain` 的类和源码资源。构建工具链 JAR 时，`:toolchain:compileBundledPrelude` 仍会生成随附的重放数据。运行器独立核对链接索引和归档内容，跨库用例分别发布提供方与调用方。共享源码和示例的选取规则见[测试资源清单](../tests/README.md#共享资源按测试任务选取)。
 
 模块恢复和发布事务分成两个测试类，可用 `./gradlew :toolchain:test --tests '*ModuleReplayCache*'` 一起选择。只检查客户模块的用例可以共享已核验的构造性 Prelude。工作区引导、缓存首次发布、恢复和损坏检查使用各自独立的输入。两组都在单个用例内独立创建缓存目录和认证密钥。[缓存回归](../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
@@ -16,7 +16,7 @@
 
 `./gradlew checkInstalledToolchain` 核对安装库内容和实际入口，属于 `releaseCheck`。Gradle 先按[安装版清单](../tests/suites/installed.txt)准备共享源码，再将资源目录传给验收脚本。脚本核对发行 JAR 内的全部 Lym 源码与两份 Prelude 清单，拒绝误入发行包的测试源码。随后在临时目录重放泛型恒等函数的后件，发布库的薄接口与 JVM JAR，移走提供方源码，再按证明选定客户入口、编译并独立链接。独立运行器核对结果中的 `(7, false)` 和原样传入的字符串列表。
 
-[集合库独立验收](../examples/verified-collections/README.md)使用安装版 `lymc` 和 `lym`。运行 `python3 tools/check_collections.py array-list` 或 `python3 tools/check_collections.py tree-map`，检查移除源码后的链接、私有实现替换、摘要错配、相同 JVM 签名下的契约变化和缓存失效。同时验证两项时运行 `python3 tools/check_collections.py array-list tree-map`。列表的完整客户在扩容限额证明中依赖容量查询，另用[单独的容量客户](../tests/installed-toolchain/collections/array-list/Capacity.lym)检查返回值后件。两个客户分别经历原接口、削弱接口和兼容接口的缓存检查。树的验收还会删除右子树的入栈计费，检查遍历证明失效。两项验收在隔离目录里各建一套示例扩展。每个集合的三份提供方并行冷发布，分别使用独立源码和缓存。完整发布、客户构建和整份客户检查遵守[完整输入的 180 秒预算](../doc/implementation/performance-validation.md)，脚本另报整组墙钟时间。安装版冒烟测试仍保留每条命令 30 秒的上限。脚本使用 JDK 28 的 `javac` 和 `java` 在发布物的临时副本上[核对运行成本](../examples/verified-collections/README.md#运行成本)，分别报告探针编译、字节码变换和执行时间。
+[集合库独立验收](../examples/verified-collections/README.md)使用安装版 `lymc` 和 `lym`。运行 `python3 tools/check_collections.py array-list` 或 `python3 tools/check_collections.py tree-map`，检查移除源码后的链接、私有实现替换、摘要错配、相同 JVM 签名下的契约变化和缓存失效。同时验证两项时运行 `python3 tools/check_collections.py array-list tree-map`。列表的完整客户在扩容限额证明中依赖容量查询，另用[单独的容量客户](../tests/installed-toolchain/collections/array-list/Capacity.lym)检查返回值后件。两个客户分别经历原接口、削弱接口和兼容接口的缓存检查。树的验收还会删除右子树的入栈计费，检查遍历证明失效。两项验收在隔离目录里各建一套示例扩展。每个集合的三份提供方并行发布，分别使用独立源码和缓存。脚本按[诊断清单](../tests/installed-toolchain/collections/Rejections.json)核对每个反例。完整发布、客户构建和整份客户检查遵守[完整输入的 180 秒预算](../doc/implementation/performance-validation.md)，脚本另报整组墙钟时间。安装版冒烟测试仍保留每条命令 30 秒的上限。脚本使用 JDK 28 的 `javac` 和 `java` 在发布物的临时副本上[核对运行成本](../examples/verified-collections/README.md#运行成本)，分别报告探针编译、字节码变换和执行时间。
 
 扩展加载使用随测试创建的 `0.1.0-fixture`。验收核对版本选择、签发接口、独立客户和配套 JVM 实现，并检查错误版本、接口摘要、JVM 摘要及不匹配的 JVM 归档。LymStdlib 的实际算法和定理由库仓库验收。
 
@@ -26,7 +26,7 @@
 
 ## 文档和示例
 
-在仓库内运行 `python tools/check_docs.py`，可检查 Markdown 中的本地链接、标题锚点和源码行号。逐字引用的 Lym 示例可在代码块的 `lym` 后标注 `source=相对路径`，命令会比对完整源文件中的对应行。 [快速上手](../doc/getting-started.md)
+在仓库内运行 `python tools/check_docs.py`，可检查 Markdown 中的本地链接、标题锚点和源码行号。链接到 `*Test.kt` 的行号时，以方法声明行为起点，并在 Markdown 链接标题中写入方法名，脚本会检查两者是否一致。逐字引用的 Lym 示例可在代码块的 `lym` 后标注 `source=相对路径`，命令会比对完整源文件中的对应行。 [快速上手](../doc/getting-started.md)
 
 `./gradlew checkInstalledToolchain` 核对三份安装物的版本和许可证，并验证公开命令、独立库和启动行为。 [安装版验证脚本](check_installed_toolchain.py)
 
