@@ -18,8 +18,9 @@ internal theorem emptyRelease<A: Type,n: Size>(xs: Array<Option<A>,n>,end: Nat):
 }
 
 internal theorem extendRelease<A: Type,n: Size>(xs: Array<Option<A>,n>,k: Nat,end: Nat,valid: Lt<k,n.toNat>,
-    seen: releasedBetween(xs,Nat.Succ(k),end)):
+    prior: Nat,released: releasedBetween(xs,prior,end),step: prior == Nat.Succ(k)):
     releasedBetween(xs.updatedIndexed(Index<n>(Size(k),valid),Option.none<A>),k,end) by proof {
+    @have(seen, releasedBetween(xs,Nat.Succ(k),end)) { @rewriteBack(step) @exact(released) }
     @intro(i) @intro(low) @intro(high)
     when (natDecidableEq(k,i)) {
         case Decidable.isTrue(same) => {

@@ -1,0 +1,33 @@
+package lym.collections.arraylist
+
+import lym.core.*
+import lym.logic.*
+import lym.math.nat.order.*
+import lym.math.nat.minus
+import lym.math.nat.plus
+
+// A reverse step on [start,limit) removes the last element, exactly once.
+internal theorem reverseStep<start: Size,limit: Size>(test: sizeLess(start,limit) == true):
+    limit.toNat == Nat.Succ((limit - 1).toNat) by proof {
+    @have(positive, natLe(1,limit.toNat)) {
+        @exact(natLeTransitive(1,Nat.Succ(start.toNat),limit.toNat,leZero(start.toNat),
+            natLeBoolTrue(Nat.Succ(start.toNat),limit.toNat,test)))
+    }
+    @exact(eqSym(Nat.Succ((limit - 1).toNat),limit.toNat,natAddMinusCancelLeft(1,limit.toNat,positive)))
+}
+
+internal theorem reverseEnd<limit: Size>(test: sizeLess(0,limit) == false): limit.toNat == Nat.Zero by proof {
+    @exact(natLeZeroEq(limit.toNat,natLeBoolFalseLt(1,limit.toNat,test)))
+}
+
+internal theorem reverseLower<start: Size,limit: Size>(test: sizeLess(start,limit) == true):
+    natLe(start.toNat,(limit - 1).toNat) by proof {
+    @have(low, natLe(Nat.Succ(start.toNat),Nat.Succ((limit - 1).toNat))) {
+        @rewriteBack(reverseStep(test))
+        @exact(natLeBoolTrue(Nat.Succ(start.toNat),limit.toNat,test))
+    }
+    @exact(low)
+}
+
+internal theorem reverseStop<start: Size,limit: Size>(test: sizeLess(start,limit) == false):
+    natLe(limit.toNat,start.toNat) by proof { @exact(natLeBoolFalseLt(Nat.Succ(start.toNat),limit.toNat,test)) }

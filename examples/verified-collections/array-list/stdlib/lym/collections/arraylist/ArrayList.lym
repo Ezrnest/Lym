@@ -2,6 +2,7 @@ package lym.collections.arraylist
 
 import lym.core.*
 import lym.program.iteration.*
+import lym.collections.SizeRange
 import lym.program.computation.Signature
 import lym.program.semantics.StateContract
 import lym.logic.*
@@ -11,7 +12,7 @@ import lym.math.nat.natMinusSelf
 import lym.math.nat.plus
 import lym.math.nat.plusZeroRight
 import lym.collections.array.*
-import lym.collections.SizeRange
+import lym.collections.array.index.indexEqOfValue
 import lym.collections.List.map
 import lym.collections.listAppend
 import lym.collections.listSize
@@ -51,44 +52,33 @@ private fun copyPrefix<A: Type,n: Size,m: Size>(src: MutableArray<Option<A>,n>,d
     #ensures { Copied<Option<A>,n,m,old(src.snapshot()),old(dst.snapshot()),Nat.Zero,count.toNat,dst.snapshot(),count.toNat> } {
     ghost val before = src.snapshot()
     ghost val initial = dst.snapshot()
-    var remaining: Nat = count.toNat
-    check { Copied<Option<A>,n,m,before,initial,remaining,count.toNat,initial,minus(count.toNat,remaining)> } by proof {
+    check { Copied<Option<A>,n,m,before,initial,count.toNat,count.toNat,initial,minus(count.toNat,count.toNat)> } by proof {
         @rewrite(natMinusSelf(count.toNat))
         @exact(Copied.empty<Option<A>,n,m,before,initial,count.toNat>)
     }
-    while (true)
-        #invariant { Copied<Option<A>,n,m,before,initial,remaining,count.toNat,dst.snapshot(),minus(count.toNat,remaining)> }
+    for (pos in SizeRange(0,count).descending()) progress (_, p) yield (q, live)
+        #invariant { copiedSuffix(before,initial,p.toNat,count.toNat,dst.snapshot()) }
         #invariant { src.snapshot() == before }
-        #invariant { natLe(remaining,n.toNat) }
-        #invariant { natLe(remaining,m.toNat) }
-        #decreases { remaining } {
-        ghost val prior = remaining
-        when (remaining) {
-            case Zero => { break }
-            case Succ(previous) => {
-                val inside = check { Lt<previous,n.toNat> } by proof { @assumption() }
-                val outside = check { Lt<previous,m.toNat> } by proof { @assumption() }
-                val i = Index<n>(Size(previous),inside)
-                val j = Index<m>(Size(previous),outside)
-                val v = src.getIndexed(i)
-                val saw = check { v == before.getIndexed(i) } by proof { @assumption() }
-                ghost val target = dst.snapshot()
-                ghost val done = minus(count.toNat,Nat.Succ(previous))
-                val seen = check { Copied<Option<A>,n,m,before,initial,Nat.Succ(previous),count.toNat,target,done> } by proof { @assumption() }
-                dst.setIndexed(j,v)
-                check { Copied<Option<A>,n,m,before,initial,previous,count.toNat,target.updatedIndexed(j,v),
-                    minus(count.toNat,previous)> } by proof {
-                    @rewrite(moveStep(previous,count.toNat,done,copyLength(seen)))
-                    @exact(Copied.prepend<Option<A>,n,m,before,initial,previous,count.toNat,target,done>(inside,outside,v,saw,seen))
-                }
-                remaining = previous
-                check { natLe(remaining,n.toNat) } by proof { @exact(natLeOfSucc(previous,n.toNat,inside)) }
-                check { natLe(remaining,m.toNat) } by proof { @exact(natLeOfSucc(previous,m.toNat,outside)) }
-                check { Lt<remaining,prior> } by proof { @exact(ltSucc(previous)) }
-                continue
-            }
+        #invariant { natLe(p.toNat,n.toNat) }
+        #invariant { natLe(p.toNat,m.toNat) }
+        #exits { p.toNat == Nat.Zero } by proof { @apply(reverseEnd<p>) @assumption() } {
+        val step = check { p.toNat == Nat.Succ(q.toNat) } by proof { @exact(reverseStep<0,p>(live)) }
+        val inside = check { Lt<q.toNat,n.toNat> } by proof { @rewriteBack(step) @assumption() }
+        val outside = check { Lt<q.toNat,m.toNat> } by proof { @rewriteBack(step) @assumption() }
+        val i = Index<n>(pos,inside)
+        val j = Index<m>(pos,outside)
+        val v = src.getIndexed(i)
+        val saw = check { v == before.getIndexed(i) } by proof { @assumption() }
+        ghost val target = dst.snapshot()
+        val copied = check { copiedSuffix(before,initial,p.toNat,count.toNat,target) } by proof { @assumption() }
+        dst.setIndexed(j,v)
+        check { copiedSuffix(before,initial,q.toNat,count.toNat,target.updatedIndexed(j,v)) } by proof {
+            @exact(prependCopy(copied,q.toNat,step,inside,outside,v,saw))
         }
+        check { natLe(q.toNat,n.toNat) } by proof { @exact(natLeOfSucc(q.toNat,n.toNat,inside)) }
+        check { natLe(q.toNat,m.toNat) } by proof { @exact(natLeOfSucc(q.toNat,m.toNat,outside)) }
     }
+    check { copiedSuffix(before,initial,Nat.Zero,count.toNat,dst.snapshot()) } by proof { @assumption() }
 }
 
 private fun clearPrefix<A: Type,n: Size>(xs: MutableArray<Option<A>,n>,count: Size): Unit
@@ -97,30 +87,21 @@ private fun clearPrefix<A: Type,n: Size>(xs: MutableArray<Option<A>,n>,count: Si
     #reads {} #modifies {xs}
     #ensures { releasedBetween(xs.snapshot(),Nat.Zero,count.toNat) } {
     ghost val before = xs.snapshot()
-    var remaining: Nat = count.toNat
-    check { releasedBetween(before,remaining,count.toNat) } by proof { @exact(emptyRelease(before,count.toNat)) }
-    while (true)
-        #invariant { releasedBetween(xs.snapshot(),remaining,count.toNat) }
-        #invariant { natLe(remaining,n.toNat) }
-        #decreases { remaining } {
-        ghost val prior = remaining
-        when (remaining) {
-            case Zero => { break }
-            case Succ(previous) => {
-                val inside = check { Lt<previous,n.toNat> } by proof { @assumption() }
-                val j = Index<n>(Size(previous),inside)
-                ghost val target = xs.snapshot()
-                val seen = check { releasedBetween(target,Nat.Succ(previous),count.toNat) } by proof { @assumption() }
-                xs.setIndexed(j,Option.none<A>)
-                check { releasedBetween(target.updatedIndexed(j,Option.none<A>),previous,count.toNat) } by proof {
-                    @exact(extendRelease(target,previous,count.toNat,inside,seen))
-                }
-                remaining = previous
-                check { natLe(remaining,n.toNat) } by proof { @exact(natLeOfSucc(previous,n.toNat,inside)) }
-                check { Lt<remaining,prior> } by proof { @exact(ltSucc(previous)) }
-                continue
-            }
+    check { releasedBetween(before,count.toNat,count.toNat) } by proof { @exact(emptyRelease(before,count.toNat)) }
+    for (pos in SizeRange(0,count).descending()) progress (_, p) yield (q, live)
+        #invariant { releasedBetween(xs.snapshot(),p.toNat,count.toNat) }
+        #invariant { natLe(p.toNat,n.toNat) }
+        #exits { p.toNat == Nat.Zero } by proof { @apply(reverseEnd<p>) @assumption() } {
+        val step = check { p.toNat == Nat.Succ(q.toNat) } by proof { @exact(reverseStep<0,p>(live)) }
+        val inside = check { Lt<q.toNat,n.toNat> } by proof { @rewriteBack(step) @assumption() }
+        val j = Index<n>(pos,inside)
+        ghost val target = xs.snapshot()
+        val released = check { releasedBetween(target,p.toNat,count.toNat) } by proof { @assumption() }
+        xs.setIndexed(j,Option.none<A>)
+        check { releasedBetween(target.updatedIndexed(j,Option.none<A>),q.toNat,count.toNat) } by proof {
+            @exact(extendRelease(target,q.toNat,count.toNat,inside,p.toNat,released,step))
         }
+        check { natLe(q.toNat,n.toNat) } by proof { @exact(natLeOfSucc(q.toNat,n.toNat,inside)) }
     }
 }
 
@@ -131,46 +112,30 @@ private fun gather<A: Type,n: Size>(src: MutableArray<Option<A>,n>,count: Size):
     #ensures { result == prefixValues(old(src.snapshot()),count.toNat) } {
     ghost val before = src.snapshot()
     var items: List<A> = List.nil<A>
-    var remaining: Nat = count.toNat
-    check { listAppend(prefixValues(before,remaining),items) == prefixValues(before,count.toNat) } by proof {
+    check { gathering(before,count.toNat,items,count.toNat) } by proof {
         @exact(snapshotStart(before,count.toNat))
     }
-    while (true)
-        #invariant { listAppend(prefixValues(before,remaining),items) == prefixValues(before,count.toNat) }
+    for (pos in SizeRange(0,count).descending()) progress (_, p) yield (q, live)
+        #invariant { gathering(before,p.toNat,items,count.toNat) }
         #invariant { src.snapshot() == before }
-        #invariant { natLe(remaining,n.toNat) }
-        #decreases { remaining } {
-        ghost val prior = remaining
-        when (remaining) {
-            case Zero => {
-                val all = check { listAppend(prefixValues(before,Nat.Zero),items) == prefixValues(before,count.toNat) } by proof {
-                    @assumption()
+        #invariant { natLe(p.toNat,n.toNat) }
+        #exits { p.toNat == Nat.Zero } by proof { @apply(reverseEnd<p>) @assumption() } {
+        val step = check { p.toNat == Nat.Succ(q.toNat) } by proof { @exact(reverseStep<0,p>(live)) }
+        val inside = check { Lt<q.toNat,n.toNat> } by proof { @rewriteBack(step) @assumption() }
+        val j = Index<n>(pos,inside)
+        val prefix = check { gathering(before,p.toNat,items,count.toNat) } by proof { @assumption() }
+        val found = src.getIndexed(j)
+        check { before.getIndexed(j) == found } by proof { @assumption() }
+        when (found) {
+            case Option.none => throw RuntimeException("empty slot")
+            case Option.some(x) => {
+                val seen = check { before.getIndexed(j) == Option.some<A>(x) } by proof { @assumption() }
+                check { gathering(before,q.toNat,List.cons<A>(x,items),count.toNat) } by proof {
+                    @exact(snapshotNext(before,count.toNat,q.toNat,inside,x,seen,items,p.toNat,prefix,step))
                 }
-                check { items == prefixValues(before,count.toNat) } by proof { @exact(snapshotEnd(before,count.toNat,items,all)) }
-                break
-            }
-            case Succ(previous) => {
-                val inside = check { Lt<previous,n.toNat> } by proof { @assumption() }
-                val j = Index<n>(Size(previous),inside)
-                val prefix = check { listAppend(prefixValues(before,Nat.Succ(previous)),items) == prefixValues(before,count.toNat) } by proof {
-                    @assumption()
-                }
-                val found = src.getIndexed(j)
-                check { before.getIndexed(j) == found } by proof { @assumption() }
-                when (found) {
-                    case Option.none => throw RuntimeException("empty slot")
-                    case Option.some(x) => {
-                        val seen = check { before.getIndexed(j) == Option.some<A>(x) } by proof { @assumption() }
-                        check { listAppend(prefixValues(before,previous),List.cons<A>(x,items)) == prefixValues(before,count.toNat) } by proof {
-                            @exact(snapshotNext(before,count.toNat,previous,inside,x,seen,items,prefix))
-                        }
-                        items = List.cons<A>(x,items)
-                        remaining = previous
-                        check { natLe(remaining,n.toNat) } by proof { @exact(natLeOfSucc(previous,n.toNat,inside)) }
-                        check { Lt<remaining,prior> } by proof { @exact(ltSucc(previous)) }
-                        continue
-                    }
-                }
+                items = List.cons<A>(x,items)
+                check { natLe(q.toNat,n.toNat) } by proof { @exact(natLeOfSucc(q.toNat,n.toNat,inside)) }
+                continue
             }
         }
     }
@@ -183,72 +148,50 @@ private fun shiftRight<A: Type,n: Size>(data: MutableArray<Option<A>,n>,top: Ind
     #ensures { natLe(i.toNat,top.value.toNat) ->
         And<result.value == i,gap(old(data.snapshot()),data.snapshot(),result.value.toNat,top.value.toNat)> } {
     ghost val before = data.snapshot()
-    var index: Index<n> = top
-    check { Lt<top.value.toNat,n.toNat> } by proof { @exact(top.valid) }
-    var remaining: Nat = top.value.toNat
-    check { gap(before,before,remaining,top.value.toNat) } by proof { @exact(gapStart(before,top.value.toNat)) }
-    check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,remaining) } by proof { @intro(p) @exact(p) }
-    while (true)
-        #invariant { gap(before,data.snapshot(),remaining,top.value.toNat) }
-        #invariant { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,remaining) }
-        #invariant { Lt<remaining,n.toNat> }
-        #decreases { remaining } {
-        ghost val prior = remaining
+    var limit = top.value
+    check { Lt<limit.toNat,n.toNat> } by proof { @exact(top.valid) }
+    check { gap(before,before,limit.toNat,top.value.toNat) } by proof { @exact(gapStart(before,top.value.toNat)) }
+    check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,limit.toNat) } by proof { @intro(p) @exact(p) }
+    while (i < limit)
+        #invariant { gap(before,data.snapshot(),limit.toNat,top.value.toNat) }
+        #invariant { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,limit.toNat) }
+        #invariant { Lt<limit.toNat,n.toNat> }
+        #exits { Lt<limit.toNat,n.toNat> }
+        #exits { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,limit.toNat) }
+        #exits { natLe(limit.toNat,i.toNat) } by proof { @apply(reverseStop<i,limit>) @assumption() }
+        #decreases { limit.toNat } {
+        ghost val prior = limit
+        val valid = check { Lt<limit.toNat,n.toNat> } by proof { @assumption() }
+        val to = Index<n>(limit,valid)
+        limit = limit - 1
+        val step = check { prior.toNat == Nat.Succ(limit.toNat) } by proof { @apply(reverseStep<i,prior>) @assumption() }
+        val outside = check { Lt<Nat.Succ(limit.toNat),n.toNat> } by proof { @rewriteBack(step) @exact(valid) }
+        val inside = check { Lt<limit.toNat,n.toNat> } by proof { @exact(natLeOfSucc(Nat.Succ(limit.toNat),n.toNat,outside)) }
+        val from = Index<n>(limit,inside)
         ghost val current = data.snapshot()
-        when (remaining) {
-            case Zero => {
-                val inside = check { Lt<Nat.Zero,n.toNat> } by proof { @assumption() }
-                val started = check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,Nat.Zero) } by proof { @assumption() }
-                val moved = check { gap(before,current,Nat.Zero,top.value.toNat) } by proof { @assumption() }
-                val position = Index<n>(Size(Nat.Zero),inside)
-                check { natLe(i.toNat,top.value.toNat) -> And<position.value == i,gap(before,current,position.value.toNat,top.value.toNat)> } by proof {
-                    @exact(stopRight(before,current,i,Nat.Zero,top.value.toNat,inside,moved,started,leZero(i.toNat)))
-                }
-                index = position
-                break
-            }
-            case Succ(previous) => {
-                if (i <= Size(previous)) {
-                    val test = check { sizeLessEqual(i,Size(previous)) == true } by proof { @assumption() }
-                    val low = check { natLe(i.toNat,previous) } by proof { @exact(natLeBoolTrue(i.toNat,previous,test)) }
-                    check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,previous) } by proof {
-                        @exact(stepLimit(i.toNat,top.value.toNat,previous,low))
-                    }
-                    val outside = check { Lt<Nat.Succ(previous),n.toNat> } by proof { @assumption() }
-                    val inside = check { Lt<previous,n.toNat> } by proof {
-                        @exact(natLeOfSucc(Nat.Succ(previous),n.toNat,outside))
-                    }
-                    val from = Index<n>(Size(previous),inside)
-                    val to = Index<n>(Size(Nat.Succ(previous)),outside)
-                    val value = data.getIndexed(from)
-                    val saw = check { value == current.getIndexed(from) } by proof { @assumption() }
-                    val moved = check { gap(before,current,Nat.Succ(previous),top.value.toNat) } by proof { @assumption() }
-                    data.setIndexed(to,value)
-                    check { gap(before,current.updatedIndexed(to,value),previous,top.value.toNat) } by proof {
-                        @exact(moveRight(before,current,previous,top.value.toNat,inside,outside,value,saw,moved))
-                    }
-                    remaining = previous
-                    check { Lt<remaining,prior> } by proof { @exact(ltSucc(previous)) }
-                    continue
-                } else {
-                    val test = check { sizeLessEqual(i,Size(previous)) == false } by proof { @assumption() }
-                    val stop = check { natLe(Nat.Succ(previous),i.toNat) } by proof {
-                        @exact(natLeBoolFalseLt(i.toNat,previous,test))
-                    }
-                    val inside = check { Lt<Nat.Succ(previous),n.toNat> } by proof { @assumption() }
-                    val started = check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,Nat.Succ(previous)) } by proof { @assumption() }
-                    val moved = check { gap(before,current,Nat.Succ(previous),top.value.toNat) } by proof { @assumption() }
-                    val position = Index<n>(Size(Nat.Succ(previous)),inside)
-                    check { natLe(i.toNat,top.value.toNat) -> And<position.value == i,gap(before,current,position.value.toNat,top.value.toNat)> } by proof {
-                        @exact(stopRight(before,current,i,Nat.Succ(previous),top.value.toNat,inside,moved,started,stop))
-                    }
-                    index = position
-                    break
-                }
-            }
+        val value = data.getIndexed(from)
+        val saw = check { value == current.getIndexed(from) } by proof { @assumption() }
+        val gapNow = check { gap(before,current,prior.toNat,top.value.toNat) } by proof { @assumption() }
+        val moved = check { gap(before,current,Nat.Succ(limit.toNat),top.value.toNat) } by proof { @rewriteBack(step) @exact(gapNow) }
+        data.setIndexed(to,value)
+        check { gap(before,current.updatedIndexed(to,value),limit.toNat,top.value.toNat) } by proof {
+            @rewrite(indexEqOfValue(to,Index<n>(Size(Nat.Succ(limit.toNat)),outside))(step))
+            @exact(moveRight(before,current,limit.toNat,top.value.toNat,inside,outside,value,saw,moved))
         }
+        check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,limit.toNat) } by proof {
+            @intro(validIndex) @apply(reverseLower<i,prior>) @assumption()
+        }
+        check { Lt<limit.toNat,prior.toNat> } by proof { @rewrite(step) @exact(ltSucc(limit.toNat)) }
     }
-    return index
+    val valid = check { Lt<limit.toNat,n.toNat> } by proof { @assumption() }
+    val started = check { natLe(i.toNat,top.value.toNat) -> natLe(i.toNat,limit.toNat) } by proof { @assumption() }
+    val stopped = check { natLe(limit.toNat,i.toNat) } by proof { @assumption() }
+    ghost val after = data.snapshot()
+    val moved = check { gap(before,after,limit.toNat,top.value.toNat) } by proof { @assumption() }
+    check { natLe(i.toNat,top.value.toNat) -> And<limit == i,gap(before,after,limit.toNat,top.value.toNat)> } by proof {
+        @exact(stopRight(before,after,i,limit,top.value.toNat,moved,started,stopped))
+    }
+    return Index<n>(limit,valid)
 }
 
 private fun shiftLeft<A: Type,n: Size>(data: MutableArray<Option<A>,n>,i: Size,last: Index<n>): Unit
@@ -597,63 +540,60 @@ private fun insertSlot<A: Type,n: Size>(o: Order<A>,data: MutableArray<Option<A>
     #ensures { placedAt(o,old(data.snapshot()),position.value.toNat,data.snapshot()) } {
     ghost val before = data.snapshot()
     ghost val start = position.value.toNat
-    var i: Nat = position.value.toNat
-    check { Lt<i,n.toNat> } by proof { @exact(position.valid) }
-    check { pendingSort(o,before,start,before,i) } by proof { @intro(after) @intro(done) @exact(done) }
-    check { Lt<i,end> } by proof { @exact(live) }
-    while (true)
-        #invariant { Lt<i,end> }
-        #invariant { Lt<i,n.toNat> }
-        #invariant { pendingSort(o,before,start,data.snapshot(),i) }
-        #decreases { i } {
-        ghost val prior = i
+    check { Lt<start,n.toNat> } by proof { @exact(position.valid) }
+    check { pendingSort(o,before,start,before,start) } by proof {
+        @intro(after) @intro(done) @exact(done)
+    }
+    for (i in SizeRange(0,position.value).descending()) progress (_, p) yield (q, active)
+        #invariant { Lt<p.toNat,end> }
+        #invariant { Lt<p.toNat,n.toNat> }
+        #invariant { pendingSort(o,before,start,data.snapshot(),p.toNat) }
+        #exits { p.toNat == Nat.Zero } by proof { @apply(reverseEnd<p>) @assumption() } {
+        val valid = check { Lt<p.toNat,n.toNat> } by proof { @assumption() }
+        val b = Index<n>(p,valid)
+        val step = check { p.toNat == Nat.Succ(q.toNat) } by proof { @exact(reverseStep<0,p>(active)) }
+        ghost val k = q.toNat
         ghost val current = data.snapshot()
-        when (i) {
-            case Zero => {
-                val base = check { pendingSort(o,before,start,current,Nat.Zero) } by proof { @assumption() }
-                check { placedAt(o,before,start,current) } by proof {
-                    @exact(base(current,leftmost(o,current)))
-                }
-                break
+        val path = check { pendingSort(o,before,start,current,p.toNat) } by proof { @assumption() }
+        val pending = check { pendingSort(o,before,start,current,Nat.Succ(k)) } by proof { @rewriteBack(step) @exact(path) }
+        val hi = check { Lt<Nat.Succ(k),n.toNat> } by proof { @rewriteBack(step) @exact(valid) }
+        val lo = check { Lt<k,n.toNat> } by proof { @exact(natLeOfSucc(Nat.Succ(k),n.toNat,hi)) }
+        val within = check { Lt<Nat.Succ(k),end> } by proof { @rewriteBack(step) @assumption() }
+        check { Lt<k,end> } by proof { @exact(natLeOfSucc(Nat.Succ(k),end,within)) }
+        val a = Index<n>(i,lo)
+        val same = check { b == Index<n>(Size(Nat.Succ(k)),hi) } by proof {
+            @exact(indexEqOfValue(b,Index<n>(Size(Nat.Succ(k)),hi))(step))
+        }
+        val left = data.getIndexed(a)
+        val right = data.getIndexed(b)
+        val first = check { current.getIndexed(a) == left } by proof { @assumption() }
+        val second = check { current.getIndexed(b) == right } by proof { @assumption() }
+        val x = check { slot(current,k) == left } by proof { @rewrite(slotRead(current,k,lo)) @exact(first) }
+        val y = check { slot(current,Nat.Succ(k)) == right } by proof {
+            @rewrite(slotRead(current,Nat.Succ(k),hi)) @rewriteBack(same) @exact(second)
+        }
+        if (settled(o,left,right)) {
+            val stop = check { settled(o,left,right) == true } by proof { @assumption() }
+            check { placedAt(o,before,start,current) } by proof {
+                @exact(pending(current,inOrderAt(o,current,k,left,right,x,y,stop)))
             }
-            case Succ(k) => {
-                val pending = check { pendingSort(o,before,start,current,Nat.Succ(k)) } by proof { @assumption() }
-                val hi = check { Lt<Nat.Succ(k),n.toNat> } by proof { @assumption() }
-                val lo = check { Lt<k,n.toNat> } by proof { @exact(natLeOfSucc(Nat.Succ(k),n.toNat,hi)) }
-                val within = check { Lt<Nat.Succ(k),end> } by proof { @assumption() }
-                check { Lt<k,end> } by proof { @exact(natLeOfSucc(Nat.Succ(k),end,within)) }
-                val a = Index<n>(Size(k),lo)
-                val b = Index<n>(Size(Nat.Succ(k)),hi)
-                val left = data.getIndexed(a)
-                val right = data.getIndexed(b)
-                val first = check { current.getIndexed(a) == left } by proof { @assumption() }
-                val second = check { current.getIndexed(b) == right } by proof { @assumption() }
-                val x = check { slot(current,k) == left } by proof { @rewrite(slotRead(current,k,lo)) @exact(first) }
-                val y = check { slot(current,Nat.Succ(k)) == right } by proof {
-                    @rewrite(slotRead(current,Nat.Succ(k),hi)) @exact(second)
-                }
-                if (settled(o,left,right)) {
-                    val stop = check { settled(o,left,right) == true } by proof { @assumption() }
-                    check { placedAt(o,before,start,current) } by proof {
-                        @exact(pending(current,inOrderAt(o,current,k,left,right,x,y,stop)))
-                    }
-                    break
-                } else {
-                    val move = check { settled(o,left,right) == false } by proof { @assumption() }
-                    data.setIndexed(b,left)
-                    data.setIndexed(a,right)
-                    ghost val after = current.updatedIndexed(b,left).updatedIndexed(a,right)
-                    check { pendingSort(o,before,start,after,k) } by proof {
-                        @exact(chainInsert(o,before,start,current,k,after,pending,
-                            insertEarlier(o,current,after,k,left,right,x,y,move,wroteAdjacent(current,k,lo,hi,left,right))))
-                    }
-                    i = k
-                    check { Lt<i,prior> } by proof { @exact(ltSucc(k)) }
-                    continue
-                }
+            return
+        } else {
+            val move = check { settled(o,left,right) == false } by proof { @assumption() }
+            data.setIndexed(b,left)
+            data.setIndexed(a,right)
+            ghost val after = current.updatedIndexed(b,left).updatedIndexed(a,right)
+            val swap = check { exchanged(current,after,k,left,right) } by proof {
+                @rewrite(same) @exact(wroteAdjacent(current,k,lo,hi,left,right))
+            }
+            check { pendingSort(o,before,start,after,k) } by proof {
+                @exact(chainInsert(o,before,start,current,k,after,pending,insertEarlier(o,current,after,k,left,right,x,y,move,swap)))
             }
         }
     }
+    ghost val after = data.snapshot()
+    val base = check { pendingSort(o,before,start,after,Nat.Zero) } by proof { @assumption() }
+    check { placedAt(o,before,start,after) } by proof { @exact(base(after,leftmost(o,after))) }
 }
 
 private fun sortSlots<A: Type,n: Size>(o: Order<A>,data: MutableArray<Option<A>,n>,count: Nat): Unit #nothrow #terminating
@@ -2003,12 +1943,13 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             for (i in SizeRange(1,n).ascending()) {
                 var j: Size = i
                 while (j > 0) {
-                    val left = readSlot<A,store.capacity,n>(data,j - 1)
+                    val previous = j - 1
+                    val left = readSlot<A,store.capacity,n>(data,previous)
                     val right = readSlot<A,store.capacity,n>(data,j)
                     if (!before(right,left)) { break }
-                    lym.collections.array.set(data,j - 1,Option.some<A>(right))
+                    lym.collections.array.set(data,previous,Option.some<A>(right))
                     lym.collections.array.set(data,j,Option.some<A>(left))
-                    j = j - 1
+                    j = previous
                 }
             }
         } finally { this.busy = false }
