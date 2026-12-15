@@ -167,9 +167,6 @@ class LymEnvironment private constructor(
             textPrimitives, nativeOperations, scalars, quotientPrimitives)
     }
 
-    internal fun naturalOperandRule(name: LName): CoreNativeRule? =
-        nativeOperations[name]?.takeIf { it.fastNaturalBinary }
-
     internal fun appendDeclaration(
         declaration: LDeclaration,
     ): LymEnvironment {

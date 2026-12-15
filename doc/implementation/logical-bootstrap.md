@@ -421,6 +421,8 @@ JVM 将受检的自然数后继构造降低为 `BigInteger` 上的后继运算�
 
 自然数商余使用受检调用所返回的 `Pair<Nat, Nat>`。`natDivRemValues` 在普通调用定型中取得除数非零的证据，擦除时只保留被除数和除数。`natDivRemSuccValues` 接收除数的前驱。JVM 对每次调用执行一次 `divideAndRemainder`，按商、余数的顺序构造记录。Kernel 用实际受检的 `Pair` 构造器归约具体值，开放项沿用 Prelude 方程。[Prelude 商余](../../prelude/lym/math/nat/divrem/Basic.lymx)
 
+内核对原生运算的每个自然数实参使用同一条读取路径。例如 `Succ(Succ(plus(1, 1)))` 的外层构造器已知，内部的加法仍需计算。检查器在当前弱头归约栈上暂存两层后继，算出内部的值再合并，随后清空这一实参的计数。这样，除余与加法都能读取递归调用积累的闭合实参，保留原来的展开限制和步数预算。遇到变量、不可展开的尾部或已停住的自然数消去器时，按原始实参处理普通定义方程。这里沿用已有的受检 Prelude 规则。[操作数与递归调用测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalOperandTest.kt)
+
 任意精度的 `Int` 由 `NonNeg(n)` 和 `NegSucc(n)` 表示，分别对应 `n` 和 `−n−1`。JVM 用有符号 `BigInteger` 承载，构造及匹配仍按这两个受检构造器核对，`Int` 和 `Nat` 保留各自的类型。`intFromDifference` 由同一 intrinsic 机制登记，Kernel 和 JVM 计算两个自然数的有符号差。整数加减乘沿用 Prelude 的组合定义。[Prelude 整数算术](../../prelude/lym/math/int/Arithmetic.lymx)
 
 整数商余分别登记为欧几里得除法和向零截断除法。`intDivRem` 返回 `Pair<Int, Nat>`，余数满足 `0 ≤ r < |除数|`。`intTruncatingDivRem` 返回 `Pair<Int, Int>`，商向零取整，非零余数与被除数同号。两者沿普通调用规则检查非零证据，擦除时仅保留被除数和除数，JVM 每次只执行一次底层商余计算。Kernel 归约闭合值，开放项继续按 Prelude 方程计算。[欧几里得商余](../../prelude/lym/math/int/Division.lymx) · [截断商余](../../prelude/lym/math/int/TruncatingDivision.lymx)
