@@ -35,6 +35,7 @@ class PublishedModuleInterface(
     tacticImplementations: Map<LName, List<CoreInterfaceEntry>> = emptyMap(),
     ruleGroups: Map<LName, List<LName>> = emptyMap(),
     workerIdentities: Map<LName, String> = emptyMap(),
+    defaultDecisions: Map<LName, LName> = emptyMap(),
 ) {
     val core: List<CoreInterfaceEntry> = java.util.List.copyOf(core)
     val pureNominalOwners: Map<LName, LName> = java.util.Map.copyOf(pureNominalOwners)
@@ -45,6 +46,8 @@ class PublishedModuleInterface(
     val ruleGroups: Map<LName, List<LName>> =
         java.util.Map.copyOf(ruleGroups.mapValues { java.util.List.copyOf(it.value) })
     val workerIdentities: Map<LName, String> = java.util.Map.copyOf(workerIdentities)
+    /** Public deciding program to its proposition. Authority and argument positions are checked on import. */
+    val defaultDecisions: Map<LName, LName> = java.util.Map.copyOf(defaultDecisions)
 }
 
 internal fun CoreInterfaceEntry.providedName(): LName = when (this) {
@@ -85,6 +88,7 @@ class ModuleInterfaceProjection internal constructor(
         yieldAll(externalCoreReferences)
         for (members in surface.ruleGroups.values) yieldAll(members)
         yieldAll(surface.pureNominalOwners.values)
+        yieldAll(surface.defaultDecisions.values)
         for (accessor in surface.accessors) {
             yield(accessor.family)
             yield(accessor.accessor)

@@ -179,8 +179,6 @@ internal class CoreNativeRule private constructor(
     private val optionalCharacter: CoreNativeOptionResult?,
     private val floatingOrdering: CoreNativeFloatOrdering?,
 ) {
-    val fastNaturalBinary get() = operation.reducesInKernel && operation.operands == naturalPair && operation.arity == 2 &&
-        operation != CoreNativeOperation.NAT_DIVREM_SUCC
     val arity get() = operation.arity
     val operandCount get() = operation.operands.size
     val takesBoolean get() = operation.takesBoolean
@@ -194,31 +192,9 @@ internal class CoreNativeRule private constructor(
         CoreNativeOperand.TEXT -> (value as? LymTerm.Literal)?.value as? CoreLiteral.TextValue
             ?: environment.textPrimitives?.decode(value, expose)?.let(CoreLiteral::TextValue)
         CoreNativeOperand.NAT -> (value as? LymTerm.Literal)?.value as? CoreLiteral.NatValue
-            ?: environment.natPrimitives?.concreteValue(value) { it }?.let(CoreLiteral::NatValue)
+            ?: environment.natPrimitives?.immediateValue(value)?.let(CoreLiteral::NatValue)
         CoreNativeOperand.INT -> (value as? LymTerm.Literal)?.value as? CoreLiteral.IntValue
         else -> operation.operands[index].scalar?.let(environment.scalars.byType::get)?.read(value) { it }
-    }
-
-    fun compute(left: BigInteger, right: BigInteger): LymTerm = when (operation) {
-        CoreNativeOperation.NAT_ADD -> CorePrelude.natLiteral(left + right)
-        CoreNativeOperation.NAT_MULTIPLY -> CorePrelude.natLiteral(left * right)
-        CoreNativeOperation.NAT_SUBTRACT -> CorePrelude.natLiteral((left - right).max(BigInteger.ZERO))
-        CoreNativeOperation.NAT_MINIMUM -> CorePrelude.natLiteral(left.min(right))
-        CoreNativeOperation.NAT_EQUAL -> boolean(left == right)
-        CoreNativeOperation.NAT_LE -> boolean(left <= right)
-        CoreNativeOperation.INT_DIFFERENCE -> integer(left - right)
-        else -> error("not a binary Nat operation: $operation")
-    }
-
-    fun compute(left: Int, right: Int): LymTerm = when (operation) {
-        CoreNativeOperation.NAT_ADD -> natural(left.toLong() + right)
-        CoreNativeOperation.NAT_MULTIPLY -> natural(left.toLong() * right)
-        CoreNativeOperation.NAT_SUBTRACT -> CorePrelude.natLiteral((left - right).coerceAtLeast(0))
-        CoreNativeOperation.NAT_MINIMUM -> CorePrelude.natLiteral(minOf(left, right))
-        CoreNativeOperation.NAT_EQUAL -> boolean(left == right)
-        CoreNativeOperation.NAT_LE -> boolean(left <= right)
-        CoreNativeOperation.INT_DIFFERENCE -> integer(BigInteger.valueOf(left.toLong() - right))
-        else -> error("not a binary Nat operation: $operation")
     }
 
     fun compute(operands: List<CoreLiteral>, environment: LymEnvironment): LymTerm? {
@@ -229,7 +205,6 @@ internal class CoreNativeRule private constructor(
         operation.scalar?.let { scalar ->
             return if (scalar.returnsBoolean) boolean(scalar.compare(operands)) else scalar.compute(operands, ::product)
         }
-        if (fastNaturalBinary) return compute((operands[0] as CoreLiteral.NatValue).value, (operands[1] as CoreLiteral.NatValue).value)
         fun text(index: Int) = (operands[index] as CoreLiteral.TextValue).value
         fun natural(index: Int) = (operands[index] as CoreLiteral.NatValue).value
         fun offset(index: Int) = (operands[index] as CoreLiteral.NatValue).intValueOrNegative()
@@ -239,6 +214,13 @@ internal class CoreNativeRule private constructor(
             return if (index < 0) value.length else minOf(index, value.length)
         }
         return when (operation) {
+            CoreNativeOperation.NAT_ADD -> CorePrelude.natLiteral(natural(0) + natural(1))
+            CoreNativeOperation.NAT_MULTIPLY -> CorePrelude.natLiteral(natural(0) * natural(1))
+            CoreNativeOperation.NAT_SUBTRACT -> CorePrelude.natLiteral((natural(0) - natural(1)).max(BigInteger.ZERO))
+            CoreNativeOperation.NAT_MINIMUM -> CorePrelude.natLiteral(natural(0).min(natural(1)))
+            CoreNativeOperation.NAT_EQUAL -> boolean(natural(0) == natural(1))
+            CoreNativeOperation.NAT_LE -> boolean(natural(0) <= natural(1))
+            CoreNativeOperation.INT_DIFFERENCE -> integer(natural(0) - natural(1))
             CoreNativeOperation.NAT_PREDECESSOR -> CorePrelude.natLiteral((natural(0) - BigInteger.ONE).max(BigInteger.ZERO))
             CoreNativeOperation.LENGTH -> CorePrelude.natLiteral(text(0).length)
             CoreNativeOperation.CONCAT -> CorePrelude.textLiteral(text(0) + text(1))
@@ -296,9 +278,6 @@ internal class CoreNativeRule private constructor(
     private fun product(first: LymTerm, second: LymTerm): LymTerm = checkNotNull(pairConstructor).app(first).app(second)
 
     private fun integer(value: BigInteger): LymTerm = LymTerm.Literal(CoreLiteral.IntValue(value))
-
-    private fun natural(value: Long): LymTerm = if (value <= Int.MAX_VALUE) CorePrelude.natLiteral(value.toInt())
-        else CorePrelude.natLiteral(BigInteger.valueOf(value))
 
     private fun boolean(value: Boolean): LymTerm = checkNotNull(booleans).select(value)
 

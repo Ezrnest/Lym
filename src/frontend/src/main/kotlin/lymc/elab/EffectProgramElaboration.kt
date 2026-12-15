@@ -186,6 +186,7 @@ private data class CheckedLocal(
     val operand: SirValue.Local,
     val term: LymTerm,
     val definition: ProgramLocalDefinition? = null,
+    /** Like the initializer, this proof is scoped just before the evaluated slot. */
     val resultProof: LymTerm? = null,
 ) {
     fun value(): PureValue = PureValue(operand, term)
@@ -1884,8 +1885,9 @@ internal fun elaborateEffectBody(
         }
 
         val guardEvaluation = ProgramGuardEvaluation<PureValue>(
-            retainProjection = { value, type, span -> recordEvaluation(value, type, span).pureArgument() },
+            retain = { value, type, span -> recordEvaluation(value, type, span).pureArgument() },
             select = { guard, success -> guardCall(guard, success) },
+            remember = { scope = scope.withFact(it) },
         )
         val callEvaluation = ProgramCallEvaluation(
             scope = { scope },
@@ -3184,17 +3186,10 @@ internal fun elaborateEffectBody(
             }
             val callee = if (invocation is EffectInvocation.Callback) RuntimeGuardCallee.Callback(invocation.handle)
                 else RuntimeGuardCallee.Effect(instance)
-            var guarded = false
-            val checks = if (named?.target?.indexedCall?.packsIndex != true) guardEvaluation else {
-                ProgramGuardEvaluation(guardEvaluation.retainProjection) { decision, success ->
-                    guarded = true
-                    guardEvaluation.select(decision, success)
-                }
-            }
             val value = terms.withinCall {
                 terms.establishCallRequirements(callee, requirements.map { it.callRequirement },
                     requirements.map { it.proposition }, publicArguments, call, { scope },
-                    guard = checks, observations = observations) { established ->
+                    guard = guardEvaluation, observations = observations) { established, guarded ->
                     val workerArguments = if (!checkVirtualEntry) established else {
                         for ((index, requirement) in requirements.withIndex()) {
                             val slot = publicArguments.size + index
@@ -3210,8 +3205,10 @@ internal fun elaborateEffectBody(
                         mutable.isEmpty() && returnLocals.isEmpty() && failureLocals.isEmpty()) {
                         caughtFailure?.callback?.workerFailure(error.name, lineage(error))
                     } else null
-                    if (handler == null) emitCheckedInvocation(call.span, invocation, error, workerArguments, guarded)
-                    else {
+                    if (handler == null) {
+                        emitCheckedInvocation(call.span, invocation, error, workerArguments,
+                            guarded && named?.target?.indexedCall?.packsIndex == true)
+                    } else {
                         val entered = EnteredCall(call.span, checkNotNull(named), checkNotNull(error), workerArguments)
                         bindControlResult(handleRegion(entered, listOf(handler), null, allowsReturn = true)).value()
                     }
@@ -4196,7 +4193,7 @@ internal fun elaborateEffectBody(
         lateinit var evaluateBlock: (Expr.Block, LymTerm?, String?, Boolean) -> CheckedLocal
 
         fun evaluated(expression: Expr, expected: LymTerm? = null, binding: String? = null,
-                      inFunctionFlow: Boolean = false): CheckedLocal {
+                      inFunctionFlow: Boolean = false, statement: Boolean = false): CheckedLocal {
             val before = scope.bindings.size
             terms.grouping.check(expression, scope)
             val conditional = expression.effectConditional()
@@ -4218,6 +4215,15 @@ internal fun elaborateEffectBody(
                     raise(expression)
                     unreachableReply(type.weaken(scope.bindings.size - before), binding)
                 }
+                statement && expression is Expr.Call && expression.gives != null -> {
+                    val gives = expression.gives
+                    checkShadow(gives.name, gives.span)
+                    val actual = atom(expression.copy(gives = null), expected, binding)
+                    val returned = actual.pureArgument()
+                    scope = terms.bindCallEvidence(scope, gives, binding, returned.term, returned.postconditionProof)
+                    mutable = mutable.remove(gives.name)
+                    actual
+                }
                 else -> atom(expression, expected, binding)
             }
             return if (expected == null) value else
@@ -4226,8 +4232,10 @@ internal fun elaborateEffectBody(
         fun evaluatedValue(expression: Expr, expected: LymTerm?, binding: String? = null): CheckedLocal =
             inStandaloneValueBlock(expression) { evaluated(expression, expected, binding) }
 
-        fun localInitializer(expression: Expr, annotation: LymTerm?, binding: String? = null): CheckedLocal =
-            evaluatedValue(expression, annotation ?: terms.localLiteralType(expression, scope, callEvaluation.declaredResult), binding)
+        fun localInitializer(expression: Expr, annotation: LymTerm?, binding: String? = null): CheckedLocal {
+            val type = annotation ?: terms.localLiteralType(expression, scope, callEvaluation.declaredResult)
+            return inStandaloneValueBlock(expression) { evaluated(expression, type, binding, statement = binding != null) }
+        }
 
         evaluateOperand = { expression, expected -> evaluatedValue(expression, expected) }
 
@@ -5534,7 +5542,7 @@ internal fun elaborateEffectBody(
                         value is Expr.Try -> evaluated(value, unit)
                         value is Expr.Throw -> raise(value)
                         value is Expr.Call || value is Expr.Block || value is Expr.WithContext ->
-                            evaluated(value, inFunctionFlow = inFunctionFlow)
+                            evaluated(value, inFunctionFlow = inFunctionFlow, statement = true)
                         else -> throw LogicDiagnostic(statement.span, "unsupported expression statement in a checked field program region")
                     }
                 }

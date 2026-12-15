@@ -168,6 +168,8 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 薄接口保存本模块导入的公开包。为恢复原始声明而加载的重导出提供方仍保留原声明身份。公开签名、契约与方程的直接外部引用依这些包的公开导出核验。Kernel 保留完整的依赖环境，可展开已授权方程所需的隐藏支持，并传递公理摘要。公理摘要不会赋予客户对隐藏名字的源码访问权。[跨包导入与信任回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
+公开的顶层 `@decisionFor` 声明在薄接口扩展第 4 版中记录判定函数与命题的声明身份。安装器从受检函数签名重新计算参数位置，再按定义包和公开重导出核验登记权限。客户只导入命题或授权的直接名义类型时也能使用判定。登记变更参与接口摘要和缓存失效。旧接口没有该节时不会从函数返回类型猜测默认判定，提供方重新发布后才会带上登记。[判定、换库和独立复核回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedDecisionTest.kt)
+
 发布物可附带分开编码的编译期策略实现。每个需要私有实现的公开策略保留其受检 Core 闭包。安装器先装入普通逻辑接口，再在独立作用域内检查实现及与原签名的一致性。签发摘要及依赖失效身份包含编译期策略实现，调用时按已安装的声明及依赖身份打开受预算限制的求值作用域。证书生成后按普通逻辑接口核验和重放。 [发布策略测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)
 
 安装时区分策略在项、证据和消去信息中引用的声明，以及解释字面量所需的底层布局。前者要通过可见性检查，两者在重新使用时都须匹配原声明的身份。例如，报告失败的字符串可以依赖字符编码用到的受检布局。若同一个实现还在任一子项中显式调用私有构造器，仍须拒绝。[布局依赖回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/TacticLayoutDependencyTest.kt)
@@ -215,7 +217,9 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 纯函数的 `#requires` 按声明顺序成为受检签名尾部的证明形参。调用端先用本次实参实例化首条前提，后续前提还可引用本次调用已经取得的证据。可用 `using` 显式提供证明，也可使用当前作用域的证据或经 kernel 核验的自反性。程序调用、证明中的调用和结构递归均使用本次调用的前提。安装器核对签名及调用中的证明位置，运行时擦除对应实参。[前端定型](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt) · [调用与对应检查](../../src/semantics/src/main/kotlin/lymc/installation/ProgramCorrespondence.kt)
 
-这条路径支持 `.lym` 显式声明的 `#requires static`，也支持 `.lymx` 中调用者必须静态建立的普通 `#requires`。普通源码在缺少已有证据时运行判定并抛出异常的路径仍待迁移。[语言规则](../language-reference/10-contracts.md#101-requires)
+这条路径支持 `.lym` 显式声明的 `#requires static`，也支持 `.lymx` 中调用者必须静态建立的普通 `#requires`。在允许异常的 `.lym` 程序中，普通 `#requires` 缺少静态证据时，按声明顺序运行已绑定的判定，失败就构造异常。[语言规则](../language-reference/10-contracts.md#101-requires)
+
+调用全函数时，静态证明可直接实例化已签发的值证书。经过运行判定时，在最后一个成功分支内把正常结果和证据一同装入 `Subtype`。对于 `p : P`、`q : Q(p)` 和后件 `R(p, q, result)`，携带的是 `P`、`(p : P) → Q(p)` 和 `(p : P, q : Q(p)) → R(p, q, result)` 的合取。证明无关性允许在相同命题的不同证据下使用原证明。独立条件省略不需要的量词。正常返回后按顺序实例化各项，`gives` 只能命名最后的值后件。异常边无此证据，擦除后只传递结果。 [返回证据](../../src/frontend/src/main/kotlin/lymc/elab/GuardedCallFacts.kt) · [作用域与依赖前提](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallEvidenceTest.kt) · [两次判定与独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmCallEvidenceTest.kt)
 
 普通效果函数也可声明依赖入口实参的 `#requires static`。源码调用复用前提证据的查找和 `using`，登记调用携带依次检查的实参和证明。工件重放核对工作体中的前提类型、数据实参和实际注册目标。参考入口接收数据实参及其证明，目标降低擦除内部调用的证明槽。直接导出受静态前提约束的裸执行入口须先经提供证明的 Lym 调用。 [源码与归档用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt)
 
@@ -418,6 +422,8 @@ MIR 保留受检构造器身份、各分支运行字段的类型及分支体。�
 JVM 将受检的自然数后继构造降低为 `BigInteger` 上的后继运算，核验器继续核对它的实际操作数。随附 Prelude 安装时为 `plus`、`minus`、`times`、`natEqual` 和 `natLeBool` 建立 intrinsic 绑定。Kernel 直接归约具体值，符号项继续按 Prelude 定义归约。纯函数和效果程序共用同一种 MIR 运算，JVM 使用 `BigInteger` 保持任意精度，自然数减法截断到零，比较结果采用已受检的 `Bool` 构造器。[Prelude 算术](../../prelude/lym/math/nat/Arithmetic.lymx)
 
 自然数商余使用受检调用所返回的 `Pair<Nat, Nat>`。`natDivRemValues` 在普通调用定型中取得除数非零的证据，擦除时只保留被除数和除数。`natDivRemSuccValues` 接收除数的前驱。JVM 对每次调用执行一次 `divideAndRemainder`，按商、余数的顺序构造记录。Kernel 用实际受检的 `Pair` 构造器归约具体值，开放项沿用 Prelude 方程。[Prelude 商余](../../prelude/lym/math/nat/divrem/Basic.lymx)
+
+内核对原生运算的每个自然数实参使用同一条读取路径。例如 `Succ(Succ(plus(1, 1)))` 的外层构造器已知，内部的加法仍需计算。检查器在当前弱头归约栈上暂存两层后继，算出内部的值再合并，随后清空这一实参的计数。这样，除余与加法都能读取递归调用积累的闭合实参，保留原来的展开限制和步数预算。遇到变量、不可展开的尾部或已停住的自然数消去器时，按原始实参处理普通定义方程。这里沿用已有的受检 Prelude 规则。[操作数与递归调用测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalOperandTest.kt)
 
 任意精度的 `Int` 由 `NonNeg(n)` 和 `NegSucc(n)` 表示，分别对应 `n` 和 `−n−1`。JVM 用有符号 `BigInteger` 承载，构造及匹配仍按这两个受检构造器核对，`Int` 和 `Nat` 保留各自的类型。`intFromDifference` 由同一 intrinsic 机制登记，Kernel 和 JVM 计算两个自然数的有符号差。整数加减乘沿用 Prelude 的组合定义。[Prelude 整数算术](../../prelude/lym/math/int/Arithmetic.lymx)
 

@@ -59,6 +59,7 @@ internal fun LymEnvironment.selectProofInterface(
         surface.signatures[name]?.let { signature ->
             pending.addAll(signature.interfaceReferences())
             surface.purePostconditions[name]?.let(pending::add)
+            surface.defaultDecisions[name]?.let(pending::add)
         }
     }
     if (kept.size == surface.core.size && surface.ruleGroups.isEmpty() && effects.isEmpty()) return null
@@ -71,6 +72,7 @@ internal fun LymEnvironment.selectProofInterface(
         ghostParameters = surface.ghostParameters.filterKeys { it in names },
         purePostconditions = surface.purePostconditions.filterKeys { it in names },
         constructorParameters = surface.constructorParameters.filterKeys { it in names },
+        defaultDecisions = surface.defaultDecisions.filterKeys { it in names },
     )
     return ProofInterface(selected, names)
 }

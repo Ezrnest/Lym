@@ -1720,26 +1720,12 @@ class LymKernel private constructor(
         return view ?: target.applicationSpine()
     }
 
-    private fun naturalArithmeticFrame(term: LymTerm.App, spine: LymTermSpine, unfolding: UnfoldingGuard): HeadFrame.NatArithmetic? {
-        if (spine.arguments.size != 2) return null
-        val head = spine.head as? LymTerm.Const ?: return null
-        if (head.levels.isNotEmpty()) return null
-        val binding = environment.naturalOperandRule(head.name) ?: return null
-        if (!mayReduce(head.name)) return null
-        if (lookupDeclaration(head.name) !== binding.declaration || spine.arguments.any { it is LymTerm.BVar }) return null
-        if (provisionalDeclarations.isNotEmpty()) {
-            if (binding.dependencies.keys.any { it in provisionalDeclarations }) return null
-        }
-        val naturals = natPrimitives() ?: return null
-        if (unfoldingTrace?.active() != null) binding.dependencies.keys.forEach(::recordEquation)
-        return HeadFrame.NatArithmetic(term, spine, binding, naturals, unfolding)
-    }
-
     private fun nativeOperationFrame(term: LymTerm.App, spine: LymTermSpine, unfolding: UnfoldingGuard): HeadFrame.NativeOperation? {
         if (environment.nativeOperations.isEmpty()) return null
         val head = spine.head as? LymTerm.Const ?: return null
         val rule = environment.nativeOperations[head.name] ?: return null
         if (!rule.operation.reducesInKernel) return null
+        if (provisionalDeclarations.isNotEmpty() && CoreNativeOperand.NAT in rule.operation.operands && natPrimitives() == null) return null
         if (!mayReduce(head.name)) return null
         if (head.levels.isNotEmpty() || spine.arguments.size != rule.arity || lookupDeclaration(head.name) !== rule.declaration) return null
         if (provisionalDeclarations.isNotEmpty() && rule.dependencies.keys.any { it in provisionalDeclarations }) return null
@@ -1783,23 +1769,38 @@ class LymKernel private constructor(
             override val unfolding: UnfoldingGuard,
         ) : HeadFrame
 
-        data class NatArithmetic(
+        class NativeOperation(
             override val original: LymTerm.App,
             val spine: LymTermSpine,
             val rule: CoreNativeRule,
-            val naturals: CoreNatPrimitives,
             override val unfolding: UnfoldingGuard,
-            val left: BigInteger? = null,
-            val deferredSuccessors: Long = 0,
-        ) : HeadFrame
+        ) : HeadFrame {
+            val operands = ArrayList<CoreLiteral>(rule.operandCount)
+            private var successors = 0L
 
-        data class NativeOperation(
-            override val original: LymTerm.App,
-            val spine: LymTermSpine,
-            val rule: CoreNativeRule,
-            override val unfolding: UnfoldingGuard,
-            val operands: MutableList<CoreLiteral> = ArrayList(rule.operandCount),
-        ) : HeadFrame
+            // A closed operand can hide another calculation under one or more constructors.
+            // Resume it on this WHNF stack, retaining the caller's unfolding guard and budget.
+            fun suspendedTail(head: LymTerm.App, naturals: CoreNatPrimitives): LymTerm? {
+                if (head.maxLooseBVarIndex >= 0) return null
+                var tail = naturals.successorArgument(head) ?: return null
+                var count = 1L
+                while (true) {
+                    tail = naturals.successorArgument(tail) ?: break
+                    count++
+                }
+                // A stuck fallback already has a Nat recursor head. Forcing it here
+                // could expand the whole unary result.
+                if (tail.headConst() == naturals.recursor.recursorName) return null
+                successors += count
+                return tail
+            }
+
+            fun accept(operand: CoreLiteral) {
+                operands += if (successors == 0L) operand else
+                    CoreLiteral.NatValue((operand as CoreLiteral.NatValue).value + BigInteger.valueOf(successors))
+                successors = 0
+            }
+        }
 
         data class Projection(
             override val original: LymTerm.Proj,
@@ -1826,8 +1827,7 @@ class LymKernel private constructor(
                     when (val value = current) {
                         is LymTerm.App -> {
                             val spine = value.applicationSpine()
-                            val primitive = naturalArithmeticFrame(value, spine, activeUnfolding)
-                                ?: nativeOperationFrame(value, spine, activeUnfolding)
+                            val primitive = nativeOperationFrame(value, spine, activeUnfolding)
                             if (primitive == null) {
                                 pending.addLast(HeadFrame.Application(value, spine, activeUnfolding))
                                 current = spine.head
@@ -1940,46 +1940,22 @@ class LymKernel private constructor(
                         recursor = frame.recursor,
                     )
                 }
-                is HeadFrame.NatArithmetic -> {
-                    val value = frame.naturals.concreteValue(head) { it }
-                    if (value == null) {
-                        var tail: LymTerm = head
-                        var successors = frame.deferredSuccessors
-                        if (head.maxLooseBVarIndex < 0) {
-                            while (true) {
-                                tail = frame.naturals.successorArgument(tail) ?: break
-                                successors++
-                            }
-                        }
-                        // A suspended closed calculation can sit under a constructor.
-                        // A stuck arithmetic fallback already has a Nat recursor head;
-                        // stepping under that head could expand its entire unary result.
-                        if (successors > frame.deferredSuccessors && tail.headConst() != frame.naturals.recursor.recursorName) {
-                            pending.addLast(frame.copy(deferredSuccessors = successors))
-                            current = tail
-                            continue
-                        }
-                        // Resume ordinary delta with the original arguments and caller guard.
-                        pending.addLast(HeadFrame.Application(frame.original, frame.spine, frame.unfolding))
-                        current = frame.spine.head
-                        continue
-                    }
-                    val operand = if (frame.deferredSuccessors == 0L) value else value.add(BigInteger.valueOf(frame.deferredSuccessors))
-                    val left = frame.left
-                    if (left == null) {
-                        pending.addLast(frame.copy(left = operand, deferredSuccessors = 0))
-                        current = frame.spine.arguments[1]
-                        continue
-                    }
-                    HeadReduction(frame.rule.compute(left, operand), frame.unfolding)
-                }
                 is HeadFrame.NativeOperation -> {
                     val result = if (frame.rule.takesBoolean) {
                         frame.rule.computeBooleanOperand(head)
                     } else {
-                        val operand = frame.rule.operand(frame.operands.size, head, environment, ::whnfCore)
+                        val index = frame.operands.size
+                        if (head is LymTerm.App && frame.rule.operation.operands[index] == CoreNativeOperand.NAT) {
+                            val tail = frame.suspendedTail(head, requireNatPrimitives())
+                            if (tail != null) {
+                                pending.addLast(frame)
+                                current = tail
+                                continue
+                            }
+                        }
+                        val operand = frame.rule.operand(index, head, environment, ::whnfCore)
                         if (operand != null) {
-                            frame.operands += operand
+                            frame.accept(operand)
                             if (frame.operands.size < frame.rule.operandCount) {
                                 pending.addLast(frame)
                                 current = frame.spine.arguments[frame.operands.size]

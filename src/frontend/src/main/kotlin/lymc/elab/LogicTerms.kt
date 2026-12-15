@@ -109,8 +109,9 @@ internal data class ProgramRuntimeGuard(
 )
 
 internal class ProgramGuardEvaluation<T>(
-    val retainProjection: (PureValue, LymTerm, SourceSpan) -> PureValue,
+    val retain: (PureValue, LymTerm, SourceSpan) -> PureValue,
     val select: (ProgramRuntimeGuard, (LymTerm) -> T) -> T,
+    val remember: (LymTerm) -> Unit,
 )
 
 internal class CallEntryObservationEvaluation(
@@ -2497,7 +2498,8 @@ internal class LogicTerms(
     fun <T> establishCallRequirements(
         callee: RuntimeGuardCallee, requirements: List<CallRequirement>, domains: List<LymTerm>, arguments: List<PureValue>,
         call: Expr.Call, scope: () -> LogicScope,
-        guard: ProgramGuardEvaluation<T>?, observations: CallEntryObservationEvaluation? = null, finish: (List<PureValue>) -> T,
+        guard: ProgramGuardEvaluation<T>?, observations: CallEntryObservationEvaluation? = null,
+        finish: (arguments: List<PureValue>, guarded: Boolean) -> T,
     ): T = establishCallRequirements(callee, requirements, domains, arguments,
         requirementProofPositions(requirements, call.using), call.span, scope, guard, observations = observations,
         refining = call.isCallbackRefinement, finish = finish)
@@ -2508,7 +2510,7 @@ internal class LogicTerms(
         guard: ProgramGuardEvaluation<T>?, universeSubstitution: Map<Int, CoreLevel> = emptyMap(),
         observations: CallEntryObservationEvaluation? = null,
         refining: Boolean = false,
-        finish: (List<PureValue>) -> T,
+        finish: (arguments: List<PureValue>, guarded: Boolean) -> T,
     ): T {
         check(requirements.size == domains.size) { "a checked call needs one domain per precondition" }
         val permitsRuntimeGuard = !refining && span.permitsLanguageExceptions
@@ -2539,7 +2541,7 @@ internal class LogicTerms(
                 }
                 return packet
             }
-            provedPacket()?.let { return finish(it) }
+            provedPacket()?.let { return finish(it, false) }
         }
         val initialDepth = scope().bindings.size
         data class ReachedObservation(val value: PureValue, val depth: Int)
@@ -2558,11 +2560,11 @@ internal class LogicTerms(
             }
         }
 
-        fun establish(index: Int, actuals: List<PureValue>, observed: Map<Int, ReachedObservation>): T {
+        fun establish(index: Int, actuals: List<PureValue>, observed: Map<Int, ReachedObservation>, guarded: Boolean): T {
             val before = scope().bindings.size
             if (index == requirements.size) {
                 check(observed.size == (observations?.count ?: 0)) { "a checked call needs its full entry observation packet" }
-                return finish(workerArguments(actuals, observed, before))
+                return finish(workerArguments(actuals, observed, before), guarded)
             }
             val requirement = requirements[index]
             val written = explicit[index]
@@ -2601,7 +2603,7 @@ internal class LogicTerms(
             val proof = if (missing.isEmpty()) requirementProof(written, local, premise) else null
             if (proof != null) {
                 if (written == null) kernel.checkTerm(local.context, proof, premise)
-                return establish(index + 1, preceding + PureValue(SirValue.Proof(proof), proof), reached)
+                return establish(index + 1, preceding + PureValue(SirValue.Proof(proof), proof), reached, guarded)
             }
             val runtime = requirement.runtime
             if (runtime == null || guard == null || !permitsRuntimeGuard) {
@@ -2617,7 +2619,7 @@ internal class LogicTerms(
                     val projection = runtimeDecisionProjection(scope().context, accessor, current.term)
                         ?: throw LogicDiagnostic(span, "runtime precondition needs its checked record accessor '$accessor'")
                     val operand = SirValue.Projection(projection.field, projection.universes, projection.parameters, current.sir)
-                    current = guard.retainProjection(PureValue(operand, projection.term), projection.type, span)
+                    current = guard.retain(PureValue(operand, projection.term), projection.type, span)
                 }
                 return current
             }
@@ -2652,10 +2654,10 @@ internal class LogicTerms(
                 val added = child.bindings.size - entered.bindings.size
                 kernel.checkTerm(child.context, witness, decisionPremise.weaken(added))
                 val accepted = guardedActuals.weakenOperands(added)
-                establish(index + 1, accepted + PureValue(SirValue.Proof(witness), witness), reached)
+                establish(index + 1, accepted + PureValue(SirValue.Proof(witness), witness), reached, guarded = true)
             }
         }
-        return establish(0, arguments, emptyMap())
+        return establish(0, arguments, emptyMap(), guarded = false)
     }
 
     fun callbackResultProjection(packet: EffectValueRefinement, span: SourceSpan): ResolvedProjection {
@@ -3816,6 +3818,7 @@ internal class LogicTerms(
             let = ::programLet,
             statementExtension = statements?.let { extensions -> { statement -> extensions.statement(frame, statement) } },
             finish = finish,
+            callProof = PureValue::postconditionProof,
             provePostcondition = provePostcondition,
         )
         return PureProgramBody(value, proof)
@@ -3846,6 +3849,24 @@ internal class LogicTerms(
     internal fun bindGhostAlias(scope: LogicScope, name: String, term: LymTerm, type: LymTerm): LogicScope {
         val bound = scope.withAlias(name, term, isGhost = true)
         return if (isProofType(scope, type)) bound.withFact(term) else bound
+    }
+
+    /** Name only the checked certificate of this call. An annotation cannot be proved from unrelated facts. */
+    internal fun bindCallEvidence(
+        scope: LogicScope, gives: EnsuresBinding, binding: String?, result: LymTerm, proof: LymTerm?,
+    ): LogicScope {
+        if (binding == gives.name) throw LogicDiagnostic(gives.span, "gives needs a different name from the returned value")
+        if (proof == null) throw LogicDiagnostic(gives.span, "gives requires a completed call with a checked value postcondition")
+        val type = kernel.infer(scope.context, proof)
+        if (!isProofType(scope, type)) throw LogicDiagnostic(gives.span, "gives requires a value postcondition")
+        gives.proposition?.let { written ->
+            val aliases = if (binding == null) scope else scope.withAlias(binding, result)
+            val goal = proposition(written, aliases.withAlias("result", result))
+            if (!kernel.isDefEq(scope.context, prop(), type, goal)) {
+                throw LogicDiagnostic(written.span, "gives annotation does not match the call's postcondition")
+            }
+        }
+        return scope.withAlias(gives.name, proof, isGhost = true)
     }
 
     internal fun checkedGhostInitializer(value: Expr, scope: LogicScope, annotation: LymTerm?): Pair<LymTerm, LymTerm> {
@@ -3905,6 +3926,7 @@ internal class LogicTerms(
         let: (BlockBinding<T>, T) -> T,
         statementExtension: ((Stmt) -> Boolean)? = null,
         finish: ((LogicScope) -> T)? = null,
+        callProof: ((T) -> LymTerm?)? = null,
         provePostcondition: ((BlockFrame<T>, T) -> LymTerm)? = null,
     ): Pair<T, LymTerm?> {
         val body = ast.checkAsStatementIf {
@@ -3995,9 +4017,15 @@ internal class LogicTerms(
                 val (term, type) = checkedGhostInitializer(value, local, annotation)
                 frame.append(name, type, ghostValue(term), parameterGroups = groups)
             } else {
-                val initializer = elaborate(value, local, annotation ?: localLiteralType(value, local), false)
+                val call = (value as? Expr.Call)?.takeIf { it.gives != null && callProof != null }
+                val input = call?.copy(gives = null) ?: value
+                val initializer = elaborate(input, local, annotation ?: localLiteralType(input, local), false)
                 frame.append(name, localInitializerType(termOf(initializer), local, annotation, value.span), initializer,
                     parameterGroups = groups)
+                call?.gives?.let { gives ->
+                    frame.scope = bindCallEvidence(frame.scope, gives, name, termOf(initializer).weaken(1),
+                        callProof?.invoke(initializer)?.weaken(1))
+                }
             }
         }
         val local = frame.scope
@@ -5017,20 +5045,32 @@ internal class LogicTerms(
             type = binder.codomain
             binder.domain.instantiateLevels(levels)
         }
-        return establishCallRequirements(RuntimeGuardCallee.Pure(checked.callee.name), signature.requirements, domains, actuals, explicit, span,
-            scope, evaluation?.guard, universeSubstitution = levels) { arguments ->
+        val outer = scope()
+        val guard = evaluation?.guard
+        var facts: GuardedCallFacts? = null
+        val selected = establishCallRequirements(RuntimeGuardCallee.Pure(checked.callee.name), signature.requirements,
+            domains, actuals, explicit, span, scope, guard, universeSubstitution = levels) { arguments, guarded ->
             val static = arguments.take(staticCount).map(PureValue::term)
             val operands = arguments.drop(staticCount).map(PureValue::sir)
-            checkedPureCall(SirValue.Call(checked.callee.name, checked.callee.levels, static, operands),
-                arguments.map(PureValue::term))
+            val certificate = purePostcondition(checked.callee.name)
+            val value = checkedPureCall(SirValue.Call(checked.callee.name, checked.callee.levels, static, operands),
+                arguments.map(PureValue::term), certificate)
+            if (!guarded) return@establishCallRequirements value
+            val head = LymTerm.Const(certificate ?: checked.callee.name, checked.callee.levels)
+            val returned = GuardedCallFacts(kernel, outer, head, actuals.map(PureValue::term),
+                domains.size, certificate != null)
+            facts = returned
+            returned.pack(value, arguments.drop(actuals.size).map(PureValue::term), scope, checkNotNull(guard), span)
         }
+        return facts?.open(selected, scope(), { effectArgumentAccessor(it, span) }, checkNotNull(guard).remember)
+            ?: selected
     }
 
-    private fun checkedPureCall(call: SirValue.Call, arguments: List<LymTerm>): PureValue {
+    private fun checkedPureCall(
+        call: SirValue.Call, arguments: List<LymTerm>, certificate: LName? = purePostcondition(call.name),
+    ): PureValue {
         val term = arguments.fold(LymTerm.Const(call.name, call.universes) as LymTerm, LymTerm::App)
-        val proof = purePostcondition(call.name)?.let { certificate ->
-            arguments.fold(LymTerm.Const(certificate, call.universes) as LymTerm, LymTerm::App)
-        }
+        val proof = certificate?.let { arguments.fold<LymTerm, LymTerm>(LymTerm.Const(it, call.universes), LymTerm::App) }
         val remaining = if (proof == null) 0 else parameterGroups[call.name]?.sizes?.lastIndex ?: 0
         return PureValue(call, term, proof, remainingPostGroups = remaining)
     }

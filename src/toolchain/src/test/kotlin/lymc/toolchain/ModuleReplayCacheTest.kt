@@ -64,6 +64,7 @@ private val checkedPrelude by lazy {
 
 internal abstract class ReplayCacheFixture {
     @TempDir lateinit var root: Path
+    protected val sourcePrelude get() = checkedPrelude.get().module
 
     protected fun compileClient(vararg files: Path): CheckedCompilation =
         clientSession().use { session ->
@@ -676,7 +677,7 @@ internal class ModuleReplayCacheTest : ReplayCacheFixture() {
     }
 
     @Test fun nominalFieldSeparationChecksSingletonAndNestedProductLayouts() {
-        val prelude = checkedPrelude.get().module
+        val prelude = sourcePrelude
         val installation = ModuleInstallation().apply { reuse(prelude) }
         val natural = LymTerm.Const(CorePrelude.NAT)
         val boolean = LymTerm.Const(CorePrelude.BOOL)
@@ -704,7 +705,7 @@ internal class ModuleReplayCacheTest : ReplayCacheFixture() {
     }
 
     @Test fun kernelResolvesTheGeneratedDescriptorByActualOwnerAndField() {
-        val prelude = checkedPrelude.get().module
+        val prelude = sourcePrelude
         val installation = ModuleInstallation().apply { reuse(prelude) }
         val rank = level(0)
         val heap = preludeName("lym.program.heap")
