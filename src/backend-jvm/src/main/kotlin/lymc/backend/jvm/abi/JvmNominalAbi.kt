@@ -37,13 +37,14 @@ internal fun isProviderNominalAuxiliaryClass(classEntry: String, entry: String):
 internal class JvmNominalAbi(
     val layouts: List<JvmNominalLayout>, roots: Set<Int>, ordinarySignatures: List<JvmMethodSignature> = emptyList(),
     physicalSignatures: Iterable<JvmPhysicalMethodSignature> = emptyList(),
+    val boundaryPayloads: Set<JvmResultType> = emptySet(),
     includeOtherInstances: Boolean = true,
     includeProviderStorage: Boolean = true,
     templates: List<JvmNominalClassTemplate> = emptyList(),
     implementationsFor: (List<Int>) -> List<JvmPhysicalMethodSignature> = { emptyList() },
 ) {
     private val internalNames: Map<Int, String> = run {
-        if (roots.isEmpty() && templates.isEmpty()) return@run emptyMap()
+        if (roots.isEmpty() && templates.isEmpty() && boundaryPayloads.isEmpty()) return@run emptyMap()
         val byOwner by lazy(LazyThreadSafetyMode.NONE) { layouts.indices.groupBy { layouts[it].owner } }
         val owners = mutableMapOf<String, String>()
         fun className(owner: String): String {
@@ -54,6 +55,7 @@ internal class JvmNominalAbi(
         }
         val reachable = linkedMapOf<Int, String>()
         val pending = ArrayDeque(roots)
+        for (type in boundaryPayloads) type.visitNominalSlots(pending::addLast)
         for (template in templates) {
             className(template.owner)
             byOwner[template.owner]?.forEach(pending::addLast)
@@ -106,6 +108,7 @@ internal class JvmNominalAbi(
     val implementationMethods: Set<JvmStaticMethod> = implementationSignatures.mapTo(linkedSetOf()) { it.method }
 
     val valueAbi: JvmValueAbi = JvmValueAbi.forSignatures(ordinarySignatures, physicalSignatures, buildSet {
+        for (type in boundaryPayloads) if (type is JvmValueType) add(type)
         fun retain(type: JvmEffectType) {
             (type as? JvmEffectType.Data)?.let { add(it.type) }
         }

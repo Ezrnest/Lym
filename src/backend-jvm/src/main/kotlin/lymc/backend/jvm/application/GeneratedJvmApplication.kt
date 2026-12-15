@@ -157,6 +157,7 @@ class GeneratedJvmApplication internal constructor(
                 val sharedNominal = target.externalSignatures.flatMap { nominalBoundary(it.parameters, it.result, it.exceptionLayout) }.toSet() +
                     target.layouts.importedNominalSlots() + input.program.sharedGenericNominalSlots()
                 val nominalAbi = JvmNominalAbi(target.layouts, sharedNominal, physicalSignatures = target.externalSignatures,
+                    boundaryPayloads = bound.payloads(target.externalSignatures),
                     implementationsFor = { target.staticCalleesOf(input.program, it) })
                 val valueAbi = nominalAbi.valueAbi
                 val calls = bound.calls(target.externalSignatures, nominalAbi)

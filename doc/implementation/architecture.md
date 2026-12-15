@@ -72,6 +72,8 @@
 
 含多个保留字段的记录按构造器声明共享存储。例如 `List<Pair<A, B>>` 的每个键值对用两个对象槽，泛型提供方和具体客户共用这一布局。实例化后仍保留两个字段的实际类型，普通投影和命令行输出按同一规则取回。若 `Sort` 参数实例化为命题，先按声明位置删去相应的证明字段。`Pair<True, Nat>` 只保留自然数。例如，库返回 `List<Row<K,V>>` 时，客户按同一组槽位读取实际键和值。即使物理载体相同，丢失字段的读取转换也会被拒绝。核验器分别检查实际字段类型、存储方案和输出顺序。[泛型键值对](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmGenericDataTest.kt) · [除余结果核验](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmReturnTest.kt)
 
+跨库传递的记录还可能把具体类型藏在共享槽中。例如 `Batch<A>` 的字段是 `List<Event<A>>`，只从 JVM 方法描述符能看到共享的列表类。签发方和客户都从已核验的参数、结果布局收集记录字段、变体载荷和盒装数组中的实际类型。元素 `Event<A>` 使用双方一致的类，这个类也进入该方法的 ABI 摘要。同一列表中换用其他元素类型仍按各自的声明核对。[双向传递](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmGenericDataTest.kt) · [嵌套变体](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmAbiNamesTest.kt)
+
 若参数化记录的字段引用带共享布局的父记录，且仍含运行类型参数，外层也按构造器声明确定共享存储。例如 `Monoid<A>` 的运算存于父记录，单位元存于外层。泛型 JVM 入口在两处使用同一份类型实参。读取时依旧核对实例化后的字段类型，将单位元的物理存储单独改为某次调用的具体类型会被拒绝。 [跨库调用](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt) · [存储核验](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmRecordLayoutTest.kt)
 
 已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。生成可变索引存储时，如果同一基本块的上一条指令刚按下标生成一个装箱数组，且该数组在整个函数中只用于这次分配，可以直接转交其存储。生成端只追踪同一个类中直接返回该数组的静态调用链。分配端可以是本地复制指令，也可以是同一个类中仅以唯一参数为源执行该指令并直接返回结果的方法。带有额外操作、异常边、宿主桥接或结果适配的调用不适用。保留源数组、转换布局、导入未知实现或请求显式快照时仍需独立存储。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)

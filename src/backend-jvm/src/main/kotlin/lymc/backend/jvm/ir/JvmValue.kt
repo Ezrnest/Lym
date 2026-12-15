@@ -8,7 +8,9 @@ import lymc.mir.MirArray
 import lymc.mir.MirBuiltinScalars
 import lymc.mir.MirCallable
 import lymc.mir.MirDataType
+import lymc.mir.MirEffectType
 import lymc.mir.MirErasedType
+import lymc.mir.MirFunction
 import lymc.mir.MirNominalType
 import lymc.mir.MirResultType
 import lymc.mir.MirTypeParameter
@@ -464,21 +466,44 @@ class JvmTargetConfig internal constructor(
 
     fun layoutOf(type: MirValueType): JvmDataLayout = layoutOf(type, emptyMap())
 
-    internal fun layoutOf(type: MirValueType, classSlots: Map<MirNominalType, Int>): JvmDataLayout = when (type) {
+    /** A descriptor can hide a concrete payload behind a record slot or a boxed array. */
+    internal fun boundaryPayloads(function: MirFunction, classSlots: Map<MirNominalType, Int>): Set<JvmResultType> = buildSet {
+        fun retain(type: JvmResultType) {
+            if (type !is JvmValueType.Scalar && type != JvmValueType.Erased && type != JvmValueType.Unit) add(type)
+        }
+        for (parameter in function.parameterTypes) {
+            if (parameter is MirEffectType.Value) layoutOf(parameter.type, classSlots, ::retain)
+        }
+        (function.returnType as? MirValueType)?.let { layoutOf(it, classSlots, ::retain) }
+    }
+
+    internal fun layoutOf(type: MirValueType, classSlots: Map<MirNominalType, Int>): JvmDataLayout =
+        layoutOf(type, classSlots, null)
+
+    private fun layoutOf(
+        type: MirValueType, classSlots: Map<MirNominalType, Int>, retain: ((JvmResultType) -> Unit)?,
+    ): JvmDataLayout = when (type) {
         is MirTypeParameter -> JvmDataLayout.ErasedData
         MirErasedType -> JvmDataLayout.UnitData
-        is MirCallable -> JvmDataLayout.Function(type.jvmCallableType(classSlots) { layoutOf(it, classSlots) })
+        is MirCallable -> JvmDataLayout.Function(type.jvmCallableType(classSlots) { layoutOf(it, classSlots, retain) })
         is MirDataType -> layouts[type] ?: type.record?.let { record ->
-            val fields = record.fields.map { it.jvmType(classSlots) { field -> layoutOf(field, classSlots) } }
+            val fields = record.fields.map { it.jvmType(classSlots) { field -> layoutOf(field, classSlots, retain) } }
             val storage = record.storageTypes?.map { layoutOf(it, classSlots).type.recordStorage() } ?: fields.map { it.recordStorage() }
+            if (retain != null) for (slot in fields.indices) {
+                if (fields[slot] != storage[slot]) retain(fields[slot])
+            }
             when (fields.size) {
                 0 -> JvmDataLayout.EmptyRecord
                 1 -> JvmDataLayout.SingleField(storage.single(), fields.single())
                 else -> JvmDataLayout.Product(JvmValueType.Product(storage), fields)
             }
         }
-        ?: type.array?.let { it.jvmLayout(it.element.jvmType(classSlots) { field -> layoutOf(field, classSlots) }) }
-        ?: type.variant?.let { type.nativeVariantLayout { field -> field.jvmType(classSlots) { layoutOf(it, classSlots) } } }
+        ?: type.array?.let { array ->
+            val layout = array.jvmLayout(array.element.jvmType(classSlots) { layoutOf(it, classSlots, retain) })
+            if (layout is JvmDataLayout.ErasedArray) retain?.invoke(layout.element)
+            layout
+        }
+        ?: type.variant?.let { type.nativeVariantLayout { field -> field.jvmType(classSlots) { layoutOf(it, classSlots, retain) } } }
             ?: throw IllegalArgumentException("no JVM layout for '${type.classifier}'")
     }
 

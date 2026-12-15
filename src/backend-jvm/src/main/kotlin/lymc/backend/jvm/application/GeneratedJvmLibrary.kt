@@ -19,6 +19,7 @@ import lymc.backend.jvm.ir.JvmPhysicalMethodSignature
 import lymc.backend.jvm.ir.JvmNominalLayout
 import lymc.backend.jvm.ir.JvmNominalPlacement
 import lymc.backend.jvm.ir.JvmParentConstructor
+import lymc.backend.jvm.ir.JvmResultType
 import lymc.backend.jvm.ir.JvmStaticMethod
 import lymc.backend.jvm.ir.JvmTargetConfig
 import lymc.backend.jvm.ir.effectMethodSignature
@@ -102,11 +103,13 @@ fun publishJvmInterfaceLibrary(
     }
     val target = checked.target
     val boundary = ArrayList<JvmPhysicalMethodSignature>(target.roots.size + target.externalSignatures.size)
+    val classSlots = input.program.layouts.withIndex().associate { it.value.nominal to it.index }
     val contracts = symbols.map { (index, symbol) ->
         val function = target.localAt(index)
         val signature = function.physicalSignature()
         boundary.add(signature)
-        physicalContract(signature, target.layouts, identity, symbol, callableGroups[symbol])
+        physicalContract(signature, target.layouts, identity, symbol, callableGroups[symbol],
+            config.boundaryPayloads(input.program.functions[index], classSlots))
     }
     boundary.addAll(target.externalSignatures)
     val names = exportNames(contracts.map { it.receipt })
@@ -127,6 +130,7 @@ fun publishJvmInterfaceLibrary(
     val shared = boundary.flatMap { nominalBoundary(it.parameters, it.result, it.exceptionLayout) }.toSet() +
         publicClassSlots + target.layouts.importedNominalSlots() + input.program.sharedGenericNominalSlots()
     val nominal = JvmNominalAbi(target.layouts, shared, physicalSignatures = boundary,
+        boundaryPayloads = bound.payloads(target.externalSignatures) + contracts.flatMap { it.payloads },
         templates = target.nominalTemplates, implementationsFor = { target.staticCalleesOf(input.program, it) })
     val canonicalClasses = publicClassSlots.mapNotNull { slot ->
         val layout = target.layouts[slot]
@@ -223,6 +227,9 @@ internal class BoundJvmLibraries(
     private val available: Map<String, LibrarySnapshot> = emptyMap(),
     private val logicOrigins: Map<String, String> = emptyMap(),
 ) {
+    fun payloads(signatures: List<JvmPhysicalMethodSignature>): Set<JvmResultType> =
+        signatures.flatMapTo(linkedSetOf()) { byMethod.getValue(it.method).payloads }
+
     fun calls(
         signatures: List<JvmPhysicalMethodSignature>,
         nominalAbi: JvmNominalAbi,
@@ -404,7 +411,8 @@ internal fun bindJvmLibraries(
             MirCallConvention.EFFECTFUL ->
                 config.effectMethodSignature(caller, layouts, method).also { effects[symbol] = it }
         }
-        val shape = physicalContract(signature, physicalLayouts, origin, symbol, callableGroups[symbol])
+        val shape = physicalContract(signature, physicalLayouts, origin, symbol, callableGroups[symbol],
+            config.boundaryPayloads(caller, layouts))
         val published = provider?.exports?.get(symbol)
         val stem = jvmMethodStem(symbol)
         val primary = jvmNames[symbol]?.first ?: published?.get("method") ?: stem
@@ -544,6 +552,7 @@ internal data class LibraryContract(
     val sharedClasses: Map<String, ByteArray>, val receipt: Map<String, String>,
     val genericSignature: String?,
     val grouped: JvmGroupedEntry? = null,
+    val payloads: Set<JvmResultType> = emptySet(),
 ) {
     val methods: List<LibraryMethod> get() = buildList {
         add(LibraryMethod(method.copy(methodName = receipt.getValue("method")), descriptor, genericSignature))
@@ -574,10 +583,11 @@ internal data class PublishedJvmNominalClass(
 
 private fun physicalContract(
     signature: JvmPhysicalMethodSignature, layouts: List<JvmNominalLayout>, identity: ArtifactIdentity, symbol: String,
-    widths: List<Int>?,
+    widths: List<Int>?, payloads: Set<JvmResultType>,
 ): LibraryContract {
     val grouped = JvmGroupedEntry.from(signature, widths)
     val nominal = JvmNominalAbi(layouts, nominalBoundary(signature.parameters, signature.result, signature.exceptionLayout),
+        boundaryPayloads = payloads,
         physicalSignatures = listOfNotNull(signature, grouped?.direct), includeOtherInstances = false, includeProviderStorage = false)
     val descriptor = nominal.methodDescriptor(signature.parameters, signature.result)
     val generic = nominal.methodSignature(signature.parameters, signature.result)
@@ -615,7 +625,7 @@ private fun libraryContract(
         put("directGeneric", nominal.methodSignature(it.parameters, it.result).orEmpty())
     }
     put("shared", shared.keys.sorted().joinToString(","))
-}, genericSignature, grouped)
+}, genericSignature, grouped, nominal.boundaryPayloads)
 
 private fun sharedClasses(exports: List<LibraryContract>): Map<String, ByteArray> = buildMap {
     for (export in exports) for ((name, bytes) in export.sharedClasses) {
