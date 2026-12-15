@@ -27,6 +27,8 @@ internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm
 internal data class LogicArgument(
     val span: SourceSpan, val source: Expr?, val build: ((LymTerm?) -> LymTerm)?,
     val inputHint: ((LymTerm, TelescopeInference, Int) -> LymTerm?)?,
+    // A built operand can determine an unsolved record domain through a parent.
+    val inferView: ((formal: LymTerm, value: LymTerm) -> LymTerm)? = null,
 ) {
     constructor(span: SourceSpan, source: Expr?, build: ((LymTerm?) -> LymTerm)?) : this(span, source, build, null)
     constructor(span: SourceSpan, build: ((LymTerm?) -> LymTerm)?) : this(span, null, build)
@@ -163,7 +165,7 @@ internal class LogicApplication(
     /** Ordered operands may introduce reply binders. Later operands can contribute type constraints without running. */
     fun resolvePrefix(
         expected: LymTerm?, replyContext: (() -> CoreContext)? = null,
-        ordered: Map<Int, (LymTerm?) -> LymTerm?> = emptyMap(),
+        ordered: Map<Int, (expected: LymTerm?, formal: LymTerm) -> LymTerm?> = emptyMap(),
         deferredBinders: Int = 0,
         evaluationOrder: List<Int>? = null,
         resultInputs: ContextGoal.Inputs? = null,
@@ -207,10 +209,17 @@ internal class LogicApplication(
                             ?.also { constrainType(domains[i], it, i) }
                     } else null
                     if (waitingForOperand) {
-                        ordered[i]?.invoke(domain(i))?.let { constrainType(domains[i], it, i) }
+                        ordered[i]?.invoke(domain(i), kernel.whnf(declarationScopes[i], domains[i]))
+                            ?.let { constrainType(domains[i], it, i) }
                         continue
                     }
-                    val term = arg.build?.invoke(domain(i, hint = true) ?: hint) ?: terms[i] ?: continue
+                    val expectedInput = domain(i, hint = true) ?: hint
+                    val operand = arg.build?.invoke(expectedInput) ?: terms[i] ?: continue
+                    // Project before recording the new scope: both the operand and
+                    // its parent path can introduce reply binders in source order.
+                    val term = if (expectedInput == null && arg.inferView != null) {
+                        arg.inferView.invoke(kernel.whnf(declarationScopes[i], domains[i]), operand)
+                    } else operand
                     val extended = replyContext?.invoke()
                     if (extended != null && extended !== context) {
                         val added = extended.size - context.size

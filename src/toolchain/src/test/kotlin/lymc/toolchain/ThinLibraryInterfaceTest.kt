@@ -346,6 +346,64 @@ class ThinLibraryInterfaceTest {
         }
     }
 
+    @Test fun rewritingInsideAnArgumentDoesNotExposeTheWrappersPrivateProof() {
+        val provider = root.resolve("api/Observed.lymx")
+        provider.parent.createDirectories()
+        provider.writeText("""
+            package api
+
+            import lym.core.*
+
+            private theorem stamp(n: Nat): n == n by proof { @exact(refl) }
+
+            public ghost fun retain(n: Nat, h: n == n): Nat = n
+            public ghost fun observed(n: Nat): Nat #transparent = retain(n, stamp(n))
+            public ghost fun read(n: Nat): Nat = n
+        """.trimIndent())
+        val client = root.resolve("client/Example.lymx")
+        client.parent.createDirectories()
+        val source = """
+            package client
+
+            import lym.core.*
+            import api.observed
+            import api.read
+
+            public theorem forward(x: Nat, y: Nat, h: read(x) == y): observed(read(x)) == observed(y) by proof {
+                @rewrite(h)
+                @exact(refl)
+            }
+            public theorem backward(x: Nat, y: Nat, h: read(y) == read(x)): observed(read(x)) == observed(read(y)) by proof {
+                @rewriteBack(h)
+                @exact(refl)
+            }
+        """.trimIndent()
+        client.writeText(source)
+        val archive = root.resolve("observations.lymlib")
+        val input = CompilationSession().use { publisher ->
+            val checked = publisher.check(listOf(client, provider), listOf(root))
+            for (name in listOf("client.forward", "client.backward")) {
+                val theorem = checked.selectExport(name)
+                theorem.owner.replay(theorem.name)
+            }
+            LogicLibraryInput(archive, publisher.publishInterface(listOf(provider), listOf(root), archive).sha256)
+        }
+        Files.delete(provider)
+        CompilationSession(listOf(input)).use { compiler ->
+            val checked = compiler.check(listOf(client), listOf(root))
+            for (name in listOf("client.forward", "client.backward")) {
+                val theorem = checked.selectExport(name)
+                theorem.owner.replay(theorem.name)
+                assertEquals(emptySet(), theorem.owner.axiomsOf(theorem.name))
+            }
+            client.writeText(source.replaceFirst("@exact(refl)", "@exact(api.stamp(observed(y)))"))
+            val hidden = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(root)) }
+            assertContains(hidden.message.orEmpty(), "unknown logical name")
+            client.writeText(source.replaceFirst("observed(y)", "observed(x)"))
+            assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(root)) }
+        }
+    }
+
     @Test fun dependentPublicEquationsReduceRecordFieldsAfterPublication() {
         val provider = root.resolve("api/Pairing.lymx")
         provider.parent.createDirectories()

@@ -65,6 +65,8 @@ theorem keep<A: Type>(x: A): x == x by proof {
 
 重写须满足方向、载体层级和依赖类型的约束。若有 `e: x == y`、`hx: P(x)`，要证明 `P(y)`，可用 `@rewriteBack(e)` 将目标改为 `P(x)`，再用 `@exact(hx)`。也可直接写 `@exact(subst(P, x, y, e, hx))`。[`subst` 的定义](../../prelude/lym/core/EqTools.lymx) · [等式类型](06-types-and-propositions.md#66-等式类型)
 
+重写公开函数的实参时，客户无须导入函数体内的私有证明。例如 `h: read(x) == y` 可将 `observed(read(x))` 改为 `observed(y)`。若展开 `observed` 会带入不可见的引理，定型器保留这层调用，在原实参中匹配。客户直接引用该引理仍会被拒绝。[源码与发布接口回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
+
 `@rewrite`、`@rewriteBack` 和 `@simpOnly` 也接受逻辑等价 `Iff<P, Q>`。在支持的逻辑位置，重写通过两个方向的蕴含构造证据。仅有逻辑等价无法推出命题等式 `P == Q`。 [重写与化简规则](../implementation/checked-rewrite-simp.md)
 
 `@simpOnly` 在参数所在位置展开组，按首次出现的位置去重。改写规则中尚未确定的命题前提可以用当前局部证据和本次列出的规则证明。普通值、类型和层级仍要从匹配中确定。若前提没有证据，先尝试其他规则，整轮无进展且仍缺证据时报告失败。单步 `@rewrite` 和 `@rewriteBack` 仍要求显式补足这类前提。[条件化简用例](../../tests/fixtures/proofs/simplification/client/Simplify.lymx)

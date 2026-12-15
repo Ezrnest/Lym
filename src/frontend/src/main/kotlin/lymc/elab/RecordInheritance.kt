@@ -4,8 +4,11 @@ import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LRecordClass
 import lymc.core.LymTerm
+import lymc.core.bound
+import lymc.core.withoutInnerBinders
 import lymc.frontend.SourceSpan
 import lymc.sir.RecordFieldBinding
+import lymc.sir.SirValue
 
 internal const val MAX_SEARCH_DEPTH = 32
 internal const val MAX_SEARCH_ATTEMPTS = 256
@@ -42,6 +45,19 @@ internal class RecordPath(
     fun project(step: ResolvedProjection) = RecordPath(step.apply(term), steps + step)
     fun programValue(value: PureValue): PureValue =
         PureValue(steps.fold(value.sir) { receiver, step -> step.lower(receiver) }, term)
+
+    // A projection in an effect region consumes an evaluated receiver.
+    // Dependent parameters of subsequent steps must cross every new binding.
+    fun evaluate(value: PureValue, evaluation: ProgramCallEvaluation, span: SourceSpan, retainLast: Boolean): PureValue {
+        val depth = evaluation.scope().bindings.size
+        var current = if (steps.isEmpty() || value.sir is SirValue.Local) value else evaluation.retain(value, span)
+        for ((index, step) in steps.withIndex()) {
+            val projected = step.weaken(evaluation.scope().bindings.size - depth).programValue(current)
+            if (index == steps.lastIndex && !retainLast) return projected
+            current = evaluation.retain(projected, span)
+        }
+        return current
+    }
 }
 
 /** Member lookup and expected-type projection never introduce other lexical dictionaries. */
@@ -152,14 +168,22 @@ internal class RecordInheritance(
         return owner.takeIf { kernel.environment.lookupInductive(it) is LRecordClass }
     }
 
-    /** Infer a carrier from an unambiguous parent family. Do not select any *value* here:
-     * after specialization the actual operand still has to pass full dependent view lookup. */
-    fun inputHint(scope: LogicScope, name: String, formal: LymTerm, span: SourceSpan): LymTerm? {
+    /** A later operand can determine an earlier parameter before it runs.
+     * Only use a parent type independent of the still unavailable result. */
+    fun inputHint(scope: LogicScope, formal: LymTerm, span: SourceSpan, actual: LymTerm): LymTerm? {
         val owner = recordOwner(formal) ?: return null
-        val value = scope.local(name) ?: return null
+        val search = Search(scope.extend(null, actual), span, "parent '$owner'")
+        search.views(bound(0), owner, null)
+        return search.commonType()?.withoutInnerBinders(1)
+    }
+
+    /** The actual argument must agree on both the carrier and the dictionary. */
+    fun inferView(scope: LogicScope, formal: LymTerm, span: SourceSpan, value: LymTerm): RecordPath? {
+        val owner = recordOwner(formal) ?: return null
         val search = Search(scope, span, "parent '$owner'")
         search.views(value, owner, null)
-        return search.commonType()
+        if (search.commonType() == null) return null
+        return search.result()
     }
 
     fun view(scope: LogicScope, value: LymTerm, expected: LymTerm?, span: SourceSpan): RecordPath? {

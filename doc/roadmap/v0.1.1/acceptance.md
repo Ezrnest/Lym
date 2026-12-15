@@ -284,6 +284,26 @@ Lym `c8d9534c1`、LymStdlib `d2427f0`。安装版按 `tools/stdlib.py` 的清单
 
 联合安装与定向回归用时 30.47 秒，覆盖 1 项分层检查、51 项前端测试、31 项程序安装与布局测试、16 项中间表示校验、10 项 JVM 集成测试和 19 项工具链测试，合计 128 项通过。[自然数索引推断](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)覆盖后继匹配、零、重复约束、超大索引和有状态调用。[等式搬运的独立发布](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmProofProjectionTest.kt)覆盖移走提供方源码、错误实参替换、缺少索引数据和布局不符。本批未做整版回归。
 
+### 线性代数、范畴与有限集
+
+以下为 LymStdlib 分步迁移的安装版记录。每行按该次提交的 `tools/stdlib.py` 清单冷发布。客户仅安装接口、JVM 库和清单。表中列出独立客户入口的编译时间、JVM 运行时间与结果。通用规律另由库中定理证明。[线性代数与范畴](math-library.md#线性代数与范畴) · [有限集与判定](math-library.md#有限集与判定)
+
+| LymStdlib | 入口 | 冷发布 | 编译 | JVM | 实际结果 |
+| --- | --- | ---: | ---: | ---: | --- |
+| `f5ac427` | `coordinates` | 16.20 秒 | 3.61 秒 | 0.09 秒 | `[5, 5, 2, 4, 10, 3, 0]` |
+| `8c7a778` | `products` | 24.90 秒 | 3.89 秒 | 0.10 秒 | `[14, 32, 32, 77, 18, 6, 2, 3, 0, 0]` |
+| `a7cde6d` | `spaces` | 25.41 秒 | 4.45 秒 | 0.10 秒 | `([46, 109, 3, 12], [true, false, true, false])` |
+| `db1f344` | `kernels` | 28.64 秒 | 4.24 秒 | 0.12 秒 | `[true, true, false, false, false, true]` |
+| `6b9f48f` | `squares` | 26.36 秒 | 4.47 秒 | 0.11 秒 | `([1, 0, 1, 1, 2, 0], [-1, -1])` |
+| `112c73f` | `categories` | 26.76 秒 | 4.02 秒 | 0.10 秒 | `[1, 4, 7, 16]` |
+| `5575b2a` | `bags` | 27.25 秒 | 3.74 秒 | 0.09 秒 | `([3, 0], [true, false, false])` |
+| 同一发布物 | `finite` | 同上 | 3.09 秒 | 0.09 秒 | `([2, 2, 3, 1, 4], [true, false, true, false])` |
+
+- 坐标与矩阵乘法覆盖零行、零列和空内维，拒绝交换坐标、错传结果宽度和把空和改成非零值。空间、核与方阵的反例包括把异或换成逻辑或、传入核外的向量、对调乘法因子和把方阵数字填在非对角位置。
+- 普通数学客户的信任摘要为空。矩阵范畴客户交换复合端点、错用恒等函子、漏掉转置均失败。单独检查 `examples/functor` 时，`ComponentExtensionality` 由 `lym.logic.extensionality.function.funExt` 提供，信任摘要只含这一项，换成自反性证明会失败。
+- Lym `acc272afe` 和 LymStdlib `5575b2a` 冷发布 98 份源码、110 个 JVM 入口。逻辑接口和 JVM 库的 SHA-256 分别为 `5722f6bb5e993e2370561754bfa747e6c5de180e748627d27124be4211f5441b` 和 `fd0c5ef01cfcf5cf7b84249fe95376945c2da699a400621ab9d028745ee0fc7e`。以 `--verify DIR --case bags --case finite` 检查两个客户用时 2.30 和 1.44 秒，含编译、运行和六个拒绝例共 20.40 秒。有限集客户只依赖 `lym.logic.extensionality.propExt` 和 `lym.quotient.quotSound`。误删重复元素、改错两个成员查询、换序时丢失成员、重复插入导致基数增加和漏传商相等证据均失败。
+- 由上述客户发现并修复的编译问题覆盖[单字段泛型记录](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt)、[私有证明与等式重写](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)、[依赖实参与父投影](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)及[有状态调用的返回值](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)。两次调用计数器分别取回 `7` 和 `8`，最终计数器为 `9`。第二个调用给先写出的匿名函数提供类型线索。
+
 ### 从现有记录到独立复核
 
 在候选工具链上重新签发两个项目，分别保存 `publishedFoldProof` 和 `nestedTree` 的实际报告。现有重放仍使用客户源码和完整库。[独立复核脚本](../../../tools/check_proof_audit.py)另行签发并导出附件，移走源码、缓存和策略实现后，先复核客户证书，再补入提供方证明，按[最小复核流程](proof-audit.md#最小复核流程)核对两次信任清单。执行命令见[安装版证明附件验收](../../../tools/README.md#单独验收安装版证明附件)。两组用例作为早期回归保留，下面三组数学项目和独立求解器仍须分别验收。
