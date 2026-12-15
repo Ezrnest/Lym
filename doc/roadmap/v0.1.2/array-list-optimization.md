@@ -1,6 +1,6 @@
 # ArrayList 的循环、保持性和 Size 运算
 
-[版本计划](README.md) · [列表的功能与证明](array-list.md) · [优化前的验收记录](acceptance.md)
+[版本计划](README.md) · [列表的功能与证明](array-list.md) · [版本验收记录](acceptance.md)
 
 本轮属于 v0.1.2。目标是让受检程序直接表达算法，在 JVM 上按实际需要保留下标、元素读写和回调。已通过的列表行为、证明、拒绝例和独立发布检查继续作为验收条件。设计阶段的目标写法和实际交付的接口分开记录。现行语义见[语言参考](../../language-reference/README.md)。
 
@@ -55,7 +55,11 @@
 
 在 `foldTotal` 中，同一循环写成 `for (i in count.indices) progress (_, p) yield (q, live)`。循环头的 `p` 决定已折叠的前缀，`q` 决定更新后的前缀。精确终点与堆不变式共同给出完整输入的结果。
 
-### 完成遍历迁移时的复核
+### 本地候选的复核
+
+补齐公开读写范围后的冷发布、独立客户、反例和指令计数见[版本验收记录](acceptance.md)。本次接入访问证明后，[三方发布测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/ArrayListCallbackJvmTest.kt)在全量回归中用时 125.27 秒。测试从另一库导入回调，给 `advance` 使用别名以区别下标遍历的同名扩展。客户对照实际别名和原异常，核对失败前成功提交的两项与三次实际计数。
+
+### 历史复核（完成遍历迁移后）
 
 用 JDK 28 预览版运行 `python3 tools/check_collections.py array-list`，整组用时 116.02 秒。三份发布物各自使用独立缓存，冷发布并行进行。该次运行与全量回归有重叠，计时用于说明检查范围和成本。
 
@@ -72,7 +76,7 @@
 
 减少保持条款后，公开接口发生变化。[独立客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)重新证明带状态回调、排序与异常出口的保持性。兼容替换只比较使用同一份新契约的两种复制方向。新旧契约之间没有二进制直接替换的承诺。
 
-安装版复核之后修复了进度名遮蔽外层可变局部量时的赋值和清理作用域。列表自身没有这类同名绑定。最终运行 `./gradlew releaseCheck --rerun-tasks --continue` 用时 229.03 秒，1,717 项测试全部通过，包含 274 项 JVM 集成测试。三次全量构建合计 722.46 秒，计入首次旧夹具失败和修复后复验，未超过 900 秒预算。
+安装版复核之后修复了进度名遮蔽外层可变局部量时的赋值和清理作用域。列表自身没有这类同名绑定。该阶段运行 `./gradlew releaseCheck --rerun-tasks --continue` 用时 229.03 秒，1,717 项测试全部通过，包含 274 项 JVM 集成测试。三次全量构建合计 722.46 秒，计入首次旧夹具失败和修复后复验，未超过 900 秒预算。
 
 - [独立回调发布](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/ArrayListCallbackJvmTest.kt)用时 103.78 秒，覆盖列表、更新回调和客户分开发布及失败前缀。
 - [遍历检查](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RankedTraversalTest.kt)拒绝未推进的游标、伪造下标、给进度名赋值、遗漏堆写入和提前退出冒充耗尽。[JVM 用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/RankedTraversalJvmTest.kt)覆盖非零起点、空区间、逆序、穿过清理的跳转和同名变量。

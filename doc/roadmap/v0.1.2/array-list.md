@@ -4,7 +4,7 @@
 
 [列表优化记录](array-list-optimization.md)说明 `forEach`、`foldTotal`、`copyPrefix`、`mapInPlaceWith` 等循环的迁移、保持性条款的推导和下标成本。
 
-验收从定长缓冲区开始，逐步增加存储替换、可变长度和未知回调。最终由标准库提供 `ArrayList<A>`。以下是独立客户的目标写法，示例中的断言均需由公开契约和库定理建立。
+验收从定长缓冲区开始，逐步增加存储替换、可变长度和未知回调。配套的 LymStdlib 0.1.2 已提供 `ArrayList<A>`，与树和数学模块共同发布的结果见[验收记录](acceptance.md)。以下是独立客户的目标写法，示例中的断言均需由公开契约和库定理建立。
 
 ```text
 val xs = ArrayList<Nat>()
