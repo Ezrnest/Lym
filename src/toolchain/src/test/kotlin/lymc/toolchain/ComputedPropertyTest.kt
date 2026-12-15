@@ -152,6 +152,28 @@ class ComputedPropertyTest {
         }
     }
 
+    @Test fun aGetterReturningAStoredHandleCannotClaimAFactoryReply() {
+        val source = Files.createDirectories(root.resolve("api")).resolve("Choice.lym")
+        val classes = """
+            package api
+            import lym.core.*
+            public type Next = fun(): Nat #nothrow
+            public class Choice(val supplied: Next) {
+                public val action: Next get() #nothrow = this.supplied
+            }
+            public fun read(c: Choice): Next #nothrow = c.action
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            source.writeText(classes)
+            compiler.check(listOf(source), listOf(root)).selectExport("api.read")
+            for (call in listOf("return c.action()", "val f = c.action; return f()")) {
+                source.writeText(classes + "\npublic fun invoke(c: Choice): Nat #nothrow { $call }")
+                val denied = assertFailsWith<LogicDiagnostic>(call) { compiler.check(listOf(source), listOf(root)) }
+                assertContains(denied.message.orEmpty(), "callback invocation needs")
+            }
+        }
+    }
+
     @Test fun boundedGettersCannotWriteOrAdvertiseWrites() {
         for (getter in listOf("var value: Nat get()", "val value: Nat get(x: Nat)", "ghost val value: Nat get()",
             "val value: Nat get() #modifies *", "val value: Nat get() #modifies {this}", "val n: Nat get()")) {
