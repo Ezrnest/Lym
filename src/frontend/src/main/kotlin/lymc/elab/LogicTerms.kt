@@ -1416,12 +1416,12 @@ internal class LogicTerms(
             ast.span, current, result, explicitCall = true)
     }
 
-    /** A generic effect call may reveal its result only after its own inputs are
-     * known. Inspect a detached continuation, never commit it or leak its locals. */
+    /** A getter or a nested operator can depend on an effectful call just like
+     * an explicit application. Probe only the nonliteral operand in a detached
+     * continuation. Its result type must be independent of all trial locals. */
     private fun effectOperandHint(operand: Expr, scope: LogicScope, evaluation: ProgramCallEvaluation): LymTerm? {
         evaluation.declaredResult(operand)?.let { return it }
         probeProgramOperand(operand, scope, null, ghost = true)?.let { return it }
-        if (operand !is Expr.Call) return null
         val before = elaborationUsage()
         return try {
             evaluation.trials.stage {
