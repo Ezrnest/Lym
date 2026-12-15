@@ -618,13 +618,17 @@ private fun LymKernel.runtimeVariantTemplate(
     enclosingTypes: Set<LymTerm>,
 ): RuntimeVariant? {
     var parameters = CoreContext.empty
-    for (binding in family.parameterBinders) {
-        if (!isAbstractRuntimeTypeBinder(parameters, binding.type)) return null
+    // A uniform value parameter (for example the order of a tree) is part of
+    // the family identity, but never a slot from which to choose a carrier.
+    val typeSlots = mutableMapOf<Int, Int>()
+    for ((slot, binding) in family.parameterBinders.withIndex()) {
+        if (isAbstractRuntimeTypeBinder(parameters, binding.type)) typeSlots[slot] = slot
+        else if (isErasedRuntimeBinding(parameters, binding.type)) return null
         parameters = parameters.extend(binding.nameHint, binding.type)
     }
     val names = family.recursor.blockInductiveNames
     if (names.size == 1) {
-        val cases = variantMemberTemplate(family, parameters, bindings, enclosingTypes, mapOf(family.name to family)) ?: return null
+        val cases = variantMemberTemplate(family, parameters, typeSlots, bindings, enclosingTypes, mapOf(family.name to family)) ?: return null
         return RuntimeVariant(family.parameterCount, cases)
     }
     val members = names.associateWith { name ->
@@ -633,16 +637,15 @@ private fun LymKernel.runtimeVariantTemplate(
         member
     }
     val layouts = members.mapValues { (_, member) ->
-        variantMemberTemplate(member, parameters, bindings, enclosingTypes, members) ?: return null
+        variantMemberTemplate(member, parameters, typeSlots, bindings, enclosingTypes, members) ?: return null
     }
     return RuntimeVariant(family.parameterCount, layouts.getValue(family.name), companions = layouts - family.name)
 }
 
 private fun LymKernel.variantMemberTemplate(
-    family: LInductiveClass, parameters: CoreContext, bindings: RuntimeTypeBindings,
+    family: LInductiveClass, parameters: CoreContext, typeSlots: Map<Int, Int>, bindings: RuntimeTypeBindings,
     enclosingTypes: Set<LymTerm>, members: Map<LName, LInductiveClass>,
 ): List<RuntimeVariantConstructor>? {
-    val typeSlots = (0 until parameters.size).associateWith { it }
     // An indexed constructor can carry a second family at one of its local
     // indices. Only the outer family's uniform type parameters may escape
     // through that field. Never choose a carrier by inspecting an index.
@@ -671,7 +674,7 @@ private fun LymKernel.variantMemberTemplate(
                 val authored = whnf(scope, domain)
                 val parameter = (authored as? LymTerm.BVar)?.let { scope.size - 1 - it.index }
                 when {
-                    parameter != null && parameter in 0 until parameters.size ->
+                    parameter != null && parameter in typeSlots ->
                         RuntimeVariantField.Stored(index, RuntimeTypeParameter(parameter), parameter)
                     authored.maxLooseBVarIndex < 0 && authored.maxUniverseParameterId < 0 ->
                         runtimeType(CoreContext.empty, authored, bindings, enclosingTypes)
