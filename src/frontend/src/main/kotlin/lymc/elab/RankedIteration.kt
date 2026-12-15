@@ -12,7 +12,7 @@ import lymc.frontend.ast.Stmt
 import lymc.frontend.ast.ValStmt
 import lymc.frontend.ast.WhileStmt
 
-/** All generated calls are projections of the single selected value. The ordinary
+/** Generated calls use the single selected view. The ordinary
  * measured-loop checker checks the guard, descent, user invariants and all exits. */
 internal fun ForStmt.rankedLoop(view: Expr.Name, cursor: Expr.Name): WhileStmt {
     val at = span
@@ -26,11 +26,11 @@ internal fun ForStmt.rankedLoop(view: Expr.Name, cursor: Expr.Name): WhileStmt {
     val advance = field("advance", cursor)
     val measure = field("rank", cursor)
     val live = Expr.Check(Expr.Binary(more, "==", Expr.BoolLiteral(true, at), at), action("assumption"), at)
-    val smaller = Expr.Call(name("lym.math.nat.order.Lt"), listOf(field("rank", advance), measure), at)
-    val descent = Expr.Check(smaller, action("exact", field("descends", cursor, edge)), at)
     val prefix = buildList<Stmt> {
         add(ValStmt(edge.value, null, live, false, at))
-        add(ExprStmt(descent, at))
+        // The measured back edge requests the actual inequality. Let the
+        // receiver infer the proof type without looking up Lt in user imports.
+        add(ValStmt(cursor.value + "Descent", null, field("descends", cursor, edge), true, at))
         if (progress?.position == null) add(ValStmt(old.value, null, cursor, false, at))
         // Advance before the body, even if it leaves via a continue through finally.
         add(AssignStmt(cursor.value, advance, at))
