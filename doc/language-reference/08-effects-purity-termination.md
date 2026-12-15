@@ -161,7 +161,7 @@ mutual {
 - [`while`](07-expressions-statements.md#78-while) 在普通 `.lym` 函数中可省略下降量。承诺终止时，要证明守卫与循环体会终止，并给出 `Nat` 下降量。每条回边上的下降与不变式义务见[循环契约](10-contracts.md#105-循环)。
 - [`for`](07-expressions-statements.md#79-有限-for-与解构) 要保证终止，须限制可交付的项数，并保证每次可达的取项和循环体都会结束。有限遍历自然耗尽时可以使用完整遍历的证据。 [循环的检查与执行](../implementation/checked-while.md)
 
-普通 `.lym` 的 `#terminating` 函数可以在可证明终止的循环中读写对象。每个有状态被调函数都须提供已检查的终止保证。有限 `for` 可使用 `Traversal`、`TraversalWithLaws` 或 `SpecifiedTraversal`。例如，取项函数已检查为全函数的迭代器可以用 `take(k)` 构造最多交付 `k` 项的有限遍历。
+普通 `.lym` 的 `#terminating` 函数可以在可证明终止的循环中读写对象。每个有状态被调函数都须提供已检查的终止保证。有限 `for` 可使用 `Traversal`、`TraversalWithLaws` 或 `SpecifiedTraversal`。使用 [`RankedTraversal`](../stdlib/checked-for.md#带度量的下标遍历) 时，检查器对每条回边核验自然数度量严格下降，堆不变式约束本轮实际读写后的状态。例如，取项函数已检查为全函数的迭代器可以用 `take(k)` 构造最多交付 `k` 项的有限遍历。
 
 对 `for (i in xs.indices)` 中依赖堆的更新，一轮从上一轮产生的真实堆开始。空数组只执行循环前的计算。某轮写入再抛出时，外层处理器能看到这次写入。后面的元素不会执行。数组长度可由调用者在运行时给出，正常与异常出口都使用实际索引对应的回调。 [遍历执行测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt#L713) · [带位置的有限遍历](../../prelude/lym/program/iteration/TraversalLaws.lymx)
 

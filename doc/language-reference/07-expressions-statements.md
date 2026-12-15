@@ -513,6 +513,8 @@ while (countdownActive(remaining))
 
 `count` 从零开始，每条回边递增一次。`position` 的意义由遍历决定，可以与计数不同。命名当前位置或下一位置需要遍历提供可执行的游标模型。逐项和完成证据来自遍历的公开规格或本次取项的受检结果。 [有限遍历与证据绑定](../stdlib/checked-for.md)
 
+对 [带度量的下标遍历](../stdlib/checked-for.md#带度量的下标遍历)，`source.traversal()` 返回 `RankedTraversal<V>`。元素模式限一个名字或 `_`。可选的 `progress (_, p)` 绑定本轮初始游标，`yield (q, live)` 绑定后继和守卫为真的证据。此形式不另绑定交付数或 `done`。循环头可用 `p` 表达堆不变式与 `#exits` 命题，出口命题使用实际退出游标。循环之后只保留已证明的结论，循环内的名字离开作用域。
+
 下例用列表遍历的当前位置表达计数不变式，`second` 使用[局部二元组解构](#72-块表达式)。
 
 ```lym
@@ -538,7 +540,7 @@ fun second(): Int {
 
 普通函数可用 `for` 按需消费 `Iterator`。模块可以为自己的类型声明遍历方法。Prelude 为列表、文本和半开区间提供 `TraversalWithLaws`。列表和文本的游标携带当前位置及剩余列表，`NatRange` 和 `SizeRange` 分别使用 `Nat` 和 `Size` 游标。
 
-从初始游标开始，每次取项调用一次 `next(cursor)`。`PullResult.end` 表示本次遍历自然耗尽，`PullResult.item(value, nextCursor)` 交付元素并提供后继游标。带逐项规格的 `SpecifiedPull` 提供同样的两个结果，也携带相应证明。循环体正常执行到末尾或执行 `continue` 后，从该后继游标继续取项。`break`、`return` 和异常沿各自的控制路径退出。
+对取项式遍历，从初始游标开始，每次取项调用一次 `next(cursor)`。`PullResult.end` 表示本次遍历自然耗尽，`PullResult.item(value, nextCursor)` 交付元素并提供后继游标。带逐项规格的 `SpecifiedPull` 提供同样的两个结果，也携带相应证明。循环体正常执行到末尾或执行 `continue` 后，从该后继游标继续取项。`break`、`return` 和异常沿各自的控制路径退出。
 
 `next` 可以执行效果，它的接收者、前提和退出沿用普通调用规则。Prelude 的 `EffectTraversalView` 显式提供初始运行游标和游标的纯全模型。选中的 `next` 必须返回以该视图的 `positions.model` 和该次取项的游标索引的 `SpecifiedPull`。 [效果遍历视图](../stdlib/checked-for.md#带规格的接口与可见性)
 
@@ -551,6 +553,7 @@ fun second(): Int {
 要求终止的 `for` 须证明每次可达的取项都会结束，并证明整个循环会结束。终止、成员、顺序和耗尽事实都对应本次选中的遍历及其交付项，供编译期使用。
 
 - 普通 `for` 可使用 `Traversal` 或 `TraversalWithLaws` 提供的有限性证据，也可用 `it.take(limit)` 限制交付项数。可访问性从实际初始游标开始，每条回边使用本次取项交付的后继游标。 [遍历的有限性证据](../stdlib/checked-for.md#取项与有限性)
+- 对 `RankedTraversal`，在实际游标上检查 `rank` 给出的自然数度量。每轮守卫为真时，用 `descends` 提供的证据证明真实后继上的度量严格下降。
 - 对 `EffectTraversalView`，可在循环前用 `ghost val` 提供 `AccessibilityTree<C, successor, view.positions.initial>`。每次交付的 `SpecifiedPull.item` 提供实际后继的 `successor` 证据，供循环体执行到末尾和 `continue` 时使用。 [效果视图的有限性](../stdlib/checked-for.md#带规格的接口与可见性)
 
 用户库可以用普通类型和函数定义扫描的单步操作、预算和续点，并将这些操作用于 `next(cursor)`。带预算的接口显式约定计量单位，需要续扫时返回实际续点。对原始输入的覆盖性质由本次选中的遍历视图给出。 [取项与有限性](../stdlib/checked-for.md#取项与有限性)
@@ -565,7 +568,7 @@ fun second(): Int {
 | 条件为假或遍历耗尽 | 自然退出，执行循环后的代码 | 使用退出时的不变式和条件为假或遍历完成的事实证明各条 `#exits`。 |
 | `break` | 直接退出本层循环，即使下降量为零也可退出 | 用该路径已建立的事实证明各条 `#exits`。 |
 
-只有自然出口时，循环后可直接使用自然退出的事实。存在 `break` 时，用 `#exits { P }` 声明各出口共有的性质。`for` 的命题 `P` 使用循环外的词法作用域。子句附带的 `by proof { … }` 只证明自然出口，此时可用 [`progress` 和 `done` 的绑定](#可选绑定与作用域)。 [退出证明](../implementation/checked-while.md#回边与局部退出)
+只有自然出口时，循环后可直接使用自然退出的事实。存在 `break` 时，用 `#exits { P }` 声明各出口共有的性质。普通取项式 `for` 的命题 `P` 使用循环外的词法作用域。带度量的遍历还可引用上述当前位置。子句附带的 `by proof { … }` 只证明自然出口，此时可用 [`progress` 和 `done` 的绑定](#可选绑定与作用域)。 [退出证明](../implementation/checked-while.md#回边与局部退出)
 
 跳转经过 [`finally`](#712-throw-与-trycatch) 时，按清理完成后实际恢复的路径和状态检查相应义务。若要求终止，还须证明清理完成。
 

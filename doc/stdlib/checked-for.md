@@ -10,6 +10,21 @@
 
 `Traversal<A,C>` 携带同一迭代器与 `Finite` 证据。证据绑定其初始游标与实际交付项所确定的后继。全函数可以遍历这种视图，也可以对每次取项可终止的迭代器使用 `it.take(limit)` 限制交付数。到达交付上限时直接返回 `PullResult.end`。 [有限性](../../prelude/lym/program/iteration/Finite.lymx) · [有界遍历](../../prelude/lym/program/iteration/Bounded.lymx)
 
+## 带度量的下标遍历
+
+已取得逻辑长度 `n: Size` 时，`for (i in n.indices)` 依次交付从零到 `n` 之前的下标。一般半开区间 `r: SizeRange` 可选 `r.ascending()` 或 `r.descending()`。两者在起点不小于终点时都不执行循环体。数组自身的 `.indices` 仍返回表示物理范围的 `SizeRange`。列表的逻辑长度可以小于这个上界。
+
+| 遍历 | 循环头的 `p` | 进入循环体的条件 | 后继 `q` | 交付项 | 下降量 |
+| --- | --- | --- | --- | --- | --- |
+| 正向 | 初值为起点 | `p < end` | `p + 1` | `p` | `minus(end.toNat,p.toNat)` |
+| 反向 | 初值为终点 | `start < p` | `p - 1` | `q` | `p.toNat` |
+
+`progress (_, p) yield (q, live)` 中两个位置都具有类型 `Size`。正向的 `live` 证明 `sizeLess(p,end) == true`，反向则证明 `sizeLess(start,p) == true`。游标在交付前已推进，`continue` 经过清理后仍从真实后继开始。只有在守卫为真时才计算后继，所以倒序到零即停。自然耗尽时可以在 `#exits` 的证明里使用守卫为假的等式。要从正向耗尽推出 `p == end`，还须证明当前位置没有越过终点。
+
+[库实现](../../prelude/lym/program/iteration/RankedTraversal.lymx)用 `RankedTraversal<V>` 保存一次选定的视图。检查器读取 `view.initial`，每轮调用 `view.more(p)`，成功时调用 `view.advance(p)` 和 `view.item(p,q)`。证明使用 `view.rank(p)` 和 `view.descends(p,live)`。与带度量的 [while](../language-reference/07-expressions-statements.md#78-while) 共用回边、堆不变式及出口检查。用户实现也须为实际后继证明严格下降。区间实现使用直接方法调用，每轮无需构造取项结果或函数值。
+
+[下标及堆证明用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/RankedTraversalTest.kt) · [JVM 方向与清理用例](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/RankedTraversalJvmTest.kt)
+
 ## 逐项规格
 
 `StepLaws` 把纯迭代器的运行游标映到公开的规格状态，以实际取项的分支等式证明交付和完成规律。证明针对从该迭代器起点可达的游标。库可用 `IteratorWithLaws` 提供迭代器和逐项规格，也可用 `TraversalWithLaws` 同时提供有限性证据。 [逐项证据](../../prelude/lym/program/iteration/StepLaws.lymx)

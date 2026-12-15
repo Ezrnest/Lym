@@ -46,13 +46,13 @@ python3 tools/check_collections.py array-list
 
 `add(x)` 正常返回时长度加一，内容等于入口序列在尾部追加 `x`。抛出时保持长度和内容。证明先在扩容前后对齐两份逻辑快照，再用 `getUpdatedOther` 证明前面的槽位都不变，用 `getUpdatedSame` 证明新增的最后一个槽位就是 `some(x)`。客户 `appendTwice` 连续通过两个别名调用，正常返回时追加顺序为 `x`、`y`，抛出时保留零次或一次追加。交换两个元素的[错误后件](../../tests/installed-toolchain/collections/array-list/RejectedAppend.lym)无法成立。客户 `grow` 还使用入口序列长度不超过入口计数的保证。尾插用 `ghost val initial = this.contents` 保存入口序列。字节码计数检查每次追加至多读取两次存储字段，一次用于预留容量，一次用于向当前数组写入。保存逻辑快照不额外读取存储或复制数组。
 
-扩容先检查两处存储分离、长度不超过旧容量，再由新容量不减推出目标界限。`copyPrefix` 在这三个静态前提下证明终止、无异常、只读源数组和只写目标数组。它把两份入口快照、剩余区间和每一轮的真实写后快照联系起来。退出时源数组不变，[区间定理](array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)保证目标前缀逐项等于入口的源值，尾段仍为目标入口值。前缀可以为空，源和目标的容量可以不同。更换为[正向复制](../../tests/installed-toolchain/collections/array-list/ForwardBody.txt)也须满足同一后件。把赋值改成写入空槽即使保留所有证明语句，仍会在回边失败。
+扩容先检查两处存储分离、长度不超过旧容量，再由新容量不减推出目标界限。`copyPrefix` 以 `SizeRange(0,count).descending()` 倒序复制，在这三个静态前提下证明终止、无异常、只读源数组和只写目标数组。它把两份入口快照、剩余区间和每一轮的真实写后快照联系起来。退出时源数组不变，[区间定理](array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)保证目标前缀逐项等于入口的源值，尾段仍为目标入口值。前缀可以为空，源和目标的容量可以不同。更换为[正向复制](../../tests/installed-toolchain/collections/array-list/ForwardBody.txt)也须满足同一后件。把赋值改成写入空槽即使保留所有证明语句，仍会在回边失败。
 
 [按位置读取](array-list/stdlib/lym/collections/arraylist/Positions.lymx)的公开观察 `xs.at(i)` 只看逻辑区间。越界时为 `none`，有效的嵌套空值为 `some(none)`。`get(i)` 正常返回时，入口和出口的 `at(i)` 都等于 `some(result)`，且不写入。[`set(i,x)`](array-list/stdlib/lym/collections/arraylist/Replacement.lymx) 只允许写入口存储选中的数组，正常返回时有 `at(i) == some(x)`。两者都证明终止并在程序异常时保持序列。写入还在两种出口保持长度。客户 `setAndRead` 不导入数组模块，通过别名读回刚写的值。将后件换到[任意另一位置](../../tests/installed-toolchain/collections/array-list/RejectedPosition.lym)会被拒绝。
 
 整表规律显式使用 `listSize(contents) == length.toNat`。在此入口条件下，`readsElement` 给出序列下标处的元素，`writesElement` 给出 `replaced` 对整条序列的单点替换。`replacedSize` 和 `replacedAt` 分别说明长度和目标位置。一般下标规律通过对前缀长度归纳证明。上述别名读回的等式不需要这个附加条件。
 
-`snapshot()` 复制槽位，保留引用元素的身份。`view(xs,start,end)` 建立半开区间，每次使用都核对整个区间是否仍有效。扩容后视图读取当前数组，缩短可能使它失效，插入可能改变同一下标对应的元素。
+`snapshot()` 复制槽位，保留引用元素的身份。`view(xs,start,end)` 建立半开区间，每次使用都核对整个区间是否仍有效。只读操作可凭 `#modifies {}` 推出未写的观察保持不变。`view` 保留内容等式以提供入口数组的位置证据，`ArrayView.set` 显式证明其他位置在写入后保持不变。扩容后视图读取当前数组，缩短可能使它失效，插入可能改变同一下标对应的元素。
 
 `view` 保证返回的窗口引用原列表并保留两个端点。`length()` 成功时证明两端有序、末端不超过当前列表长度。访问权限沿只读的 `owner` 选择当前列表及入口数组。`get` 保持内容，`set` 给出对 `start + i` 的单点更新。客户 `overlap` 为任意元素类型证明从 `[0,3)` 的下标 2 写入后，在 `[2,5)` 的下标 0 成功读取就会得到该值。[声称下标 3 也被改写](../../tests/installed-toolchain/collections/array-list/RejectedWindow.lym)会被拒绝。
 
@@ -80,9 +80,9 @@ python3 tools/check_collections.py array-list
 
 ### 现场遍历
 
-`forEach` 和 `foldTotal` 进入循环时保存逻辑长度，使用一个 `Size` 游标。下降量 `minus(count.toNat,i.toNat)` 只供证明使用。两者不写入可变状态。[独立客户](array-list-client/src/app/Main.lym)的 `readThrough` 通过别名取得快照，再执行可能抛错的遍历，仅凭公开写范围即可证明两种出口都保持列表。先通过别名改写列表再调用只读方法，不能把调用时的内容当作更早的入口内容。见[正常返回反例](../../tests/installed-toolchain/collections/array-list/RejectedFrameAlias.lym)和[异常反例](../../tests/installed-toolchain/collections/array-list/RejectedFrameFailure.lym)。
+`forEach` 和 `foldTotal` 进入循环时各读一次逻辑长度和存储，用 `for (i in count.indices)` 遍历有效前缀。下降量 `minus(count.toNat,i.toNat)` 只供证明使用。两者不写入可变状态。[独立客户](array-list-client/src/app/Main.lym)的 `readThrough` 通过别名取得快照，再执行可能抛错的遍历，仅凭公开写范围即可证明两种出口都保持列表。带状态的访问与短路查询只写回调状态，客户仍可从写范围推出列表保持。原地变换和排序可改写槽位，客户分别验证了长度和存储保持。先通过别名改写列表再调用只读方法，不能把调用时的内容当作更早的入口内容。见[正常返回反例](../../tests/installed-toolchain/collections/array-list/RejectedFrameAlias.lym)和[异常反例](../../tests/installed-toolchain/collections/array-list/RejectedFrameFailure.lym)。
 
-[探针](../../tests/installed-toolchain/collections/array-list/Costs.java)分别统计这两种遍历执行的数组读取和 `BigInteger` 方法调用。游标比较与递增使用整数。每次 `get` 仍动态判定逻辑下标，调用两次 `valueOf`、一次 `add` 和一次 `compareTo`。每项最多四次调用是当前回归上限，允许后续消除判定。
+[探针](../../tests/installed-toolchain/collections/array-list/Costs.java)分别统计这两种遍历在发布物中执行的指令。两者各读取底层数组恰好 `n` 次，写入零次，游标使用整数，不调用 `BigInteger`。探针还检查 `NEW`、`Integer.valueOf` 和 `intValue` 的次数不随长度增长，宿主回调内部的分配另计。循环使用私有的 `readSlot`，它保留物理越界和空槽检查。公开的 `get` 仍须判定调用者给出的逻辑下标。
 
 `forEach` 允许回调抛出异常，要求它不访问可变状态。正常和异常出口都保持原长度和内容。[通过别名清空正在遍历的列表](../../tests/installed-toolchain/collections/array-list/RejectedReentry.lym)在绑定回调时失败。需要更宽权限时，`forEachGuarded` 显式选择运行时重入检查，清理路径会释放标记。
 

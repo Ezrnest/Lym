@@ -2,7 +2,7 @@
 
 [版本计划](README.md) · [可变索引与对象状态](dependent-state.md) · [函数契约与高阶组合](callable-contracts.md) · [TreeMap 核心验收](tree-map.md)
 
-本版还要求[简化已验证的循环、保持性条款和下标计算](array-list-optimization.md)。首轮选取 `forEach`、`foldTotal`、`copyPrefix` 和 `mapInPlaceWith`。
+[列表优化记录](array-list-optimization.md)说明 `forEach`、`foldTotal`、`copyPrefix`、`mapInPlaceWith` 等循环的迁移、保持性条款的推导和下标成本。
 
 验收从定长缓冲区开始，逐步增加存储替换、可变长度和未知回调。最终由标准库提供 `ArrayList<A>`。以下是独立客户的目标写法，示例中的断言均需由公开契约和库定理建立。
 
