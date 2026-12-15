@@ -149,6 +149,8 @@ def reject_invalid_law(name, compiler, directory, environment):
         reject_mutation(name, compiler, directory, environment, "Ranked.lymx",
                         "Shape.branch(true,unpack(l),x,unpack(m)),y,unpack(r))",
                         "Shape.branch(false,unpack(l),x,unpack(m)),y,unpack(r))", 1, "type mismatch")
+        reject_mutation(name, compiler, directory, environment, "Ranked.lymx",
+                        "plus(paid,pushes(r))", "paid", 1, "@rewrite pattern did not match the goal")
         reject_mutation(name, compiler, directory, environment, "TreeMap.lym",
                         "this.state = d.first", "this.state = this.state", 2, "#ensures")
 

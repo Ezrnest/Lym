@@ -83,6 +83,23 @@ internal theorem reserveMore(capacity: Size,minimum: Size,full: sizeLessEqual(mi
     @exact(Reserved.extend<capacity,minimum>(full))
 }
 
+// A caller can impose a quota without assuming an exact growth factor.
+public theorem reservationBound(c: Size,minimum: Size,after: Size,quota: Size,
+    step: Reserved<c,minimum,after>,room: natLeBool(c.toNat,quota.toNat) == true,
+    need: natLeBool(minimum.toNat,quota.toNat) == true,
+    twice: natLeBool(plus(c.toNat,c.toNat),quota.toNat) == true):
+    natLe(after.toNat,quota.toNat) by proof {
+    @destruct(c,Size(n))
+    @destruct(minimum,Size(m))
+    when (step) {
+        case Reserved.keep(fits) => { @exact(natLeBoolTrue(n,quota.toNat,room)) }
+        case Reserved.extend(full) => {
+            @exact(expansion(n,m).right.right(quota.toNat,natLeBoolTrue(m,quota.toNat,need),
+                natLeBoolTrue(plus(n,n),quota.toNat,twice)))
+        }
+    }
+}
+
 public ghost fun moveCharge(n: Size,c: Size): Nat #transparent = if (n + 1 <= c) 0 else n.toNat
 public ghost fun slotCharge(n: Size,c: Size,d: Size): Nat #transparent = if (n + 1 <= c) 0 else d.toNat
 

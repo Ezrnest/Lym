@@ -1,0 +1,12 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+import lym.math.nat.order.*
+
+// A request for three slots can install four when the current capacity is two.
+public fun uncheckedGrowth(xs: ArrayList<Nat>,minimum: Size,quota: Size): Unit
+    #requires static { room: natLe(xs.limit.toNat,quota.toNat) }
+    #requires static { needed: natLe(minimum.toNat,quota.toNat) }
+    #ensures { natLe(xs.limit.toNat,quota.toNat) } = xs.reserve(minimum)
+
+public fun main(): Unit = Unit.unit

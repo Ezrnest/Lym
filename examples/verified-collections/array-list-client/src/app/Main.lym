@@ -83,6 +83,72 @@ private fun measuredAdds(): List<List<Nat>> #nothrow = try {
     [[xs.size().toNat,xs.capacity().toNat]]
 } catch { case err: Exception => [[99]] }
 
+// An application quota is recoverable. Compute the request and its possible
+// doubling as natural numbers before materializing any new machine Size.
+private fun reserveExtra(xs: ArrayList<Nat>,extra: Size,quota: Size,denied: RuntimeException): Unit #terminating
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { xs.length == old(xs.length) }
+    #ensures { natLe(xs.limit.toNat,quota.toNat) }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.contents == old(xs.contents) }
+    #ensures throws { xs.allocation == old(xs.allocation) } {
+    val capacity = xs.capacity()
+    ghost val before = xs.limit
+    val known = check { capacity == before } by proof { @assumption() }
+    val needed = plus(xs.size().toNat,extra.toNat)
+    if (natLeBool(capacity.toNat,quota.toNat)) {
+        val room = check { natLeBool(capacity.toNat,quota.toNat) == true } by proof { @assumption() }
+        if (natLeBool(needed,capacity.toNat)) {
+            check { natLe(before.toNat,quota.toNat) } by proof {
+                @rewriteBack(known)
+                @exact(natLeBoolTrue(capacity.toNat,quota.toNat,room))
+            }
+            return
+        }
+        if (natLeBool(needed,quota.toNat)) {
+            if (natLeBool(plus(capacity.toNat,capacity.toNat),quota.toNat)) {
+                val fits = check { natLeBool(needed,quota.toNat) == true } by proof { @assumption() }
+                val twice = check { natLeBool(plus(capacity.toNat,capacity.toNat),quota.toNat) == true } by proof { @assumption() }
+                xs.reserve(Size(needed))
+                ghost val after = xs.limit
+                val edge = check { Reserved<before,Size(needed),after> } by proof { @assumption() }
+                val step = check { Reserved<capacity,Size(needed),after> } by proof {
+                    @rewrite(known) @exact(edge)
+                }
+                check { natLe(after.toNat,quota.toNat) } by proof {
+                    @exact(reservationBound(capacity,Size(needed),after,quota,step,room,fits,twice))
+                }
+                return
+            }
+        }
+    }
+    throw denied
+}
+
+private fun request(xs: ArrayList<Nat>,extra: Size,quota: Size): List<Nat> {
+    val denied = RuntimeException("quota")
+    val status: Nat = try {
+        reserveExtra(xs,extra,quota,denied)
+        1
+    } catch { case raised: RuntimeException => if (sameRef(raised,denied)) 0 else 2 }
+    return [status,xs.size().toNat,xs.capacity().toNat,xs.get(0)]
+}
+
+private fun quotas(): List<List<Nat>> #nothrow = try {
+    val xs = empty<Nat>()
+    xs.add(17)
+    // Exact fit, request beyond quota, exact doubling, doubling beyond
+    // quota despite a small request, direct growth, quota below capacity.
+    val fit = request(xs,0,1)
+    val rejected = request(xs,2,2)
+    val doubled = request(xs,1,2)
+    val tooLarge = request(xs,2,3)
+    val direct = request(xs,4,5)
+    val over = request(xs,0,4)
+    val room = request(xs,4,5);
+    [fit,rejected,doubled,tooLarge,direct,over,room]
+} catch { case raised: Exception => [[99]] }
+
 private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit #terminating
     #ensures { xs.contents == old(xs.contents) }
     #ensures { xs.length == old(xs.length) }
@@ -1147,4 +1213,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      visitLog(3),
      visitLog(2),
      visitLog(7),
-     visitLog(8)]
+     visitLog(8),
+     quotas()]
