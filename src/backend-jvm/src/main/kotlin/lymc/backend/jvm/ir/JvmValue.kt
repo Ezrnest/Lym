@@ -132,7 +132,8 @@ private fun IntrinsicType.acceptsJvmCarrier(type: JvmResultType): Boolean = when
     IntrinsicType.FLOAT64_TRUNCATED_INT -> type == float64TruncatedIntLayout.type
     IntrinsicType.FLOAT64_INTEGER_FAILURE -> type == float64IntegerFailureLayout.type
     is IntrinsicType.Pair -> type is JvmValueType.Product && type.fields.size == 2 &&
-        first.acceptsJvmCarrier(type.fields[0]) && second.acceptsJvmCarrier(type.fields[1])
+        (type.fields.all { it == JvmValueType.Erased } ||
+            first.acceptsJvmCarrier(type.fields[0]) && second.acceptsJvmCarrier(type.fields[1]))
     is IntrinsicType.Option -> {
         if (type !is JvmValueType.Variant || type.classifier != MirBuiltinScalars.optionClassifier ||
             type.constructors.size != 2) false
@@ -196,7 +197,11 @@ internal fun IntrinsicOperation.jvmResultCarrier(
         IntrinsicType.FLOAT64_TRUNCATED_INT -> source == MirBuiltinScalars.float64TruncatedIntType && layout == float64TruncatedIntLayout
         IntrinsicType.FLOAT64_INTEGER_FAILURE ->
             source == MirBuiltinScalars.float64IntegerFailureType && layout == float64IntegerFailureLayout
-        is IntrinsicType.Pair -> layout is JvmDataLayout.Product && result.usesCanonicalJvmScalars(layoutOf)
+        // A shared product stores both components as Object. Check their
+        // actual types before accepting the erased carrier for this operation.
+        is IntrinsicType.Pair -> layout is JvmDataLayout.Product && layout.fields.size == 2 &&
+            result.first.acceptsJvmCarrier(layout.fields[0]) && result.second.acceptsJvmCarrier(layout.fields[1]) &&
+            result.usesCanonicalJvmScalars(layoutOf)
         is IntrinsicType.Option, is IntrinsicType.Result -> layout is JvmDataLayout.Variant && result.usesCanonicalJvmScalars(layoutOf)
         else -> {
             val scalar = checkNotNull(result.scalarMirType)

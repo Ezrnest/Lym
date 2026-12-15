@@ -316,15 +316,21 @@ class JvmRecordLayoutTest {
         val application = GeneratedJvmApplication.generate(input)
         val verified = assertIs<CheckedJvmReturn>(application.checked)
         val plan = assertIs<JvmCommandResult.Record>(lowerJvmCommandResult(verified.input, verified.config))
-        val unadapted = JvmCommandResult.Record(plan.format, plan.fields.map { it.copy(recordRead = null) })
+        // A plan with the right physical carrier can still drop both checked reads.
+        val product = assertIs<JvmDataLayout.Product>(plan.layout)
+        val unadapted = JvmCommandResult.Record(JvmDataLayout.Product(product.type), plan.format, plan.fields)
         assertContains(assertFailsWith<IllegalArgumentException> {
             CheckedJvmCommandLine.verify(verified, unadapted)
-        }.message.orEmpty(), "changes the record field conversion")
-        val reversed = JvmCommandResult.Record(plan.format, plan.fields.reversed())
+        }.message.orEmpty(), "changes the checked record layout")
+        val altered = JvmCommandResult.Record(JvmDataLayout.EmptyRecord, plan.format, plan.fields)
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            CheckedJvmCommandLine.verify(verified, altered)
+        }.message.orEmpty(), "changes the checked record layout")
+        val reversed = JvmCommandResult.Record(plan.layout, plan.format, plan.fields.reversed())
         assertContains(assertFailsWith<IllegalArgumentException> {
             CheckedJvmCommandLine.verify(verified, reversed)
         }.message.orEmpty(), "changes the retained field order")
-        val wrongFormat = JvmCommandResult.Record(JvmCommandResult.RecordFormat.Constructor("Pair.intro"), plan.fields)
+        val wrongFormat = JvmCommandResult.Record(plan.layout, JvmCommandResult.RecordFormat.Constructor("Pair.intro"), plan.fields)
         assertContains(assertFailsWith<IllegalArgumentException> {
             CheckedJvmCommandLine.verify(verified, wrongFormat)
         }.message.orEmpty(), "changes the constructor format")

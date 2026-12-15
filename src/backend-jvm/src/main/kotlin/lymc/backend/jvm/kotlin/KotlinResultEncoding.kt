@@ -70,7 +70,7 @@ internal class KotlinResultEncoding(
                     JvmCommandResult.RecordFormat.Pair -> line(indent, "begin(\"${JvmCommandLineAbi.PAIR}\")")
                     is JvmCommandResult.RecordFormat.Constructor -> constructor(indent, format.name)
                 }
-                children(result.fields, value, indent)
+                children(result.fields, indent) { slot -> values.recordField(result.layout, value, slot) }
             }
             is JvmCommandResult.NativeArray -> {
                 val slot = nextArray++
@@ -92,12 +92,11 @@ internal class KotlinResultEncoding(
     }
 
     private fun children(
-        fields: List<JvmCommandResult.Field>, value: String, indent: String, self: JvmCommandResult.Variant? = null,
-        readField: (Int) -> String = { "$value.f$it" },
+        fields: List<JvmCommandResult.Field>, indent: String, self: JvmCommandResult.Variant? = null,
+        readField: (Int) -> String,
     ) {
         for (field in fields.asReversed()) {
-            val stored = field.slot?.let(readField) ?: value
-            val operand = field.recordRead?.let { values.adapt(stored, it) } ?: stored
+            val operand = readField(field.slot)
             line(indent, "later {")
             tokens(field.result, operand, "$indent    ", self)
             line(indent, "}")
@@ -116,7 +115,7 @@ internal class KotlinResultEncoding(
         for ((tag, case) in result.cases.withIndex()) {
             line("            ", "${values.variantCasePattern(result.type, tag)} -> {")
             constructor("                ", case.displayName)
-            children(case.fields, "value", "                ", result) { slot ->
+            children(case.fields, "                ", result) { slot ->
                 values.variantField("value", result.type.fieldProjection(tag, slot))
             }
             line("            ", "}")
@@ -149,7 +148,7 @@ internal class KotlinResultEncoding(
         line("            ", "$empty -> Unit")
         line("            ", "$cons -> {")
         line("                ", "later { $items(value.f${tail.slot}) }")
-        tokens(head.result, values.variantField("value", result.type.fieldProjection(list.cons, checkNotNull(head.slot))), "                ")
+        tokens(head.result, values.variantField("value", result.type.fieldProjection(list.cons, head.slot)), "                ")
         line("            ", "}")
         line("        ", "}")
         line("    ", "}")

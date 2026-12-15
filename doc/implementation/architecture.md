@@ -66,13 +66,15 @@
 
 [JVM 布局](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValue.kt) 区分标量、记录、变体、数组、函数等表示。[值适配](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/ir/JvmValueAdaptation.kt) 按签名处理泛型擦除、引用视图和函数参数及结果。独立库通过接口身份和 JVM ABI 绑定实际提供方。名义类在跨库传递时必须保持同一对象的身份和可见写入。
 
-若记录只保留一个普通字段且该字段的类型是泛型参数，记录沿用这个参数的运行表示。泛型入口接收擦除后的载荷，客户按实际类型做调用边界转换。`ghost` 字段和证明不占槽。即使载荷位于声明中间，读取仍按原字段位置核对。含多个保留字段的记录若直接存放类型参数，仍须有共享的存储方案。[跨库装入和取回](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt) · [错误的槽位与存储](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmRecordLayoutTest.kt)
+递归归纳族可以有固定的值参数。例如二叉树可以把一份序结构写进类型，空树和节点的存储都不必携带它。运行类型模板按原参数顺序记录数据类型的位置，固定的值没有类型槽。构造器里的直接递归字段仍指向本族，其他字段须有独立于该值的载体。若需计算某个值参数才能决定字段的类型，这条规则不能提供统一布局。[跨库递归数据](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmGenericDataTest.kt)
+
+若记录只保留一个普通字段且该字段的类型是泛型参数，记录沿用这个参数的运行表示。泛型入口接收擦除后的载荷，客户按实际类型做调用边界转换。`ghost` 字段和证明不占槽。即使载荷位于声明中间，读取仍按原字段位置核对。[跨库装入和取回](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt) · [错误的槽位与存储](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmRecordLayoutTest.kt)
+
+含多个保留字段的记录按构造器声明共享存储。例如 `List<Pair<A, B>>` 的每个键值对用两个对象槽，泛型提供方和具体客户共用这一布局。实例化后仍保留两个字段的实际类型，普通投影和命令行输出按同一规则取回。若 `Sort` 参数实例化为命题，先按声明位置删去相应的证明字段。`Pair<True, Nat>` 只保留自然数。例如，库返回 `List<Row<K,V>>` 时，客户按同一组槽位读取实际键和值。即使物理载体相同，丢失字段的读取转换也会被拒绝。核验器分别检查实际字段类型、存储方案和输出顺序。[泛型键值对](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmGenericDataTest.kt) · [除余结果核验](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmReturnTest.kt)
 
 若参数化记录的字段引用带共享布局的父记录，且仍含运行类型参数，外层也按构造器声明确定共享存储。例如 `Monoid<A>` 的运算存于父记录，单位元存于外层。泛型 JVM 入口在两处使用同一份类型实参。读取时依旧核对实例化后的字段类型，将单位元的物理存储单独改为某次调用的具体类型会被拒绝。 [跨库调用](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt) · [存储核验](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmRecordLayoutTest.kt)
 
 已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。生成可变索引存储时，如果同一基本块的上一条指令刚按下标生成一个装箱数组，且该数组在整个函数中只用于这次分配，可以直接转交其存储。生成端只追踪同一个类中直接返回该数组的静态调用链。分配端可以是本地复制指令，也可以是同一个类中仅以唯一参数为源执行该指令并直接返回结果的方法。带有额外操作、异常边、宿主桥接或结果适配的调用不适用。保留源数组、转换布局、导入未知实现或请求显式快照时仍需独立存储。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
-
-当多字段记录的保留字段直接使用抽象数据参数时，布局从声明取得共享存储模板。例如库返回 `List<Row<K,V>>`，其中 `Row<K: Type,V: Type>` 存储一个键和一个值，客户按同一组槽位读取实际键和值。单载荷记录仍可按载荷本身布局。可同时表示证明与数据的任意 `Sort` 参数不自动视为固定数据槽。
 
 普通调用和效果调用都从受检实参包取得名义实例的对应关系，包括 `Option<Cell<A>>` 中的 `Cell<A>`。调用指令在实参和结果中使用同一份替换。MIR 检查所属类、类型实参和作用域，擦除核验再与受检调用点逐一比对。异常边上的局部状态投影保留这份替换。
 

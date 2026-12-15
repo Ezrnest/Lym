@@ -20,7 +20,7 @@ internal sealed interface JvmCommandResult {
 
     data object UnitResult : JvmCommandResult
 
-    class Record(val format: RecordFormat, fields: List<Field>) : JvmCommandResult {
+    class Record(val layout: JvmDataLayout.Record, val format: RecordFormat, fields: List<Field>) : JvmCommandResult {
         val fields: List<Field> = java.util.List.copyOf(fields)
     }
 
@@ -42,9 +42,7 @@ internal sealed interface JvmCommandResult {
     data object Self : JvmCommandResult
     data class Peer(val classifier: String) : JvmCommandResult
 
-    /** A null slot means the record shares its single field's carrier. Even that
-     * carrier may need adapting from shared storage to its instantiated type. */
-    data class Field(val slot: Int?, val result: JvmCommandResult, val recordRead: JvmValueAdaptation? = null)
+    data class Field(val slot: Int, val result: JvmCommandResult)
 
     sealed interface RecordFormat {
         data object Pair : RecordFormat
