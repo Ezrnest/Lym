@@ -1,6 +1,7 @@
 package lymc.frontend.ast
 
 import java.math.BigInteger
+import lymc.frontend.Lexer
 import lymc.frontend.SourceOperatorSpec
 import lymc.frontend.SourceSpan
 import lymc.frontend.decimalMagnitude
@@ -534,7 +535,8 @@ sealed interface TypeAst {
         override val effects: Expr? = null,
     ) : TypeAst, CallableSpec
     /** An authored operator. Its operands may themselves contain binders or type applications. */
-    data class Operator(val left: TypeAst?, val op: String, val right: TypeAst, override val span: SourceSpan) : TypeAst
+    data class Operator(val left: TypeAst?, val op: String, val right: TypeAst, override val span: SourceSpan,
+        val postfix: Boolean = false) : TypeAst
     data class Equality(val left: TypeAst, val right: TypeAst, override val span: SourceSpan) : TypeAst
     data class Lambda(val params: List<Param>, val body: TypeAst, override val span: SourceSpan) : TypeAst
     data class Sort(val name: SortName, override val span: SourceSpan, val level: LevelAst? = null) : TypeAst
@@ -687,7 +689,7 @@ sealed interface Expr {
     data class Name(val value: String, override val span: SourceSpan, val resolution: SourceNameResolution? = null) : Expr
     data class Check(val proposition: Expr, val proof: ProofBlock?, override val span: SourceSpan) : Expr
     data class Hole(override val span: SourceSpan) : Expr
-    data class Unary(val op: String, val expr: Expr, override val span: SourceSpan) : Expr
+    data class Unary(val op: String, val expr: Expr, override val span: SourceSpan, val postfix: Boolean = false) : Expr
     data class Binary(val left: Expr, val op: String, val right: Expr, override val span: SourceSpan) : Expr
     data class Call(
         val callee: Expr, val args: List<Expr>, override val span: SourceSpan,
@@ -842,7 +844,10 @@ fun Expr.render(): String = when (this) {
     is Expr.Name -> value
     is Expr.Check -> "check { ${proposition.render()} }" + if (proof == null) "" else " by proof { ... }"
     is Expr.Hole -> "_"
-    is Expr.Unary -> "$op${expr.render()}"
+    is Expr.Unary -> {
+        val argument = if (expr is Expr.Binary || expr is Expr.Unary || expr is Expr.Range) "(${expr.render()})" else expr.render()
+        renderUnary(op, argument, postfix)
+    }
     is Expr.Binary -> "${left.render()} $op ${right.render()}"
     is Expr.Call -> "${callee.render()}(${renderCallArguments(args, argumentNames, Expr::render)})"
     is Expr.TypeApply -> buildString {
@@ -925,12 +930,12 @@ fun TypeAst.render(): String = when (this) {
         ensures.forEach { append(" #ensures { ").append(it.expr.render()).append(" }") }
         exceptional?.let { append(" #ensures throws { ").append(it.expr.render()).append(" }") }
     }
-    is TypeAst.Operator -> when (op) {
+    is TypeAst.Operator -> if (postfix) renderUnary(op, right.renderOperand(), true) else when (op) {
         "!", "¬" -> "Not<${right.render()}>"
         "&&", "∧" -> "And<${left?.render()}, ${right.render()}>"
         "||", "∨" -> "Or<${left?.render()}, ${right.render()}>"
         "↔" -> "Iff<${left?.render()}, ${right.render()}>"
-        else -> if (left == null) "$op${right.render()}" else "(${left.render()} $op ${right.render()})"
+        else -> if (left == null) renderUnary(op, right.renderOperand(), false) else "(${left.render()} $op ${right.render()})"
     }
     is TypeAst.Equality -> "${left.render()} == ${right.render()}"
     is TypeAst.Lambda -> "{ ${params.joinToString(", ") { "${it.name}: ${it.type.render()}" }} -> ${body.render()} }"
@@ -1038,3 +1043,12 @@ fun InductiveClassDecl.inferredParameterCount(): Int {
 
 fun InductiveClassDecl.inferredIndexCount(): Int =
     typeParams.size - inferredParameterCount()
+
+private fun renderUnary(op: String, argument: String, postfix: Boolean): String = when {
+    postfix -> "$argument$op"
+    Lexer.isIdentifier(op) -> "$op $argument"
+    else -> "$op$argument"
+}
+
+private fun TypeAst.renderOperand(): String =
+    if (this is TypeAst.Equality || this is TypeAst.Pi || this is TypeAst.Operator && left == null) "(${render()})" else render()

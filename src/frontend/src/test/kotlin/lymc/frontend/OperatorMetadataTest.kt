@@ -38,9 +38,25 @@ class OperatorMetadataTest {
         assertContains(Parser(Lexer(conflict).lex()).parseProgram().second.single().message, "conflicting operator syntax")
     }
 
+    @Test fun leadingAndTrailingPositionsAreDistinctAndInfixCannotCompeteWithPostfix() {
+        for (name in listOf("a", "函数", "join2")) {
+            assertNotNull(SourceOperators.customOperator(name, SourceOperatorFixity.INFIXL, 70))
+            assertNotNull(SourceOperators.customOperator(name, SourceOperatorFixity.PREFIX, 75))
+            assertEquals(null, SourceOperators.customOperator(name, SourceOperatorFixity.POSTFIX, 90))
+        }
+        val suffix = assertNotNull(SourceOperators.customOperator("!", SourceOperatorFixity.POSTFIX, 90))
+        assertEquals("!", SourceOperators.tokenForCanonicalName(suffix.canonicalName, 1))
+        assertEquals("not", SourceOperators.canonicalNameForToken("!", 1))
+        val tokens = Lexer(SourceFile("Clash.lymx", """
+            operator("~", postfix, 90) fun one(x: Nat): Nat = x
+            operator("~", infix, 70) fun two(x: Nat, y: Nat): Nat = x
+        """.trimIndent())).lex()
+        assertContains(Parser(tokens).parseProgram().second.single().message, "conflicting operator syntax")
+    }
+
     @Test fun structuralAndInvisibleSpellingsAreNotOperators() {
         for (name in listOf("", "=", "=>", "<-", "<>", ">>", "..<", "!=", "#", ":", "(", ",", ".", "?", "|", "//", "/*", "*/",
-            "a", "函数", "1", "x+", "☆ ☆", "★\u200B", "☆\uFE0F", "\uD800")) {
+            "if", "_", "using", "gives", "1", "x+", "☆ ☆", "★\u200B", "☆\uFE0F", "\uD800")) {
             val source = SourceFile("Bad.lymx", "operator(\"$name\", infixl, 67) fun bad(x: Nat, y: Nat): Nat = x")
             assertTrue(Parser(Lexer(source).lex()).parseProgram().second.isNotEmpty(), name)
         }

@@ -258,6 +258,9 @@ class Lexer(private val source: SourceFile) {
         // Keep |> and @@ intact during delimiter scans. Neither has a built-in operator binding.
         private val twoCharSymbols = setOf("==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<-", "|>", "@@")
 
+        internal fun isIdentifier(text: String): Boolean =
+            text.isNotEmpty() && isIdentifierStart(text.first()) && text.all(::isIdentifierPart) && text !in keywords
+
         private fun isIdentifierStart(c: Char): Boolean =
             c == '_' || c.isLetter()
 

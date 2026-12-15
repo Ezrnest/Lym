@@ -7,11 +7,12 @@ enum class SourceOperatorFixity {
     INFIX,
     INFIXL,
     INFIXR,
+    POSTFIX,
     ;
 
     val arity: Int
         get() = when (this) {
-            PREFIX -> 1
+            PREFIX, POSTFIX -> 1
             INFIX, INFIXL, INFIXR -> 2
         }
 
@@ -84,13 +85,13 @@ object SourceOperators {
         SourceOperatorMetadata("↔", "iff", 2, SourceOperatorFixity.INFIX, 20),
     )
 
-    private val byTokenAndArity = fixedOperators.associateBy { OperatorKey(it.token, it.arity) }
+    private val byPosition = fixedOperators.associateBy { it.position }
     private val byTokenFixityAndArity = fixedOperators.associateBy { OperatorFixityKey(it.token, it.fixity, it.arity) }
     private val byToken = fixedOperators.groupBy { it.token }
     val all: List<SourceOperatorMetadata> = fixedOperators
 
     fun forToken(token: String, arity: Int): SourceOperatorMetadata? =
-        byTokenAndArity[OperatorKey(token, arity)]
+        byPosition[OperatorPositionKey(token, prefix = arity == 1)]?.takeIf { it.arity == arity }
 
     fun forTokenAndFixity(token: String, fixity: SourceOperatorFixity): SourceOperatorMetadata? =
         byTokenFixityAndArity[OperatorFixityKey(token, fixity, fixity.arity)]
@@ -98,20 +99,37 @@ object SourceOperators {
     fun allowedFixities(token: String): Set<SourceOperatorFixity> =
         byToken[token].orEmpty().map { it.fixity }.toSet()
 
-    fun canonicalNameForToken(token: String, arity: Int): String? =
-        forToken(token, arity)?.canonicalName ?: customCanonicalName(token, arity)
+    fun canonicalNameForToken(token: String, arity: Int, postfix: Boolean = false): String? =
+        if (postfix) postfixName(token).takeIf { arity == 1 }
+        else forToken(token, arity)?.canonicalName ?: customCanonicalName(token, arity)
 
     fun tokenForCanonicalName(name: String, arity: Int): String? {
         if (arity !in 1..2) return null
         all.firstOrNull { it.arity == arity && it.canonicalName == name }?.let { return it.token }
-        val prefix = customCanonicalName("", arity)
+        val fixity = when {
+            arity == 2 -> SourceOperatorFixity.INFIX
+            name.startsWith(postfixName("")) -> SourceOperatorFixity.POSTFIX
+            else -> SourceOperatorFixity.PREFIX
+        }
+        val prefix = if (fixity == SourceOperatorFixity.POSTFIX) postfixName("") else customCanonicalName("", arity)
         if (!name.startsWith(prefix)) return null
-        return name.removePrefix(prefix).takeIf { it !in byToken && invalidCustomSymbol(it, arity) == null }
+        return name.removePrefix(prefix).takeIf { customOperator(it, fixity, 0) != null }
     }
 
+    private fun postfixName(token: String) = "operator/postfix/$token"
+
+    /** A prefix such as ! leaves its position after an operand available. */
+    private fun usesBuiltinSyntax(token: String, fixity: SourceOperatorFixity): Boolean =
+        token in byToken && (fixity != SourceOperatorFixity.POSTFIX || forToken(token, 2) != null)
+
     /** Delimiters, comment introducers and fixed syntax must stay visible to the lexer. */
-    private fun invalidCustomSymbol(token: String, arity: Int): String? {
-        if (token == "@") return if (arity == 2) null else "operator '@' is only available as an infix"
+    private fun invalidCustomSpelling(token: String, fixity: SourceOperatorFixity): String? {
+        if (Lexer.isIdentifier(token)) return when {
+            token == "_" || token == "using" || token == "gives" -> "operator '$token' is reserved for language syntax"
+            fixity == SourceOperatorFixity.POSTFIX -> "postfix operator '$token' requires a symbol"
+            else -> null
+        }
+        if (token == "@") return if (fixity.arity == 2) null else "operator '@' is only available as an infix"
         if (token == "|>" || token == "@@") return null
         if (token.isEmpty()) return "custom operator requires a nonempty symbol"
         if (token == "|" || token.contains("//") || token.contains("/*") || token.contains("*/")) {
@@ -134,8 +152,10 @@ object SourceOperators {
 
     /** Shared construction for file-local syntax and imported library metadata. */
     fun customOperator(token: String, fixity: SourceOperatorFixity, precedence: Int): SourceOperatorMetadata? {
-        if (token in byToken || invalidCustomSymbol(token, fixity.arity) != null || precedence !in 0 until Int.MAX_VALUE) return null
-        return SourceOperatorMetadata(token, customCanonicalName(token, fixity.arity), fixity.arity, fixity, precedence,
+        if (usesBuiltinSyntax(token, fixity) || invalidCustomSpelling(token, fixity) != null ||
+            precedence !in 0 until Int.MAX_VALUE) return null
+        val name = if (fixity == SourceOperatorFixity.POSTFIX) postfixName(token) else customCanonicalName(token, fixity.arity)
+        return SourceOperatorMetadata(token, name, fixity.arity, fixity, precedence,
             isBuiltin = false)
     }
 
@@ -165,9 +185,9 @@ object SourceOperators {
     ): List<SourceOperatorMetadata> {
         val local = declaredOperators(tokens)
         if (local.isEmpty() && importedOperators.isEmpty()) return fixedOperators
-        val visible = byTokenAndArity.toMutableMap()
+        val visible = byPosition.toMutableMap()
         fun register(metadata: SourceOperatorMetadata, span: SourceSpan?) {
-            val key = OperatorKey(metadata.token, metadata.arity)
+            val key = metadata.position
             val previous = visible.putIfAbsent(key, metadata)
             if (previous != null && previous != metadata) {
                 diagnostics.error("conflicting operator syntax for '${metadata.token}': " +
@@ -209,8 +229,7 @@ object SourceOperators {
     private fun metadataForDeclaredSpec(spec: SourceOperatorSpec, arity: Int): SourceOperatorMetadata? {
         if (spec.fixity == null) return forToken(spec.token, arity)?.takeIf { spec.precedence == null }
         if (spec.fixity.arity != arity) return null
-        val builtinFixities = allowedFixities(spec.token)
-        if (builtinFixities.isNotEmpty()) {
+        if (usesBuiltinSyntax(spec.token, spec.fixity)) {
             if (spec.precedence != null) return null
             return forTokenAndFixity(spec.token, spec.fixity)
         }
@@ -218,7 +237,8 @@ object SourceOperators {
     }
 
     private fun unsupportedSpecMessage(spec: SourceOperatorSpec, arity: Int): String {
-        if (spec.token !in byToken) invalidCustomSymbol(spec.token, arity)?.let { return it }
+        if (spec.token !in byToken) invalidCustomSpelling(spec.token, spec.fixity ?: SourceOperatorFixity.INFIX)
+            ?.let { return it }
         if (spec.fixity == null) {
             return if (allowedFixities(spec.token).isEmpty()) "custom operator '${spec.token}' must specify fixity and precedence"
                 else "built-in operator '${spec.token}' does not support arity $arity"
@@ -227,7 +247,7 @@ object SourceOperators {
             return "operator '${spec.token}' with ${spec.fixity.sourceName} expects ${spec.fixity.arity} value parameter(s), found $arity"
         }
         val builtinFixities = allowedFixities(spec.token)
-        if (builtinFixities.isNotEmpty()) {
+        if (usesBuiltinSyntax(spec.token, spec.fixity)) {
             if (spec.precedence != null) {
                 return "built-in operator '${spec.token}' must not specify precedence; use operator(\"${spec.token}\", ${spec.fixity.sourceName})"
             }
@@ -245,10 +265,11 @@ object SourceOperators {
         "operator/$arity/$token"
 }
 
-private data class OperatorKey(
-    val value: String,
-    val arity: Int,
-)
+// Infix and postfix compete for the same token following an operand.
+private data class OperatorPositionKey(val token: String, val prefix: Boolean)
+
+private val SourceOperatorMetadata.position: OperatorPositionKey
+    get() = OperatorPositionKey(token, fixity == SourceOperatorFixity.PREFIX)
 
 private data class OperatorFixityKey(
     val value: String,
