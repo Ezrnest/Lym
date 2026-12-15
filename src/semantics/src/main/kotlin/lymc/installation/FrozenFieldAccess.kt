@@ -21,6 +21,7 @@ import lymc.sir.SirAccessBound
 import lymc.sir.SirAccessPath
 import lymc.sir.SirAccessSelector
 import lymc.sir.SirDeclaredAccess
+import lymc.sir.SirEffectTerminator
 import lymc.sir.SirHeapReceiver
 
 private val workerDataAccess = LName("lym.program.semantics.WorkerDataAccess")
@@ -115,6 +116,7 @@ internal class LinkedAccessBoundary(
     selectors: List<LymTerm>,
     private val reads: LymTerm,
     private val writes: LymTerm,
+    val allocatedResult: LymTerm?,
     private val entryPre: (CoreLevel, Map<Int, CoreLevel>) -> LymTerm,
 ) {
     val selectors: List<LymTerm> = java.util.List.copyOf(selectors)
@@ -134,11 +136,14 @@ internal class LinkedAccessBoundary(
         val actualReads = reads.instantiateLevels(levels).instantiateArguments(values)
         val actualWrites = if (writes === reads) actualReads else writes.instantiateLevels(levels).instantiateArguments(values)
         return AccessBoundaryTerms(actualReads, actualWrites,
-            entryPre(universe, levels).instantiateArguments(values))
+            entryPre(universe, levels).instantiateArguments(values),
+            allocatedResult?.instantiateLevels(levels)?.instantiateArguments(typeArguments + arguments))
     }
 }
 
-internal data class AccessBoundaryTerms(val reads: LymTerm, val writes: LymTerm, val pre: LymTerm)
+internal data class AccessBoundaryTerms(
+    val reads: LymTerm, val writes: LymTerm, val pre: LymTerm, val allocatedResult: LymTerm? = null,
+)
 
 /** Move the actual operands to a successor scope without duplicating a shared access range. */
 internal inline fun List<LymTerm>.mapAccessOperands(transform: (LymTerm) -> LymTerm): List<LymTerm> {
@@ -146,6 +151,15 @@ internal inline fun List<LymTerm>.mapAccessOperands(transform: (LymTerm) -> LymT
     val readRange = transform(reads)
     val writeRange = if (writes === reads) readRange else transform(writes)
     return listOf(transform(system), transform(error), transform(result), readRange, writeRange)
+}
+
+/** The address is scoped under the actual allocation reply. */
+internal fun List<LymTerm>.withAllocatedReply(address: LymTerm): List<LymTerm> {
+    val (system, error, result, reads, writes) = this
+    fun includeReply(grant: LymTerm) = applyConstant(includeFrozenReceiver, emptyList(),
+        listOf(system.weaken(1), address, grant.weaken(1)))
+    val allowed = includeReply(reads)
+    return listOf(system.weaken(1), error.weaken(1), result.weaken(1), allowed, if (writes === reads) allowed else includeReply(writes))
 }
 
 /** Checked field identities and predicates over the world, source arguments and entry observations. */
@@ -221,6 +235,7 @@ internal fun checkedAccessPolicy(
     typeParameters: List<CoreBinding> = emptyList(),
     indexedAt: (CoreContext, LymTerm) -> lymc.sir.IndexedObjectOperand? = { _, _ -> null },
     receiverAddressAt: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
+    constructorResult: LymTerm? = null,
     recordAccessor: (LName) -> RecordFieldBinding? = { null },
     resolve: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand,
 ): CheckedAccessPolicy {
@@ -347,7 +362,10 @@ internal fun checkedAccessPolicy(
     val premises = observationPremises(observations.map(Observation::fact))
     val reads = allowed(readPlaces)
     val writes = if (readPlaces == writePlaces) reads else allowed(writePlaces)
-    val boundary = LinkedAccessBoundary(prefixes.map { it.path.field.type }, reads, writes) { universe, levels ->
+    val allocatedResult = constructorResult?.let {
+        receiverAddressAt(scope, it) ?: throw CoreKernelException("a constructor needs its nominal result address")
+    }
+    val boundary = LinkedAccessBoundary(prefixes.map { it.path.field.type }, reads, writes, allocatedResult) { universe, levels ->
         val facts = if (universe == workUniverse && levels.isEmpty()) premises else
             observationPremises(observations(universe, levels).map(Observation::fact))
         LymTerm.Lam("entryHeap", applyConstant(heap, listOf(universe), listOf(world)), facts.first())
@@ -371,6 +389,7 @@ internal fun checkedAccessPolicy(
             }
         }.distinct()
     val addressTerms = buildSet {
+        allocatedResult?.let(::add)
         for (place in readPlaces.orEmpty() + writePlaces.orEmpty()) {
             if (place.projection !is AccessProjection.Field) add(place.address)
             place.projectedReceiver?.let(::add)
@@ -396,7 +415,18 @@ internal fun fieldAccessGoal(
     if (sir.measure != null && body.recursiveSlots.isNotEmpty()) {
         return measuredFieldAccessGoal(kernel, pathContext, linkedWorkers, policy, accessor)
     }
-    val linked = if (body.registeredCalls.isEmpty() && body.factorySlots.isEmpty() &&
+    // A constructor alone, or a worker accessing only its original
+    // parameters, can use the stricter portable bound. A local receiver
+    // may use the grant from an allocation in this worker.
+    val requests = body.requests.keys
+    val needsEntryHeap = requests.any { it is SirEffectTerminator.AllocateObject } && requests.any {
+        when (it) {
+            is SirEffectTerminator.AllocateObject -> false
+            is SirEffectTerminator.FieldRequest -> it.receiver.index >= bodyContext.size
+            is SirEffectTerminator.IndexedRequest -> it.receiver.index >= bodyContext.size
+        }
+    }
+    val linked = if (!needsEntryHeap && body.registeredCalls.isEmpty() && body.factorySlots.isEmpty() &&
         body.callbackAdapterSlots.isEmpty() && callbackPolicies.isEmpty()) null else
         LinkedFieldAccess.prepare(pathContext, linkedWorkers, accessor, callbackPolicies = callbackPolicies)
     val context = linked?.context ?: pathContext
@@ -801,8 +831,18 @@ internal fun proveFrozenAccess(
                 after = HeapFacts(post, listOf(ObservedFieldValue(type, receiver, key, written, witness))).underReply()
             }
         }
-        val tail = prove(context.extend("reply", replyType), operands.mapAccessOperands { it.weaken(1) },
-            code.afterRequest(step, bound(0), addedBinders = 1), after)
+        val inner = context.extend("reply", replyType)
+        val rest = code.afterRequest(step, bound(0), addedBinders = 1)
+        if (linked != null && allocation != null) {
+            // Only a checked allocation reply, never an arbitrary call with empty writes,
+            // can extend the continuation's grants. The rule discharges them on exit.
+            val extended = operands.withAllocatedReply(allocation.replyAddress.body)
+            val tail = prove(inner, extended, rest, after)
+            return applyConstant(linkedWorkerAllocationAccess, rank, parameters + listOf(allocation.cellType,
+                allocation.origin, allocation.value, next, reads, writes, pre, LymTerm.Lam(replyType, after.required),
+                edge, LymTerm.Lam(replyType, tail)))
+        }
+        val tail = prove(inner, operands.mapAccessOperands { it.weaken(1) }, rest, after)
         return applyConstant(if (linked == null) workerRequestReplyAccess else linkedWorkerRequestReplyAccess, rank,
             parameters + listOf(replyType, operation, next, reads, writes, pre,
                 LymTerm.Lam(replyType, after.required), allowed, edge, LymTerm.Lam(replyType, tail)))

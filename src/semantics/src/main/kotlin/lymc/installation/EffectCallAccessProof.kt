@@ -32,7 +32,7 @@ internal val callSiteAccessReferences = setOf(
     linkedWorkerDataAccessFrom,
     includeFrozenPlace, extendFrozenPlace, emptyFrozenPlaces, heap, placeAddress,
     nominalFieldHolds, nominalFieldView, conjunction, conjunction.child("intro"), truth.name, trueIntro.name, falseProposition.name,
-) + frozenSlotAccessReferences + frozenReceiverAccessReferences
+) + frozenSlotAccessReferences + frozenReceiverAccessReferences + allocationAccessReferences
 
 /** A caller requests the callee's published access policy for this registered handle. */
 internal fun linkedInvocationAccessType(
@@ -55,11 +55,8 @@ internal class LinkedInvocationAccess(
     fun context(scope: CoreContext): CoreContext = domains.fold(scope) { at, type -> at.extend(null, type) }
     val parameters: List<LymTerm> get() = listOf(call.system, call.error, result, call.table, call.base)
 
-    fun proposition(): LymTerm {
-        val access = applyConstant(linkedWorkerDataAccessFrom, call.rank,
-            parameters + listOf(terms.reads, terms.writes, call.invoke(packet), terms.pre))
-        return domains.foldRight(access, LymTerm::Pi)
-    }
+    val claims get() = invocationAccessClaims(call, result, packet, terms)
+    fun proposition(): LymTerm = domains.foldRight(claims.type, LymTerm::Pi)
 
     fun close(proof: LymTerm): LymTerm = domains.foldRight(proof, LymTerm::Lam)
 }

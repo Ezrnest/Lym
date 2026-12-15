@@ -38,8 +38,10 @@ internal fun checkEffectLinkAccess(image: EffectDispatchImage, body: EffectLinkB
     val terms = boundary.at(rank.single(), image.system, entry.arguments.take(image.entry.sir.arguments.parameterTypes.size), frozen)
     val required = LymTerm.App(terms.pre, entry.heapAt(context))
     val facts = context.extend("entryFacts", required)
-    val reads = terms.reads.weaken(1)
-    val writes = terms.writes.weaken(1)
+    fun onEntry(grant: LymTerm) = apply(callable.child("entryPlaces"),
+        listOf(image.system, entry.heapAt(facts), grant.weaken(1)))
+    val reads = onEntry(terms.reads)
+    val writes = onEntry(terms.writes)
     val linked = entry.linkedAt(facts)
     val result = entry.resultAt(facts)
     val cursor = apply(semantics.child("entryCursor"), image.ambient + listOf(result, linked, entry.beforeAt(facts)))

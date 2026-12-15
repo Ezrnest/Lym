@@ -15,6 +15,7 @@ import lymc.sir.SirEffectTerminator
 internal val linkedWorkerExistingAccess = LName("lym.program.semantics.callable.linkedWorkerExistingAccess")
 internal val linkedWorkerDoneBindAccess = LName("lym.program.semantics.callable.linkedWorkerDoneBindAccess")
 internal val linkedWorkerObservedReadAccess = LName("lym.program.semantics.callable.linkedWorkerObservedReadAccess")
+internal val linkedWorkerAllocationAccess = LName("lym.program.semantics.callable.linkedWorkerAllocationAccess")
 internal val linkedWorkerRequestReplyAccess = LName("lym.program.semantics.callable.linkedWorkerRequestReplyAccess")
 private val linkedWorkerBindAccess = LName("lym.program.semantics.callable.linkedWorkerBindAccess")
 private val linkedWorkerBindAccessWithPost = LName("lym.program.semantics.callable.linkedWorkerBindAccessWithPost")
@@ -32,7 +33,7 @@ internal val callbackFieldAccessReferences = linkedFactoryReferences + setOf(
 
 internal val linkedCallAccessReferences = setOf(
     linkedWorkerExistingAccess, linkedWorkerDoneBindAccess, linkedWorkerObservedReadAccess,
-    linkedWorkerRequestReplyAccess, linkedWorkerBindAccess, linkedWorkerBindAccessWithPost,
+    linkedWorkerRequestReplyAccess, linkedWorkerAllocationAccess, linkedWorkerBindAccess, linkedWorkerBindAccessWithPost,
 ) + linkedCallReferences
 internal val boundFieldAccessReferences = linkedFactoryReferences + setOf(
     linkedWorkerBindFactoryAccess, linkedWorkerAccessAfterGrowth, linkedWorkerInvokeAccess, linkedWorkerCallAccess,
@@ -72,7 +73,9 @@ internal class LinkedAccessApplications(
         val reference = call.reference
         val law = (actuals.workerOperands + frozen).fold(accessAt(scope, call) ?: return null, LymTerm::App)
         if (call.callee.callbackPolicies.isEmpty()) {
-            return advanceAccess(scope, reference.system, reference.error, reply, reference.invoke(call.argument), terms, law)
+            val access = if (terms.allocatedResult == null) law else
+                invocationAccessClaims(reference, reply, call.argument, terms).member(law, 0)
+            return advanceAccess(scope, reference.system, reference.error, reply, reference.invoke(call.argument), terms, access)
         }
         return callbackEvidence(kernel, scope, call, actuals)?.fold(law, LymTerm::App)
     }
@@ -173,6 +176,7 @@ internal class LinkedFieldAccess private constructor(
         val method = bind.invocation as? EffectProofInvocation.Bound
         val selected = method?.let { registry.invocation(scope, system, error, it, FactoryWorkerGuarantee.ACCESS) }
         val invocation = bind.invocation
+        var freshReply: LymTerm? = null
         val child = if (invocation is EffectProofInvocation.Callback && invocation.parameter == null) {
             val receipt = registry.selectedCallback(scope, invocation)
                 ?: throw CoreKernelException("callback invocation needs its bound worker's #reads/#modifies evidence")
@@ -228,6 +232,16 @@ internal class LinkedFieldAccess private constructor(
             }
             instantiateCallAccess(kernel, scope, system, call.callee, actuals.values, actuals.generics,
                 call.reference.instance.universeArguments, registry.universe, heapFacts, reads, writes, facts) { frozen, terms ->
+                val address = terms.allocatedResult
+                if (address != null) {
+                    val reference = call.reference
+                    val claims = invocationAccessClaims(reference, reply, call.argument, terms)
+                    val bound = claims.member(actuals.workerOperands.fold(call.law, LymTerm::App), 1)
+                    freshReply = registry.advanceFromEntry(scope, bound) { before, after, growth, prior ->
+                        applyConstant(freshReplyAfterGrowth, rank, listOf(system, error, reply, table, before, after,
+                            computation, address, prior, growth))
+                    }
+                }
                 registeredAccess(kernel, scope, call, actuals, frozen, reply, terms)
             }
         }
@@ -253,6 +267,16 @@ internal class LinkedFieldAccess private constructor(
         val post = returned?.let { LinkedAccessPost(heapFacts, it) }
         val bindParameters = parameters + listOf(reply, computation, childReads, childWrites, reads, writes,
             callerPre, childPre, next)
+        val address = child.terms.allocatedResult
+        if (address != null) {
+            val after = post?.reached ?: HeapFacts.none(system, registry.universe).underReply()
+            val frame = post?.proof ?: applyConstant(linkedWorkerTrivialReplyPost, rank, callParameters + listOf(computation, callerPre))
+            val inner = scope.extend("reply", reply)
+            val grants = operands.withAllocatedReply(LymTerm.App(address.weaken(1), bound(0)))
+            val tail = LymTerm.Lam(reply, proveTail(inner, grants, code.resume(next, bound(0), addedBinders = 1), after, this))
+            return applyConstant(linkedWorkerBindFreshAccess, rank, bindParameters +
+                listOf(address, LymTerm.Lam(reply, after.required), law) + ready + listOf(checkNotNull(freshReply), frame, tail))
+        }
         return bindWithAccess(bindParameters, reply, listOf(law) + ready, continuation(post?.reached), post)
     }
 

@@ -11,12 +11,6 @@ import lym.program.semantics.*
 
 universe h
 
-public ghost fun addressObject<S: Type>(place: PlaceAddress<S>): Nat #transparent = when (place) {
-    case PlaceAddress.whole(id) => id
-    case PlaceAddress.field(id,_,_) => id
-    case PlaceAddress.slot(parent,_) => addressObject(parent)
-}
-
 public ghost fun outsideAddress<S: Type>(id: Nat,p: PlaceAddress<S>): Prop #transparent = Not<id == addressObject(p)>
 
 public type WritesOutsideObject(S: Type,id: Nat,writes: PlaceAddress<S> -> Prop) =
@@ -159,9 +153,23 @@ public ghost fun addNominalExitFrame<S: Type,E: Type,X: Type h,table: List<Publi
     outcome: Exit<E,X>,after: EntryState<S,E,table>): Prop #transparent =
     And<post(outcome,after),partHolds(r,field,saved,after.heap)>
 
+private theorem awayFromEntry<S: Type>(b: Heap.{h}<S>,id: Nat,writes: PlaceAddress<S> -> Prop,
+    away: WritesOutsideObject<S,id,writes>,exists: allocatedNumber(b,id)):
+    WritesOutsideObject<S,id,entryPlaces(b,writes)> by proof {
+    @intro(place) @intro(ok) @intro(equal)
+    @exact(away(place,ok(transport({ n: Nat -> allocatedNumber(b,n) },id,addressObject(place),equal,exists)))(equal))
+}
+
+private theorem storedPartAway<S: Type,W: Type h,P: Type h>(b: Heap.{h}<S>,r: Ref<S,W>,field: Projection<W,P>,value: P,
+    writes: PlaceAddress<S> -> Prop,away: WritesOutsideObject<S,r.id,writes>,held: partHolds(r,field,value,b)):
+    WritesOutsideObject<S,r.id,entryPlaces(b,writes)> by proof {
+    @destruct(held, Exists(at,_))
+    @exact(awayFromEntry(b,r.id,writes,away,storeLocationNumberInBounds<Type h,b.world.entries,r.id,W>(at.location)))
+}
+
 public theorem addCompletedNominalFrame<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,W: Type h,P: Type h>(
     p: Computation<S,E,X>,before: EntryState<S,E,table>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
-    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),reads,writes,start(p,before)>,
+    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),entryPlaces(before.heap,reads),entryPlaces(before.heap,writes),start(p,before)>,
     r: Ref<S,W>,field: Projection<W,P>,saved: P,held: partHolds(r,field,saved,before.heap),
     away: WritesOutsideObject<S,r.id,writes>,post: Exit<E,X> -> EntryState<S,E,table> -> Prop,
     completed: CompletionPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,post)):
@@ -169,12 +177,13 @@ public theorem addCompletedNominalFrame<S: Type,E: Type,X: Type h,table: List<Pu
         addNominalExitFrame<S,E,X,table,W,P>(post,r,field,saved)) by proof {
     @destruct(completed,Exists(run,known))
     @exact(Exists(run,And(known,
-        returnedPart<S,E,X,table,p,before,reads,writes,run.outcome,run.after,W,P,r,field,saved>(checked,run.evidence,away,held))))
+        returnedPart<S,E,X,table,p,before,entryPlaces(before.heap,reads),entryPlaces(before.heap,writes),run.outcome,run.after,W,P,r,field,saved>(
+            checked,run.evidence,storedPartAway(before.heap,r,field,saved,writes,away,held),held))))
 }
 
 public theorem addReachedNominalFrame<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,W: Type h,P: Type h>(
     p: Computation<S,E,X>,before: EntryState<S,E,table>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
-    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),reads,writes,start(p,before)>,
+    checked: EntryDataBound<S,E,X,linkEntry<S,E,X>(table,p),entryPlaces(before.heap,reads),entryPlaces(before.heap,writes),start(p,before)>,
     r: Ref<S,W>,field: Projection<W,P>,saved: P,held: partHolds(r,field,saved,before.heap),
     away: WritesOutsideObject<S,r.id,writes>,post: Exit<E,X> -> EntryState<S,E,table> -> Prop,
     exits: ExitPost<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState<S,E,table>,entryMachine<S,E>(table),X,p,before,post>):
@@ -182,7 +191,8 @@ public theorem addReachedNominalFrame<S: Type,E: Type,X: Type h,table: List<Publ
         addNominalExitFrame<S,E,X,table,W,P>(post,r,field,saved)> by proof {
     @intro(outcome) @intro(after) @intro(actual)
     @exact(And(exits(outcome,after,actual),
-        returnedPart<S,E,X,table,p,before,reads,writes,outcome,after,W,P,r,field,saved>(checked,actual,away,held)))
+        returnedPart<S,E,X,table,p,before,entryPlaces(before.heap,reads),entryPlaces(before.heap,writes),outcome,after,W,P,r,field,saved>(
+            checked,actual,storedPartAway(before.heap,r,field,saved,writes,away,held),held)))
 }
 
 public theorem linkedWorkerObservedFieldAtExit<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
@@ -194,8 +204,10 @@ public theorem linkedWorkerObservedFieldAtExit<S: Type,E: Type,X: Type h,table: 
     LinkedWorkerAtExit<S,E,X,table,base,p,pre,V,select,
         { _: V,b: Heap.{h}<S> -> nominalFieldHolds(b,id,nominalFieldView<P>(key),key,saved) }> by proof {
     @intro(at) @intro(grew) @intro(prior) @intro(v) @intro(end) @intro(actual)
-    @exact(returnedField<S,E,X,table,p,at,reads,writes,select(v),end,P,id,key,saved>(
-        first(at,grew,ready(at.heap,prior)),actual,away,observed(at.heap,prior)))
+    @destruct(observed(at.heap,prior), Exists(position,_))
+    @exact(returnedField<S,E,X,table,p,at,entryPlaces(at.heap,reads),entryPlaces(at.heap,writes),select(v),end,P,id,key,saved>(
+        first(at,grew,ready(at.heap,prior)),actual,awayFromEntry(at.heap,id,writes,away,
+            locatedNumber<S,at.heap,id,nominalFieldView<P>(key),key>(position)),observed(at.heap,prior)))
 }
 
 public theorem linkedWorkerReturnedField<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,

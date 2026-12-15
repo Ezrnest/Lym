@@ -49,7 +49,7 @@ public theorem linkedNativeClosureFactoryBindAccess<S: Type,E: Type,F: Type,R: T
                             checkedWorkerDataAccess<S,E,Handle,reads,writes,pack(f)>(True.intro))) })
             val required = { ex: Exit.{max(max(a,b),h)}<E,Handle>,at: St ->
                 valueExit.{max(max(a,b),h)}<E,Handle>({ wrapped: Handle ->
-                    EntryDataBound<S,E,R,linkEntry<S,E,R>(table,next(wrapped)),reads,writes,start(next(wrapped),at)> },
+                    EntryDataBound<S,E,R,linkEntry<S,E,R>(table,next(wrapped)),entryPlaces(at.heap,reads),entryPlaces(at.heap,writes),start(next(wrapped),at)> },
                     { _: E -> True },ex) }
             val proof = linkedWorkerBindAccessFromReply<S,E,R,table,base,Handle,decoded,reads,writes,reads,writes,pre,pre,next>(
                 access,{ _,prior -> prior },{ _,yes -> yes },{ _,yes -> yes },

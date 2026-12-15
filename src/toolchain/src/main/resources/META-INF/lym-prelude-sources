@@ -246,9 +246,12 @@ lym/program/heap/VirtualActivationCompletion.lymx
 lym/program/semantics/EntryRunTransport.lymx
 lym/program/semantics/RegisteredCellFrames.lymx
 lym/program/semantics/WorkerHeapPost.lymx
+lym/program/semantics/AllocatedNumber.lymx
+lym/program/semantics/callable/EntryPlaces.lymx
 lym/program/semantics/callable/LinkedWorkerAccess.lymx
 lym/program/semantics/callable/LinkedWorkerRequests.lymx
 lym/program/semantics/callable/ReturnedObjectFrame.lymx
+lym/program/semantics/callable/LinkedAllocationAccess.lymx
 lym/program/semantics/ValueConditions.lymx
 lym/program/semantics/EntryValuePost.lymx
 lym/program/semantics/SourceWorkerExecution.lymx
@@ -281,7 +284,6 @@ lym/program/semantics/callable/FreshSwap.lymx
 lym/proof/plan/Basic.lymx
 lym/program/computation/VirtualSlotKey.lymx
 lym/program/iteration/FiniteTraversal.lymx
-lym/program/semantics/AllocatedNumber.lymx
 lym/program/semantics/AllowedValueExits.lymx
 lym/program/semantics/CallContinuation.lymx
 lym/program/semantics/CheckedWorkerContinuations.lymx

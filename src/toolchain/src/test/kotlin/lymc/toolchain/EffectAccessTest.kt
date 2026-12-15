@@ -474,6 +474,60 @@ class EffectAccessTest {
         assertContains(error.message.orEmpty(), "cannot prove the requested read/write permission")
     }
 
+    @Test fun onlyAnActualAllocationCanExtendTheCallersPermissions() {
+        val program = """
+            package api
+
+            public class Box(private var value: Nat, private var copy: Nat) {
+                public #invariant aligned { this.value == this.copy }
+                public ghost val current: Nat = this.value
+                public fun put(v: Nat): Unit #reads {} #modifies {this} #nothrow { this.value = v; this.copy = v }
+            }
+            public fun reuse(src: Box): Box #reads {} #modifies {} #nothrow { return src }
+
+            public fun create(src: Box, x: Nat): Box #reads {} #modifies {} #nothrow {
+                val dst = Box(x,x)
+                dst.put(7)
+                return dst
+            }
+
+            public class Slot(var n: Nat)
+            public fun update(dst: Slot): Unit #reads {dst.n} #modifies {dst.n} { dst.n = Nat.Succ(dst.n) }
+            public fun simple(src: Slot): Slot #reads {} #modifies {} {
+                val slot = Slot(7)
+                slot.n = Nat.Succ(slot.n)
+                return slot
+            }
+            public fun direct(src: Slot): Slot #reads {} #modifies {} {
+                val slot = Slot(7)
+                update(slot)
+                return slot
+            }
+        """.trimIndent()
+        val source = file("provider/api/Box.lym", program)
+        fun checkSource() = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        val checked = checkSource()
+        for (name in listOf("create", "direct", "simple")) {
+            val entry = checked.selectExport("api.$name")
+            val access = entry.owner.linkedEffectAccessOf(entry.name)
+            assertTrue(access.axioms.isEmpty())
+            assertContains(termDependencies(access.proposition, null), preludeName("lym.program.semantics.callable.entryPlaces"))
+            if (name == "create") {
+                assertContains(termDependencies(access.proof, null), preludeName("lym.program.semantics.callable.linkedInvokeFreshReply"))
+            }
+        }
+        for (bad in listOf(
+            program.replace("dst.put(7)", "src.put(7)"),
+            program.replace("val dst = Box(x,x)", "val dst = reuse(src)"),
+            program.replace("update(slot)", "update(src)"),
+            program.replace("slot.n = Nat.Succ(slot.n)", "slot.n = Nat.Succ(src.n)"),
+        )) {
+            source.writeText(bad)
+            val failure = assertFailsWith<LogicDiagnostic> { checkSource() }
+            assertContains(failure.message.orEmpty(), "could not establish #reads/#modifies")
+        }
+    }
+
     @Test fun allocatingAnObjectWithVirtualSlotsUsesTheOrdinaryAccessRules() {
         val program = """
             package api

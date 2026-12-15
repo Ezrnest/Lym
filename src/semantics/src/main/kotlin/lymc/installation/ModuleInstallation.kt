@@ -221,6 +221,7 @@ internal sealed interface CheckedEffectAccess {
         override val theorem: LName, override val policy: CheckedAccessPolicy, val linked: LinkedWorkerRequirements?,
         override val virtualAdmissions: List<PublishedVirtualAccessAdmission>,
         override val callbackPolicies: Map<Int, CheckedAccessPolicy>,
+        val allocation: ConstructorAllocation?,
     ) : CheckedEffectAccess
 
     data class Group(
@@ -1949,6 +1950,7 @@ class InstallationTransaction internal constructor(
             fun accessPolicyFor(parameters: List<LymTerm>, access: SirDeclaredAccess) =
                 checkedAccessPolicy(kernel, parameters, access,
                     typeParameters = source.arguments.typeParameters,
+                    constructorResult = source.returnType.takeIf { constructorOwner != null },
                     indexedAt = ::observedIndexedObject, recordAccessor = observationLayouts.recordAccessor,
                     receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = false) },
                     resolve = { context, field, type ->
@@ -4686,6 +4688,7 @@ class InstallationTransaction internal constructor(
             val owner = memberOwner.takeUnless { exported }
             return checkedAccessPolicy(kernel, parameters, access, workUniverse = body.workUniverse,
                 typeParameters = sir.arguments.typeParameters, indexedAt = ::observedIndexedObject, recordAccessor = ::findRecordAccessor,
+                constructorResult = source.returnType.takeIf { constructorOwner != null },
                 receiverAddressAt = { context, type -> findNominalAddress(context, type, checkVisibility = true) }) { context, identity, type ->
                 findObservedField(context, identity, type, owner) ?: throw CoreKernelException(
                     "no checked field '${identity.owner}.${identity.spelling}' in field contract")
@@ -5502,7 +5505,7 @@ class InstallationTransaction internal constructor(
             }
             val linkedAccess = linked?.let { CertifiedLinkedAccess(name, it.calls, goal.context, goal.proposition, references) }
             EffectAccessCertificate(certificate, CheckedEffectAccess.Worker(name, policy, linked?.requirements, goal.virtualAdmissions,
-                callbackPolicies), linkedAccess)
+                callbackPolicies, ConstructorAllocation.from(linkedWorkers, policy)), linkedAccess)
         } catch (failure: CoreKernelException) {
             throw CoreKernelException("program '${sir.name}' could not establish #reads/#modifies: ${failure.message}").also {
                 it.initCause(failure)

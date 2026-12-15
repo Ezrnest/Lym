@@ -186,7 +186,7 @@ public theorem installedBoundBatchMemberSelection<S: Type,E: Type,table: List<Pu
 public type LinkedWorkerDataAccessFrom(S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
     reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,p: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop) =
     (at: EntryState.{h}<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>, pre(at.heap)) ->
-        EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),reads,writes,start(p,at)>
+        EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),entryPlaces(at.heap,reads),entryPlaces(at.heap,writes),start(p,at)>
 
 public theorem linkedWorkerAccessAfterGrowth<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
     earlier: LinkedRegistry<S,E,table>,later: LinkedRegistry<S,E,table>,
@@ -245,8 +245,9 @@ public theorem linkedWorkerExistingAccess<S: Type,E: Type,A: Type h,table: List<
     reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,p: Computation<S,E,A>,pre: Heap.{h}<S> -> Prop>(
     law: WorkerDataAccessFrom<S,E,A,reads,writes,p,pre>): LinkedWorkerDataAccessFrom<S,E,A,table,base,reads,writes,p,pre> by proof {
     @intro(at) @intro(growth) @intro(ready)
-    @exact(law(CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),linkedBodies<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table)),
-        entryRegistration.{h}<S,E,table>,at,ready))
+    @exact(widenEntryBound<S,E,A,table,p,at,reads,writes,entryPlaces(at.heap,reads),entryPlaces(at.heap,writes)>(
+        { _,yes,_ -> yes },{ _,yes,_ -> yes },law(CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),linkedBodies<S,E,CodeKey<S,E,table>>(tableEntry<S,E>(table)),
+        entryRegistration.{h}<S,E,table>,at,ready)))
 }
 
 public theorem linkedWorkerDoneBindAccessAt<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,X: Type h>(
@@ -274,7 +275,7 @@ public theorem linkedWorkerDoneBindAccess<S: Type,E: Type,R: Type h,table: List<
     LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,
         Computation.bind<S,E,X,R>(Computation.done<S,E,X>(value),next),pre> by proof {
     @intro(state) @intro(grew) @intro(prior)
-    @exact(linkedWorkerDoneBindAccessAt<S,E,R,table,X>(value,next,reads,writes,state,tail(state,grew,prior)))
+    @exact(linkedWorkerDoneBindAccessAt<S,E,R,table,X>(value,next,entryPlaces(state.heap,reads),entryPlaces(state.heap,writes),state,tail(state,grew,prior)))
 }
 
 public theorem linkedWorkerObservedDoneBindAccess<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
@@ -305,11 +306,16 @@ public theorem linkedWorkerRequestReplyAccess<S: Type,E: Type,A: Type h,table: L
         val m = entryMachine<S,E>(table)
         val program = Computation.perform<S,E,T,A>(op,next)
         val entry = linkEntry<S,E,A>(table,program)
-        entryEveryAfterAtomic<S,E,A,entry,EntryDataAllowed<S,E,A,entry,reads,writes>,T,A>(
-            op,next,Stack.empty<S,E,A>,at,permitted,{ reply,reg,heap,atomic -> {
+        val r = entryPlaces(at.heap,reads)
+        val w = entryPlaces(at.heap,writes)
+        val here = widenDataAccess<S,T>(op,reads,writes,r,w,{ _,ok,_ -> ok },{ _,ok,_ -> ok })(permitted)
+        entryEveryAfterAtomic<S,E,A,entry,EntryDataAllowed<S,E,A,entry,r,w>,T,A>(
+            op,next,Stack.empty<S,E,A>,at,here,{ reply,reg,heap,atomic -> {
                 val after = LiveState<S,K,spec>(reg,heap)
                 val extended = effectGrowth<S,K,spec,sites,T,op,at.table,reply,reg>(m.registryEffect(T,op,at,reply,after,atomic))
-                tail(reply)(after,concatenateGrowth(grew,extended),edge(K,spec,sites,bodies,admission,at,reply,after,ready,atomic))
+                carryEntryBound<S,E,A,table,next(reply),after,at.heap,reads,writes>(
+                    liveRetainsNumbers<S,K,spec,sites,admission,T,op,at,reply,after>(atomic),
+                    tail(reply)(after,concatenateGrowth(grew,extended),edge(K,spec,sites,bodies,admission,at,reply,after,ready,atomic)))
             } })
     })
 }
@@ -401,8 +407,8 @@ public theorem linkedWorkerObservedReadAccess<S: Type,E: Type,A: Type h,table: L
         val atomic = LiveStep.heap<S,K,spec,tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,P>(
             op,reg,b,saved,b,readKnownNominalField<S,P,b,receiver,key>(saved,observed(b,ready)))
         val step = Step.perform<S,K,spec,E,St,m,A,P,A>(op,next,Stack.empty<S,E,A>,here,saved,here,atomic)
-        entryEveryBefore<S,E,A,entry,EntryDataAllowed<S,E,A,entry,reads,writes>,start(program,here),start(next(saved),here)>(
-            step,permitted,tail(here,grew,ready))
+        entryEveryBefore<S,E,A,entry,EntryDataAllowed<S,E,A,entry,entryPlaces(b,reads),entryPlaces(b,writes)>,start(program,here),start(next(saved),here)>(
+            step,{ _ -> permitted },tail(here,grew,ready))
     })
 }
 
@@ -428,7 +434,7 @@ public theorem linkedWorkerInvokeAccess<S: Type,E: Type,table: List<PublishedCod
         val advance = { p: Computation<S,E,X> -> Step<S,K,spec,E,St,m,X,start(invoke,at),start(p,at)> }
         val step = Step.invoke<S,K,spec,E,St,m,X,A,B>(f,arg,Stack.empty<S,E,X>,at,selected.valid)
         val enter = transport(advance,actual,callable,selected.body(arg),step)
-        entryEveryBefore<S,E,X,entry,EntryDataAllowed<S,E,X,entry,reads,writes>,start(invoke,at),start(callable,at)>(
+        entryEveryBefore<S,E,X,entry,EntryDataAllowed<S,E,X,entry,entryPlaces(at.heap,reads),entryPlaces(at.heap,writes)>,start(invoke,at),start(callable,at)>(
             enter,True.intro,childLaw(at,grew,ready))
     })
 }
@@ -599,11 +605,15 @@ public theorem linkedWorkerBindAccessFromReply<S: Type,E: Type,R: Type h,table: 
         (v: X) -> (end: EntryState.{h}<S,E,table>) ->
         RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),at.table,end.table> ->
         EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,at,Exit.ok<E,X>(v),end> ->
-        EntryDataBound<S,E,R,linkEntry<S,E,R>(table,next(v)),reads,writes,start(next(v),end)>):
+        EntryDataBound<S,E,R,linkEntry<S,E,R>(table,next(v)),entryPlaces(end.heap,reads),entryPlaces(end.heap,writes),start(next(v),end)>):
     LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,Computation.bind<S,E,X,R>(p,next),pre> by proof {
     @intro(at) @intro(grew) @intro(prior)
-    @exact(linkedWorkerBindAccessAt<S,E,R,table,X>(p,r,w,reads,writes,next,at,first(at,grew,ready(at.heap,prior)),
-        readInto,writeInto,tail(at,grew,prior)))
+    @exact(linkedWorkerBindAccessAt<S,E,R,table,X>(p,entryPlaces(at.heap,r),entryPlaces(at.heap,w),
+        entryPlaces(at.heap,reads),entryPlaces(at.heap,writes),next,at,first(at,grew,ready(at.heap,prior)),
+        { q,ok,old -> readInto(q)(ok(old)) },{ q,ok,old -> writeInto(q)(ok(old)) },
+        { v,end,growth,run ->
+            carryEntryBound<S,E,R,table,next(v),end,at.heap,reads,writes>(
+                entryRetainsNumbers<S,E,X,table,p,at,Exit.ok<E,X>(v),end>(run),tail(at,grew,prior)(v)(end)(growth)(run)) }))
 }
 
 public theorem linkedWorkerBindAccessWithPost<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
@@ -653,11 +663,13 @@ public theorem linkedWorkerHandleAccessWithPost<S: Type,E: Type,A: Type h,table:
         val m = entryMachine<S,E>(table)
         val program = Computation.handle<S,E,A>(first,recover)
         val entry = linkEntry<S,E,A>(table,program)
-        val allowed = EntryDataAllowed<S,E,A,entry,reads,writes>
+        val r = entryPlaces(at.heap,reads)
+        val w = entryPlaces(at.heap,writes)
+        val allowed = EntryDataAllowed<S,E,A,entry,r,w>
         val empty = Stack.empty<S,E,A>
         val waiting = Stack.handle<S,E,A,A>(recover,empty)
         val started = Cursor.active<S,E,St,A,A>(first,waiting,at)
-        val underHandler = workerBoundWithReturn<S,E,A,entry,A,first,at,reads,writes,reads,writes>(
+        val underHandler = workerBoundWithReturn<S,E,A,entry,A,first,at,r,w,r,w>(
             body(at,grew,prior),{ _,permitted -> permitted },{ _,permitted -> permitted },waiting,
             { outcome,end,extended,run -> when (outcome) {
                 case Exit.ok(value) => {
@@ -671,7 +683,9 @@ public theorem linkedWorkerHandleAccessWithPost<S: Type,E: Type,A: Type h,table:
                     val from = Cursor.yielded<S,E,St,A,A>(Exit.failed<E,A>(error),waiting,end)
                     entryEveryBefore<S,E,A,entry,allowed,from,start(recover(error),end)>(
                         Step.catchError<S,K,spec,E,St,m,A,A>(error,recover,empty,end),True.intro,
-                        handler(error)(end,concatenateGrowth(grew,extended),raised(at,grew,prior,error,end,run)))
+                        carryEntryBound<S,E,A,table,recover(error),end,at.heap,reads,writes>(
+                            entryRetainsNumbers<S,E,A,table,first,at,Exit.failed<E,A>(error),end>(run),
+                            handler(error)(end,concatenateGrowth(grew,extended),raised(at,grew,prior,error,end,run))))
                 }
             } })
         entryEveryBefore<S,E,A,entry,allowed,start(program,at),started>(

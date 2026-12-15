@@ -1,0 +1,100 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.collections.listSize
+import lym.math.nat.order.*
+import lym.program.computation.*
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.semantics.*
+
+universe h
+
+public ghost fun addressObject<S: Type>(place: PlaceAddress<S>): Nat #transparent = when (place) {
+    case PlaceAddress.whole(id) => id
+    case PlaceAddress.field(id,_,_) => id
+    case PlaceAddress.slot(parent,_) => addressObject(parent)
+}
+
+// The caller freezes grants only for objects already present at its entry.
+// Every nested slot belongs to the allocation of its outermost receiver.
+public ghost fun entryPlaces<S: Type>(b: Heap.{h}<S>,grant: PlaceAddress<S> -> Prop,p: PlaceAddress<S>): Prop #transparent =
+    allocatedNumber(b,addressObject(p)) -> grant(p)
+
+public type RetainsNumbers(S: Type,b: Heap.{h}<S>,a: Heap.{h}<S>) =
+    (id: Nat, allocatedNumber(b,id)) -> allocatedNumber(a,id)
+
+private theorem heapRetainsNumbers<S: Type,T: Type h,op: HeapOp<S,T>,b: Heap.{h}<S>,reply: T,a: Heap.{h}<S>>(
+    step: HeapStep<S,T,op,b,reply,a>): RetainsNumbers(S,b,a) by proof {
+    when (step) {
+        case HeapStep.allocate(_,before,origin,v) => { @intro(id) @exact(allocatedNumberAfterAllocation(before,id,origin,v)) }
+        case _ => { @intro(id) @intro(old) @exact(old) }
+    }
+}
+
+public theorem liveRetainsNumbers<S: Type,K: Type,spec: K -> CodeSpec.{h},sites: Nat -> Option<K>,
+    allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,T: Type h,op: HeapOp<S,T>,b: LiveState<S,K,spec>,reply: T,a: LiveState<S,K,spec>>(
+    step: LiveStep<S,K,spec,sites,allowed,T,op,b,reply,a>): RetainsNumbers(S,b.heap,a.heap) by proof {
+    when (step) {
+        case LiveStep.heap(X,request,reg,start,value,end,edge) => @exact(heapRetainsNumbers<S,X,request,start,value,end>(edge))
+        case _ => { @intro(id) @intro(old) @exact(old) }
+    }
+}
+
+public theorem runRetainsNumbers<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,sites: Nat -> Option<K>,
+    bodies: Bodies<K,spec,{ T: Type h -> Computation<S,E,T> }>,allowed: ClosureEntry<K,spec> -> LiveState<S,K,spec> -> Prop,
+    A: Type h,p: Computation<S,E,A>,b: LiveState<S,K,spec>,out: Exit<E,A>,a: LiveState<S,K,spec>>(
+    run: Runs<S,K,spec,E,LiveState<S,K,spec>,liveMachine<S,K,spec,E>(sites,bodies,allowed),A,p,b,out,a>):
+    RetainsNumbers(S,b.heap,a.heap) by proof {
+    @induct(run) {
+        case Runs.done(T,value,start) => { @intro(id) @intro(old) @exact(old) }
+        case Runs.perform(X,T,op,next,start,reply,middle,exit,end,edge,rest) with ih => {
+            @intro(id) @intro(old)
+            @exact(ih(id,liveRetainsNumbers<S,K,spec,sites,allowed,X,op,start,reply,middle>(edge)(id,old)))
+        }
+        case Runs.invoke(X,B,f,arg,start,valid,exit,end,body) with ih => @exact(ih)
+        case Runs.bindOk(X,T,first,next,start,v,middle,exit,end,left,right) with l,r => {
+            @intro(id) @intro(old) @exact(r(id,l(id,old)))
+        }
+        case Runs.bindFailed(X,T,first,next,start,error,end,left) with ih => @exact(ih)
+        case Runs.raise(T,error,start) => { @intro(id) @intro(old) @exact(old) }
+        case Runs.handleOk(T,first,handler,start,value,end,left) with ih => @exact(ih)
+        case Runs.handleFailed(T,first,handler,start,error,middle,exit,end,left,right) with l,r => {
+            @intro(id) @intro(old) @exact(r(id,l(id,old)))
+        }
+    }
+}
+
+public theorem widenEntryBound<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,A>,at: EntryState.{h}<S,E,table>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
+    read: (a: PlaceAddress<S>, r(a)) -> reads(a),write: (a: PlaceAddress<S>, w(a)) -> writes(a),
+    checked: EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),r,w,start(p,at)>):
+    EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),reads,writes,start(p,at)> by proof {
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val original = { T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(r,w,op) }
+        val wider = { T: Type h,op: HeapOp<S,T>,_: St -> dataAccessAllowed(reads,writes,op) }
+        widenRequestPolicy<S,K,spec,E,St,entryMachine<S,E>(table),A,start(p,at),original,wider>(
+            { T,op,_ -> widenDataAccess<S,T>(op,r,w,reads,writes,read,write) },checked)
+    })
+}
+
+public theorem carryEntryBound<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,A>,at: EntryState.{h}<S,E,table>,
+    b: Heap.{h}<S>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
+    retained: RetainsNumbers(S,b,at.heap),
+    later: EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),entryPlaces(at.heap,reads),entryPlaces(at.heap,writes),start(p,at)>):
+    EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),entryPlaces(b,reads),entryPlaces(b,writes),start(p,at)> by proof {
+    @exact(widenEntryBound<S,E,A,table,p,at,entryPlaces(at.heap,reads),entryPlaces(at.heap,writes),entryPlaces(b,reads),entryPlaces(b,writes)>(
+        { q,ok,prior -> ok(retained(addressObject(q),prior)) },{ q,ok,prior -> ok(retained(addressObject(q),prior)) },later))
+}
+
+public theorem entryRetainsNumbers<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
+    p: Computation<S,E,X>,before: EntryState<S,E,table>,out: Exit<E,X>,after: EntryState<S,E,table>>(
+    run: EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,before,out,after>):
+    RetainsNumbers(S,before.heap,after.heap) by proof {
+    @exact(runRetainsNumbers<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,tableSite<S,E>(table),
+        entryMachine<S,E>(table).bodies,entryRegistration.{h}<S,E,table>,X,p,before,out,after>(run))
+}

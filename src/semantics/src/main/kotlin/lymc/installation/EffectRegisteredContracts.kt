@@ -360,7 +360,12 @@ internal class EffectRegisteredContracts(
         }
         val proof = applyConstant(linkedWorkerInvokeAccess, rank, invokeArguments(call, worker, packed) + limits +
             listOf(terms.pre, selected, child))
-        access.close(proof)
+        val allocation = (checked as? CheckedEffectAccess.Worker)?.allocation
+        if (allocation == null) return@getOrPut access.close(proof)
+        val actual = certificateArguments(row, access.arguments, depth)
+        val fresh = applyConstant(linkedInvokeFreshReply, rank, invokeArguments(call, worker, packed) +
+            listOf(selected, checkNotNull(terms.allocatedResult), allocation.workerLaw(access, actual)))
+        access.close(access.claims.introduce(listOf(proof, fresh)))
     }
 
     private fun accessAfterGrowth(index: Int, context: CoreContext, registry: LymTerm, growth: LymTerm): LymTerm {
@@ -374,8 +379,16 @@ internal class EffectRegisteredContracts(
         val later = request.growth
         val transported = if (later == null) {
             val (reads, writes, pre) = request.terms
-            applyConstant(linkedWorkerAccessAfterGrowth, call.rank, listOf(call.system, call.error, request.result, call.table,
-                prior, call.base, reads, writes, call.invoke(request.packet), pre, law, growth.weaken(request.depth)))
+            val prefix = listOf(call.system, call.error, request.result, call.table, prior, call.base)
+            val invoke = call.invoke(request.packet)
+            val grew = growth.weaken(request.depth)
+            val claims = invocationAccessClaims(call.copy(base = prior), request.result, request.packet, request.terms)
+            val bound = applyConstant(linkedWorkerAccessAfterGrowth, call.rank,
+                prefix + listOf(reads, writes, invoke, pre, claims.member(law, 0), grew))
+            val fresh = request.terms.allocatedResult?.let {
+                applyConstant(freshReplyAfterGrowth, call.rank, prefix + listOf(invoke, it, claims.member(law, 1), grew))
+            }
+            request.claims.introduce(listOfNotNull(bound, fresh))
         } else {
             val joined = applyConstant(concatenateNormalRegistryGrowth, call.rank,
                 linkedNormalRegistryIndices(call.system, call.error, call.table, call.universe) +

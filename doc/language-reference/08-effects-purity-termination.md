@@ -406,6 +406,8 @@ fun copy(dst: Cell, src: Cell): Unit #nothrow
 
 普通类的分配只初始化新对象。对隐藏字段的构造器，生成的分配程序单独证明终止、无异常以及 `#reads {} #modifies {}`。传入已有引用并不授予访问其字段的权限，也不保证这些引用不会被新对象保存。实参求值的访问依然计入调用者的范围。[创建可变数组](../../prelude/lym/collections/array/Mutable.lym)也公开这两项空范围，客户可以据此证明原对象的字段保持。
 
+构造后可以把新对象交给有界读写的辅助函数。例如在 `#reads {} #modifies {}` 的函数里，`val dst = Slot(7)` 之后可以执行 `update(dst)`，其中 `update` 只读写它的参数。核验直接分配时使用这次分配的实际回复。经过隐藏字段的构造器时，还要把注册表中实际选中的程序、分配结果和返回对象的地址对应起来。普通函数即使声明了空的读写范围，也可能原样返回一个入口参数，因此单凭空范围不能把它的结果当作新对象。[分配、调用及反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectAccessTest.kt)
+
 [定长缓冲区](../../examples/program-contracts/buffer/buffers/Buffer.lym)把私有数组公开为 `contents`，用 `synced` 观察两个标记是否相等。`#modifies {b.contents[i], b.changed}` 允许更新一个槽位和一个标记，`#modifies {b.synced}` 允许更新两个标记。范围使用属性定义的全部可变输入，包含只在某个分支用到的输入。没有可变输入的属性不能用来选择位置。只有直接观察单个可变字段的属性才能继续选择下标或后续路径，避免把计算结果当作原存储。[独立客户](../../examples/program-contracts/buffer/bufferclient/Main.lym)可以在函数和回调类型里使用这些名字，仍须通过公开方法执行读取和更新。
 
 [可变数组的范围](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)区分接收者和单个槽位。例如 `#reads {src} #modifies {dst}` 允许从 `src` 的下标读取并写入 `dst` 的下标。两次调用仍各自需要合法下标。反过来，仅有 `#reads {src[i]}` 不能取得整个数组的快照。用 `Index` 直接读写槽位时，若要同时证明来源数组的快照保持，还需证明目标写入不会影响该快照。例如 `sameRef(src,dst) == false` 能在两个数组的长度参数不同的情况下也给出所需分离依据。

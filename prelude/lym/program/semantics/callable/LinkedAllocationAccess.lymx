@@ -1,0 +1,168 @@
+package lym.program.semantics.callable
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.identity.Fn
+import lym.program.identity.Ref
+import lym.program.linking.*
+import lym.program.places.AllocationOrigin
+import lym.program.semantics.*
+
+universe h
+
+// A grant for this exact reply cannot add any location from the old heap.
+// The identity is derived from the machine step, never from a type or an empty write set.
+private theorem dischargeNewReceiver<S: Type>(b: Heap.{h}<S>,id: Nat,grant: PlaceAddress<S> -> Prop,
+    fresh: allocatedNumber(b,id) -> False,place: PlaceAddress<S>,ok: includeFrozenReceiver(id,grant,place),
+    old: allocatedNumber(b,addressObject(place))): grant(place) by proof {
+    when (ok) {
+        case Or.inr(allowed) => @exact(allowed)
+        case Or.inl(inside) => {
+            @exact(falseElimProp(grant(place),outsideReceiver<S>(addressObject(place),id,
+                { eq -> fresh(transport({ n: Nat -> allocatedNumber(b,n) },addressObject(place),id,eq,old)) },
+                place,inside)(eqRefl(addressObject(place)))))
+        }
+    }
+}
+
+private theorem closeFreshGrant<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,p: Computation<S,E,A>,
+    end: EntryState.{h}<S,E,table>,b: Heap.{h}<S>,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop>(
+    id: Nat,fresh: allocatedNumber(b,id) -> False,retained: RetainsNumbers(S,b,end.heap),
+    later: EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),entryPlaces(end.heap,includeFrozenReceiver(id,reads)),
+        entryPlaces(end.heap,includeFrozenReceiver(id,writes)),start(p,end)>):
+    EntryDataBound<S,E,A,linkEntry<S,E,A>(table,p),entryPlaces(b,reads),entryPlaces(b,writes),start(p,end)> by proof {
+    @exact({
+        val r = includeFrozenReceiver(id,reads)
+        val w = includeFrozenReceiver(id,writes)
+        val inside = carryEntryBound<S,E,A,table,p,end,b,r,w>(retained,later)
+        widenEntryBound<S,E,A,table,p,end,entryPlaces(b,r),entryPlaces(b,w),entryPlaces(b,reads),entryPlaces(b,writes)>(
+            { place,ok,old -> dischargeNewReceiver(b,id,reads,fresh,place,ok(old),old) },
+            { place,ok,old -> dischargeNewReceiver(b,id,writes,fresh,place,ok(old),old) },inside)
+    })
+}
+
+public theorem linkedWorkerAllocationAccess<S: Type,E: Type,A: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,T: Type h>(origin: AllocationOrigin<T>,value: T,next: Ref<S,T> -> Computation<S,E,A>,
+    reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,pre: Heap.{h}<S> -> Prop,middle: Ref<S,T> -> Heap.{h}<S> -> Prop,
+    edge: AtomicReplyPost.{h}<S,E,Ref<S,T>,HeapOp.allocate.{h}<S,T>(origin,value),pre,middle>,
+    tail: (ref: Ref<S,T>) -> LinkedWorkerDataAccessFrom<S,E,A,table,base,includeFrozenReceiver(ref.id,reads),
+        includeFrozenReceiver(ref.id,writes),next(ref),middle(ref)>):
+    LinkedWorkerDataAccessFrom<S,E,A,table,base,reads,writes,
+        Computation.perform<S,E,Ref<S,T>,A>(HeapOp.allocate.{h}<S,T>(origin,value),next),pre> by proof {
+    @intro(at) @destruct(at, LiveState(reg,b)) @intro(grew) @intro(prior)
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val St = EntryState.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val sites = tableSite<S,E>(table)
+        val admission = entryRegistration.{h}<S,E,table>
+        val ref = newestRef<S,T>(b.world)
+        val op = HeapOp.allocate.{h}<S,T>(origin,value)
+        val program = Computation.perform<S,E,Ref<S,T>,A>(op,next)
+        val entry = linkEntry<S,E,A>(table,program)
+        val startAt = LiveState<S,K,spec>(reg,b)
+        val end = allocateCellWithOrigin(b,origin,value)
+        val after = LiveState<S,K,spec>(reg,end)
+        val step = HeapStep.allocate.{h}<S,T>(b,origin,value)
+        val atomic = LiveStep.heap.{h}<S,K,spec,sites,admission,Ref<S,T>>(op,reg,b,ref,end,step)
+        val received = edge(K,spec,sites,m.bodies,admission,startAt,ref,after,prior,atomic)
+        val checked = closeFreshGrant<S,E,A,table,next(ref),after,b,reads,writes>(ref.id,
+            { known -> freshDiffersFromAllocated(b,ref.id,known)(eqRefl(ref.id)) },
+            { id,old -> allocatedNumberAfterAllocation(b,id,origin,value,old) },tail(ref)(after,grew,received))
+        entryEveryBefore<S,E,A,entry,EntryDataAllowed<S,E,A,entry,entryPlaces(b,reads),entryPlaces(b,writes)>,
+            start(program,startAt),start(next(ref),after)>(
+            Step.perform<S,K,spec,E,St,m,A,Ref<S,T>,A>(op,next,Stack.empty<S,E,A>,startAt,ref,after,atomic),True.intro,checked)
+    })
+}
+
+// A constructor's other postconditions do not by themselves establish freshness.
+// Follow the selected invocation down to the actual allocation and reference.
+public type LinkedFreshReply(S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>,
+    p: Computation<S,E,X>,address: X -> Nat) =
+    (at: EntryState.{h}<S,E,table>, RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,at.table>,
+        v: X,end: EntryState.{h}<S,E,table>,
+        EntryRuns<S,E,X,linkEntry<S,E,X>(table,p),entryRegistration.{h}<S,E,table>,at,Exit.ok<E,X>(v),end>,
+        allocatedNumber(at.heap,address(v))) -> False
+
+public theorem freshReplyAfterGrowth<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
+    earlier: LinkedRegistry<S,E,table>,later: LinkedRegistry<S,E,table>,p: Computation<S,E,X>,address: X -> Nat>(
+    law: LinkedFreshReply<S,E,X,table,earlier,p,address>,
+    growth: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),earlier,later>):
+    LinkedFreshReply<S,E,X,table,later,p,address> by proof {
+    @intro(at) @intro(more)
+    @exact({ v,end,run,old -> law(at,concatenateGrowth(growth,more),v,end,run,old) })
+}
+
+public theorem linkedAllocationFreshReply<S: Type,E: Type,X: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,T: Type h>(origin: AllocationOrigin<T>,value: T,
+    pack: Ref<S,T> -> X,address: X -> Nat,identity: (r: Ref<S,T>) -> address(pack(r)) == r.id):
+    LinkedFreshReply<S,E,X,table,base,Computation.perform<S,E,Ref<S,T>,X>(HeapOp.allocate.{h}<S,T>(origin,value),
+        { r: Ref<S,T> -> Computation.done<S,E,X>(pack(r)) }),address> by proof {
+    @intro(at) @intro(grew) @intro(v) @intro(end) @intro(run) @intro(old)
+    @destruct(observeHead(run),Exists(reply,rest))
+    @destruct(rest,Exists(middle,pair))
+    @exact({
+        val K = CodeKey<S,E,table>
+        val spec = tableShape<S,E>(table)
+        val sites = tableSite<S,E>(table)
+        val allowed = entryRegistration.{h}<S,E,table>
+        val m = entryMachine<S,E>(table)
+        val op = HeapOp.allocate.{h}<S,T>(origin,value)
+        val ref = newestRef<S,T>(at.heap.world)
+        val b = allocateCellWithOrigin(at.heap,origin,value)
+        val step = liveHeapStepFromState.{h}<S,K,spec,sites,allowed,Ref<S,T>>(op,at,ref,b)(
+            HeapStep.allocate.{h}<S,T>(at.heap,origin,value))
+        val same = liveAtomicUnique.{h}<S,K,spec,E>(sites,m.bodies,allowed)(Ref<S,T>,op,at,reply,middle,pair.left,
+            ref,LiveState<S,K,spec>(at.table,b),step)
+        val id = eqTrans(address(pack(reply)),reply.id,ref.id,identity(reply),
+            congrArg({ r: Ref<S,T> -> r.id },reply,ref,same.left))
+        val post = exitCondition<E,X,EntryState.{h}<S,E,table>>(
+            { x,_ -> address(x) == ref.id },{ _,_ -> False })
+        val returned = observeHead(pair.right)(post,id)
+        val known = transport({ n: Nat -> allocatedNumber(at.heap,n) },address(v),ref.id,returned,old)
+        freshDiffersFromAllocated(at.heap,ref.id,known)(eqRefl(ref.id))
+    })
+}
+
+public theorem linkedInvokeFreshReply<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,A: Type h,B: A -> Type h>(
+    f: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,arg: A,
+    select: SelectedWorkerFrom<S,E,table,A,B,f,worker,base>,address: B(arg) -> Nat,
+    law: LinkedFreshReply<S,E,B(arg),table,base,worker(arg),address>):
+    LinkedFreshReply<S,E,B(arg),table,base,Computation.invoke<S,E,A,B>(f,arg),address> by proof {
+    @intro(at) @intro(grew) @intro(v) @intro(end) @intro(run) @intro(old)
+    @exact({
+        val selected = select(at,grew)
+        val actual = selectedInvocationRun<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+            entryMachine<S,E>(table),A,B>(f,arg,at,selected.valid,worker(arg),selected.body(arg),Exit.ok<E,B(arg)>(v),end,run)
+        law(at,grew,v,end,actual,old)
+    })
+}
+
+// The continuation may use the returned receiver. The original heap still
+// determines the permissions observed outside the entire bind.
+public theorem linkedWorkerBindFreshAccess<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
+    base: LinkedRegistry<S,E,table>,X: Type h,p: Computation<S,E,X>,
+    r: PlaceAddress<S> -> Prop,w: PlaceAddress<S> -> Prop,reads: PlaceAddress<S> -> Prop,writes: PlaceAddress<S> -> Prop,
+    pre: Heap.{h}<S> -> Prop,childPre: Heap.{h}<S> -> Prop,next: X -> Computation<S,E,R>,
+    address: X -> Nat,post: X -> Heap.{h}<S> -> Prop>(
+    first: LinkedWorkerDataAccessFrom<S,E,X,table,base,r,w,p,childPre>,
+    ready: (b: Heap.{h}<S>) -> pre(b) -> childPre(b),
+    readInto: (place: PlaceAddress<S>) -> r(place) -> reads(place),writeInto: (place: PlaceAddress<S>) -> w(place) -> writes(place),
+    fresh: LinkedFreshReply<S,E,X,table,base,p,address>,
+    returned: LinkedWorkerReplyPost<S,E,X,table,base,p,pre,post>,
+    tail: (v: X) -> LinkedWorkerDataAccessFrom<S,E,R,table,base,includeFrozenReceiver(address(v),reads),
+        includeFrozenReceiver(address(v),writes),next(v),post(v)>):
+    LinkedWorkerDataAccessFrom<S,E,R,table,base,reads,writes,Computation.bind<S,E,X,R>(p,next),pre> by proof {
+    @intro(at) @intro(grew) @intro(prior)
+    @exact(linkedWorkerBindAccessAt<S,E,R,table,X>(p,entryPlaces(at.heap,r),entryPlaces(at.heap,w),
+        entryPlaces(at.heap,reads),entryPlaces(at.heap,writes),next,at,first(at,grew,ready(at.heap)(prior)),
+        { q,ok,old -> readInto(q)(ok(old)) },{ q,ok,old -> writeInto(q)(ok(old)) },
+        { v,end,growth,run ->
+            closeFreshGrant<S,E,R,table,next(v),end,at.heap,reads,writes>(address(v),
+                { old -> fresh(at,grew,v,end,run,old) },
+                entryRetainsNumbers<S,E,X,table,p,at,Exit.ok<E,X>(v),end>(run),
+                tail(v)(end,concatenateGrowth(grew,growth),returned(at,grew,prior,v,end,run))) }))
+}

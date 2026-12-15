@@ -3330,8 +3330,13 @@ private class EffectCompletionProof(
             applications.callbackEvidence(kernel, scope, call, arguments) ?: return null
         }
         val fromBase = if (receipts.isEmpty()) growth else checkNotNull(before.growth)
+        val applied = arguments.workerOperands.fold(access, LymTerm::App)
+        val law = if (policy.boundary.allocatedResult == null) applied else {
+            val terms = policy.boundary.at(reference.universe, reference.system, arguments.values, emptyList(), arguments.generics, levels)
+            invocationAccessClaims(reference, result, call.argument, terms).member(applied, 0)
+        }
         return addInvocationFrames(scope, machine, result, program, before, target, fromBase,
-            arguments.workerOperands.fold(access, LymTerm::App), policy, levels, completed, observation, arguments,
+            law, policy, levels, completed, observation, arguments,
             callPosts[reference.instance], receipts)
     }
 
