@@ -330,6 +330,7 @@ data class ClassMethod(
     val isAbstract: Boolean = false,
     val isOverride: Boolean = false,
     val receiverUniverse: LevelAst? = null,
+    val isGetter: Boolean = false,
 ) : ClassMember {
     override val span: SourceSpan get() = declaration.span
 }

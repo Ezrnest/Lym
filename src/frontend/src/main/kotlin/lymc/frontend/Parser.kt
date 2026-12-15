@@ -565,11 +565,20 @@ class Parser private constructor(
         allowExceptionalEnsures: Boolean = false,
         isInstance: Boolean = false,
         recordReceiverUniverse: ((LevelAst) -> Unit)? = null,
+        getter: Param? = null,
     ): FunDecl {
         val functionModifiers = modifiers.toMutableSet()
-        expectKeyword("fun")
-        val (methodName, typeParams) = parseCallableName("function")
+        val (methodName, typeParams) = if (getter == null) {
+            expectKeyword("fun")
+            parseCallableName("function")
+        } else {
+            advance() // contextual get
+            getter.name to emptyList()
+        }
         val params = parseParamList()
+        if (getter != null && (params.isNotEmpty() || checkSymbol("("))) {
+            diagnostics.error("a computed property requires a single empty get() parameter list", getter.span)
+        }
         val receiver = receiverParameter(params)
         val groups = buildList {
             while (checkSymbol("(")) {
@@ -582,8 +591,8 @@ class Parser private constructor(
             }
         }
         val name = if (receiver == null) methodName else extensionName(methodName, typeParams, params)
-        var returnType: TypeAst = TypeAst.Name(listOf("Unit"), previousOrCurrent().span)
-        if (matchSymbol(":")) {
+        var returnType: TypeAst = getter?.type ?: TypeAst.Name(listOf("Unit"), previousOrCurrent().span)
+        if (getter == null && matchSymbol(":")) {
             if (check(TokenKind.IDENT) && peek(1).isSymbol(":")) {
                 val name = advance()
                 diagnostics.error("named return values have been removed, use 'result' in ensures", name.span)
@@ -1208,9 +1217,13 @@ class Parser private constructor(
                     } else if (checkKeyword("val") || checkKeyword("var") ||
                         checkKeyword("ghost") && (peek(1).isKeyword("val") || peek(1).isKeyword("var"))) {
                         val parameter = parseClassParameter(setOf("=", "}", ";"), inBody = true, memberStart, memberVisibility)
-                        expectSymbol("=")
-                        val value = parseExpression()
-                        parameter.field?.let { members += ClassFieldInitializer(it, value) }
+                        if (isGetterStart()) {
+                            members += parseClassGetter(memberStart, visibility, memberVisibility, parameter)
+                        } else {
+                            expectSymbol("=")
+                            val value = parseExpression()
+                            parameter.field?.let { members += ClassFieldInitializer(it, value) }
+                        }
                     } else if (checkKeyword("law") || checkKeyword("theorem")) {
                         val law = parseFormalProofMember(memberStart, memberVisibility ?: visibility, current().text)
                         if (law.proof == null) diagnostics.error("class law '${law.name}' requires a proof", law.span)
@@ -1310,6 +1323,30 @@ class Parser private constructor(
         return ClassMethod(method.name, method, visibility, isOpen, isAbstract, isOverride, receiverUniverse)
     }
 
+    private fun isGetterStart(): Boolean =
+        check(TokenKind.IDENT) && current().text == "get" && peek(1).isSymbol("(")
+
+    private fun parseClassGetter(
+        start: SourceLocation, ownerVisibility: Visibility, visibility: Visibility?, property: ClassParameter,
+    ): ClassMethod {
+        val header = property.parameter
+        if (header.isGhost || property.mutableField != false) {
+            diagnostics.error("a computed property requires a non-ghost val declaration", header.span)
+        }
+        val function = parseFunDecl(emptySet(), start, visibility ?: ownerVisibility,
+            returnStopSymbols = setOf("{", "=", "}", ";", "@"),
+            returnStopKeywords = classMemberStartKeywords + "mutual",
+            allowExceptionalEnsures = true, getter = header)
+        if (function.body == null) diagnostics.error("computed property '${header.name}' requires a getter body", function.span)
+        val writes = function.modifies
+        if (function.effects != null || writes != null && writes.places?.isEmpty() != true) {
+            diagnostics.error("a read-only getter must have an empty #modifies bound", function.span)
+        }
+        val checked = if (function.isTotal || function.effects != null || writes != null) function
+            else function.copy(modifies = FootprintClause(emptyList(), header.span))
+        return ClassMethod(header.name, checked, visibility, isGetter = true)
+    }
+
     private fun isClassInitializerStart(): Boolean =
         check(TokenKind.IDENT) && current().text == "init" && peek(1).isSymbol("{")
 
@@ -1329,7 +1366,7 @@ class Parser private constructor(
             diagnostics.error("ghost fields must be immutable", SourceSpan(start, previousOrCurrent().span.end))
         }
         expectSymbol(":")
-        val type = parseTypeAstUntil(stopSymbols = stops, stopBeforeNextNamedParam = !inBody)
+        val type = parseTypeAstUntil(stopSymbols = stops, stopBeforeNextNamedParam = !inBody, stopAtGetter = inBody)
         return ClassParameter(Param(name, type, ghost, SourceSpan(start, previousOrCurrent().span.end),
             fieldVisibility = visibility), mutable)
     }
@@ -2589,6 +2626,7 @@ class Parser private constructor(
         stopBeforeNextNamedParam: Boolean = false,
         stopAtSpecification: Boolean = false,
         stopAtDeclaration: Boolean = false,
+        stopAtGetter: Boolean = false,
     ): TypeAst {
         val start = current().span.start
         val parts = mutableListOf<Token>()
@@ -2597,6 +2635,8 @@ class Parser private constructor(
         var brace = 0
         while (!check(TokenKind.EOF)) {
             val token = current()
+            if (stopAtGetter && angle == 0 && paren == 0 && brace == 0 && isGetterStart() &&
+                parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true) break
             if (stopAtSpecification && angle == 0 && paren == 0 && brace == 0 && token.isSymbol("#")) break
             if (angle == 0 && paren == 0 && brace == 0 && stopAtDeclaration &&
                 parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true && contextualDeclarationStart()) break
