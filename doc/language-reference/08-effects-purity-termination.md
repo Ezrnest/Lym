@@ -240,6 +240,8 @@ public fun entry(): List<Nat> {
 
 逐组返回回调的程序函数可以跨模块连续调用。发布接口记录已核验的返回层数。本地检查和跨模块导入都在每一层的参数作用域内展开透明类型别名，包括泛型实例化后才显露的回调。展开别名不会增加已核验的层数。例如，调用三组函数需要两层已核验的返回回调，缺少任意一层都不能仅凭类型继续应用。调用方可以用这些证据逐层证明自己的 `#nothrow`。例如，先保存 `val g = pick(a)`，再分别调用 `g(b)(c)` 和 `g(d)(e)`，两次调用都沿用 `g` 捕获的 `a`，后续各层的证明分别对应本次调用交回的函数。其他调用即便有相同的返回类型，也不能借用这份证据。 [跨模块检查与证明重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedClosureDepthTest.kt)
 
+转发函数可以直接交回一次工厂调用的结果，也可以逐层调用后交回最后一次取得的句柄。每次调用消耗一层保证。例如，[分层工厂](../../tests/fixtures/program-contracts/factories/provider/factories/Layers.lym)中的 `start` 有四层，`factory` 有三层，`selectFor` 剩两层，`selectWriter` 剩一层。分支可以在构造前选择本次要捕获的对象。发布时核对最后一次调用的实际回复及其登记表，不能凭另一个同型句柄填上缺失的层数。
+
 直接交回新建闭包的工厂还可以发布一项独立保证。构造闭包本身会完成，交回的闭包保有实际工作体的调用契约，构造时的程序堆保持不变。调用是否终止取决于回调自己的签名。证明会把工作体需要的每个接收者与公开参数对应起来，核对实际捕获的次序。省略未捕获的参数或多次使用同一个对象，都不能将一个对象的位置证明转给另一个对象。[工厂证据重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt) · [公开接口检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedClosureDepthTest.kt)
 
 **其他限制。** 程序回调类型要求普通数据形参，可以使用空参数组。可声明[正常后件](10-contracts.md#程序回调的正常后件)，允许抛出时也可以声明[异常后件](10-contracts.md#程序回调的异常后件)。绑定时可检查 [`#terminating` 和读写范围](10-contracts.md#程序回调的读写和终止保证)。还可用 [`#noescape`](#89-非逃逸契约) 保护实参或捕获对象。具名函数声明的规则见[函数效果速查](#函数效果速查)。 [函数类型检查](../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt)

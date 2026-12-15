@@ -36,7 +36,7 @@ internal data class ReturnedClosureAt(
 /** Each nested clause describes the invocation of the very handle returned at this point.
  * Only a certified factory chain supplies the depth. The family supplies the packet binders. */
 internal class ReturnedClosureContract(
-    private val signature: LinkedCallbackReceiptSignature, depth: Int, private val measured: LymTerm? = null,
+    private val signature: LinkedCallbackReceiptSignature, val depth: Int, private val measured: LymTerm? = null,
 ) {
     private val nested = depth > 1
     val indices: List<LymTerm> = if (!nested) signature.indices + listOfNotNull(measured) else {
@@ -118,7 +118,7 @@ internal fun linkedInvocationReturnedClosureType(
 
 internal class ReturnedClosureGoal(
     val context: CoreContext, val proposition: LymTerm, val requirements: LinkedWorkerRequirements,
-    val depth: Int, val measuredField: CheckedFieldCallbackAdmission? = null, val prove: () -> LymTerm,
+    val depth: Int, val measuredField: CheckedFieldCallbackAdmission? = null, val forwarded: Boolean = false, val prove: () -> LymTerm,
 )
 
 private fun EffectProofCode.returnedFactory(): EffectProofCallbackCreation? {
@@ -165,12 +165,69 @@ private fun CheckedLinkedWorkers.factoryPath(): FactoryPath? {
     }
 }
 
+/** Follow a factory call and applications of its replies. Each application
+ * consumes one certified layer. The final bind must return that very reply.
+ * The proof reopens each issued receipt at the actual registry reached. */
+private fun CheckedLinkedWorkers.forwardedClosureGoal(
+    kernel: LymKernel, accessor: (LName) -> LName,
+): ReturnedClosureGoal? {
+    if (callees.values.none { it.returnsNormalClosure }) return null
+    var code = entry(0)
+    val replies = mutableListOf<Int>()
+    val targets = linkedSetOf<EffectCallInstance>()
+    while (true) {
+        val bind = code.checkedStep() as? EffectProofStep.Bind ?: return null
+        val depth = when (val site = bind.invocation) {
+            is EffectProofInvocation.Named -> {
+                val target = site.instance ?: return null
+                val producer = callee(target.target)
+                if (!producer.returnsNormalClosure || fieldAdmissions(target.target).isNotEmpty() ||
+                    nominalAdmissions(target.target).isNotEmpty()) return null
+                targets += target
+                producer.returnedClosureDepth
+            }
+            is EffectProofInvocation.Callback -> {
+                val handle = site.handle as? LymTerm.BVar ?: return null
+                val available = replies.getOrNull(replies.lastIndex - handle.index) ?: return null
+                if (available < 2) return null
+                available - 1
+            }
+            null -> if (bind.returned != null || bind.checkedJoin != null && code.first(bind.first).checkedSelection() != null) 0 else return null
+            else -> return null
+        }
+        replies += depth
+        code = code.resume(bind.next, bound(0), addedBinders = 1)
+        if (depth > 0 && code.checkedReturnValue() == bound(0)) break
+    }
+    if (targets.size != body.registeredCalls.size || body.factorySlots.isNotEmpty() || body.callbackSlots.isNotEmpty()) return null
+    val depth = replies.last()
+    val shape = checkedCallbackShape(kernel, body.context, body.resultType, depth) ?: return null
+    val requirements = LinkedWorkerRequirements(targets.toList(), emptyList(), returnedCalls = targets,
+        callbackParameters = normalCallbackParameters(body.arguments))
+    val calls = LinkedWorkerCalls.prepare(body.context, this, requirements, accessor, kernel = kernel) { _, call, _ ->
+        linkedInvocationNormalType(call, accessor)
+    }
+    val context = calls.context
+    val added = context.size - body.context.size
+    val system = systemAt(context)
+    val error = errorAt(context)
+    val signature = linkedCallbackNormalSignature(system, error, calls.tableAt(context), shape.weaken(added), body.workUniverse)
+    val contract = ReturnedClosureContract(signature, depth)
+    val program = applyConstant(sir.name, sir.workerUniverses, (context.size - 1 downTo added).map(::bound))
+    val goal = applyConstant(contract.guarantee, signature.levels, contract.indices + listOf(calls.baseAt(context), program))
+    return ReturnedClosureGoal(context, goal, requirements, depth, forwarded = true) {
+        val registry = calls.registry()
+        NormalExitProof(kernel, conditional = closedCallPolicy(context, error, registry), accessor = accessor, universe = body.workUniverse)
+            .proveVirtual(context, system, error, body.resultAt(context), entry(added), registry, forward = contract)
+    }
+}
+
 /** Certify an issued callback only if this worker returns the exact reply from its checked factory. */
 internal fun returnedClosureGoal(
     kernel: LymKernel, worker: CheckedLinkedWorkers, accessor: (LName) -> LName,
 ): ReturnedClosureGoal? {
     val body = worker.body
-    val path = worker.factoryPath() ?: return null
+    val path = worker.factoryPath() ?: return worker.forwardedClosureGoal(kernel, accessor)
     val target = path.creation.origin.instance
     val callee = worker.callees[target.target] ?: return null
     if (!callee.hasNormalExitProof || worker.nominalAdmissions(target.target).isNotEmpty()) return null

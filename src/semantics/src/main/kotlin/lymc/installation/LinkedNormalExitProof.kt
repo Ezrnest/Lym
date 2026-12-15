@@ -1319,9 +1319,10 @@ internal class NormalExitProof(
     fun proveVirtual(
         scope: CoreContext, system: LymTerm, error: LymTerm, result: LymTerm, code: EffectProofCode,
         registry: LinkedProofRegistry, facts: List<LymTerm> = emptyList(), admitted: LinkedNominalEntry? = null,
-        measured: MeasuredFieldNormalEntry? = null,
+        measured: MeasuredFieldNormalEntry? = null, forward: ReturnedClosureContract? = null,
     ): LymTerm {
         val project = checkNotNull(accessor)
+        val issued = forward?.observation()
 
         fun proveAt(
             inner: CoreContext, continuation: EffectProofCode, point: NormalProofPoint,
@@ -1381,7 +1382,7 @@ internal class NormalExitProof(
                 LymTerm.Lam(failure, LymTerm.Lam(stateType.weaken(1), CorePrelude.falseType())))
 
             fun observationOf(target: NormalProofPoint): LymTerm = target.pending?.observed
-                ?: target.loopRound?.observed ?: observeNormal(target.result, target.returnedReceivers)
+                ?: target.loopRound?.observed ?: issued?.weaken(depth) ?: observeNormal(target.result, target.returnedReceivers)
 
             fun watchFailure(type: LymTerm, observed: LymTerm): LymTerm {
                 val raised = observedExit(failure.weaken(2), type.weaken(2), true, bound(1), universe)
@@ -1833,7 +1834,7 @@ internal class NormalExitProof(
                 val transfersLoop = (flow.loopExit != null || flow.loopBack != null) &&
                     (point.loopRound != null || point.pending != null)
                 // A nested join cannot abstract a reply still needed by an enclosing continuation.
-                val continuesPending = point.pending != null && bind.normalJoin != null
+                val continuesPending = (point.pending != null && bind.normalJoin != null) || (forward != null && bind.checkedJoin != null)
                 if (!transfersLoop && !continuesPending && !continuation.needsActualJoinedReply(currentRegistry::nominalCallsOn)) {
                     return null
                 }
@@ -1872,6 +1873,7 @@ internal class NormalExitProof(
                 val pending = target.pending
                 if (pending == null) {
                     if (!exit.raised) return target.loopRound?.let { loopRoundEvidence(it, exit) }
+                        ?: forward?.let { currentRegistry.forwardedReceipt(inner, exit.value, registryAt(before), it.depth) }
                         ?: exitEvidence(target.returnedReceivers, exit.value)
                     val actual = observedExit(failure, target.result, true, exit.value, universe)
                     return solveExitObservation(kernel, inner,
@@ -2188,6 +2190,11 @@ internal class NormalExitProof(
             facts = facts.map { it.weaken(added) }, admittedCallbackFields = fields)
         val codeAt = code.weaken(added)
         val proof = proveAt(entry.open(scope), codeAt, point, registry)
+        if (issued != null) {
+            return entry.close(applyConstant(linkedWorkerExitFromConditionAt, rank,
+                listOf(system, error, result, table).map { it.weaken(added) } +
+                    listOf(codeAt.computation, issued.weaken(added), entry.before, proof)))
+        }
         if (admitted == null) return entry.close(proof)
         return entry.close(applyConstant(linkedWorkerNormalFromConditionAt, rank,
             listOf(system, error, result, table).map { it.weaken(added) } + listOf(codeAt.computation, entry.before, proof)))

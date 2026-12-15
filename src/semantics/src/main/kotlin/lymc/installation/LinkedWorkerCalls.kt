@@ -630,6 +630,15 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         scope: CoreContext, signature: LinkedCallbackReceiptSignature, handle: LymTerm, registry: LymTerm,
         growth: LymTerm, receipt: LymTerm, depth: Int = 1,
     ): LinkedProofRegistry = LinkedProofRegistry(calls, issued + ReceivedCallback(scope.size, signature, handle, registry, growth, receipt, depth))
+    /** Re-export only the receipt from the actual return, at that registry. */
+    fun forwardedReceipt(scope: CoreContext, handle: LymTerm, registry: LymTerm, depth: Int): LymTerm {
+        val received = issued.lastOrNull() as? ReceivedCallback
+        if (received == null || received.handle(scope) != handle || received.registry(scope) != registry || received.layers != depth) {
+            throw CoreKernelException("a forwarded callback needs the receipt of the actual returned handle")
+        }
+        return received.fullReceipt(scope)
+    }
+
     fun registered(scope: CoreContext, site: EffectProofInvocation.Named): RegisteredProofCall = calls.matchInvocation(scope, site)
     fun returnedClosureAt(
         kernel: LymKernel, scope: CoreContext, site: EffectProofInvocation.Named, before: LymTerm, growth: LymTerm,
@@ -1205,6 +1214,7 @@ private class ReceivedCallback(
     fun handle(scope: CoreContext) = handle.weaken(scope.size - depth)
     override fun registry(scope: CoreContext) = registry.weaken(scope.size - depth)
     override fun growth(scope: CoreContext) = growth.weaken(scope.size - depth)
+    fun fullReceipt(scope: CoreContext) = receipt.weaken(scope.size - depth)
     fun receipt(scope: CoreContext) = contract.normal(registry, handle, receipt).weaken(scope.size - depth)
     fun post(scope: CoreContext) = contract.post(registry, handle, receipt).weaken(scope.size - depth)
 }

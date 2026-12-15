@@ -4097,9 +4097,14 @@ class InstallationTransaction internal constructor(
             (normal?.normal as? CheckedEffectNormal.Linked)?.requirements, certificateReferences, supplied)
         val measuredCompletion = certifyMeasuredFieldCompletion(kernel, linkedWorkers, measuredField?.first?.field,
             certificateReferences, supplied)
-        val returned = if (noThrow && normal != null && body.calls.callbackSites.isNotEmpty()) {
+        val returned = if (noThrow && normal != null &&
+            (body.calls.callbackSites.isNotEmpty() || linkedWorkers.callees.values.any { it.returnsNormalClosure })) {
             val references = (certificateReferences + returnedClosureReferences).toMutableSet()
             returnedClosureGoal(kernel, linkedWorkers, effectArgumentAccessor(references))?.let { goal ->
+                if (goal.forwarded) {
+                    references.addAll(virtualNormalExitReferences)
+                    references.add(effectArgumentProjection(LName("lym.program.semantics.LiveState.table")))
+                }
                 addBoundNormalReferences(references, goal.requirements.factories, body, linkedWorkers.callees)
                 goal.measuredField?.let { field ->
                     references.addAll(measuredFieldCallbackReferences)

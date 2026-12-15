@@ -182,6 +182,42 @@ class PublishedClosureDepthTest {
         }
     }
 
+    @Test fun forwardedFactoriesPublishOnlyTheRemainingLayersAndReplayAtTheActualReturn() {
+        val provider = root.resolve("factories").createDirectories().resolve("Layers.lym")
+        val definitions = Files.readString(Path.of("../../tests/fixtures/program-contracts/factories/provider/factories/Layers.lym"))
+        provider.writeText(definitions + "\n" + """
+            public fun call(a: Cell,b: Cell,n: Nat): Nat #nothrow {
+                val select = selectFor(a,b)
+                val first = select(true)
+                val second = selectWriter(a,b,false)
+                return first(second(n))
+            }
+        """.trimIndent())
+        val names = provider.functionNames()
+        val snapshot = root.resolve("layers.snapshot")
+        val archive = root.resolve("layers.lymi")
+        val (saved, published) = CompilationSession().use { session ->
+            val saved = LogicLibraryInput.localSnapshot(snapshot,
+                session.writeLocalBuildSnapshot(listOf(provider), listOf(root), snapshot))
+            saved to LogicLibraryInput(archive, session.publishInterface(listOf(provider), listOf(root), archive).sha256)
+        }
+        Files.delete(provider)
+        val effects = assertNotNull(PublishedLogicLibrary.read(published).contents.modules.getValue("factories").surface).effects
+        fun depth(name: String) = effects.single { it.name == names("factories.$name") }.returnedClosureDepth
+        assertEquals(4, depth("start"))
+        assertEquals(3, depth("factory"))
+        assertEquals(2, depth("selectFor"))
+        assertEquals(1, depth("selectWriter"))
+        assertEquals(0, depth("call"))
+        CompilationSession(listOf(saved)).use { restored ->
+            val call = restored.checkLibraryFor("factories.call").selectExport("factories.call")
+            val linked = call.owner.linkedEffectNormalExitsOf(call.name)
+            assertEquals(emptySet(), linked.axioms)
+            assertContains(termDependencies(linked.proof, null), preludeName("lym.program.semantics.callable.returnedClosureWith"))
+            assertEquals(emptySet(), call.owner.replayDependencies(call.name).axioms)
+        }
+    }
+
     @Test fun replayLinksReceiptsAcrossReusedAndInterleavedHandles() {
         val provider = root.resolve("api").createDirectories().resolve("Nested.lym")
         provider.writeText("""
