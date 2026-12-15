@@ -184,13 +184,16 @@ public final class Meter {
                     frame = model.thisClass().asInternalName();
                     pendingPage = fields.get(1);
                 }
-                if (fields.equals(java.util.List.of("Ljava/lang/Object;", "Ljava/lang/Object;", "Z",
-                        "Llym/core/Option;", "Llym/core/Option;", "Llym/core/Option;"))) {
+                // The shared generic node erases both payloads and all three links.
+                if (model.thisClass().asInternalName().startsWith("lym/collections/treemap/Node$")) {
                     require(node == null, "ambiguous node layout");
+                    require(fields.equals(java.util.List.of("Ljava/lang/Object;", "Ljava/lang/Object;", "Z",
+                            "Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;")), "unexpected node layout");
                     node = model.thisClass().asInternalName();
                 }
             }
             if (node != null || page != null || frame != null) {
+                require(node != null, "missing linked node");
                 require(page != null && ("L" + page + ";").equals(pendingPage), "missing page or traversal frame");
             }
             for (var entry : classes) {
