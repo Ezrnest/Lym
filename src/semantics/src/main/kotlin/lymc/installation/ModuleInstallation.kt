@@ -4118,7 +4118,7 @@ class InstallationTransaction internal constructor(
         val heapPosts = mutableListOf<LName>()
         val completedValues = completion?.goal?.valueProjections.orEmpty()
         val observesReturned = observationName == null && body.calls.callbackInvocations.values.any { it.origin is CheckedCallbackSource.Returned } &&
-            linkedWorkers.callees.values.any { it.returnsContractedClosure }
+            linkedWorkers.callees.values.any { it.returnsContractedClosure || it.forwardsValueClosure }
         val valuePostLink = if (postconditions.indices.any { postconditions[it] is SirValuePost && it !in completedValues }) {
             prepareValuePostLink(linkedWorkers, certificateReferences)
         } else null
@@ -4398,7 +4398,7 @@ class InstallationTransaction internal constructor(
         val sir = linkedWorkers.sir
         checkReferences(claim.proposition)
         val references = (compilerReferences + effectCompletionReferences + heapPostconditionReferences + effectExitReferences +
-            completionFrameReferences + returnedRunReferences).toMutableSet()
+            completionFrameReferences + returnedRunReferences + returnedValueReferences).toMutableSet()
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add, ::findRecordAccessor)
         val layouts = HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)
@@ -4425,7 +4425,8 @@ class InstallationTransaction internal constructor(
         val sir = linkedWorkers.sir
         val body = linkedWorkers.body
         val observesHeap = body.proofPoints.hasHeapProof || heapClaims.isNotEmpty() || contract.entryReceivers().isNotEmpty() ||
-            linkedWorkers.callees.values.any { it.returnsContractedClosure || it.sourceInterface.contract.entryReceivers().isNotEmpty() } ||
+            linkedWorkers.callees.values.any { it.returnsContractedClosure || it.forwardsValueClosure ||
+                it.sourceInterface.contract.entryReceivers().isNotEmpty() } ||
             // The same completed run must carry the actual callee's postcondition
             // for a direct, bound or callback invocation, even for value-only goals.
             valueClaims.isNotEmpty() && (body.calls.directSites.any() || body.calls.callbackInvocations.isNotEmpty()) ||
@@ -4434,6 +4435,7 @@ class InstallationTransaction internal constructor(
             }
         val references = (compilerReferences + effectCompletionReferences +
             if (observesHeap) heapPostconditionReferences + completionFrameReferences else emptySet()).toMutableSet()
+        if (linkedWorkers.callees.values.any { it.forwardsValueClosure }) references.addAll(returnedValueReferences)
         if (linkedWorkers.callees.values.any { it.returnsContractedClosure }) {
             references.addAll(returnedRunReferences + effectExitReferences + readNominalFieldInEqualHeap)
         }
@@ -5003,7 +5005,7 @@ class InstallationTransaction internal constructor(
     ): EffectValueCertificate? {
         checkReferences(claim.proposition)
         val references = (compilerReferences + effectCompletionReferences + effectExitReferences + completionFrameReferences +
-            returnedRunReferences + heapPostconditionReferences + linkedNormalValuePostReferences).toMutableSet()
+            returnedRunReferences + heapPostconditionReferences + returnedValueReferences).toMutableSet()
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add, ::findRecordAccessor)
         val layouts = HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)

@@ -945,7 +945,7 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
         else premises.fold(law, LymTerm::App)
     }
 
-    private fun callbackPremises(scope: CoreContext, target: LinkedCallReference, actuals: List<LymTerm>): List<LymTerm> {
+    fun callbackPremises(scope: CoreContext, target: LinkedCallReference, actuals: List<LymTerm>): List<LymTerm> {
         if (target.callbackParameters.isEmpty()) return emptyList()
         val receipts = target.callbackParameters.map { parameter ->
             val actual = actuals.getOrNull(parameter)

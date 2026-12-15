@@ -215,6 +215,35 @@ class PublishedClosureDepthTest {
         assertEquals(2, depth("selectFor"))
         assertEquals(1, depth("selectWriter"))
         assertEquals(0, depth("call"))
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("client").createDirectories().resolve("Use.lym")
+        val calls = """
+            package client
+            import lym.core.*
+            import factories.*
+            public fun interleave(a: Cell,b: Cell,n: Nat): Nat #nothrow #ensures { result == n } {
+                val select = selectFor(a,b)
+                val first = select(false)
+                val x = first(n)
+                val second = selectWriter(a,b,true)
+                val y = second(x)
+                check { y == x } by proof { @assumption() }
+                return first(y)
+            }
+        """.trimIndent()
+        val clientSnapshot = root.resolve("client.snapshot")
+        val issued = CompilationSession(listOf(published)).use { session ->
+            client.writeText(calls)
+            val digest = session.writeLocalBuildSnapshot(listOf(client), listOf(clientRoot), clientSnapshot)
+            client.writeText(calls.replace("first(y)", "first(0)"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
+            Files.delete(client)
+            LogicLibraryInput.localSnapshot(clientSnapshot, digest)
+        }
+        CompilationSession(listOf(published, issued)).use { restored ->
+            val call = restored.checkLibraryFor("client.interleave").selectExport("client.interleave")
+            assertEquals(emptySet(), call.owner.replayDependencies(call.name).axioms)
+        }
         CompilationSession(listOf(saved)).use { restored ->
             val call = restored.checkLibraryFor("factories.call").selectExport("factories.call")
             val linked = call.owner.linkedEffectNormalExitsOf(call.name)

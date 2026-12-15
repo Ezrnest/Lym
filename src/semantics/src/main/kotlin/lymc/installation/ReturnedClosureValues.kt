@@ -2,6 +2,7 @@ package lymc.installation
 
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
+import lymc.core.CoreLevel
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.bound
@@ -58,4 +59,18 @@ internal class ReturnedWorkerValues(
         val law = listOf(bound(1), bound(0), LymTerm.Const(LName("lym.core.True.intro"))).fold(post.law.weaken(2), LymTerm::App)
         return LymTerm.Lam(site.adapter.signature.first(), LymTerm.Lam(state, LymTerm.Lam(growth, law)))
     }
+}
+
+/** A receipt at one layer contains a proof for each actual application.
+ * Keep growth from its issuance, including calls to unrelated factories. */
+internal data class IssuedValueClosure(
+    val handle: LymTerm, val depth: Int, val issued: LymTerm, val growth: LymTerm,
+    val predicate: LymTerm, val proof: LymTerm,
+) {
+    fun map(transform: (LymTerm) -> LymTerm) = IssuedValueClosure(transform(handle), depth, transform(issued),
+        transform(growth), transform(predicate), transform(proof))
+
+    fun carry(indices: List<LymTerm>, rank: CoreLevel, previous: LymTerm, later: LymTerm, delta: LymTerm): IssuedValueClosure =
+        copy(growth = applyConstant(concatenateNormalRegistryGrowth, listOf(rank),
+            indices + listOf(issued, previous, later, growth, delta)))
 }

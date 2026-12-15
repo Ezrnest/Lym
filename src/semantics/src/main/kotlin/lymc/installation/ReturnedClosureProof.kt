@@ -77,6 +77,9 @@ internal class ReturnedClosureContract(
         else -> returnedClosureObservation
     }, signature.levels, indices)
 
+    fun map(transform: (LymTerm) -> LymTerm) = ReturnedClosureContract(
+        LinkedCallbackReceiptSignature(signature.levels, signature.indices.map(transform)), depth, measured?.let(transform), values)
+
     fun normal(registry: LymTerm, handle: LymTerm, receipt: LymTerm): LymTerm =
         if (!withPost) receipt else applyConstant(nestedNormal, signature.levels, indices + listOf(registry, handle, receipt))
 

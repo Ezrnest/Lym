@@ -371,7 +371,10 @@ internal fun effectCompletionGoal(
     val invokesCallback = body.calls.callbackInvocations.isNotEmpty()
     val createsFactories = body.factorySlots.isNotEmpty() || body.callbackSlots.isNotEmpty() || body.callbackAdapterSlots.isNotEmpty()
     // The existing value-call interface has no admission binders at the entry state.
-    val jointValues = valuePosts.takeIf { heapPosts == null && !ownObjects.hasPositions && !usesVirtualAdmissions && !measured }.orEmpty()
+    // A standalone value law may also quantify over nominal arguments.
+    // It must then prove the result without using any allocation witnesses.
+    val jointValues = valuePosts.takeIf { heapPosts == null && (!ownObjects.hasPositions || runProof == RunProof.Exit) &&
+        !usesVirtualAdmissions && !measured }.orEmpty()
     if (measured || invokesCallback || body.registeredCalls.isNotEmpty() || createsFactories || body.calls.hasVirtualCalls ||
         body.proofPoints.accessibleLoops.isNotEmpty() ||
         proveHeapRequests || needsPositions || heapPosts != null || proveHeapDirectives || jointValues.isNotEmpty()) {
@@ -435,8 +438,14 @@ private fun linkedCompletionGoal(
     val body = linkedWorkers.body
     val sir = linkedWorkers.sir
     val rank = body.workUniverse
+    val valueClosures = body.registeredCalls.keys.filterTo(linkedSetOf()) { site ->
+        val producer = linkedWorkers.callee(site.target)
+        heapLayouts != null && runProof == RunProof.Exit && (producer.forwardsValueClosure ||
+            valuePosts.isNotEmpty() && ownObjects.hasPositions && producer.returnsContractedClosure &&
+            EffectCallbackType.shape(producer.sourceInterface.returnType)?.hasTerminalValue(1) == true)
+    }
     val returnedCalls = body.registeredCalls.keys.filterTo(linkedSetOf()) { site ->
-        heapLayouts != null && linkedWorkers.callee(site.target).returnsContractedClosure
+        heapLayouts != null && site !in valueClosures && linkedWorkers.callee(site.target).returnsContractedClosure
     }
     val runBuilder = if (returnedCalls.isEmpty()) null else
         ReturnedRunBuilder(kernel, admissions, checkNotNull(heapLayouts), accessor, recordCalledPost)
@@ -451,13 +460,13 @@ private fun linkedCompletionGoal(
         }
     val targets = body.registeredCalls.keys.filter { site ->
         val contract = linkedWorkers.callee(site.target).sourceInterface.contract
-        site in returnedClosures || site in returnedCalls || contract.hasRunLaw(runProof) ||
+        site in returnedClosures || site in returnedCalls || site in valueClosures || contract.hasRunLaw(runProof) ||
             observeNormal && runProof == RunProof.Exit && contract.guarantees.noThrow
     }
     val factories = body.factorySlots.keys.toList()
     val invoked = body.calls.callbackInvocations.values.mapNotNullTo(mutableSetOf()) { it.parameter }
     val requirements = LinkedWorkerRequirements(targets, factories, loops = body.proofPoints.accessibleLoops,
-        callbackParameters = normalCallbackParameters(body.arguments).filter { it in invoked },
+        callbackParameters = normalCallbackParameters(body.arguments).filter { it in invoked || valueClosures.isNotEmpty() },
         callbacks = body.callbackSlots.keys.toList(), callbackAdapters = body.callbackAdapterSlots.keys.toList())
     // Only request callee observations when this proof actually consumes
     // them. E.g. an open receiver needs field admission for termination,
@@ -510,6 +519,10 @@ private fun linkedCompletionGoal(
     for (target in frameAccess) recordFrame(checkNotNull(linkedWorkers.callee(target.target).accessPolicy))
     val calls = LinkedWorkerCalls.prepare(body.context, linkedWorkers, requirements, accessor, factoryCompletion = factoryLaws,
         directAccess = frameAccess, observeNormal = observeNormal) { scope, reference, _ ->
+        if (reference.instance in valueClosures) {
+            return@prepare linkedInvocationReturnedClosureType(kernel, scope, reference, accessor,
+                linkedWorkers.callee(reference.instance.target).returnedClosureDepth, withValues = true)
+        }
         if (reference.instance in returnedCalls) {
             return@prepare checkNotNull(runBuilder).law(scope, reference, linkedWorkers.callee(reference.instance.target).sourceInterface)
         }
@@ -577,6 +590,7 @@ private fun linkedCompletionGoal(
     val proof = EffectCompletionProof(kernel, heapAccessors, admissions, callObjects,
         trackProjectionChanges = observingCalls,
         callPosts = posts, argumentAccessor = accessor, callbackLaws = callbackLaws, runBuilder = runBuilder,
+        valueClosures = valueClosures,
         heapLayouts = heapLayouts, savePoint = savePoint)
     if (valuePosts.isNotEmpty()) {
         val authoredSlots = body.typeSlots + (body.context.size - body.arguments.workerDomains.size until body.context.size)
@@ -1231,9 +1245,10 @@ private data class CompletionState(
     val reentry: MeasuredFieldReentry? = null,
     val issuedCallbacks: List<IssuedMeasuredFieldCompletion> = emptyList(),
     val returnedRuns: List<IssuedRun> = emptyList(),
+    val returnedValues: List<IssuedValueClosure> = emptyList(),
 ) {
     val hasVirtualReceipts get() = !virtual.isEmpty
-    val needsCallGrowth get() = hasVirtualReceipts || returnedRuns.isNotEmpty()
+    val needsCallGrowth get() = hasVirtualReceipts || returnedRuns.isNotEmpty() || returnedValues.isNotEmpty()
 
     /** Bind evidence whose term or type depends on the reply in the
      * selection motive. Keep unrelated facts outside to avoid copying
@@ -1263,7 +1278,7 @@ private data class CompletionState(
         CompletionState(transform(value), growth?.let(transform), progress?.let(transform), objects,
             projectionChanges.map { it.map(transform) }, facts.map(transform), frozen.mapValues { it.value.map(transform) },
             reachedHeap?.let(transform), virtual.map(transform), reentry?.map(transform), issuedCallbacks.map { it.map(transform) },
-            returnedRuns.map { it.map(transform) })
+            returnedRuns.map { it.map(transform) }, returnedValues.map { it.map(transform) })
 }
 
 private data class CompletionVirtualSlot(val spec: VirtualCompletionSpec, val address: LymTerm, val receipt: LymTerm) {
@@ -1685,6 +1700,7 @@ private class EffectCompletionProof(
     private val recursiveHypothesis: RecursiveCompletionHypothesis? = null,
     private val callbackLaws: Map<Int, CallbackRunLaws> = emptyMap(),
     private val runBuilder: ReturnedRunBuilder? = null,
+    private val valueClosures: Set<EffectCallInstance> = emptySet(),
 ) {
     // Keep an independently checked leaf. As construction unwinds, group the
     // adjacent proof fragments to avoid abstracting the same context at every
@@ -1775,6 +1791,8 @@ private class EffectCompletionProof(
                     captured?.call ?: first, recursive, before, continuation, capturesFailure = captured != null)
                 callback != null && callback.parameter in callbackLaws -> proveCallbackExit(scope, machine, input, first, callback,
                     callbackLaws.getValue(checkNotNull(callback.parameter)), before, continuation)
+                callback != null && callback.parameter == null && before.returnedValues.any { it.handle == callback.handle } ->
+                    proveIssuedValue(scope, machine, input, first, callback, before, continuation)
                 callback != null && callback.parameter == null && before.returnedRuns.any { it.handle == callback.handle } ->
                     proveIssuedRun(scope, machine, input, first, callback, before, continuation)
                 callback != null && callback.parameter == null && before.reentry == null && before.issuedCallbacks.isEmpty() ->
@@ -2226,7 +2244,11 @@ private class EffectCompletionProof(
         val base = growth?.let { machine.registryAt(after.value, heapAccessors::getValue) }
         val returned = if (growth == null) before.returnedRuns else
             before.returnedRuns.map { it.carry(checkNotNull(base), growth) }
-        if (!before.hasVirtualReceipts) return after.copy(returnedRuns = returned)
+        val values = if (growth == null || before.returnedValues.isEmpty()) before.returnedValues else {
+            val previous = machine.registryAt(before.value, heapAccessors::getValue)
+            before.returnedValues.map { it.carry(machine.parameters.take(3), levels.first(), previous, checkNotNull(base), growth) }
+        }
+        if (!before.hasVirtualReceipts) return after.copy(returnedRuns = returned, returnedValues = values)
         val slots = before.virtual.slots.map { slot ->
             val spec = slot.spec
             val held = if (directory == null) slot.receipt else
@@ -2245,7 +2267,7 @@ private class EffectCompletionProof(
                 bound.spec.arguments + listOf(nextBase, bound.address, bound.handle, growth, bound.law))
             bound.copy(spec = bound.spec.atBase(nextBase), law = moved)
         }
-        return after.copy(virtual = CompletionVirtualReceipts(slots, bindings), returnedRuns = returned)
+        return after.copy(virtual = CompletionVirtualReceipts(slots, bindings), returnedRuns = returned, returnedValues = values)
     }
 
     /** A region carries the positions, root slots and captured handles established at its entry. */
@@ -2969,6 +2991,28 @@ private class EffectCompletionProof(
             listOf(parameters.first(), errorType, result, checkNotNull(linked).table, program, before, post, proof))
     }
 
+    /** On a factory reply the post supplies the next receipt. Only the
+     * final call exposes a value fact in the caller's continuation. */
+    private fun proveIssuedValue(
+        scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm, site: EffectProofInvocation.Callback,
+        before: CompletionState, target: RequiredCompletion,
+    ): LymTerm {
+        val issued = before.returnedValues.last { it.handle == site.handle }
+        val checked = listOf(site.argument, before.value, issued.growth).fold(issued.proof, LymTerm::App)
+        val predicate = issued.predicate.applyKnownLambdas(listOf(site.argument))
+        val observed = if (issued.depth == 1) {
+            ObservedCallExit(predicate, mapOf(SirPostExit.RETURNED to listOf(emptyList())), null)
+        } else {
+            val shape = checkedCallbackShape(kernel, scope, result, issued.depth - 1)
+                ?: reject("a returned factory needs the actual next callback signature")
+            val signature = linkedCallbackNormalSignature(machine.parameters.first(), machine.errorType, checkNotNull(machine.linked).table,
+                shape, machine.levels.first())
+            val next = ReturnedClosureContract(signature, issued.depth - 1, values = checkNotNull(argumentAccessor))
+            ObservedCallExit(predicate, emptyMap(), null, valueClosure = next)
+        }
+        return composeInvocationAtExit(scope, machine, result, program, before, target, checked, observed)
+    }
+
     private fun proveIssuedRun(
         scope: CoreContext, machine: CompletionMachine, result: LymTerm, program: LymTerm, site: EffectProofInvocation.Callback,
         before: CompletionState, target: RequiredCompletion,
@@ -3085,6 +3129,17 @@ private class EffectCompletionProof(
         val call = registry.registered(scope, invocation)
         val outcomeCarrier = checked.outcomeCarrier
         val growth = growthFor(scope, machine, before, call.reference.base)
+        if (target in valueClosures) {
+            val layers = call.callee.returnedClosureDepth
+            val accessor = checkNotNull(argumentAccessor)
+            val signature = call.reference.returnedClosureSignature(kernel, scope, call.argument, accessor, layers)
+            val chain = ReturnedClosureContract(signature, layers, values = accessor)
+            val premises = registry.callbackPremises(scope, call.reference, invocation.actualArguments)
+            val entered = if (premises.isEmpty()) growth else growthFor(scope, machine, before, registry.baseAt(scope))
+            val proof = (listOf(call.argument) + premises + listOf(before.value, entered)).fold(call.law, LymTerm::App)
+            val observed = ObservedCallExit(chain.observation(), emptyMap(), null, valueClosure = chain)
+            return composeInvocationAtExit(scope, machine, result, program, before, targetPost, proof, observed, capturesFailure)
+        }
         if (call.callee.returnsContractedClosure && runBuilder != null) {
             val receipt = runBuilder.at(scope, call.reference, call.callee.sourceInterface, call.argument)
             val completed = listOf(call.argument, before.value, growth).fold(call.law, LymTerm::App)
@@ -3348,10 +3403,12 @@ private class EffectCompletionProof(
         val measuredReentry: Boolean = false,
         val factoryCompletion: ReturnedClosureCompletionAt? = null,
         val returnedRun: ReturnedRun? = null,
+        val valueClosure: ReturnedClosureContract? = null,
     ) {
         fun map(transform: (LymTerm) -> LymTerm): ObservedCallExit = ObservedCallExit(transform(predicate),
             observations, returned?.let { it.copy(shape = it.shape.map(transform)) },
-            arguments.mapValues { it.value.map(transform) }, measuredReentry, factoryCompletion?.map(transform), returnedRun?.map(transform))
+            arguments.mapValues { it.value.map(transform) }, measuredReentry, factoryCompletion?.map(transform), returnedRun?.map(transform),
+            valueClosure?.map(transform))
     }
 
     private class RetainedCallExit(
@@ -3366,7 +3423,8 @@ private class EffectCompletionProof(
         fun capturedAt(added: Int): CompletionState = captures.getOrPut(added) {
             CompletionState(before.value, objects = before.objects, facts = before.facts,
                 frozen = before.frozen, virtual = before.virtual, reentry = before.reentry,
-                issuedCallbacks = before.issuedCallbacks, returnedRuns = before.returnedRuns, projectionChanges = before.projectionChanges).map { it.weaken(added) }
+                issuedCallbacks = before.issuedCallbacks, returnedRuns = before.returnedRuns, returnedValues = before.returnedValues,
+                projectionChanges = before.projectionChanges).map { it.weaken(added) }
         }
     }
 
@@ -3474,15 +3532,26 @@ private class EffectCompletionProof(
                     projectionChanges = history,
                     issuedCallbacks = captured.issuedCallbacks.map { it.copy(readiness = null) } + listOfNotNull(issued))
             val carried = carryRegisteredReceipts(atReach, captured, observedAfter, bound(0), delta?.let { bound(depth - 1) })
-            val state = if (run == null) carried else carried.copy(returnedRuns = carried.returnedRuns + run)
+            val observed = call.observation?.map { it.weaken(scopedDepth) }
+            val chain = observed?.valueClosure?.takeUnless { raised }
+            val state = when {
+                run != null -> carried.copy(returnedRuns = carried.returnedRuns + run)
+                chain != null -> {
+                    val registry = atReach.registryAt(carried.value, heapAccessors::getValue)
+                    val handle = exit.value.weaken(depth)
+                    val receipt = IssuedValueClosure(handle, chain.depth, registry, atReach.sameRegistry(registry),
+                        chain.indices.last(), chain.post(registry, handle, knownProof))
+                    carried.copy(returnedValues = carried.returnedValues + receipt)
+                }
+                else -> carried
+            }
             fun resume(at: CoreContext, state: CompletionState): LymTerm {
                 val nextDepth = at.size - inner.size
                 return finish(at, actual.map { it.weaken(nextDepth) }, state,
                     delivered.copy(value = delivered.value.weaken(nextDepth)), target.demand.map { it.weaken(added + nextDepth) })
             }
-            val observed = call.observation?.map { it.weaken(scopedDepth) }
             val answer = when {
-                raised && (observed?.returnedRun != null || observed?.factoryCompletion != null) ->
+                raised && (observed?.returnedRun != null || observed?.factoryCompletion != null || observed?.valueClosure != null) ->
                     applyConstant(falseElimProp, emptyList(), listOf(goal.weaken(depth), knownProof))
                 observed == null || call.returnsOutcome && raised -> resume(reached, state)
                 call.returnsOutcome -> continueObservedOutcome(reached, atReach, state, target.demand.map { it.weaken(scopedDepth) },

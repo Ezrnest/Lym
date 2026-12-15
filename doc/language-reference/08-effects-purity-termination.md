@@ -300,7 +300,7 @@ public fun read(): Nat #nothrow {
 
 形参 `f` 和 `g` 可以各自带有返回保证。在 `both(f,g,n)` 中，`f(n)` 完成后的堆与登记表就是 `g` 的调用起点，`g` 的实参可以使用 `f` 的实际返回值。两个形参可以取自同一次工厂发放，也可以分别捕获两个不同的对象。调用方须为传入的每个实例提供相应的发放依据。普通工厂、带断言的函数和客户端可以分别编译，客户端可从已发布接口核对这些条件。[两次发放与一次复制](../../tests/fixtures/program-contracts/surface/TwoCallbackEntries.lym)
 
-工厂的返回值可以继续是工厂。每一层的保证属于本次返回的那个句柄，实例记录当时选中的代码及捕获。调用者可以在最后一层直接声明自己的结果后件，或先用 `check` 核对同一事实。三级与四级工厂共用同一条规则，依赖接口和执行库可分别恢复。若两个形参实际引用同一对象，写入仍反映在原对象上。[普通工厂](../../tests/fixtures/program-contracts/factories/provider/factories/Layers.lym) · [独立客户端](../../tests/fixtures/program-contracts/factories/client/factoryclient/Use.lym)
+工厂的返回值可以继续是工厂。每一层的保证属于本次返回的那个句柄，实例记录当时选中的代码及捕获。调用者可以在最后一层直接声明自己的结果后件，或先用 `check` 核对同一事实。三级与四级工厂共用同一条规则。末层若只声明正常值后件，客户可以直接使用这份后件，不需要构造过程的终止承诺。转发时核对各层实际返回的句柄，调用另一家工厂后，原句柄仍可再次使用。若两个形参实际引用同一对象，写入仍反映在原对象上。[移走源码后的独立执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackReplyJvmTest.kt) · [快照重放](../implementation/module-artifacts.md#返回回调的发布与重放) · [普通工厂](../../tests/fixtures/program-contracts/factories/provider/factories/Layers.lym) · [独立客户端](../../tests/fixtures/program-contracts/factories/client/factoryclient/Use.lym)
 
 证明代码也可以用 `closureCall` 指称同一次调用。`SelectedNormalEntry` 记录入口处登记表选中的工作体，`Returns` 给出实际正常返回值与后态，两者共同支持调用方的断言。异常后置条件描述实际逸出的错误及其后态。异常后件的可用形式见[异常路径](10-contracts.md#106-异常路径)。[显式使用入口证据](../../tests/fixtures/program-contracts/models/returnclient/Call.lym) · [跨两次工厂发放的依赖结果证明](../../tests/fixtures/program-contracts/models/returnclient/ClosedWord.lymx) · [错换实例的反例](../../tests/fixtures/program-contracts/rejected/exchangedcallback/Entry.lymx)
 
