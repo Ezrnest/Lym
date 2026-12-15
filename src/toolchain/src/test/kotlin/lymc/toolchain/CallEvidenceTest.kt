@@ -54,6 +54,71 @@ class CallEvidenceTest {
         }
     }
 
+    @Test fun aSuccessfulDecisionSuppliesDependentPremisesAndTheNormalResultOnly() {
+        val source = root.resolve("calls").createDirectories().resolve("Dependent.lym")
+        val program = """
+            package calls
+            import lym.core.*
+            import lym.logic.Decidable
+            import lym.logic.bool.boolDecidableEq
+            private fun accepts(a: Bool, b: Bool, first: a == true): Prop #total #transparent = b == true
+            @decisionFor(accepts)
+            private fun decideAccepts(a: Bool, b: Bool, first: a == true): Decidable<accepts(a, b, first)> #total =
+                boolDecidableEq(b, true)
+            private fun verify(a: Bool, b: Bool): Bool #total
+                #requires (one: a)
+                #requires (two: accepts(a, b, one))
+                #ensures { accepts(a, result, one) } by proof { @exact(two) } = b
+            private fun keep(a: Bool, b: Bool, answer: Bool): Bool #total
+                #requires static (p: a)
+                #requires static (q: accepts(a, b, p))
+                #requires static (r: accepts(a, answer, p)) = answer
+            private fun need(a: Bool): Bool #total #requires (ready: a) = a
+            public fun example(a: Bool, b: Bool, other: Bool): Bool #nothrow = try {
+                val y = verify(a, b) gives (post)
+                keep(a, b, y) using (r = post)
+            } catch { case err: RuntimeException => false }
+            public fun again(flag: Bool): Bool {
+                need(flag)
+                return need(flag)
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            source.writeText(program)
+            val client = compiler.check(listOf(source), listOf(root))
+            for ((function, expected) in mapOf("example" to listOf(0, 1), "again" to listOf(0))) {
+                val entry = client.selectExport("calls.$function")
+                val sir = assertNotNull(entry.owner.effectProgramOf(entry.name))
+                val guards = effectTerminators(sir.blocks).filterIsInstance<SirEffectTerminator.Decide>()
+                assertEquals(expected, guards.mapNotNull { it.runtimeGuard?.requirementIndex }.toList())
+            }
+            for (bad in listOf("keep(other, b, y)", "keep(a, other, y)", "keep(a, b, other)")) {
+                source.writeText(program.replace("keep(a, b, y)", bad))
+                assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(source), listOf(root)) }
+            }
+        }
+    }
+
+    @Test fun theWitnessIsForTheEvaluatedArgumentEvenWhenItsVariableIsReassigned() {
+        val source = root.resolve("calls").createDirectories().resolve("Rebind.lym")
+        source.writeText("""
+            package calls
+            private fun need(a: Bool): Bool #total #requires (ready: a) = a
+            public fun checkInputs(first: Bool, second: Bool): Bool {
+                var current = first
+                need(current)
+                current = second
+                return need(current)
+            }
+        """.trimIndent())
+        CompilationSession().use { compiler ->
+            val entry = compiler.check(listOf(source), listOf(root)).selectExport("calls.checkInputs")
+            val sir = assertNotNull(entry.owner.effectProgramOf(entry.name))
+            val guards = effectTerminators(sir.blocks).filterIsInstance<SirEffectTerminator.Decide>()
+            assertEquals(2, guards.count { it.runtimeGuard != null })
+        }
+    }
+
     @Test fun namedAndImplicitEvidenceBothStopAtTheFailureEdge() {
         val source = root.resolve("calls").createDirectories().resolve("Guard.lym")
         val program = """

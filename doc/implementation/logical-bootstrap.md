@@ -215,7 +215,9 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 纯函数的 `#requires` 按声明顺序成为受检签名尾部的证明形参。调用端先用本次实参实例化首条前提，后续前提还可引用本次调用已经取得的证据。可用 `using` 显式提供证明，也可使用当前作用域的证据或经 kernel 核验的自反性。程序调用、证明中的调用和结构递归均使用本次调用的前提。安装器核对签名及调用中的证明位置，运行时擦除对应实参。[前端定型](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt) · [调用与对应检查](../../src/semantics/src/main/kotlin/lymc/installation/ProgramCorrespondence.kt)
 
-这条路径支持 `.lym` 显式声明的 `#requires static`，也支持 `.lymx` 中调用者必须静态建立的普通 `#requires`。普通源码在缺少已有证据时运行判定并抛出异常的路径仍待迁移。[语言规则](../language-reference/10-contracts.md#101-requires)
+这条路径支持 `.lym` 显式声明的 `#requires static`，也支持 `.lymx` 中调用者必须静态建立的普通 `#requires`。在允许异常的 `.lym` 程序中，普通 `#requires` 缺少静态证据时，按声明顺序运行已绑定的判定，失败就构造异常。[语言规则](../language-reference/10-contracts.md#101-requires)
+
+调用全函数时，静态证明可直接实例化已签发的值证书。经过运行判定时，在最后一个成功分支内把正常结果和证据一同装入 `Subtype`。对于 `p : P`、`q : Q(p)` 和后件 `R(p, q, result)`，携带的是 `P`、`(p : P) → Q(p)` 和 `(p : P, q : Q(p)) → R(p, q, result)` 的合取。证明无关性允许在相同命题的不同证据下使用原证明。独立条件省略不需要的量词。正常返回后按顺序实例化各项，`gives` 只能命名最后的值后件。异常边无此证据，擦除后只传递结果。 [返回证据](../../src/frontend/src/main/kotlin/lymc/elab/GuardedCallFacts.kt) · [作用域与依赖前提](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallEvidenceTest.kt) · [两次判定与独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmCallEvidenceTest.kt)
 
 普通效果函数也可声明依赖入口实参的 `#requires static`。源码调用复用前提证据的查找和 `using`，登记调用携带依次检查的实参和证明。工件重放核对工作体中的前提类型、数据实参和实际注册目标。参考入口接收数据实参及其证明，目标降低擦除内部调用的证明槽。直接导出受静态前提约束的裸执行入口须先经提供证明的 Lym 调用。 [源码与归档用例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt)
 

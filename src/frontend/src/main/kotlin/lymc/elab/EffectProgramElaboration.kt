@@ -1817,6 +1817,7 @@ internal fun elaborateEffectBody(
         val guardEvaluation = ProgramGuardEvaluation<PureValue>(
             retain = { value, type, span -> recordEvaluation(value, type, span).pureArgument() },
             select = { guard, success -> guardCall(guard, success) },
+            remember = { scope = scope.withFact(it) },
         )
         val callEvaluation = ProgramCallEvaluation(
             scope = { scope },

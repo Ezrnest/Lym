@@ -3888,6 +3888,7 @@ class InstallationTransaction internal constructor(
             authoredTypes.forEach { checkReferences(it) }
         }
         val compilerReferences = mutableSetOf(EffectCore.computation, EffectCore.perform, EffectCore.done, EffectCore.readField, EffectCore.writeField)
+        val subtype = EffectValueRefinement.family
         val controlProofReferences = mutableSetOf<LName>()
         fun allowControlProofReferences(names: List<LName>) {
             compilerReferences.addAll(names)
@@ -3913,7 +3914,6 @@ class InstallationTransaction internal constructor(
         }
         if (loops.isNotEmpty()) {
             val step = EffectRegionResult.family
-            val subtype = EffectValueRefinement.family
             compilerReferences.addAll(listOf(EffectCore.bind, EffectLoopOperands.measuredComputation, EffectLoopOperands.less,
                 step, step.child("next"), step.child("exit"), step.child("rec"), subtype, subtype.child("intro")))
         }
@@ -3932,7 +3932,6 @@ class InstallationTransaction internal constructor(
                 effectArgumentProjection(sigma.child("second"))))
         }
         if (loops.any { it.conclusion != null || it.control.refinement != null }) {
-            val subtype = EffectValueRefinement.family
             compilerReferences.addAll(listOf(effectArgumentProjection(subtype.child("value")),
                 effectArgumentProjection(subtype.child("property")), CorePrelude.UNIT, CorePrelude.UNIT.child("unit")))
         }
@@ -3962,7 +3961,15 @@ class InstallationTransaction internal constructor(
             it is SirEffectTerminator.Cleanup && it.transfers.loopExit != null && it.transfers.loopBack != null
         }
         val refinedMeasure = loops.any { it.control is SirLoopControl.Measured && it.control.refinement != null }
-        if (and in invariantDependencies || combinesExitClauses || combinesCleanupProofs || refinedMeasure) {
+        val guardedFacts = terminators.filterIsInstance<SirEffectTerminator.Decide>()
+            .filter { it.runtimeGuard?.target is RuntimeGuardCallee.Pure }
+            .flatMapTo(mutableSetOf()) { termDependencies(it.joinedType, null) }
+        if (subtype in guardedFacts) {
+            allowControlProofReferences(listOf(subtype, subtype.child("intro"),
+                effectArgumentProjection(subtype.child("value")), effectArgumentProjection(subtype.child("property"))))
+        }
+        if (and in invariantDependencies || combinesExitClauses || combinesCleanupProofs || refinedMeasure ||
+            subtype in guardedFacts && and in guardedFacts) {
             allowControlProofReferences(conjunctionRules)
         }
         if (reach in invariantDependencies) {
@@ -4008,12 +4015,10 @@ class InstallationTransaction internal constructor(
                 effectArgumentProjection(iteration.child("TraversalSpec.completed"))))
         }
         if (terminators.any { it is SirEffectTerminator.Return && it.cleanupProof != null }) {
-            val subtype = EffectValueRefinement.family
             compilerReferences.add(effectArgumentProjection(subtype.child("value")))
             compilerReferences.add(effectArgumentProjection(subtype.child("property")))
         }
         if (terminators.any { it is SirEffectTerminator.Evaluate && it.observesResult }) {
-            val subtype = EffectValueRefinement.family
             compilerReferences.addAll(listOf(subtype, subtype.child("intro"), LName("lym.core.subst"),
                 effectArgumentProjection(subtype.child("value")), effectArgumentProjection(subtype.child("property"))))
         }
@@ -4171,7 +4176,6 @@ class InstallationTransaction internal constructor(
             virtualBySlot.values.map { it.arguments }
         val checkedCallPacketTypes = mutableSetOf<LymTerm>()
         val argumentAccessor = effectArgumentAccessor(compilerReferences)
-        val subtype = EffectValueRefinement.family
         for (telescope in callTelescopes) {
             val valueCount = telescope.parameterTypes.size + telescope.entryObservations.size
             if (valueCount == 0) compilerReferences.add(CorePrelude.UNIT.child("unit"))
