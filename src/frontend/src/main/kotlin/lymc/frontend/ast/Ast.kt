@@ -748,6 +748,13 @@ sealed interface Pattern {
     data class Wildcard(override val span: SourceSpan) : Pattern
 }
 
+internal fun Pattern.boundNames(): List<String> = when (this) {
+    is Pattern.Binding -> listOf(name)
+    is Pattern.Alias -> listOf(name) + pattern.boundNames()
+    is Pattern.Constructor -> args.flatMap { it.boundNames() }
+    is Pattern.Wildcard -> emptyList()
+}
+
 data class ProofBlock(
     val statements: List<ProofStmt>,
     val span: SourceSpan,

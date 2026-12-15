@@ -9,7 +9,6 @@ import lymc.frontend.ast.ExprStmt
 import lymc.frontend.ast.FieldAssignStmt
 import lymc.frontend.ast.GhostStmt
 import lymc.frontend.ast.Param
-import lymc.frontend.ast.Pattern
 import lymc.frontend.ast.ProofBlock
 import lymc.frontend.ast.ProofStmt
 import lymc.frontend.ast.ReturnStmt
@@ -17,6 +16,7 @@ import lymc.frontend.ast.Stmt
 import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.ValStmt
 import lymc.frontend.ast.VarStmt
+import lymc.frontend.ast.boundNames
 
 /** Value syntax in a heap observation, including values authored inside an explicit type argument. */
 internal sealed interface HeapObservationSyntax {
@@ -118,7 +118,7 @@ internal fun Expr.visitHeapObservationSyntax(
             scan(subject)
             motive?.let { it.result.visitHeapObservationSyntax(shadowed + it.binders, visit) }
             for (case in cases) {
-                val locals = shadowed + case.pattern.heapBindingNames()
+                val locals = shadowed + case.pattern.boundNames()
                 case.guard?.visitHeapObservationSyntax(locals, visit)
                 case.body.visitHeapObservationSyntax(locals, visit)
             }
@@ -153,7 +153,7 @@ private fun ProofBlock.visitHeapObservationSyntax(shadowed: Set<String>, visit: 
             is ProofStmt.Unsupported -> emptyList()
         }
         for (branch in branches) {
-            val locals = shadowed + branch.pattern.heapBindingNames() + branch.inductionHypotheses
+            val locals = shadowed + branch.pattern.boundNames() + branch.inductionHypotheses
             branch.proof.visitHeapObservationSyntax(locals, visit)
         }
     }
@@ -179,10 +179,3 @@ private fun List<Param>.visitHeapDomains(shadowed: Set<String>, visit: (HeapObse
         parameter.type.visitHeapObservationSyntax(locals, visit)
         locals + parameter.name
     }
-
-internal fun Pattern.heapBindingNames(): List<String> = when (this) {
-    is Pattern.Binding -> listOf(name)
-    is Pattern.Alias -> listOf(name) + pattern.heapBindingNames()
-    is Pattern.Constructor -> args.flatMap { it.heapBindingNames() }
-    is Pattern.Wildcard -> emptyList()
-}

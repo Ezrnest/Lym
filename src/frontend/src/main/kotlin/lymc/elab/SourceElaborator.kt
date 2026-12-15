@@ -226,7 +226,7 @@ class SourceElaborator(
     private val bundledPrelude: Boolean = false,
     packageNames: Map<String, List<LogicNameBinding>> = emptyMap(),
     private val pendingEffectTargets: Set<LName> = emptySet(),
-    declarationSymbols: List<List<LogicSymbol>> = logicSymbolsByDeclaration(listOf(program)).getValue(program),
+    declarationSymbols: List<List<LogicSymbol>> = standaloneSymbols(program, importedNames, packageNames),
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val onTactic: ((TacticTrace) -> Unit)? = null,
     dictionaryOutputs: Map<LName, Set<Int>>? = null,
@@ -250,17 +250,7 @@ class SourceElaborator(
             (binding.sourceShape as? DeclarationShape.Outputs)?.let { put(binding.name, it.positions) }
         }
     }
-    private val lexicalNames = buildMap<String, List<List<LogicNameBinding>>> {
-        val layers = listOf(importedNames,
-            bindLogicNames(program.packageName, symbols.filter { it.visibility != Visibility.PRIVATE }), packageNames,
-            bindLogicNames(program.packageName, symbols.filter { it.visibility == Visibility.PRIVATE }))
-        for (layer in layers) for ((spelling, candidates) in layer) {
-            // An entire bucket of provisional members can disappear when its families are checked.
-            val shadowed = if (candidates.isNotEmpty() && candidates.all { it.checkedFamilyMemberOf != null }) get(spelling).orEmpty()
-            else emptyList()
-            put(spelling, if (shadowed.isEmpty()) listOf(candidates) else listOf(candidates) + shadowed)
-        }
-    }
+    private val lexicalNames = lexicalBindings(program, symbols, importedNames, packageNames)
     private val parameterGroups = applicationGroups(lexicalNames, generics)
     private val virtualMembers = hashSetOf<LName>()
     private val sourceBindings = buildMap {
@@ -1130,7 +1120,7 @@ internal data class LogicScope(
 
     fun aliasGroups(name: String): ApplicationGroups? = visibleAlias(name)?.parameterGroups
 
-    fun withLambdaInput(name: String, groups: ApplicationGroups?): LogicScope =
+    fun withGroupBinding(name: String, groups: ApplicationGroups?): LogicScope =
         copy(aliases = aliases.put(name, ScopedValue(null, bindings.size, bindings.size, match = null, parameterGroups = groups)))
 
     fun withEffectGroup(name: String, prefix: EffectGroupPrefix): LogicScope =

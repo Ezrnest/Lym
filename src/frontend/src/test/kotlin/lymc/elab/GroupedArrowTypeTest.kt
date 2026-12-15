@@ -11,6 +11,7 @@ import lymc.frontend.SourceFile
 import lymc.frontend.ast.TypeAliasDecl
 import lymc.frontend.ast.TypeAst
 import lymc.frontend.ast.render
+import lymc.frontend.groupWidths
 
 class GroupedArrowTypeTest {
     private fun type(text: String): TypeAst {
@@ -56,6 +57,18 @@ class GroupedArrowTypeTest {
             val item = elaborator.elaborate(declaration, kernel, { null }, { null })
             kernel.checkDeclaration(assertIs<DeclarationCandidate.Definition>(item).declaration)
         }
+    }
+
+    @Test fun standaloneValueGroupingFollowsLongForwardChainsWithoutExpandingCycles() {
+        val program = parseLogic(SourceFile("Names.lymx", buildString {
+            repeat(2048) { appendLine("public val name$it = name${it + 1}") }
+            appendLine("public val name2048 = { x: Nat, y: Nat -> x }")
+            appendLine("private val left = right")
+            appendLine("private val right = left")
+        }))
+        val symbols = standaloneSymbols(program, emptyMap(), emptyMap())
+        assertEquals(listOf(2), symbols.first().single().valueShape.groupWidths())
+        assertEquals(null, symbols.last().single().valueShape)
     }
 
     @Test fun aTotalGroupMustBeAppliedInOneCall() {

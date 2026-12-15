@@ -32,6 +32,11 @@ internal fun applicationGroups(
     lexicalNames: Map<String, List<List<LogicNameBinding>>>, generics: Map<LName, Int>,
 ): Map<LName, ApplicationGroups> = buildMap {
     for (layers in lexicalNames.values) for (bindings in layers) for (binding in bindings) {
+        val value = binding.valueShape
+        if (value is SourceShape.Function) {
+            put(binding.name, checkNotNull(value.applicationGroups()))
+            continue
+        }
         if (binding.parameterGroupSizes.isEmpty() && binding.resultParameterGroups.isEmpty() &&
             binding.functionShape?.result !is SourceShape.Parameter) continue
         val requirements = binding.finalRequirementNames.map { CallRequirement(it, isStatic = true) }

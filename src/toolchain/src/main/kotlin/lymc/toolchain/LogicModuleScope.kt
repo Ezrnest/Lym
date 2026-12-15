@@ -7,10 +7,12 @@ import lymc.elab.LogicSymbol
 import lymc.elab.ReceiverMemberKind
 import lymc.elab.bindLogicNames
 import lymc.elab.implicitCoreReferences
+import lymc.elab.inferValueShapes
 import lymc.elab.logicSymbolsByDeclaration
 import lymc.elab.reexportRequiresExplicitImport
 import lymc.elab.resolveImport
 import lymc.elab.sourceDeclarationSpelling
+import lymc.elab.withValueShapes
 import lymc.frontend.CallableSignatureScope
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.AxiomDecl
@@ -81,39 +83,40 @@ internal class LogicModuleScope(
     val files = packages.values.flatten()
     private val fileImports = files.associateWith { file -> file.imports.map { it to packageFor(file, it) } }
     val importedPackages: Set<String> = fileImports.values.flatten().mapTo(linkedSetOf()) { it.second } - packages.keys
-    val declarationSymbols = run {
-        val providers = fileImports.mapValues { (_, imports) -> imports.toMap() }
-        val dependencies = importedPackages.associateWith { external(it, null) }
-        val aliases = buildMap {
-            for (exports in dependencies.values) for (bindings in exports.values) for (export in bindings) {
-                export.binding.aliasShape?.let { put(export.name.value, it) }
-            }
-        }
-        val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }, aliases) { provider ->
-            buildMap {
-                for ((spelling, candidates) in dependencies.getValue(provider)) {
-                    val original = candidates.map { it.name.sourceDeclarationSpelling() }.distinct().singleOrNull() ?: continue
-                    put(spelling, original)
-                }
-            }
-        }
-        logicSymbolsByDeclaration(files, scope)
-    }
-    private val own = packages.mapValues { (name, programs) ->
-        ownExports(name, programs.flatMap { declarationSymbols.getValue(it).flatten() })
-    }
     private val namedImportTargets = mutableMapOf<ImportDecl, Set<LName>>()
 
+    val declarationSymbols: Map<Program, List<List<LogicSymbol>>>
     val exports: Map<String, Map<String, List<Export>>>
     val imports: Map<Program, Map<String, List<LogicNameBinding>>>
     val scopes: Map<String, PackageScopes>
     val decisionReexports: Map<LName, Set<LName>>
 
     init {
-        val conditionalNames = declarationSymbols.values.asSequence().flatten().flatten()
+        val declared = run {
+            val providers = fileImports.mapValues { (_, imports) -> imports.toMap() }
+            val dependencies = importedPackages.associateWith { external(it, null) }
+            val aliases = buildMap {
+                for (exports in dependencies.values) for (bindings in exports.values) for (export in bindings) {
+                    export.binding.aliasShape?.let { put(export.name.value, it) }
+                }
+            }
+            val scope = CallableSignatureScope(files, { file, spec -> providers.getValue(file).getValue(spec) }, aliases) { provider ->
+                buildMap {
+                    for ((spelling, candidates) in dependencies.getValue(provider)) {
+                        val original = candidates.map { it.name.sourceDeclarationSpelling() }.distinct().singleOrNull() ?: continue
+                        put(spelling, original)
+                    }
+                }
+            }
+            logicSymbolsByDeclaration(files, scope)
+        }
+        val own = packages.mapValues { (name, programs) ->
+            ownExports(name, programs.flatMap { declared.getValue(it).flatten() })
+        }
+        val conditionalNames = declared.values.asSequence().flatten().flatten()
             .filter { it.checkedFamilyMemberOf != null }.mapTo(mutableSetOf(), LogicSymbol::name)
         val claimedMembers = mutableSetOf<LName>()
-        for ((file, slots) in declarationSymbols) {
+        for ((file, slots) in declared) {
             for ((declaration, symbols) in file.declarations.zip(slots)) {
                 val conflict = symbols.firstOrNull { it.name in conditionalNames && !claimedMembers.add(it.name) }
                 if (conflict != null) {
@@ -147,7 +150,7 @@ internal class LogicModuleScope(
             }
         }
 
-        exports = packages.keys.associateWith { index(it, null) }
+        val indexedExports = packages.keys.associateWith { index(it, null) }
         val defaults = if (packages.keys.all { it == "lym.core" }) emptyMap() else buildMap {
             for ((provider, spellings) in listOf("lym.core" to defaultCoreSpellings, "lym.logic" to defaultLogicConnectiveSpellings)) {
                 for ((spelling, symbols) in index(provider, null)) {
@@ -161,7 +164,7 @@ internal class LogicModuleScope(
                 }
             }
         }
-        imports = files.associateWith { file ->
+        val indexedImports = files.associateWith { file ->
             val names = linkedMapOf<String, MutableList<LogicNameBinding>>()
             for ((spec, provider) in fileImports.getValue(file)) {
                 val candidates = index(provider, spec.span)
@@ -190,6 +193,21 @@ internal class LogicModuleScope(
                 }
             }
             if (file.packageName == "lym.core") names else defaults + names
+        }
+        val values = inferValueShapes(declared, indexedImports)
+        if (values.isEmpty()) {
+            declarationSymbols = declared
+            exports = indexedExports
+            imports = indexedImports
+        } else {
+            fun bind(binding: LogicNameBinding) = values[binding.name]?.let { binding.copy(sourceShape = it) } ?: binding
+            declarationSymbols = declared.mapValues { (_, slots) -> slots.withValueShapes(values) }
+            exports = indexedExports.mapValues { (_, names) ->
+                names.mapValues { (_, entries) -> entries.map { it.copy(binding = bind(it.binding)) } }
+            }
+            imports = indexedImports.mapValues { (_, names) ->
+                names.mapValues { (_, entries) -> entries.map(::bind) }
+            }
         }
         scopes = packages.mapValues { (name, programs) ->
             PackageScopes(name, programs.map { file ->

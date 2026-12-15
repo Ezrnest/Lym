@@ -24,6 +24,8 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 归纳构造器的泛型前缀由族的统一参数和构造器自己的参数组成。其余字段形成一个参数组。[源码签名](../../src/frontend/src/main/kotlin/lymc/frontend/SourceCallableSignature.kt)在定义处展开字段类型的别名，保留回调的参数分组，和普通函数一起写入公开接口。接口构造器按父角色、方法和定理的字段顺序建立同一组。方法自己的泛型绑定器、定理的命题结构不从接口参数推断。对记录简写 `Box(...)`，待确定实际构造器后再核对实参。裸类型名 `Box` 仍表示类型。[分组回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctionGroupingTest.kt)
 
+[顶层值的分组](../../src/frontend/src/main/kotlin/lymc/elab/TopLevelValueShapes.kt)在导入名称确定后、恢复声明之前解析。显式类型提供分组。没有标注时，在定义文件中用同一套表达式规则处理函数引用、lambda 和泛型调用。前向引用按依赖顺序处理，循环由正常的声明检查诊断。结果同时进入本包符号、导入、再导出和声明读取记录。无参逻辑常量的裸引用取值的分组，不把空形参表写进箭头类型。[跨文件与换库回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ValueGroupingTest.kt)
+
 ### 局部作用域与共享
 
 `LogicScope` 保存局部绑定、别名、事实、上下文候选和递归来源。对应的 `CoreContext` 供 kernel 按 de Bruijn 索引查询类型。`LexicalBindings` 以持久列表保存源码槽位，并用持久映射记录每个名字最后绑定的位置。进入绑定时与已有作用域共享未修改的结构。离开值块时 `leaveValueBlock` 复用外层的名字索引和事实，后续核心项需要的新增槽位以匿名形式保留。分支精化要同步处理依赖被消去值的绑定和证据。

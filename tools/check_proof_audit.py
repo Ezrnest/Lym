@@ -723,6 +723,8 @@ def check_history(checker, inputs, issuer, environment, record):
         ("missingCall", "count(relabel(f, log)) == count(log)", "count(log) == count(log)", ["pattern did not match"]),
         ("missingInduction", "congrArg(Succ, count(relabel(f, prior)), count(prior), ih)", "refl", ["type mismatch"]),
         ("wrongBuilder", "Piece<Nat, i> #transparent = Piece.at", "Piece<Nat, i> #transparent = Piece.at<Bool>", ["mismatch"]),
+        ("splitDeclared", "numbered(1, n)", "numbered(1)(n)", ["needs 2 arguments"]),
+        ("splitImported", "tagPiece(6, Succ(n))", "tagPiece(6)(Succ(n))", ["needs 2 arguments"]),
         ("wrongOrder", "1, 9, 0, 8", "1, 8, 0, 9", ["type mismatch"]),
     ])
     record("history", rejectionSeconds=elapsed)

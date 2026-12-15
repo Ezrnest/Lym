@@ -4,6 +4,8 @@ import lym.core.*
 
 universe u, v
 
+public val tagPiece #transparent = Piece.at<Nat>
+
 // The most recent event determines the three indices. Its predecessor
 // may have another direction, header and stage altogether.
 public inductive class History<A: Type u, s: Stage, h: Header<s>, d: Direction<s, h>>: Type u {

@@ -1,6 +1,7 @@
 package lymc.elab
 
 import java.util.IdentityHashMap
+import lymc.core.LName
 import lymc.frontend.SourceShape
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
@@ -14,7 +15,10 @@ import lymc.frontend.typeShape
  * kernel types. A type substitution therefore has a source component as well.
  * Expression keys are identities within a declaration, never source spellings.
  */
-internal class FunctionGrouping(private val names: Map<String, List<List<LogicNameBinding>>>) {
+internal class FunctionGrouping(
+    private val names: Map<String, List<List<LogicNameBinding>>>,
+    private val inferredValue: (LName) -> SourceShape? = { null },
+) {
     private val expected = IdentityHashMap<Expr, SourceShape>()
     private val inferred = IdentityHashMap<Expr, SourceShape>()
 
@@ -63,12 +67,15 @@ internal class FunctionGrouping(private val names: Map<String, List<List<LogicNa
         unify(expected[value], actual, value.span)
     }
 
-    private fun reference(name: String, scope: LogicScope): SourceShape? {
+    private fun reference(name: String, scope: LogicScope, callee: Boolean = false): SourceShape? {
         val local = scope.localGroups(name)
         if (local != null) return local.shape
         if (scope.hasLocalName(name.substringBefore('.'))) return null
         val binding = binding(name) ?: return null
-        return binding.functionShape ?: binding.valueShape
+        val function = binding.functionShape ?: return binding.valueShape ?: inferredValue(binding.name)
+        // A bare nullary logical constant already denotes its result. Its empty
+        // declaration group is not an arrow in the type of the resulting value.
+        return if (!callee && !function.isProgram && function.parameters.isEmpty()) function.result else function
     }
 
     fun shape(value: Expr, scope: LogicScope): SourceShape? {
@@ -84,17 +91,26 @@ internal class FunctionGrouping(private val names: Map<String, List<List<LogicNa
                 val result = target?.takeIf { it.parameters.size == inputs.size }?.result ?: inferred[value.body] ?: run {
                     var local = scope
                     for ((i, parameter) in value.params.withIndex()) {
-                        local = local.withLambdaInput(parameter.name, inputs[i].applicationGroups())
+                        local = local.withGroupBinding(parameter.name, inputs[i].applicationGroups())
                     }
                     shape(value.body, local)
                 }
                 SourceShape.Function(inputs, result)
             }
-            is Expr.Block -> (value.result ?: (value.statements.lastOrNull() as? ReturnStmt)?.value)?.let { inferred[it] }
+            is Expr.Block -> block(value, scope)
             is Expr.If -> common(listOf(value.thenBranch, value.elseBranch), scope)
-            is Expr.When -> common(value.cases.map { it.body }, scope)
-            is Expr.Try -> common(listOf(value.body) + value.handlers.map { it.body }, scope)
-            is Expr.WithContext -> inferred[value.body]
+            is Expr.When -> common(value.cases.map { it.body }, scope) { value.cases[it].pattern }
+            is Expr.Try -> common(listOf(value.body) + value.handlers.map { it.body }, scope) {
+                value.handlers.getOrNull(it - 1)?.pattern
+            }
+            is Expr.WithContext -> {
+                var local = scope
+                for (entry in value.entries) {
+                    val name = entry.name ?: continue
+                    local = local.withGroupBinding(name, shape(entry.value, local).applicationGroups())
+                }
+                shape(value.body, local)
+            }
             is Expr.PairLiteral -> SourceShape.Applied(listOf(shape(value.first, scope), shape(value.second, scope)))
             is Expr.ListLiteral -> common(value.elements, scope)?.let { SourceShape.Applied(listOf(it)) }
             else -> null
@@ -103,10 +119,31 @@ internal class FunctionGrouping(private val names: Map<String, List<List<LogicNa
         return result
     }
 
-    private fun common(branches: List<Expr>, scope: LogicScope): SourceShape? {
+    private fun block(block: Expr.Block, scope: LogicScope): SourceShape? {
+        val result = block.result ?: (block.statements.lastOrNull() as? ReturnStmt)?.value ?: return null
+        inferred[result]?.let { return it }
+        var local = scope
+        fun bind(name: String, shape: SourceShape?) {
+            local = local.withGroupBinding(name, shape.applicationGroups())
+        }
+        for (statement in block.statements) when (statement) {
+            is ValStmt -> bind(statement.name, type(statement.type) ?: shape(statement.value, local))
+            is VarStmt -> bind(statement.name, type(statement.type) ?: shape(statement.value, local))
+            is DestructureValStmt -> statement.bindings.forEach { bind(it, null) }
+            is LocalFunStmt -> statement.declarations.forEach { bind(it.name, it.functionShape(::alias)) }
+            else -> Unit
+        }
+        return shape(result, local)
+    }
+
+    private inline fun common(
+        branches: List<Expr>, scope: LogicScope, pattern: (Int) -> Pattern? = { null },
+    ): SourceShape? {
         var result: SourceShape? = null
-        for (branch in branches) {
-            val actual = shape(branch, scope) ?: continue
+        for ((index, branch) in branches.withIndex()) {
+            var local = scope
+            for (name in pattern(index)?.boundNames().orEmpty()) local = local.withGroupBinding(name, null)
+            val actual = shape(branch, local) ?: continue
             unify(result, actual, branch.span)
             result = actual
         }
@@ -116,12 +153,14 @@ internal class FunctionGrouping(private val names: Map<String, List<List<LogicNa
     private fun application(call: Expr.Call, scope: LogicScope): SourceShape? {
         val applied = call.callee as? Expr.TypeApply
         val base = applied?.callee ?: call.callee
-        val function = shape(base, scope) as? SourceShape.Function ?: return null
+        val name = logicName(base)
+        val head = if (name == null) shape(base, scope) else reference(name, scope, callee = true)
+        val function = head as? SourceShape.Function ?: return null
         // Explicit and inferred arguments share the same substitution. A result used as
         // the next callee has already undergone the substitution of its previous group.
         val inputs = Inputs(function, applied?.args.orEmpty())
         val labels = if (call.argumentNames.isEmpty()) null else
-            logicName(base)?.let(::binding)?.parameterNames?.takeLast(function.parameters.size)
+            name?.let(::binding)?.parameterNames?.takeLast(function.parameters.size)
         if (function.parameters.size == call.args.size) {
             for ((i, actual) in call.args.withIndex()) {
                 val slot = call.argumentNames.getOrNull(i)?.let { labels?.indexOf(it) } ?: i

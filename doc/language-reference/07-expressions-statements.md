@@ -339,7 +339,7 @@ private theorem idEq<A>(): ((x: A) -> x == x) by proof {
 
 每组应用都有函数语义。若编译器能确定中间函数的唯一用途是接收下一组实参，就可以省去中间函数对象。例如，JVM 后端可以把上面的连续调用编译成一次静态调用，依次求值 `x`、`y`、`z`、`w`，再检查末组前提并执行函数体。若 `y` 抛出异常，`z` 和 `w` 都不会求值。 [连续应用的直接调用](../implementation/kotlin-library.md#连续应用的直接调用)
 
-函数形参和局部函数值也按类型中的分组调用。例如，给定 `h: A -> B -> C`，可以连续调用 `h(x)(y)`，也可以先写 `val k = h(x)`，再调用 `k(y)`。即使先写 `val g = h`，调用 `g(x, y)` 仍会报错。 [全函数类型](06-types-and-propositions.md#全函数与参数分组) · [参数分组](05-declarations.md#参数分组) · [闭包实例](#代码名与闭包实例)
+函数形参、顶层 `val` 和局部函数值也按类型中的分组调用。例如，给定 `h: A -> B -> C`，可以连续调用 `h(x)(y)`，也可以先写 `val k = h(x)`，再调用 `k(y)`。即使先写 `val g = h`，调用 `g(x, y)` 仍会报错。 [全函数类型](06-types-and-propositions.md#全函数与参数分组) · [参数分组](05-declarations.md#参数分组) · [闭包实例](#代码名与闭包实例)
 
 显式返回函数的声明也保留调用边界。例如，给定 `fun keep(f: Nat -> Nat -> Nat): Nat -> Nat -> Nat #total = f`，应写 `keep(f)(x)(y)`。写成 `keep(f, x)(y)` 会把 `x` 交给 `keep`，写成 `keep(f)(x, y)` 会把两个实参交给返回函数的第一组。两种写法都会报错。若 `keep` 本身声明了前提，调用 `keep(f)` 时就需满足该前提。返回函数的实参不能用于补齐这次调用的前提或推断类型实参。
 
@@ -372,7 +372,7 @@ val prepend: (Nat, List<Nat>) -> List<Nat> = List.cons
 
 对于单构造器记录 `Box<A>(value: A)`，`Box.intro` 表示构造器，`Box` 仍可用作类型名。没有字段的构造器给出值。写空括号不能省略所需字段。含 `ghost` 字段的构造器在运行程序中仍须直接调用，构造器的可见性与直接调用相同。
 
-函数的返回类型可以依赖字段。[历史记录的客户](../../tests/installed-toolchain/indexed/client/History.lymx)用 `(i: Nat, Nat) -> Piece<Nat, i>` 保存 `Piece.at`，并用反身性核对它与 `Piece.at<Nat>` 的等式。逻辑项保留构造器本身，运行时由闭包把实参按原来的字段顺序交给它。
+函数的返回类型可以依赖字段。[历史记录的客户](../../tests/installed-toolchain/indexed/client/History.lymx)用 `(i: Nat, Nat) -> Piece<Nat, i>` 保存 `Piece.at`，并用反身性核对它与 `Piece.at<Nat>` 的等式。[提供方](../../tests/installed-toolchain/indexed/frame/History.lymx)直接写 `public val tagPiece #transparent = Piece.at<Nat>`，客户导入后仍须写 `tagPiece(6, x)`。省略类型标注、用另一个 `val` 保存、换名导出都保留这组参数。逻辑项保留构造器本身，运行时由闭包把实参按原来的字段顺序交给它。
 
 ### 具名实参与类型推断
 
