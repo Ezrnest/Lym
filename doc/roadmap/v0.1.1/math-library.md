@@ -41,6 +41,27 @@ public fun affine<A: Type u>(context s: Semiring<A>, x: A): A #transparent = 2 *
 - `1 == 0` 缺少载体信息，仍按 `Int` 解释。域的非平凡性使用 `Not<one == zero>`。同一载体可以有多种不同结构，客户用内层 `withContext` 选择其中一个，不能用输出类型消除同层歧义。
 - `@ring` 核对数字与所选半环的解释是否定义相等，每个单项式只存一个自然数系数。加法合并同类项，乘法直接相乘系数。[大数计算和证明](literal-instances.md#计算和证明)
 
+### 向量、矩阵和集合
+
+`Vec<A, n>` 的长度是自然数索引，`Matrix<A, r, c>` 保存 `Vec<Vec<A, c>, r>`。行数、列数是矩阵的统一参数。即使没有行，列数仍由类型确定。非空向量的首项、尾部和末项使用 `Nat.Succ(n)` 约束，实参类型写成 `Vec<A, 3>` 时[可以推断出前驱](../../language-reference/16-elaboration.md#162-类型与调用)。两个抽象长度由不同参数给出时，调用 `vecReindex` 仍须传递对应方向的等式证据。[运行时的等式搬运](../../language-reference/18-erasure-semantics.md)
+
+`lym.math.linear` 在任意半环上定义点积和矩阵乘向量。点积按行中元素在左的次序相乘，空行的点积是零。矩阵与向量共用同一个列数参数。客户可按需启用 `matrixVecMul`。
+
+```lym
+import lym.collections.matrix.*
+import lym.collections.vector.*
+import lym.math.algebra.*
+import lym.math.linear.*
+
+universe u
+
+public fun applyMatrix<A: Type u, r: Nat, c: Nat>(context s: Semiring<A>, m: Matrix<A, r, c>, x: Vec<A, c>):
+    Vec<A, r> #transparent =
+    withContext(instance matrixVecMul) { m * x }
+```
+
+`Map<K, V>` 用可判定相等比较键。将布尔比较转换成这种判定时，调用者提供比较结果与键相等双向等价的定理。已证明插入后查找该键返回新值，其他键的查找结果保持不变。`Set<K>` 以 `Map<K, Unit>` 实现，插入次序可以不同。[外延有限集](#有限集与判定)的商构造仍由单独的验收项目覆盖。
+
 ### 迁移前的基线和独立用例
 
 原库 `a98184f` 的 `Semiring<A: Type>` 将载体固定在 `Type 0`。它声明了加法、乘法、零、一、两种结合律、加法交换律和左右分配律。要支撑泛型多项式正规化，标准库还须把载体推广到 `A : Type u`，给出加法单位律、乘法单位律及零对乘法的左右吸收律。交换半环再提供乘法交换律。各规律可以复用共享父结构，证明须针对本结构的实际运算。 [现有 Semiring 声明](https://github.com/Ezrnest/LymStdlib/blob/a98184ff181a3f157ff8692ccc44f86a53c7a83b/stdlib/lym/math/algebra/Semiring.lymx) · [mathlib 的半环层级](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Algebra/Ring/Defs.html)

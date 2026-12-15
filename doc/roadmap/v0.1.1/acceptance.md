@@ -264,6 +264,26 @@ Lym `6b2d94938` 与 LymStdlib `6481d82` 采用[同一个自然数映射](literal
 - [十进制和缓存恢复](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)检查类型索引和取值相等、定宽越界和恢复前后的接口摘要。[跨库派生](../../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedNumeralTest.kt)移走提供方源码后重放 10001 位索引的证明，改动末位后拒绝。
 - [JVM 发布和执行](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIntegerConstantTest.kt)用十进制 120412 位的 `2 ^ 400000 + 17` 检查分块、正负值和同一发布物内跨包复用。这里验证的是内建大整数的装载和执行，泛型半环的运行用例见上表。
 
+### 向量、矩阵、映射和整数下标
+
+Lym `c8d9534c1`、LymStdlib `d2427f0`。安装版按 `tools/stdlib.py` 的清单调用 `publish-jvm --cold`，从源码检查 Prelude，发布 71 份库源码、70 个 JVM 入口，用时 14.71 秒。逻辑接口的 SHA-256 为 `81fd756d9ad43b726694893951b53b834c48fc9edeb7992c9f4ff50e989639c9`，JVM 库的 SHA-256 为 `2a1398b2c96004cb8cb61366fee52e288ad7ad014545a346da5d6c77efdc006d`。
+
+独立客户只安装本次发布的接口、JVM 库和清单。运行 `tools/stdlib.py --verify DIR --case linear --case maps --case indices`，检查项目用时 2.11 秒，接口摘要相符，信任摘要为空。连同下列三次编译、运行及 12 个拒绝例共 35.11 秒。
+
+| 入口 | 编译 | JVM 运行 | 实际结果 |
+| --- | ---: | ---: | --- |
+| `linear` | 3.67 秒 | 0.09 秒 | `[5, 14, 8, 17, 2, 0, 0]` |
+| `maps` | 3.81 秒 | 0.09 秒 | `([10, 30, 20, 0], [false, true, true, false])` |
+| `indices` | 3.65 秒 | 0.07 秒 | `[30, 20, 40]` |
+
+- [线性代数](math-library.md#向量矩阵和集合)在任意半环上证明矩阵乘零向量和首项公式。客户将两行 `[1, 2, 3]`、`[4, 5, 6]` 分别与 `[2, 0, 1]` 作点积，再对矩阵逐项加一，凭长度等式搬运输入后重算。最后三项核对零列矩阵结果的长度和末项、零行矩阵结果的长度。错配列数、从空向量取末项、用反向等式搬运和改错结果均被拒绝。
+- 映射与集合的反例包括覆盖后仍读取旧值、缺少相等判定的正确性证明、把反向的不等证明直接交给定理，以及丢失已插入的成员。
+- `@indexBounds()` 和 `@indexBoundsWithin(span)` 由库内的证明计划组合公开算术定理。客户显式导入 `lym.math.int.order.*`。检查器拒绝下界方向错误、后继没有足够余量、允许偏移等于切片长度和错传切片长度。策略按层尝试算术规则，单条分支至多使用 24 层，候选的前提无法全部闭合时回退。原先在库函数体中引用私有规则组的失败见[首批标准库源码](#首批标准库源码)。
+
+同一发布物另用 `--case large --case algebra` 复查[自然数映射和紧凑系数](#自然数映射和紧凑系数)与幺半群折叠。客户检查用时 2.11 秒。编译和运行 `large` 分别用时 3.25、0.08 秒，得到 `65537`。`algebra` 分别用时 3.86、0.13 秒，得到 `((5, 6), 25)`。自动生成的 `wide` 分别用时 3.38、0.25 秒，得到 `(false, true)`。连同 11 项拒绝例共 31.96 秒。
+
+联合安装与定向回归用时 30.47 秒，覆盖 1 项分层检查、51 项前端测试、31 项程序安装与布局测试、16 项中间表示校验、10 项 JVM 集成测试和 19 项工具链测试，合计 128 项通过。[自然数索引推断](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)覆盖后继匹配、零、重复约束、超大索引和有状态调用。[等式搬运的独立发布](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmProofProjectionTest.kt)覆盖移走提供方源码、错误实参替换、缺少索引数据和布局不符。本批未做整版回归。
+
 ### 从现有记录到独立复核
 
 在候选工具链上重新签发两个项目，分别保存 `publishedFoldProof` 和 `nestedTree` 的实际报告。现有重放仍使用客户源码和完整库。[独立复核脚本](../../../tools/check_proof_audit.py)另行签发并导出附件，移走源码、缓存和策略实现后，先复核客户证书，再补入提供方证明，按[最小复核流程](proof-audit.md#最小复核流程)核对两次信任清单。执行命令见[安装版证明附件验收](../../../tools/README.md#单独验收安装版证明附件)。两组用例作为早期回归保留，下面三组数学项目和独立求解器仍须分别验收。
