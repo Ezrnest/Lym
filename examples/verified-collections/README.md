@@ -44,7 +44,7 @@ python3 tools/check_collections.py array-list
 
 空表满足 `dense`。尾插和单点替换把该条件从入口传到正常出口。客户的 `one` 和 `changed` 验证了单元素列表的精确内容、长度和这个条件。仅凭普通参数类型[假定任意输入都满足它](../../tests/installed-toolchain/collections/array-list/RejectedOccupancy.lym)会被拒绝。
 
-`add(x)` 正常返回时长度加一，内容等于入口序列在尾部追加 `x`。抛出时保持长度和内容。证明先在扩容前后对齐两份逻辑快照，再用 `getUpdatedOther` 证明前面的槽位都不变，用 `getUpdatedSame` 证明新增的最后一个槽位就是 `some(x)`。客户 `appendTwice` 连续通过两个别名调用，正常返回时追加顺序为 `x`、`y`，抛出时保留零次或一次追加。交换两个元素的[错误后件](../../tests/installed-toolchain/collections/array-list/RejectedAppend.lym)无法成立。客户 `grow` 还使用入口序列长度不超过入口计数的保证。尾插用 `ghost val initial = this.contents` 保存入口序列。字节码计数检查每次追加至多读取两次存储字段，一次用于预留容量，一次用于向当前数组写入。保存逻辑快照不额外读取存储或复制数组。
+`add(x)` 正常返回时长度加一，内容等于入口序列在尾部追加 `x`。抛出时保持长度和内容。证明先在扩容前后对齐两份逻辑快照，再用 `getUpdatedOther` 证明前面的槽位都不变，用 `getUpdatedSame` 证明新增的最后一个槽位就是 `some(x)`。客户 `appendTwice` 连续通过两个别名调用，正常返回时追加顺序为 `x`、`y`，抛出时保留零次或一次追加。交换两个元素的[错误后件](../../tests/installed-toolchain/collections/array-list/RejectedAppend.lym)无法成立。客户 `grow` 还使用入口序列长度不超过入口计数的保证。每次追加只读取一次存储字段。容量足够时直接写入旧数组，否则在新数组中复制前缀并写入新增项，最后替换记录。保存逻辑快照不额外读取存储或复制数组。
 
 扩容先检查两处存储分离、长度不超过旧容量，再由新容量不减推出目标界限。`copyPrefix` 以 `SizeRange(0,count).descending()` 倒序复制，在这三个静态前提下证明终止、无异常、只读源数组和只写目标数组。它把两份入口快照、剩余区间和每一轮的真实写后快照联系起来。退出时源数组不变，[区间定理](array-list/stdlib/lym/collections/arraylist/PrefixCopy.lymx)保证目标前缀逐项等于入口的源值，尾段仍为目标入口值。前缀可以为空，源和目标的容量可以不同。更换为[正向复制](../../tests/installed-toolchain/collections/array-list/ForwardBody.txt)也须满足同一后件。把赋值改成写入空槽即使保留所有证明语句，仍会在回边失败。
 
@@ -72,7 +72,7 @@ python3 tools/check_collections.py array-list
 
 显式 `snapshot()` 逆序读取有效区间并将元素放到新列表头部。[逐次读取的证明](array-list/stdlib/lym/collections/arraylist/Snapshot.lymx)将未读前缀和已构造的列表拼接到同一份入口序列。客户 `saveAndAdd` 保存快照再通过别名追加元素，证明原快照保留旧序列，当前序列恰好多出尾项。[把快照等同于更新后的序列](../../tests/installed-toolchain/collections/array-list/RejectedSnapshot.lym)会失败。客户保存可变计数器后又修改其字段，运行中仍可通过快照中的原引用看到新值。
 
-`addAll(ys)` 捕获双方入口长度。扩容只替换目标表的记录，并证明原来的源数组不变。不同表从该源数组顺序读取。自追加则在扩容完成后直接读取目标表的前缀。两条[循环证明](array-list/stdlib/lym/collections/arraylist/Appending.lymx)都把实际写入的槽对应到源前缀，自追加还逐步证明旧槽不变。正常出口的内容等于两个入口序列依次拼接。两个入口都满足 `dense` 时，结果也满足它。异常出口保持目标表的内容和长度。
+`addAll(ys)` 捕获双方入口长度。扩容只替换目标表的记录，并证明原来的源数组不变。不同表从该源数组顺序读取。容量足够时，自追加直接读取目标表的前缀。扩容时统一从旧源数组读取，完成两段复制后才替换记录。两条[循环证明](array-list/stdlib/lym/collections/arraylist/Appending.lymx)都把实际写入的槽对应到源前缀，自追加还逐步证明旧槽不变。正常出口的内容等于两个入口序列依次拼接。两个入口都满足 `dense` 时，结果也满足它。异常出口保持目标表的内容和长度。
 
 独立客户 `join` 接受任意两个列表，`twice` 把同一引用作为两方，均证明了内容、长度和异常保证。[颠倒拼接顺序](../../tests/installed-toolchain/collections/array-list/RejectedJoin.lym)会失败。计数探针还检查预留足够空间后追加空源、另一张表和自身时，原数组及已有元素的包装身份均保持。
 
@@ -83,6 +83,8 @@ python3 tools/check_collections.py array-list
 `forEach` 和 `foldTotal` 进入循环时各读一次逻辑长度和存储，用 `for (i in count.indices)` 遍历有效前缀。下降量 `minus(count.toNat,i.toNat)` 只供证明使用。两者不写入可变状态。[独立客户](array-list-client/src/app/Main.lym)的 `readThrough` 通过别名取得快照，再执行可能抛错的遍历，仅凭公开写范围即可证明两种出口都保持列表。带状态的访问与短路查询只写回调状态，客户仍可从写范围推出列表保持。原地变换和排序可改写槽位，客户分别验证了长度和存储保持。先通过别名改写列表再调用只读方法，不能把调用时的内容当作更早的入口内容。见[正常返回反例](../../tests/installed-toolchain/collections/array-list/RejectedFrameAlias.lym)和[异常反例](../../tests/installed-toolchain/collections/array-list/RejectedFrameFailure.lym)。
 
 [探针](../../tests/installed-toolchain/collections/array-list/Costs.java)分别统计这两种遍历在发布物中执行的指令。两者各读取底层数组恰好 `n` 次，写入零次，游标使用整数，不调用 `BigInteger`。探针还检查 `NEW`、`Integer.valueOf` 和 `intValue` 的次数不随长度增长，宿主回调内部的分配另计。循环使用私有的 `readSlot`，它保留物理越界和空槽检查。公开的 `get` 仍须判定调用者给出的逻辑下标。
+
+`snapshotWalk` 在遍历前取得快照，通过别名清空原表后仍依次取得 10、20、30。每次向另一个列表追加时，`appendKeeping` 依靠写范围证明独立计数器在两种出口都不变。
 
 `forEach` 允许回调抛出异常，要求它不访问可变状态。正常和异常出口都保持原长度和内容。[通过别名清空正在遍历的列表](../../tests/installed-toolchain/collections/array-list/RejectedReentry.lym)在绑定回调时失败。需要更宽权限时，`forEachGuarded` 显式选择运行时重入检查，清理路径会释放标记。
 
@@ -109,6 +111,8 @@ python3 tools/check_collections.py array-list
 [客户](array-list-client/src/app/Main.lym)通过别名从同一份后件分别取得排列、有序性和序列长度保持。改用[另一个比较器](../../tests/installed-toolchain/collections/array-list/RejectedOtherOrder.lym)或[把全部元素丢弃](../../tests/installed-toolchain/collections/array-list/RejectedDroppedValues.lym)时无法通过。JVM 探针用空表以及 1、2、17、257 项的顺序、逆序和重复值输入核对实际比较和交换次数。每次比较读两个槽，每次交换写两个槽，已有槽内的包装对象随交换移动，数组和空闲区保持原状。最坏情况下比较和写入次数为二次量级。探针未统计比较函数内部的分配。
 
 ### 映射和筛选
+
+`collectTotal`、`mapTotal` 和 `filterTotal` 声明 `#reads {this.contents,this.length} #modifies {}`。写入新分配的目标数组不改变任何入口位置。客户在没有提供方源码时仍可证明源表保持。禁止读取源表内容的[过滤程序](../../tests/installed-toolchain/collections/array-list/RejectedFilterRead.lym)会被拒绝。
 
 `collectTotal` 接受全函数 `A -> Option<B>`，按下标递增处理每个输入。遇到 `none` 时保留已写前缀，遇到 `some(y)` 时在末尾写入 `y`。输出长度的上界随写入函数返回的下标传递。[前缀定理](array-list/stdlib/lym/collections/arraylist/Collecting.lymx)保证成功时结果恰为按这一规则得到的有序序列。写入函数的 `#modifies` 仅包含目标数组。
 

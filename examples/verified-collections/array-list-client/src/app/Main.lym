@@ -1,6 +1,7 @@
 package app
 import lym.collections.arraylist.*
 import lym.core.*
+import lym.program.iteration.*
 import lym.logic.*
 import lym.collections.List.map
 import lym.collections.listAppend
@@ -20,6 +21,7 @@ private class Counter(var value: Nat)
 
 // Start from any previously established prefix, including AppendTrace.start.
 private fun appendOne<A: Type,moved: Nat,slots: Nat>(xs: ArrayList<A>,item: A): Unit #terminating
+    #reads {xs,xs.contents} #modifies {xs.length,xs.allocation,storageData<A>(xs.allocation)}
     #requires static { prior: AppendTrace<xs.length,xs.limit,moved,slots> }
     #ensures { xs.contents == listAppend(old(xs.contents),List.cons<A>(item,List.nil<A>)) }
     #ensures { AppendTrace<xs.length,xs.limit,plus(moved,moveCharge(old(xs.length),old(xs.limit))),
@@ -150,6 +152,7 @@ private fun quotas(): List<List<Nat>> #nothrow = try {
 } catch { case raised: Exception => [[99]] }
 
 private fun reserveAlias<A: Type>(xs: ArrayList<A>,minimum: Size): Unit #terminating
+    #reads {xs,xs.contents} #modifies {xs.allocation}
     #ensures { xs.contents == old(xs.contents) }
     #ensures { xs.length == old(xs.length) }
     #ensures { natLe(minimum.toNat,xs.limit.toNat) }
@@ -204,6 +207,7 @@ private fun saveAndAdd<A: Type>(xs: ArrayList<A>,x: A): List<A> #terminating
 }
 
 private fun prepend<A: Type>(xs: ArrayList<A>,x: A): Unit #terminating
+    #reads {xs,xs.contents} #modifies {xs.length,xs.allocation,storageData<A>(xs.allocation)}
     #ensures { xs.length == old(xs.length) + 1 }
     #ensures { xs.at(0) == Option.some<A>(x) }
     #ensures { old(xs.dense) -> xs.dense }
@@ -259,6 +263,7 @@ private fun grow<A: Type>(xs: ArrayList<A>, x: A, y: A): Size #terminating
 }
 
 private fun twice<A: Type>(xs: ArrayList<A>): Unit #terminating
+    #reads {xs,xs.contents} #modifies {xs.length,xs.allocation,storageData<A>(xs.allocation)}
     #ensures { xs.length == old(xs.length) + old(xs.length) }
     #ensures { xs.contents == listAppend(old(xs.contents),old(xs.contents)) }
     #ensures { old(xs.dense) -> xs.dense }
@@ -266,6 +271,7 @@ private fun twice<A: Type>(xs: ArrayList<A>): Unit #terminating
     #ensures throws { xs.contents == old(xs.contents) } = xs.addAll(xs)
 
 private fun join<A: Type>(xs: ArrayList<A>,ys: ArrayList<A>): Unit #terminating
+    #reads {xs,xs.contents,ys,ys.contents} #modifies {xs.length,xs.allocation,storageData<A>(xs.allocation)}
     #ensures { xs.length == old(xs.length) + old(ys.length) }
     #ensures { xs.contents == listAppend(old(xs.contents),old(ys.contents)) }
     #ensures { old(xs.dense) -> old(ys.dense) -> xs.dense }
@@ -662,6 +668,8 @@ private fun mappedSum(): Nat #terminating #ensures { result == 63 } {
 }
 
 private fun mapped(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
+    #reads {xs.contents,xs.length} #modifies {}
+    #ensures throws { xs.contents == old(xs.contents) }
     #ensures { result.length == old(xs.length) }
     #ensures { result.contents == List.map(old(xs.contents),bumped) }
     #ensures { xs.contents == old(xs.contents) }
@@ -669,6 +677,7 @@ private fun mapped(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
     xs.mapTotal<Nat>(bumped)
 
 private fun threes(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
+    #reads {xs.contents,xs.length} #modifies {}
     #ensures { result.dense }
     #ensures { natLe(result.length.toNat,old(xs.length).toNat) }
     #ensures { xs.contents == old(xs.contents) }
@@ -686,6 +695,14 @@ private fun threes(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
     return out
 }
 
+private fun nonThrees(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
+    #reads {xs.contents,xs.length} #modifies {}
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures throws { xs.contents == old(xs.contents) }
+    #ensures { result.dense }
+    #ensures { result.limit == old(xs.length) } =
+    xs.collectTotal<Nat>({ x -> if (isThree(x)) Option.none<Nat> else Option.some<Nat>(Nat.Succ(x)) })
+
 private fun transformations(): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     val initial = mapped(xs)
@@ -695,7 +712,7 @@ private fun transformations(): List<List<Nat>> #nothrow = try {
     val zs = threes(xs)
     val doubled = xs.mapTotal<List<Nat>>({ x -> [x,x] })
     val flags = xs.mapTotal<Bool>(isThree)
-    val kept = xs.collectTotal<Nat>({ x -> if (isThree(x)) Option.none<Nat> else Option.some<Nat>(Nat.Succ(x)) })
+    val kept = nonThrees(xs)
     val first = ys.snapshot()
     val both = zs.snapshot()
     ys.set(0,40)
@@ -1186,6 +1203,26 @@ private fun objects(): List<List<Nat>> #nothrow = try {
     [[oldValue,if (same) 1 else 0,first,second,measuredSize(options).toNat],xs.snapshot(),ys.snapshot()]
 } catch { case err: Exception => [[99]] }
 
+private fun appendKeeping(xs: ArrayList<Nat>,value: Nat,c: Counter): Unit #terminating
+    #reads {xs,xs.contents} #modifies {xs.length,xs.allocation,storageData<Nat>(xs.allocation)}
+    #ensures { c.value == old(c.value) }
+    #ensures throws { c.value == old(c.value) }
+    #ensures { xs.length == old(xs.length) + 1 } = xs.add(value)
+
+private fun snapshotWalk(): List<List<Nat>> #nothrow = try {
+    val xs = three()
+    val alias = xs
+    val saved = xs.snapshot()
+    val visited = empty<Nat>()
+    val count = Counter(0)
+    for (x in saved) {
+        alias.clear()
+        count.value = Nat.Succ(count.value)
+        appendKeeping(visited,x,count)
+    };
+    [saved,visited.snapshot(),xs.snapshot(),[count.value]]
+} catch { case err: Exception => [[99]] }
+
 private fun guards(): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     xs.add(30)
@@ -1240,4 +1277,5 @@ public fun main(): List<List<List<Nat>>> #nothrow =
      visitLog(2),
      visitLog(7),
      visitLog(8),
-     quotas()]
+     quotas(),
+     snapshotWalk()]

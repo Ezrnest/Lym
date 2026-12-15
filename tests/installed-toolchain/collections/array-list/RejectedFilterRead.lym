@@ -1,0 +1,8 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun invalid(xs: ArrayList<Nat>): ArrayList<Nat> #terminating
+    #reads {xs.length} #modifies {storageData<Nat>(xs.allocation)} = xs.filterTotal({ x -> true })
+
+public fun main(): Nat #nothrow = 0

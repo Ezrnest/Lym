@@ -34,8 +34,8 @@ public final class Costs {
         for (int i = 0; i < n; i++) {
             int before = backingReads;
             $Fns.add(xs, i);
-            // Reserve inspects the old store, then add writes through the current one.
-            require(backingReads > before && backingReads <= before + 2, "extra backing read for the logical snapshot");
+            // Both the in-place and growing paths select the old backing exactly once.
+            require(backingReads == before + 1, "extra backing read for the logical snapshot");
             var prior = data;
             data = backing(xs);
             if (i == prior.length) {

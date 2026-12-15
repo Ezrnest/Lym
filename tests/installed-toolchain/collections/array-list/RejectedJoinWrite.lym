@@ -1,0 +1,8 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun invalid(xs: ArrayList<Nat>,ys: ArrayList<Nat>): Unit #terminating
+    #reads {xs,xs.contents,ys,ys.contents} #modifies {xs.length,xs.allocation,storageData<Nat>(ys.allocation)} = xs.addAll(ys)
+
+public fun main(): Nat #nothrow = 0

@@ -1,0 +1,8 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+public fun invalid(xs: ArrayList<Nat>): Unit #terminating
+    #reads {xs.contents,xs.length} #modifies {xs.allocation} = xs.reserve(17)
+
+public fun main(): Nat #nothrow = 0
