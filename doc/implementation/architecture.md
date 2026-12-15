@@ -68,7 +68,7 @@
 
 若参数化记录的字段引用带共享布局的父记录，且仍含运行类型参数，外层也按构造器声明确定共享存储。例如 `Monoid<A>` 的运算存于父记录，单位元存于外层。泛型 JVM 入口在两处使用同一份类型实参。读取时依旧核对实例化后的字段类型，将单位元的物理存储单独改为某次调用的具体类型会被拒绝。 [跨库调用](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt) · [存储核验](../../src/backend-jvm/src/test/kotlin/lymc/backend/jvm/JvmRecordLayoutTest.kt)
 
-已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。生成可变索引存储时，如果同一基本块的上一条指令刚按下标生成一个装箱数组，且该数组在整个函数中只用于这次分配，可以直接转交其存储。只追踪同一生成类中直接返回该数组的静态调用链。保留源数组、转换布局、导入未知实现或请求显式快照时仍需独立存储。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
+已知元素布局的不可变数组可以采用 JVM 基本类型数组。持久更新复制原数组并替换指定槽位。可变索引存储使用原对象，后续别名要看到写入。泛型擦除后的读取、写入和快照必须遵守实际载体的布局。生成可变索引存储时，如果同一基本块的上一条指令刚按下标生成一个装箱数组，且该数组在整个函数中只用于这次分配，可以直接转交其存储。生成端只追踪同一个类中直接返回该数组的静态调用链。分配端可以是本地复制指令，也可以是同一个类中仅以唯一参数为源执行该指令并直接返回结果的方法。带有额外操作、异常边、宿主桥接或结果适配的调用不适用。保留源数组、转换布局、导入未知实现或请求显式快照时仍需独立存储。[数组生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [效果指令](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmEffects.kt)
 
 当多字段记录的保留字段直接使用抽象数据参数时，布局从声明取得共享存储模板。例如库返回 `List<Row<K,V>>`，其中 `Row<K: Type,V: Type>` 存储一个键和一个值，客户按同一组槽位读取实际键和值。单载荷记录仍可按载荷本身布局。可同时表示证明与数据的任意 `Sort` 参数不自动视为固定数据槽。
 

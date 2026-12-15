@@ -68,6 +68,8 @@ import org.jetbrains.org.objectweb.asm.FieldVisitor
 import org.jetbrains.org.objectweb.asm.MethodVisitor
 import org.jetbrains.org.objectweb.asm.Opcodes
 import org.jetbrains.org.objectweb.asm.Type
+import org.jetbrains.org.objectweb.asm.tree.ClassNode
+import org.jetbrains.org.objectweb.asm.tree.MethodInsnNode
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -1574,6 +1576,41 @@ class JvmLibraryTest {
                 assertFalse(first === second)
                 assertTrue(first.all { it === item })
             }
+        }
+
+        Files.writeString(provider, source + "\n" + """
+            public fun allocate<A: Type>(n: Size, x: A): MutableArray<Option<A>,n> #nothrow #terminating
+                #reads {} #modifies {} = MutableArray<Option<A>,n>(fill(n,Option.some<A>(x)))
+        """.trimIndent())
+        val (allocatedJar, allocated) = publish("allocate")
+        JarFile(allocatedJar.toFile()).use { archive ->
+            val owner = allocated.getValue("owner").replace('.', '/')
+            val bytes = archive.getInputStream(archive.getJarEntry("$owner.class")).use { it.readBytes() }
+            // An unused constructor can still contain the copy. Follow actual
+            // calls from the exported entry, including same-class helpers.
+            val node = ClassNode()
+            ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+            val methods = node.methods.associateBy { it.name to it.desc }
+            val visited = mutableSetOf<Pair<String, String>>()
+            fun checkWorker(key: Pair<String, String>) {
+                if (!visited.add(key)) return
+                for (call in methods.getValue(key).instructions.filterIsInstance<MethodInsnNode>()) {
+                    assertFalse(call.owner == "java/lang/System" && call.name == "arraycopy")
+                    if (call.owner == owner) checkWorker(call.name to call.desc)
+                }
+            }
+            checkWorker(allocated.getValue("method") to allocated.getValue("descriptor"))
+        }
+        URLClassLoader(arrayOf(allocatedJar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val worker = loader.loadClass(allocated.getValue("owner")).getMethod(allocated.getValue("method"),
+                Integer.TYPE, Any::class.java)
+            val item = Any()
+            val first = worker.invoke(null, 5, item) as Array<*>
+            val second = worker.invoke(null, 5, item) as Array<*>
+            assertFalse(first === second)
+            assertEquals(5, first.size)
+            assertNotNull(first[0])
+            assertTrue(first.all { it === first[0] })
         }
 
         Files.writeString(provider, source + "\n" + """

@@ -320,17 +320,23 @@ internal class ForwardingFactory(
     val captures: List<Int>, val worker: JvmStaticMethod, val arguments: List<Int?>,
 )
 
-internal fun JvmFunction.forwarder(type: JvmResultType, steps: Int, argumentsCount: Int): ForwardingFactory? {
-    if (nativeBridge != null || exceptionLayout != null || result != type) return null
+private fun JvmFunction.singleReturnedBinding(): JvmValue? {
+    if (nativeBridge != null || exceptionLayout != null) return null
     val block = blocks.singleOrNull() ?: return null
     val binding = block.instructions.singleOrNull() as? JvmEffectInstruction.Bind ?: return null
     val returned = (block.terminator as? JvmEffectTerminator.Return)?.value ?: return null
     if (returned != JvmValue.Local(binding.target)) return null
-    val closure = binding.value as? JvmValue.CapturedClosure
+    return binding.value
+}
+
+internal fun JvmFunction.forwarder(type: JvmResultType, steps: Int, argumentsCount: Int): ForwardingFactory? {
+    if (result != type) return null
+    val binding = singleReturnedBinding() ?: return null
+    val closure = binding as? JvmValue.CapturedClosure
     val captures = closure?.captures.orEmpty().map {
         (it as? JvmValue.Parameter)?.slot?.takeIf { slot -> slot in parameters.indices } ?: return null
     }
-    var body = closure?.body ?: binding.value
+    var body = closure?.body ?: binding
     var signature: JvmResultType = type
     var arity = 0
     repeat(steps) {
@@ -520,20 +526,42 @@ private fun JvmValue.createsPrivateSlots(owner: String, workers: Map<JvmStaticMe
     return expression is JvmValue.Tabulate && expression.layout is JvmDataLayout.ErasedArray
 }
 
+private fun JvmValue.mutableSlotsInput(): JvmValue? {
+    val copy = this as? JvmValue.CopyArray ?: return null
+    if (copy.result !is JvmDataLayout.ErasedArray || !copy.result.mutable ||
+        copy.source !is JvmDataLayout.ErasedArray || copy.source.mutable) return null
+    return copy.receiver
+}
+
+/** A checked allocation can be a local instruction or the entire body of a
+ * same-class constructor. Never discard an adapter, another argument or any
+ * other operation in that body. */
+private fun JvmEffectInstruction.allocationInput(
+    owner: String, workers: Map<JvmStaticMethod, JvmFunction>,
+): JvmValue.Local? = when (this) {
+    is JvmEffectInstruction.Bind -> value.mutableSlotsInput() as? JvmValue.Local
+    is JvmEffectInstruction.Call -> {
+        val worker = workers[method]
+        if (target != null && method.className == owner && exceptional == null && resultAdapter == null &&
+            worker != null && worker.parameters.size == 1 &&
+            worker.singleReturnedBinding()?.mutableSlotsInput() == JvmValue.Parameter(0))
+            arguments.singleOrNull() as? JvmValue.Local
+        else null
+    }
+    else -> null
+}
+
 /** Move a freshly computed, otherwise unobservable object array into a mutable
  * allocation. Require adjacency in one block so no loop can reuse the same
  * immutable input on another execution of the allocation. */
 private fun JvmFunction.slotTransfers(
     uses: Map<Int, Int>, workers: Map<JvmStaticMethod, JvmFunction>,
-): Map<JvmEffectInstruction.Bind, JvmValue.Local> {
-    val moves = IdentityHashMap<JvmEffectInstruction.Bind, JvmValue.Local>()
+): Map<JvmEffectInstruction, JvmValue.Local> {
+    val moves = IdentityHashMap<JvmEffectInstruction, JvmValue.Local>()
     for (block in blocks) {
         for (index in 1 until block.instructions.size) {
-            val allocation = block.instructions[index] as? JvmEffectInstruction.Bind ?: continue
-            val copy = allocation.value as? JvmValue.CopyArray ?: continue
-            if (copy.result !is JvmDataLayout.ErasedArray || !copy.result.mutable ||
-                copy.source !is JvmDataLayout.ErasedArray || copy.source.mutable) continue
-            val input = copy.receiver as? JvmValue.Local ?: continue
+            val allocation = block.instructions[index]
+            val input = allocation.allocationInput(method.className, workers) ?: continue
             if (uses[input.slot] != 1) continue
             val producer = block.instructions[index - 1] as? JvmEffectInstruction.Bind ?: continue
             if (producer.target == input.slot && producer.value.createsPrivateSlots(method.className, workers)) {
@@ -631,7 +659,8 @@ internal fun StringBuilder.writeRegionBody(
             is JvmEffectInstruction.Call -> {
                 instruction.exceptional?.let(prepareException)
                 val binding = instruction.target?.let { "val v$it = " }.orEmpty()
-                val invocation = values.staticCall(instruction.method, instruction.arguments.map { values.render(it) })
+                val invocation = transfers[instruction]?.let { values.render(it) }
+                    ?: values.staticCall(instruction.method, instruction.arguments.map { values.render(it) })
                 val result = instruction.resultAdapter?.let { values.adapt(invocation, it) } ?: invocation
                 appendLine("$indent$binding$result")
             }
