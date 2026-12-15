@@ -320,6 +320,24 @@ public fun apply(c: Cell, op: Start): Nat #nothrow =
 
 若 `op` 把 `n` 从零改成一并返回一，对同一对象连续执行两次 `apply` 会先得到一，再得到 41。第二次判定看到更新后的值，跳过回调体。`#nothrow` 约束满足前提后进入的回调体。上例也可以省略外层的 `#nothrow` 和处理器，让 `Failed` 按默认的 [`RuntimeException` 上界](08-effects-purity-termination.md#回调签名与异常上界)向外传播。 [判定与重放](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallbackContractTest.kt) · [错误句柄反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt) · [独立 JVM 客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)
 
+每条前提可以指定不同的失败类型。下例的 `apply` 把两种判定失败与回调体的 `Missing` 一并转交。`relay` 接住 `Second` 后，仍须允许 `First` 和 `Missing` 逸出。
+
+```lym
+public class First(var code: Nat): Exception("first")
+public class Second(var code: Nat): Exception("second")
+public class Missing(var count: Nat): Exception("missing")
+public type Action = fun(x: Nat, y: Nat): Nat #throws Missing
+    #requires { first: x == 0 } else throw First(41)
+    #requires { second: y == 0 } else throw Second(y)
+
+public fun apply(f: Action, x: Nat, y: Nat): Nat #throws { First, Second, Missing } = f(x,y)
+
+public fun relay(f: Action, x: Nat, y: Nat): Nat #throws { First, Missing } =
+    try { apply(f,x,y) } catch { case caught: Second => caught.code }
+```
+
+`relay(f,4,17)` 抛出 `First(41)`，`relay(f,0,17)` 返回 17，两次都跳过回调体。`relay(f,0,0)` 进入回调体。若它更新计数后抛出 `Missing`，外层取得原对象及更新后的计数。[独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackExceptionBoundJvmTest.kt)通过再次写入核对对象身份。[重放反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectCallReplayTest.kt)检查删去异常上界中的一项仍会被拒绝。
+
 ### 程序回调的正常后件
 
 在 `#nothrow` 程序回调类型中，可以写入逐次调用的值后件。下面的 `twice` 允许 `f` 写入计数器，只对正常返回的值作出承诺。

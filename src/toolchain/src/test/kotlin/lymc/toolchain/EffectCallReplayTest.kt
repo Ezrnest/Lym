@@ -372,6 +372,13 @@ class EffectCallReplayTest {
             public fun ordered(start: Size, middle: Size, upper: Size): Size = keepOrdered(start, middle, upper)
             public type Guarded = fun(n: Nat): Nat #nothrow #requires { n == 0 }
             public fun choose(f: Guarded, g: Guarded, n: Nat): Nat #throws Exception = f(n)
+            public class First(): Exception("first")
+            public class Second(): Exception("second")
+            public class Missing(): Exception("body")
+            public type Action = fun(x: Nat, y: Nat): Nat #throws Missing
+                #requires { first: x == 0 } else throw First()
+                #requires { second: y == 0 } else throw Second()
+            public fun relay(f: Action, x: Nat, y: Nat): Nat #throws { First, Second, Missing } = f(x,y)
         """)
         val declared = provider.functionNames()
         val archive = root.resolve("guards.lymlib")
@@ -389,11 +396,12 @@ class EffectCallReplayTest {
             val module = contents.modules.getValue("guards")
 
             fun replayAltered(name: LName, file: String, forceCertificate: Boolean = false,
-                              alter: (List<SirEffectBlock>) -> List<SirEffectBlock>): LogicInputError {
+                              exceptions: List<LName>? = null, alter: (List<SirEffectBlock>) -> List<SirEffectBlock>): LogicInputError {
                 val step = module.steps.single { it.candidate.replayName == name }
                 val candidate = assertIs<DeclarationCandidate.EffectProgram>(step.candidate)
                 val sir = candidate.sir
-                val changed = sir.replacingBlocks(alter(sir.blocks), forceCertificate || sir.certifiedResult)
+                val changed = sir.replacingBlocks(alter(sir.blocks), forceCertificate || sir.certifiedResult,
+                    exceptions ?: sir.declaredExceptions)
                 val altered = module.copy(steps = module.steps.map {
                     if (it === step) it.copy(candidate = candidate.copy(sir = changed)) else it
                 })
@@ -401,6 +409,15 @@ class EffectCallReplayTest {
                 val wrong = Files.write(root.resolve(file), bytes)
                 session.replaceLibraries(listOf(LogicLibraryInput.localSnapshot(wrong, ArtifactIdentity.content(bytes).hex)))
                 return assertFailsWith<LogicInputError> { session.checkLibraryFor(name.value) }
+            }
+
+            val relay = declared("guards.relay")
+            assertNotNull(installed.effectProgramOf(relay))
+            val alternatives = listOf("First", "Second", "Missing")
+            for (missing in alternatives) {
+                val kept = (alternatives - missing).map { LName("guards.$it") }
+                val narrowed = replayAltered(relay, "missing-$missing.lymlib", exceptions = kept) { it }
+                assertContains(narrowed.message.orEmpty(), "'guards.$missing' escape outside its declared #throws bound")
             }
 
             val direct = declared("guards.forward")
@@ -1253,11 +1270,11 @@ class EffectCallReplayTest {
         CompilationSession(listOf(input)).use { it.check(listOf(client), listOf(root.resolve("consumer"))) }
 
     private fun SirEffectFunction.replacingBlocks(
-        blocks: List<SirEffectBlock>, certify: Boolean = certifiedResult,
+        blocks: List<SirEffectBlock>, certify: Boolean = certifiedResult, errors: List<LName> = declaredExceptions,
     ): SirEffectFunction =
         SirEffectFunction(name, parameterTypes, returnType, blocks, errorType, arguments.requirements, pure, coreErrorType,
             partialLoopSignatures, arguments.callSignature.contextParameters, arguments.typeParameters, universeParameters,
-            arguments.parameterSorts, measure, declaredExceptions, arguments.entryObservations, staticCalls,
+            arguments.parameterSorts, measure, errors, arguments.entryObservations, staticCalls,
             virtualEntryRequirements, certify, arguments.callSignature.ghostParameters)
 
     private fun provider(name: String, written: String) = source("producer/$name/Measure.lym", """

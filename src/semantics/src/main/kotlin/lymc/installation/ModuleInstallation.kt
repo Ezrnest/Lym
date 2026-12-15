@@ -4385,13 +4385,10 @@ class InstallationTransaction internal constructor(
         if (privateNominalTargets.isNotEmpty() && (!ordinaryNominalProof || !noThrow || privateNominalTargets.any { it in boundTargets })) {
             throw CoreKernelException("program '${sir.name}' needs a #nothrow call with checked nominal arguments")
         }
-        val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }
-            .mapValues { (target, _) ->
-                val callee = checkedCallees.getValue(target)
-                val signature = callee.sourceInterface
-                callee.hasNormalExitProof || signature.contract.exceptions.singleOrNull() == signature.errorBound
-            } +
-            group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.mapValues { it.key in checkNotNull(group).normalClaims }
+        // An installed direct target has already justified its public alternatives.
+        // A recursive peer has only the claims of the group being checked.
+        val callbackCallees = callees.filterValues { normalCallbackParameters(it.arguments).isNotEmpty() }.keys +
+            group?.arguments.orEmpty().filterValues { normalCallbackParameters(it).isNotEmpty() }.keys
         // A handler may consume every failure even though the body needs a failure carrier.
         // Control flow decides whether to *attempt* the local proof. Only certifyNormalExits
         // can discharge the callback premises, and the published upper bound is unchanged.
@@ -4405,13 +4402,33 @@ class InstallationTransaction internal constructor(
             body.calls.directSites.any { it.target in callbackCallees }
         val localReceiptProof = !noThrow && needsReceipts && group == null && memberOwner == null &&
             constructorOwner == null && !escapesWithoutProof
-        // A checked worker with a fixed E can only return Exit<E, A>. Its entire E must
-        // fit one admitted alternative, not just the join of the declared roots. The
-        // lexical carrier of a polymorphic worker says nothing about an escaping error.
-        // This discharges no normal-exit obligation and grants no receipt to a caller.
-        val acceptsCarrier = declaredErrors.singleOrNull() == exceptionRoot ||
-            (coreException != null && carrier != null && installedExceptionLineage(carrier).any(declaredErrors::contains))
-        val acceptsCallbackExits = noThrow || localReceiptProof || group == null && acceptsCarrier
+        // The callback worker is registered as nonthrowing. Its exceptional replies
+        // are unpacked by checked matches and raised at their actual payload type,
+        // just like a guard's signed failure. Test these exits before admitting the
+        // shared carrier, including the alternatives remaining after each catch.
+        val escapes = !noThrow && escapesWithoutProof
+        val admittedCarrier = carrier != null && installedExceptionLineage(carrier).any(declaredErrors::contains)
+        if (escapes && !admittedCarrier) {
+            val unadmitted = checkedExceptionExits(sir.blocks, body, { invocation ->
+                val checked = body.calls.direct(invocation)
+                if (invocation.target in peers) {
+                    if (invocation.target !in checkNotNull(group).escaping) emptyList()
+                    else peers.getValue(invocation.target).declaredExceptions + runtimeExceptionClass
+                } else if (checked?.escapingType == null) {
+                    emptyList()
+                } else {
+                    callees[invocation.target]?.contract?.exceptions ?: listOf(checked.escapingType.name)
+                }
+            }, ::installedExceptionLineage).firstOrNull { error -> installedExceptionLineage(error).none(declaredErrors::contains) }
+            if (unadmitted != null) {
+                val bound = if (sir.declaredExceptions.isEmpty()) "the implicit RuntimeException bound" else "its declared #throws bound"
+                throw CoreKernelException("program '${sir.name}' may let '$unadmitted' escape outside $bound")
+            }
+        }
+        // A lexical catch alone says nothing about a polymorphic worker's E.
+        // Forwarding alternatives never supplies a normal-exit certificate.
+        val acceptsCallbackExits = noThrow || localReceiptProof || group == null &&
+            (declaredErrors.singleOrNull() == exceptionRoot || coreException != null && (admittedCarrier || escapes))
         if (!acceptsCallbackExits && body.calls.callbackInvocations.values.any { it.parameter != null }) {
             throw CoreKernelException("invoking an effect callback parameter needs a normal-exit proof to carry its receipt")
         }
@@ -4422,8 +4439,9 @@ class InstallationTransaction internal constructor(
             throw CoreKernelException("a call that admits callback fields needs a checked #nothrow declaration to carry their receipts")
         }
         if (callbackCallees.isNotEmpty()) for (call in body.calls.directSites) {
-            val signed = callbackCallees[call.target] ?: continue
-            if (!acceptsCallbackExits || !signed || call !is SirEffectTerminator.Invoke) {
+            if (call.target !in callbackCallees) continue
+            val pending = call.target in peers && call.target !in checkNotNull(group).normalClaims
+            if (!acceptsCallbackExits || pending || call !is SirEffectTerminator.Invoke) {
                 throw CoreKernelException("call to '${call.target}' needs checked #nothrow argument receipts for the actual callbacks")
             }
         }
@@ -4633,24 +4651,6 @@ class InstallationTransaction internal constructor(
             } else {
                 installPublicFieldProjection(name, sir, body, publicUniverse, dataAccess?.access?.policy, normal != null,
                     certificateReferences, supplied?.publicObservation)
-            }
-        }
-        val escapes = normal == null && escapesWithoutProof
-        if (escapes && (carrier == null || installedExceptionLineage(carrier).none(declaredErrors::contains))) {
-            val unadmitted = checkedExceptionExits(sir.blocks, body, { invocation ->
-                val checked = body.calls.direct(invocation)
-                if (invocation.target in peers) {
-                    if (invocation.target !in checkNotNull(group).escaping) emptyList()
-                    else peers.getValue(invocation.target).declaredExceptions + runtimeExceptionClass
-                } else if (checked?.escapingType == null) {
-                    emptyList()
-                } else {
-                    callees[invocation.target]?.contract?.exceptions ?: listOf(checked.escapingType.name)
-                }
-            }, ::installedExceptionLineage).firstOrNull { error -> installedExceptionLineage(error).none(declaredErrors::contains) }
-            if (unadmitted != null) {
-                val bound = if (sir.declaredExceptions.isEmpty()) "the implicit RuntimeException bound" else "its declared #throws bound"
-                throw CoreKernelException("program '${sir.name}' may let '$unadmitted' escape outside $bound")
             }
         }
         val sourceName = virtualMember?.first ?: sir.name

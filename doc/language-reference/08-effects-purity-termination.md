@@ -236,11 +236,9 @@ public fun entry(): List<Nat> {
 
 `read(cell)` 只保存引用。第一次调用读出 `7`。第二次调用把同一对象的 `count` 改为 `29` 再抛出，处理器和调用者读到相同的值，`entry()` 返回 `[7, 29, 29]`。
 
-上例的 `apply` 处理两类异常，包括隐含的 `RuntimeException`。需要原样传播时，普通非递归程序和方法可显式写 `#throws Exception`，例如 `fun relay(f: fun(Nat): Nat #throws Exception, n: Nat): Nat #throws Exception = f(n)`。调用和继续转交都检查实际句柄的来源及参数包。传播路径不产生无异常证明。
+上例的 `apply` 处理两类异常，包括隐含的 `RuntimeException`。普通非递归程序和方法也可以原样转交。例如，`fun relay(f: fun(Nat): Nat #throws Missing, n: Nat): Nat #throws Missing = f(n)` 允许这两类异常。若只捕获 `Missing`，剩余的 `RuntimeException` 已在默认上界内。要声明 `#nothrow`，仍须证明剩余路径没有异常逸出。
 
-若工作体使用固定的异常类型，且该类型的所有值都落在一项公开上界内，也允许传播。例如，无异常回调的入口判定可能抛出一个 `RuntimeException` 子类，外层省略异常声明即可。传递给别的函数时也要检查签名，客户只凭公开材料即可再次转交该范围的异常。[跨库判定失败](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackExceptionBoundJvmTest.kt)
-
-两个较窄异常的公共载荷即使也是 `Exception`，也不表示允许全部异常。例如，回调体的 `#throws Missing` 同时允许 `RuntimeException`。当调用点只能取得两者的公共父类时，仅在外层标注 `#throws Missing` 仍不足以直接转交。[传播与漏接反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallbackExceptionBoundTest.kt)
+当多种异常共用 `Exception` 传递时，检查器分别核对[判定失败](10-contracts.md#程序回调的运行判定)、回调体的异常出口和处理器未捕获的异常。转交已发布的调用时，客户按公开签名中的各项上界检查。若回调本身声明 `#throws Exception`，只写 `#throws Missing` 就不足以直接转交，即使某个具体实现只抛出 `Missing`。[传播与漏接反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallbackExceptionBoundTest.kt) · [跨库判定失败](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackExceptionBoundJvmTest.kt)
 
 **当前检查器对绑定的要求**
 

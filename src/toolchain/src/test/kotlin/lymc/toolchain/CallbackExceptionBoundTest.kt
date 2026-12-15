@@ -145,9 +145,16 @@ class CallbackExceptionBoundTest {
             val compiled = session.check(listOf(file), listOf(root))
             val entry = assertNotNull(compiled.effectExecutionEntry("guarded.apply"))
             assertEquals(false, entry.sourceInterface.noThrow)
-            file.writeText(source.replace("case caught: Exception => 0", "case caught: Missing => 0"))
+            val partial = source.replace("case caught: Exception => 0", "case caught: Missing => 0")
+            file.writeText(partial)
+            val remaining = session.check(listOf(file), listOf(root)).selectExport("guarded.apply")
+            assertEquals(listOf(LName("lym.core.RuntimeException")),
+                assertNotNull(remaining.owner.effectInterfaceOf(remaining.name)).contract.exceptions)
+            file.writeText(partial.replace("n: Nat): Nat =", "n: Nat): Nat #nothrow ="))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            file.writeText(source.replace("case caught: Exception", "case caught: RuntimeException"))
             val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
-            assertContains(failure.message.orEmpty(), "normal-exit proof")
+            assertContains(failure.message.orEmpty(), "'guarded.Missing' escape outside the implicit RuntimeException bound")
         }
     }
 
@@ -172,8 +179,75 @@ class CallbackExceptionBoundTest {
             file.writeText(source.replace("case caught: Exception", "case caught: Missing"))
             assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
             file.writeText(source.replace("#throws Exception", "#throws Missing"))
+            val precise = session.check(listOf(file), listOf(root)).selectExport("forward.recover")
+            assertEquals(emptySet(), precise.owner.linkedEffectNormalExitsOf(precise.name).axioms)
+            file.writeText(source.replace("n: Nat): Nat #throws Exception", "n: Nat): Nat #throws Missing"))
             val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
-            assertContains(failure.message.orEmpty(), "normal-exit proof")
+            assertContains(failure.message.orEmpty(), "'lym.core.Exception' escape outside its declared #throws bound")
+        }
+    }
+
+    @Test fun eachCallbackGuardAndBodyAlternativeMustBeCoveredAtEveryBoundary() {
+        val file = root.resolve("guarded").createDirectories().resolve("Apply.lym")
+        val source = """
+            package guarded
+            import lym.core.*
+            public class First(var code: Nat): Exception("first")
+            public class Second(var code: Nat): Exception("second")
+            public class Missing(var code: Nat): Exception("missing")
+            public type Action = fun(x: Nat, y: Nat): Nat #throws Missing
+                #requires { first: x == 0 } else throw First(41)
+                #requires { second: y == 0 } else throw Second(y)
+            public fun apply(f: Action, x: Nat, y: Nat): Nat #throws { First, Second, Missing } = f(x,y)
+            public fun relay(f: Action, x: Nat, y: Nat): Nat #throws { First, Missing } =
+                try { apply(f,x,y) } catch { case caught: Second => caught.code }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val module = session.check(listOf(file), listOf(root))
+            for ((function, roots) in listOf("apply" to listOf("First", "Second", "Missing"), "relay" to listOf("First", "Missing"))) {
+                val entry = module.selectExport("guarded.$function")
+                val signature = assertNotNull(entry.owner.effectInterfaceOf(entry.name))
+                assertEquals(false, signature.noThrow)
+                assertEquals(LName("lym.core.Exception"), signature.errorBound)
+                assertEquals(roots.map { LName("guarded.$it") }.toSet() + LName("lym.core.RuntimeException"),
+                    signature.contract.exceptions.toSet())
+            }
+            for (missing in listOf("First", "Second", "Missing")) {
+                val rest = listOf("First", "Second", "Missing").filterNot { it == missing }
+                file.writeText(source.replace("{ First, Second, Missing }", rest.joinToString(", ", "{ ", " }")))
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "'guarded.$missing' escape outside its declared #throws bound")
+            }
+            file.writeText(source.replace("case caught: Second", "case caught: First"))
+            val missed = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+            assertContains(missed.message.orEmpty(), "'guarded.Second' escape outside its declared #throws bound")
+        }
+    }
+
+    @Test fun aRethrownParentViewKeepsTheCallbackAlternativesButCannotAdmitAnUnrelatedFailure() {
+        val file = root.resolve("forward").createDirectories().resolve("Relay.lym")
+        val source = """
+            package forward
+            public class Left(): Exception("left")
+            public class Right(): Exception("right")
+            public class Other(): Exception("other")
+            public type Action = fun(n: Nat): Nat #throws { Left, Right }
+            public fun relay(f: Action, n: Nat): Nat #throws { Left, Right } =
+                try { f(n) } catch { case caught: Exception => { val saved = caught; throw saved } }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.check(listOf(file), listOf(root)).selectExport("forward.relay")
+            assertEquals(LName("lym.core.Exception"), assertNotNull(checked.owner.effectInterfaceOf(checked.name)).errorBound)
+            for ((variant, missing) in listOf(
+                source.replace("throw saved", "throw Other()") to "Other",
+                source.replace("): Nat #throws { Left, Right } =", "): Nat #throws Left =") to "Right",
+            )) {
+                file.writeText(variant)
+                val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "'forward.$missing' escape outside its declared #throws bound")
+            }
         }
     }
 

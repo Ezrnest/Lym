@@ -55,6 +55,55 @@ class CallbackExceptionBoundJvmTest {
         withJvmFixture(jar) { assertEquals("[1, 41, 1]", it.display()) }
     }
 
+    @Test fun anIsolatedClientForwardsTheFirstFailingGuardOrTheActualCallbackException() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("checks").createDirectories().resolve("Apply.lym")
+        provider.writeText("""
+            package checks
+            import lym.core.*
+            public class First(var code: Nat): Exception("first")
+            public class Second(var code: Nat): Exception("second")
+            public class Missing(var count: Nat): Exception("missing")
+            public type Action = fun(x: Nat, y: Nat): Nat #throws Missing
+                #requires { first: x == 0 } else throw First(41)
+                #requires { second: y == 0 } else throw Second(y)
+            public fun apply(f: Action, x: Nat, y: Nat): Nat #throws { First, Second, Missing } = f(x,y)
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("checks.jar"),
+            listOf("checks.apply"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("use").createDirectories().resolve("Use.lym")
+        client.writeText("""
+            package use
+            import lym.core.*
+            import checks.*
+            public fun relay(f: Action, x: Nat, y: Nat): Nat #throws { First, Missing } =
+                try { apply(f,x,y) } catch { case caught: Second => caught.code }
+            public fun run(f: Action, x: Nat, y: Nat): Nat #nothrow =
+                try { relay(f,x,y) } catch {
+                    case e: First => e.code
+                    case e: Missing => { e.count = Nat.Succ(e.count); e.count }
+                    case e: Exception => 99
+                }
+            public fun entry(): List<Nat> #nothrow {
+                val issue = Missing(0)
+                val f: Action = { x,y -> { issue.count = Nat.Succ(issue.count); throw issue } }
+                val a = run(f,4,17)
+                val b = run(f,0,17)
+                val before = issue.count
+                val c = run(f,0,0)
+                return [a,b,before,c,issue.count]
+            }
+        """.trimIndent())
+        val compiled = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compiled.effectExecutionEntry("use.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compiled.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { assertEquals("[41, 17, 0, 2, 2]", it.display()) }
+    }
+
     @Test fun anExceptionalFinalGroupPreservesItsCapturedReceiverAndFailure() {
         val source = root.resolve("callbacks").createDirectories().resolve("Entry.lym")
         source.writeText("""
