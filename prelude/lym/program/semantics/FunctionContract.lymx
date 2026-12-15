@@ -12,10 +12,10 @@ universe h,w
 // All clauses refer to one invocation. The entry state freezes selectors and
 // captures the public precondition; the postcondition can inspect either exit.
 public inductive class CallContract<S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h>(
-    requiresEntry: X -> St -> Prop,
-    permits: (arg: X) -> St -> Cursor<S,E,St,B(arg)> -> Prop,
-    ensuresExit: (arg: X) -> St -> Exit<E,B(arg)> -> St -> Prop,
-    requiresTermination: X -> St -> Prop): Type max(h + 1,w)
+    requiresEntry: (X, St) -> Prop,
+    permits: (arg: X, St) -> Cursor<S,E,St,B(arg)> -> Prop,
+    ensuresExit: (arg: X, St) -> Exit<E,B(arg)> -> St -> Prop,
+    requiresTermination: (X, St) -> Prop): Type max(h + 1,w)
 
 public ghost fun requiresEntry<S: Type,E: Type,St: Type w,X: Type h,B: X -> Type h>(
     contract: CallContract<S,E,St,X,B>,x: X,s: St): Prop #transparent = contract.requiresEntry(x,s)

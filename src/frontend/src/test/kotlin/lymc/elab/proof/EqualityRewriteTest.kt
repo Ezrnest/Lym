@@ -16,6 +16,7 @@ import lymc.core.level
 import lymc.core.termDependencies
 import lymc.core.universeParam
 import lymc.core.weaken
+import lymc.elab.LexicalVisibility
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -55,6 +56,30 @@ class EqualityRewriteTest {
     }
 
     @Test
+    fun substitutesAWholeDependentMotiveBeforeChoosingTheRewrittenOccurrence() {
+        val context = lccContext {
+            bind("A", type())
+            bind("x", "A".v)
+            bind("y", "A".v)
+            bind("path", eq("A".v, "x".v, "y".v))
+        }
+        val motive = lccTerm {
+            lam("T", type()) {
+                lam("u", "T".v) {
+                    lam("v", "T".v) { lam("p", eq("T".v, "u".v, "v".v)) { eq("T".v, "u".v, "v".v) } }
+                }
+            }
+        }
+        val goal = listOf(bound(3), bound(2), bound(1), bound(0)).fold(motive, LymTerm::App)
+        val equality = Equality(bound(3), bound(2), bound(1), level(1))
+        assertEquals(equality.proposition(), instantiateCaseMotive(goal))
+        val forward = assertNotNull(rewriteEqualityGoal(kernel.typeQueries(), context, goal, equality, bound(0),
+            RewriteDirection.FORWARD))
+        assertEquals(CorePrelude.eqType(bound(3), bound(1), bound(1)), forward.goal)
+        kernel.checkTerm(context, LymTerm.App(forward.transport, CorePrelude.eqRefl(bound(3), bound(1))), goal)
+    }
+
+    @Test
     fun rewritesAllOccurrencesOfANonlocalEndpointAfterReduction() {
         val context = lccContext {
             bind("A", type())
@@ -72,6 +97,30 @@ class EqualityRewriteTest {
         assertEquals(CorePrelude.eqType(carrier, bound(1), bound(1)), rewritten.goal)
         kernel.checkTerm(context, LymTerm.App(rewritten.transport, CorePrelude.eqRefl(carrier, bound(1))), goal)
         assertNull(rewriteEqualityGoal(queries, context, rewritten.goal, equality, bound(0), RewriteDirection.FORWARD))
+    }
+
+    @Test
+    fun conversionAloneDoesNotCountAsSimplificationWithAnIdentityRule() {
+        val context = lccContext {
+            bind("A", type())
+            bind("x", "A".v)
+            bind("same", eq("A".v, lam("a", "A".v) { "a".v }("x".v), "x".v))
+        }
+        val queries = kernel.typeQueries()
+        val carrier = bound(2)
+        val x = bound(1)
+        val id = LymTerm.Lam("a", carrier, bound(0))
+        val call = LymTerm.App(id, x)
+        val rule = Equality(carrier, call, x, level(1))
+        val different = LymTerm.Let("y", carrier, x, bound(0))
+        val goal = CorePrelude.eqType(carrier, different, x)
+        val result = assertNotNull(rewriteEqualityGoal(queries, context, goal, rule, bound(0), RewriteDirection.FORWARD))
+        assertEquals(CorePrelude.eqType(carrier, x, x), result.goal)
+        kernel.checkTerm(context, LymTerm.App(result.transport, CorePrelude.eqRefl(carrier, x)), goal)
+        val fact = RewriteRule(kernel.infer(context, bound(0)), emptyList()) { bound(0) }
+        val simplified = simplifyByRules(queries, context, goal, listOf(fact))
+        assertEquals(goal, simplified.goal)
+        assertEquals(LymTerm.Lam(goal, bound(0)), simplified.transport)
     }
 
     @Test
@@ -105,7 +154,7 @@ class EqualityRewriteTest {
         val goal = LymTerm.App(caseMotive, bound(0))
         val visible = setOf(projection.name, inner.name, enclosing.name, read.name, alias.name)
         val rewritten = assertNotNull(rewriteEqualityGoal(kernel.typeQueries(), context, goal, equality, bound(0),
-            RewriteDirection.FORWARD, visible))
+            RewriteDirection.FORWARD, LexicalVisibility(visible)))
         assertEquals(CorePrelude.eqType(carrier, expected, expected), rewritten.goal)
         assertFalse(hidden.name in termDependencies(rewritten.goal, rewritten.transport))
         kernel.checkTerm(context, LymTerm.App(rewritten.transport, CorePrelude.eqRefl(carrier, expected)), goal)

@@ -14,7 +14,7 @@ internal fun Decl.usesExceptionSupport(): Boolean = when (this) {
     is AxiomDecl -> typeParams.useSupport() || params.useSupport() || proposition.usesSupport()
     is TypeAliasDecl -> typeParams.useSupport() || params.useSupport() || body.usesSupport()
     is QuotientDecl -> params.useSupport() || sort.usesSupport()
-    is FormalInterfaceDecl -> typeParams.useSupport() || parents.any { it.usesSupport() } ||
+    is FormalInterfaceDecl -> typeParams.useSupport() || parents.any { it.type.usesSupport() } ||
         members.any { it.usesSupport() }
     is FormalObjectDecl -> typeParams.useSupport() || targetType?.usesSupport() == true ||
         members.any { it.usesSupport() }

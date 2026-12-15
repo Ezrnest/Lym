@@ -139,7 +139,7 @@ internal class CoreDefinitionFingerprint private constructor(
         writeInt(nested.nestedSpines.size)
         for (spine in nested.nestedSpines) {
             write(termHash(spine.head, 0))
-            reference(spine.head.name.child("rec"))
+            reference(spine.recursorName)
             reference(spine.empty)
             reference(spine.cons)
             name(spine.empty)

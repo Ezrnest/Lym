@@ -1,0 +1,24 @@
+package nested
+
+import lym.core.*
+import lym.math.nat.plus
+import lym.math.nat.plusZeroRight
+import lym.program.linking.LinkedComputation
+
+private type Count = Nat
+private ghost fun stable(n: Count): Prop #transparent = plus(n, 0) == n
+private theorem preserves(n: Count): stable(n) by proof {
+    @exact(plusZeroRight(n))
+}
+
+public theorem removeZero(n: Nat): plus(n, 0) == n by proof {
+    @exact(preserves(n))
+}
+
+private theorem spare(n: Count): n == n by proof { @exact(refl) }
+
+private fun next(n: Count): Count #total = Nat.Succ(n)
+private fun increment(n: Count): Count #nothrow #requires static { ok: stable(n) } = next(n)
+public fun caller(n: Nat): Nat #nothrow = increment(n) using (ok = removeZero(n))
+
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = caller(n)

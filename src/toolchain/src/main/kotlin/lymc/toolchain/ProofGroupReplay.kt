@@ -5,6 +5,7 @@ import java.io.DataOutputStream
 import java.io.IOException
 import lymc.artifact.ArtifactIdentity
 import lymc.artifact.BoundedBytes
+import lymc.artifact.CoreInterfaceCodec
 import lymc.artifact.CoreTermCodec
 import lymc.artifact.CoreTermLimits
 import lymc.artifact.format
@@ -12,23 +13,39 @@ import lymc.artifact.readCount
 import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
 import lymc.core.LDeclarationOrigin
+import lymc.core.LInductiveClass
 import lymc.core.LName
-import lymc.core.shareSubterms
+import lymc.core.LRecordClass
+import lymc.core.UncheckedDeclaration
 import lymc.core.termDependencies
 import lymc.core.trustedAxiomsOf
+import lymc.elab.BindingQuery
 import lymc.elab.DeclarationCandidate
+import lymc.elab.DeclarationReads
 import lymc.elab.SourceElaborator
 import lymc.elab.usesEffectWorker
 import lymc.frontend.SourceFile
+import lymc.frontend.SourceOperators
 import lymc.frontend.ast.Decl
+import lymc.frontend.ast.DestructureValStmt
 import lymc.frontend.ast.Expr
+import lymc.frontend.ast.ExprStmt
 import lymc.frontend.ast.FunDecl
+import lymc.frontend.ast.Param
+import lymc.frontend.ast.Pattern
 import lymc.frontend.ast.Program
+import lymc.frontend.ast.ProofBlock
+import lymc.frontend.ast.ProofCaseBranch
 import lymc.frontend.ast.ProofDecl
 import lymc.frontend.ast.ProofStmt
+import lymc.frontend.ast.ReturnStmt
+import lymc.frontend.ast.ScopedContextRule
+import lymc.frontend.ast.Stmt
 import lymc.frontend.ast.TopValDecl
 import lymc.frontend.ast.TypeAliasDecl
 import lymc.frontend.ast.TypeAst
+import lymc.frontend.ast.ValStmt
+import lymc.installation.CheckedModule
 import lymc.installation.InstallationTransaction
 
 /** Checked proof inputs for one source declaration. Effects always re-elaborate before trying the saved proofs. */
@@ -42,10 +59,15 @@ internal data class ProofGroupReplay(
     }
 }
 
-internal data class ProofGroupDependencies(
-    val lookups: List<String>,
+internal data class ProofGroupDependencies(val queries: ProofGroupQueries, val reads: ArtifactIdentity)
+
+internal data class ProofGroupQueries(
+    val lookups: List<BindingQuery>,
     val equations: List<LName>,
-    val reads: ArtifactIdentity,
+    val visibility: List<LName>,
+    val projections: List<LName>,
+    val parents: List<LName>,
+    val families: List<LName>,
 )
 
 /** Use the authored declaration and its file's lexical setup independently of its schedule position. */
@@ -64,6 +86,16 @@ internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIde
         }
         count(universeParameters.size)
         universeParameters.forEach { text(it.name) }
+        // A file-local operator declaration can change the parse of unchanged source.
+        val custom = declarations.filterIsInstance<FunDecl>().mapNotNull { function ->
+            function.operatorSpec?.let(SourceOperators::syntaxMetadataForSpec)?.takeUnless { it.isBuiltin }
+        }
+        count(custom.size)
+        for (op in custom) {
+            text(op.token)
+            text(op.fixity.name)
+            count(op.precedence)
+        }
     }
     return candidates.associate { (index, declaration) ->
         val span = declaration.span
@@ -74,7 +106,7 @@ internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIde
     }
 }
 
-/** Start with direct logical terms, whose contextual searches are covered by these reads. */
+/** Keep implicit dictionary and projection queries local to theorem checking. */
 private fun Decl.supportsProofGroupReplay(): Boolean {
     when (this) {
         is FunDecl -> return usesEffectWorker && mutualGroup == null
@@ -84,94 +116,289 @@ private fun Decl.supportsProofGroupReplay(): Boolean {
         else -> Unit
     }
     val theorem = this as? ProofDecl ?: return false
-    val action = theorem.proof.statements.singleOrNull() as? ProofStmt.Action ?: return false
-    return action.name == "exact" && action.body == null && action.caseBlock == null &&
-        action.args.singleOrNull()?.directLogicalTerm() == true && theorem.proposition.directLogicalTerm() &&
-        theorem.typeParams.all { it.bound.directLogicalType() } &&
-        theorem.params.all { it.type.directLogicalType() && !it.isContext && it.coercionRoles.isEmpty() }
+    return theorem.proof.directProof() && theorem.proposition.directLogicalTerm(proof = true) &&
+        theorem.typeParams.all { it.bound.directLogicalType(proof = true) } &&
+        theorem.params.all { it.type.directLogicalType(proof = true) && it.coercionRoles.isEmpty() }
 }
 
-private fun Expr.directLogicalTerm(): Boolean = when (this) {
+/** Nested blocks share the declaration's reads, including unsuccessful
+ * alternatives. A spelling in a pattern or an annotation can select a
+ * declaration that does not occur in the finished proof. */
+private fun ProofBlock.directProof(): Boolean {
+    val blocks = ArrayDeque<ProofBlock>()
+    fun cases(branches: List<ProofCaseBranch>): Boolean {
+        for (branch in branches) {
+            if (!branch.pattern.directPattern() ||
+                branch.inductionHypothesisTypes.any { it?.directLogicalTerm(proof = true) == false }) return false
+            blocks.addLast(branch.proof)
+        }
+        return true
+    }
+    blocks.addLast(this)
+    while (blocks.isNotEmpty()) for (step in blocks.removeLast().statements) when (step) {
+        is ProofStmt.Unsupported -> return false
+        is ProofStmt.When -> if (!step.subject.directLogicalTerm(proof = true) || !cases(step.branches)) return false
+        is ProofStmt.Action -> {
+            step.body?.let(blocks::addLast)
+            if (step.caseBlock?.let(::cases) == false) return false
+            // Both built-in actions and published plans elaborate their arguments
+            // in the proof's lexical scope, including fully applied rewrite rules.
+            if (!step.call.directLogicalTerm(proof = true)) return false
+        }
+    }
+    return true
+}
+
+private fun Pattern.directPattern(): Boolean = when (this) {
+    is Pattern.Binding -> type?.directLogicalType(proof = true) != false
+    is Pattern.Alias -> pattern.directPattern()
+    is Pattern.Constructor -> shortCandidates == null && args.all { it.directPattern() }
+    is Pattern.Wildcard -> true
+}
+
+private fun Param.directBinder(): Boolean = !isContext && coercionRoles.isEmpty() &&
+    (type is TypeAst.Hole || type.directLogicalType(proof = true))
+
+private fun Stmt.directLogicalStatement(): Boolean = when (this) {
+    is ValStmt -> type?.directLogicalType(proof = true) != false && value.directLogicalTerm(proof = true)
+    is DestructureValStmt -> value.directLogicalTerm(proof = true)
+    is ExprStmt -> expr.directLogicalTerm(proof = true)
+    is ReturnStmt -> value?.directLogicalTerm(proof = true) != false
+    else -> false
+}
+
+private fun Expr.directLogicalTerm(proof: Boolean = false): Boolean = when (this) {
     is Expr.Name -> resolution == null && '.' !in value
     is Expr.IntLiteral, is Expr.BoolLiteral, is Expr.UnitLiteral -> true
     is Expr.Sort -> true
-    is Expr.Binary -> op == "==" && left.directLogicalTerm() && right.directLogicalTerm()
-    is Expr.TypeApply -> callee is Expr.Name && callee.directLogicalTerm() && args.all { it.directLogicalType() }
-    is Expr.Call -> (callee is Expr.Name || callee is Expr.TypeApply) && callee.directLogicalTerm() &&
-        args.all { it.directLogicalTerm() } && using.isEmpty() && gives == null && argumentNames.isEmpty()
+    is Expr.TypeOperand -> proof && type.directLogicalType(proof)
+    is Expr.Pi -> proof && param.directBinder() && body.directLogicalTerm(proof)
+    is Expr.Lambda -> proof && params.all { it.directBinder() } && body.directLogicalTerm(proof)
+    is Expr.Block -> proof && statements.all { it.directLogicalStatement() } && result?.directLogicalTerm(proof) != false
+    is Expr.Check -> proof && proposition.directLogicalTerm(proof) && this.proof?.directProof() != false
+    is Expr.If -> proof && condition.directLogicalTerm(proof) && thenBranch.directLogicalTerm(proof) && elseBranch.directLogicalTerm(proof)
+    is Expr.When -> proof && subject.directLogicalTerm(proof) && motive?.result?.directLogicalType(proof) != false &&
+        cases.all { branch ->
+            branch.pattern.directPattern() && branch.alternatives.all { it.directPattern() } &&
+                branch.guard?.directLogicalTerm(proof) != false && branch.body.directLogicalTerm(proof)
+        }
+    is Expr.ListLiteral -> proof && elements.all { it.directLogicalTerm(proof) }
+    is Expr.PairLiteral -> proof && first.directLogicalTerm(proof) && second.directLogicalTerm(proof)
+    is Expr.Unary -> proof && expr.directLogicalTerm(proof)
+    is Expr.Binary -> (proof || op == "==") && left.directLogicalTerm(proof) && right.directLogicalTerm(proof)
+    is Expr.TypeApply -> (callee is Expr.Name || proof && callee is Expr.Field) &&
+        callee.directLogicalTerm(proof) && args.all { it.directLogicalType(proof) }
+    is Expr.Call -> (callee is Expr.Name || callee is Expr.TypeApply || proof && callee is Expr.Field) && callee.directLogicalTerm(proof) &&
+        args.all { it.directLogicalTerm(proof) } && using.isEmpty() && gives == null && argumentNames.isEmpty()
+    is Expr.Field -> proof && resolution == null && target.directLogicalTerm(proof)
+    is Expr.WithContext -> proof && entries.all {
+        (it.rule == null || it.rule == ScopedContextRule.INSTANCE) && it.value.directLogicalTerm(proof)
+    } && body is Expr.Block && body.directLogicalTerm(proof)
     else -> false
 }
 
-private fun TypeAst.directLogicalType(): Boolean = when (this) {
-    is TypeAst.Name -> resolution == null && parts.size == 1
+private fun TypeAst.directLogicalType(proof: Boolean = false): Boolean = when (this) {
+    is TypeAst.Name -> resolution == null && (proof || parts.size == 1)
     is TypeAst.Sort, is TypeAst.Literal -> true
-    is TypeAst.App -> callee.directLogicalType() && argumentNames.isEmpty() && args.all { it.directLogicalType() }
-    is TypeAst.Equality -> left.directLogicalType() && right.directLogicalType()
-    is TypeAst.Pi -> domain.directLogicalType() && codomain.directLogicalType()
+    is TypeAst.Field -> proof && target.directLogicalType(proof)
+    is TypeAst.App -> callee.directLogicalType(proof) && argumentNames.isEmpty() && args.all { it.directLogicalType(proof) }
+    is TypeAst.Equality -> left.directLogicalType(proof) && right.directLogicalType(proof)
+    is TypeAst.Operator -> proof && left?.directLogicalType(proof) != false && right.directLogicalType(proof)
+    is TypeAst.Pi -> domain.directLogicalType(proof) && codomain.directLogicalType(proof)
+    is TypeAst.Lambda -> proof && params.all { it.directBinder() } && body.directLogicalType(proof)
     else -> false
 }
 
-/** A candidate-selection callback is reusable only when it was a direct lexical lookup. */
+/** The checked implementation for one entry includes the private definitions it can execute.
+ * Hash that section once per request, independently of other entries from the same publication.
+ */
+internal class ProofGroupInputs(val prelude: CheckedModule, libraries: Collection<PublishedLogicLibrary>) {
+    private val implementations by lazy(LazyThreadSafetyMode.NONE) {
+        libraries.distinct().flatMap { it.contents.modules.values }
+            .flatMap { it.surface?.tacticImplementations.orEmpty().entries }
+            .groupBy({ it.key }, { it.value })
+    }
+    private val identities = mutableMapOf<LName, ArtifactIdentity>()
+
+    fun tactic(name: LName): ArtifactIdentity? = identities.getOrPut(name) {
+        val entries = implementations[name]?.singleOrNull() ?: return null
+        try {
+            ArtifactIdentity.content(CoreInterfaceCodec().encode(entries))
+        } catch (_: IOException) {
+            return null
+        }
+    }
+}
+
+/** Keep field reads separate from unqualified overloads and from reads of implicit parent roles. */
 internal class ProofGroupReads(
     private val elaborator: SourceElaborator, private val source: ArtifactIdentity,
-    private val inPrelude: (LName) -> Boolean,
-) {
-    private val lookups = linkedSetOf<String>()
+    private val inputs: ProofGroupInputs,
+) : DeclarationReads {
+    private val lookups = linkedMapOf<BindingQuery, List<LName>>()
     private val equations = linkedSetOf<LName>()
+    private val visibility = linkedSetOf<LName>()
+    private val projections = linkedSetOf<LName>()
+    private val parents = linkedSetOf<LName>()
+    private val families = linkedSetOf<LName>()
     private var complete = true
 
-    fun lookup(spelling: String, choices: List<LName>) {
-        val lexical = elaborator.lexicalBindings(spelling).map { it.binding.name }.distinct()
-        if (lexical == choices) lookups.add(spelling) else unsupported()
+    override fun lookup(query: BindingQuery, choices: List<LName>) {
+        val previous = lookups.putIfAbsent(query, choices)
+        if (previous != null && previous != choices) unsupported()
     }
 
     fun equation(name: LName) { equations.add(name) }
-    fun unsupported() { complete = false }
+    override fun visibility(name: LName) { visibility.add(name) }
+    override fun family(name: LName) { families.add(name) }
+    override fun projection(name: LName) { projections.add(name) }
+    override fun parents(family: LName) { parents.add(family) }
+    override fun unsupported() { complete = false }
 
     fun finish(transaction: InstallationTransaction, step: ModuleReplayStep): ProofGroupReplay? {
         if (!complete) return null
-        val names = lookups.toList()
-        val unfolded = equations.toList()
-        val reads = proofGroupReadIdentity(transaction, elaborator, step, names, unfolded, inPrelude) ?: return null
-        return ProofGroupReplay(source, step, ProofGroupDependencies(names, unfolded, reads))
+        val queries = ProofGroupQueries(lookups.keys.toList(), equations.toList(), visibility.toList(),
+            projections.toList(), parents.toList(), families.toList())
+        val reads = queries.readIdentity(transaction, elaborator, step, inputs, lookups) ?: return null
+        return ProofGroupReplay(source, step, ProofGroupDependencies(queries, reads))
     }
 }
 
 internal fun ProofGroupDependencies.matches(
     step: ModuleReplayStep,
-    transaction: InstallationTransaction, elaborator: SourceElaborator, inPrelude: (LName) -> Boolean,
-): Boolean = reads == proofGroupReadIdentity(transaction, elaborator, step, lookups, equations, inPrelude)
+    transaction: InstallationTransaction, elaborator: SourceElaborator, inputs: ProofGroupInputs,
+): Boolean = reads == queries.readIdentity(transaction, elaborator, step, inputs)
 
 private val groupTerms = CoreTermCodec(CoreTermLimits(bytes = ModuleReplayCodec.maxBytes))
 
-private fun proofGroupReadIdentity(
-    transaction: InstallationTransaction, elaborator: SourceElaborator, step: ModuleReplayStep,
-    lookups: List<String>, equations: List<LName>, inPrelude: (LName) -> Boolean,
-): ArtifactIdentity? {
-    val declaration = when (val item = step.candidate) {
-        is DeclarationCandidate.Theorem -> item.declaration
-        is DeclarationCandidate.Definition -> item.declaration
-        else -> return null
+/** Only direct declarations with no separate contract or implementation obligations. */
+private fun DeclarationCandidate.groupDeclaration(): UncheckedDeclaration? = when (this) {
+    is DeclarationCandidate.Theorem -> declaration
+    is DeclarationCandidate.Definition -> declaration
+    is DeclarationCandidate.Program -> definition.takeIf {
+        sir.callSignature.isValue && sir.parameterTypes.isEmpty() && certificate == null && decision == null && intrinsic == null
     }
+    else -> null
+}
+
+/** Every generated member's type will be read by the caller. Also pin the ordering,
+ * source-level field metadata and elimination permissions lost in a set of types. */
+private fun InstallationTransaction.readFamily(
+    family: LInductiveClass, elaborator: SourceElaborator, pending: ArrayDeque<LName>,
+): ArtifactIdentity {
+    val block = family.recursor.blockInductiveNames
+    val members = family.generatedMembers()
+    val first = block.first()
+    if (family.name == first) pending.addAll(block) else pending.addLast(first)
+    pending.addAll(members)
+    return ArtifactIdentity.build("checked induction dependency") {
+        text(family.name.value)
+        count(family.parameterCount)
+        flag(family is LRecordClass)
+        val outputs = elaborator.dictionaryOutputs(family.name)
+        count(outputs.size)
+        outputs.sorted().forEach(::count)
+        text(first.value)
+        if (family.name == first) {
+            count(block.size)
+            block.forEach { text(it.value) }
+        }
+        count(members.size)
+        for (member in members) {
+            text(member.value)
+            flag(elaborator.lexicallyVisible(member))
+            count(elaborator.implicitParameterCount(member))
+            val ghosts = queryGhostParameters(member)
+            count(ghosts.size)
+            ghosts.sorted().forEach(::count)
+        }
+        flag(canUseEliminator(family.recursor.recursorName))
+        family.nestedRecursor?.let { flag(canUseEliminator(it.recursorName)) }
+    }
+}
+
+private fun ProofGroupQueries.readIdentity(
+    transaction: InstallationTransaction, elaborator: SourceElaborator, step: ModuleReplayStep,
+    inputs: ProofGroupInputs, observed: Map<BindingQuery, List<LName>>? = null,
+): ArtifactIdentity? {
+    val declaration = step.candidate.groupDeclaration() ?: return null
     val kernel = transaction.queryKernel()
     val environment = kernel.environment
     val unfolded = equations.toSet()
-    val lexical = lookups.map { it to elaborator.lexicalBindings(it) }
+    val lexical = lookups.map { query ->
+        val bindings = elaborator.bindings(query, environment, transaction::queryCallable)
+        if (observed != null && observed.getValue(query) != bindings.map { it.binding.name }.distinct()) return null
+        query to bindings
+    }
     val pending = ArrayDeque(termDependencies(declaration.type, declaration.value) + equations)
-    lexical.forEach { (_, bindings) -> bindings.forEach { pending.addLast(it.binding.name) } }
+    for (name in families) {
+        if (environment.lookupInductive(name) == null) return null
+        pending.addLast(name)
+    }
+    for ((query, bindings) in lexical) for (choice in bindings) {
+        val name = choice.binding.name
+        pending.addLast(name)
+        // In a proposition a comparison reads the reflected relation from the public certificate.
+        if (query is BindingQuery.Operator) transaction.queryPurePostcondition(name)?.let(pending::addLast)
+    }
     val dependencies = linkedSetOf<LName>()
     val signatures = mutableListOf<ArtifactIdentity>()
+    // The entire ordered answer matters even when no path won. An explicit field use
+    // alone does not read the field's role in dictionary search.
+    val requestedFields = projections.toMutableSet()
+    for (name in parents) {
+        val record = environment.lookupInductive(name) as? LRecordClass ?: return null
+        pending.addLast(name)
+        val roles = elaborator.visibleParents(record)
+        requestedFields.addAll(roles)
+        signatures.add(ArtifactIdentity.build("visible parent projections") {
+            text(name.value)
+            count(roles.size)
+            roles.forEach { text(it.value) }
+        })
+    }
+    for (name in requestedFields) {
+        if (!elaborator.lexicallyVisible(name)) return null
+        val field = transaction.queryRecordAccessor(name) ?: return null
+        pending.addLast(field.family)
+        pending.addLast(field.accessor)
+        signatures.add(ArtifactIdentity.build("selected record projection") {
+            text(name.value)
+            text(field.family.value)
+            text(field.accessor.value)
+            flag(field.isGhost)
+        })
+    }
     while (pending.isNotEmpty()) {
         val name = pending.removeFirst()
         // The group key already fixes the complete checked Prelude, including its generated declarations.
-        if (!dependencies.add(name) || inPrelude(name)) continue
-        val checked = environment.lookup(name) ?: return null
-        if (checked.origin == LDeclarationOrigin.KERNEL_GENERATED || environment.lookupInductive(name) != null) return null
+        if (!dependencies.add(name) || inputs.prelude.ownsDeclaration(name)) continue
+        if (transaction.knowsNominalClass(name)) return null
+        val checked = environment.lookup(name)
+        if (checked == null) {
+            val members = transaction.queryRuleGroup(name) ?: return null
+            // The final proof omits failed candidates. A change to one of their signatures or
+            // the order in which the rules were tried can change the next successful proof.
+            signatures.add(ArtifactIdentity.build("ordered source rule group") {
+                text(name.value)
+                count(members.size)
+                members.forEach { text(it.value) }
+            })
+            pending.addAll(members)
+            continue
+        }
+        // A constructor, projection or recursor mentions its owner in its type. Follow that
+        // edge below even if the client did not import the family's name. A single case can
+        // depend on another case's type, their order, and the rest of the mutual block.
+        if (checked.origin == LDeclarationOrigin.KERNEL_GENERATED) {
+            if (step.candidate !is DeclarationCandidate.Theorem) return null
+            environment.lookupInductive(name)?.let { signatures.add(transaction.readFamily(it, elaborator, pending)) }
+        }
         val visibleEquation = kernel.hasVisibleEquation(name)
         if (name in unfolded && !visibleEquation) return null
         val body = checked.value.takeIf { visibleEquation && name in unfolded }
         val shape = try {
-            ArtifactIdentity.content(groupTerms.encode(shareSubterms(listOfNotNull(checked.type, body))))
+            ArtifactIdentity.content(groupTerms.encode(listOfNotNull(checked.type, body)))
         } catch (_: IOException) {
             return null
         }
@@ -179,6 +406,11 @@ private fun proofGroupReadIdentity(
         val axioms = environment.trustedAxiomsOf(name).sorted()
         pending.addAll(axioms)
         val callable = transaction.queryCallable(name)
+        val tactic = if (callable?.tacticReferenceParameters != null) {
+            val implementation = transaction.queryTacticImplementation(name) ?: return null
+            pending.addAll(implementation.externalReferences.sorted())
+            inputs.tactic(name) ?: return null
+        } else null
         signatures.add(ArtifactIdentity.build("v0.43 theorem dependency") {
             text(name.value)
             text(checked.kind.name)
@@ -192,6 +424,7 @@ private fun proofGroupReadIdentity(
             axioms.forEach { text(it.value) }
             optionalText(callable?.phase?.name)
             if (callable != null) {
+                flag(callable.isValue)
                 count(callable.genericParameterCount)
                 count(callable.explicitParameterCount)
                 count(callable.contextParameters.size)
@@ -211,6 +444,7 @@ private fun proofGroupReadIdentity(
                 val tacticReferences = callable.tacticReferenceParameters
                 flag(tacticReferences != null)
                 if (tacticReferences != null) {
+                    hash(checkNotNull(tactic))
                     count(tacticReferences.size)
                     tacticReferences.forEach(::count)
                 }
@@ -223,21 +457,29 @@ private fun proofGroupReadIdentity(
         })
     }
     return ArtifactIdentity.build("v0.43 theorem source reads") {
+        count(visibility.size)
+        for (name in visibility) {
+            text(name.value)
+            flag(elaborator.lexicallyVisible(name))
+        }
         count(lexical.size)
-        for ((spelling, candidates) in lexical) {
-            text(spelling)
+        for ((query, candidates) in lexical) {
+            query.writeTo(::count, ::text)
             count(candidates.size)
-            for ((binding, genericCount, primaryConstructor) in candidates) {
+            for ((binding, genericCount, primaryConstructor, primaryShape) in candidates) {
                 text(binding.name.value)
                 count(genericCount)
                 flag(primaryConstructor)
+                if (primaryConstructor) primaryShape.writeShape(::count, ::count, ::optionalText)
                 flag(binding.receiverLookup)
                 flag(binding.member != null)
                 binding.member?.let {
                     count(it.arity)
                     text(it.kind.name)
+                    text(it.nominalKind.name)
                 }
                 optionalText(binding.operatorName)
+                if (query is BindingQuery.Operator) optionalText(transaction.queryPurePostcondition(binding.name)?.value)
                 flag(binding.parameterNames != null)
                 binding.parameterNames?.let {
                     count(it.size)
@@ -254,8 +496,25 @@ private fun proofGroupReadIdentity(
     }
 }
 
+private fun BindingQuery.writeTo(number: (Int) -> Unit, text: (String) -> Unit) {
+    number(when (this) {
+        is BindingQuery.Direct -> 0
+        is BindingQuery.Operator -> 1
+        is BindingQuery.Receiver -> if (property) 2 else 3
+    })
+    text(spelling)
+    if (this is BindingQuery.Receiver && !property) number(arity)
+}
+
+private fun DataInputStream.readQuery(): BindingQuery = when (readCount(3)) {
+    0 -> BindingQuery.Direct(readRequiredString())
+    1 -> BindingQuery.Operator(readRequiredString())
+    2 -> BindingQuery.Receiver(readRequiredString(), 0, true)
+    else -> BindingQuery.Receiver(readRequiredString(), readCount(Int.MAX_VALUE), false)
+}
+
 internal object ProofGroupReplayCodec {
-    private const val formatVersion = 6
+    private const val formatVersion = 12
 
     fun encode(groups: List<ProofGroupReplay>): ByteArray {
         val steps = ModuleReplayCodec.encodeLocal(groups.map { it.step })
@@ -267,10 +526,13 @@ internal object ProofGroupReplayCodec {
             for (group in groups) {
                 writeString(group.source.hex)
                 val lexical = group.lexical ?: continue
-                writeInt(lexical.lookups.size)
-                lexical.lookups.forEach(::writeString)
-                writeInt(lexical.equations.size)
-                lexical.equations.forEach { writeString(it.value) }
+                val queries = lexical.queries
+                writeInt(queries.lookups.size)
+                queries.lookups.forEach { it.writeTo(::writeInt, ::writeString) }
+                for (names in listOf(queries.equations, queries.visibility, queries.projections, queries.parents, queries.families)) {
+                    writeInt(names.size)
+                    names.forEach { writeString(it.value) }
+                }
                 writeString(lexical.reads.hex)
             }
         }
@@ -286,11 +548,11 @@ internal object ProofGroupReplayCodec {
             val source = ArtifactIdentity.parse(readRequiredString())
             format(sources.add(source) && step.recursiveMemberCount == 0, "invalid declaration replay group")
             if (step.candidate is DeclarationCandidate.EffectProgram) return@map ProofGroupReplay(source, step)
-            format(step.candidate is DeclarationCandidate.Theorem || step.candidate is DeclarationCandidate.Definition,
-                "unsupported declaration replay group")
-            val lookups = List(readCount(available() / Int.SIZE_BYTES)) { readRequiredString() }
-            val equations = List(readCount(available() / Int.SIZE_BYTES)) { LName(readRequiredString()) }
-            ProofGroupReplay(source, step, ProofGroupDependencies(lookups, equations, ArtifactIdentity.parse(readRequiredString())))
+            format(step.candidate.groupDeclaration() != null, "unsupported declaration replay group")
+            val lookups = List(readCount(available() / (2 * Int.SIZE_BYTES))) { readQuery() }
+            fun names() = List(readCount(available() / Int.SIZE_BYTES)) { LName(readRequiredString()) }
+            val queries = ProofGroupQueries(lookups, names(), names(), names(), names(), names())
+            ProofGroupReplay(source, step, ProofGroupDependencies(queries, ArtifactIdentity.parse(readRequiredString())))
         }
         format(available() == 0, "trailing proof group replay data")
         groups

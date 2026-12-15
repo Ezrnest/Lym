@@ -1,0 +1,22 @@
+package client
+
+import lym.core.*
+import lym.math.nat.*
+import algebra.*
+import strategy.ring
+
+public theorem naturalAddZero(x: Nat): x + 0 == x by proof { @ring(certificates(naturals)) }
+public theorem naturalMulOne(x: Nat): x * 1 == x by proof { @ring(certificates(naturals)) }
+public theorem naturalMulZero(x: Nat): x * 0 == 0 by proof { @ring(certificates(naturals)) }
+public theorem naturalCommute(x: Nat, y: Nat): x * y == y * x by proof { @ring(certificates(naturals)) }
+
+public theorem naturalSquare(x: Nat, y: Nat):
+    (x + y) * (x + y) == (x * x + x * y) + (x * y + y * y) by proof {
+    @ring(certificates(naturals))
+}
+
+// Arbitrary subterms are variables. Repeated occurrences share a rank across both sides.
+public theorem permuted(f: Nat -> Nat, a: Nat, b: Nat, x: Nat, y: Nat):
+    (b + f(x)) * (a + y) == (y * f(x) + a * b) + (y * b + f(x) * a) by proof {
+    @ring(certificates(naturals))
+}

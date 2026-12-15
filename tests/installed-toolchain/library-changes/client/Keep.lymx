@@ -1,0 +1,12 @@
+package client
+
+import laws.*
+
+public theorem reduced(f: Nat -> Nat, n: Nat): f(keep(n)) == f(other(n)) by proof {
+    @simpOnly(enabled)
+    @exact(refl)
+}
+
+public theorem forwards(n: Nat): keep(n) == other(n) by proof { @rewrite(first) @exact(refl) }
+public theorem backwards(n: Nat): keep(n) == other(n) by proof { @rewriteBack(first) @exact(refl) }
+public theorem reflexive(P: Prop): Iff(P, P) by proof { @simp() }

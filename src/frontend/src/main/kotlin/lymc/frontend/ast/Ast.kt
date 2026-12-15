@@ -61,7 +61,7 @@ data class ImportDecl(
     val span: SourceSpan,
 )
 
-data class RuleGroupMember(val name: String, val span: SourceSpan, val resolvedName: String? = null)
+data class RuleGroupMember(val name: String, val span: SourceSpan)
 
 data class RuleGroupDecl(
     val name: String,
@@ -194,26 +194,20 @@ data class QuotientDecl(
 
 internal val quotientMembers = listOf("mk", "lift", "ind")
 
+data class InterfaceParent(val type: TypeAst, val role: String?, val span: SourceSpan)
+
 data class FormalInterfaceDecl(
     val name: String,
     val typeParams: List<TypeParam>,
-    val parents: List<TypeAst>,
+    val parents: List<InterfaceParent>,
     override val span: SourceSpan,
     val members: List<FormalMember> = emptyList(),
     val visibility: Visibility = Visibility.INTERNAL,
     val reference: Boolean = false,
 ) : Decl
 
-internal const val interfaceParentFieldName = "parent"
-
-internal fun interfaceParentFieldName(count: Int, index: Int): String =
-    if (count == 1) interfaceParentFieldName else "\$parent$index"
-
-internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> {
-    return parents.mapIndexed { index, parent ->
-        FormalContextValMember(interfaceParentFieldName(parents.size, index), parent, null, parent.span)
-    } + members
-}
+internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> =
+    parents.map { FormalContextValMember(it.role ?: "parent", it.type, null, it.span) } + members
 
 data class FormalObjectDecl(
     val name: String,
@@ -776,6 +770,13 @@ sealed interface Pattern {
     data class Wildcard(override val span: SourceSpan) : Pattern
 }
 
+internal fun Pattern.boundNames(): List<String> = when (this) {
+    is Pattern.Binding -> listOf(name)
+    is Pattern.Alias -> listOf(name) + pattern.boundNames()
+    is Pattern.Constructor -> args.flatMap { it.boundNames() }
+    is Pattern.Wildcard -> emptyList()
+}
+
 data class ProofBlock(
     val statements: List<ProofStmt>,
     val span: SourceSpan,
@@ -807,6 +808,7 @@ sealed interface ProofStmt {
         override val span: SourceSpan,
     ) : ProofStmt {
         val args: List<Expr> get() = call.args
+        val isBuiltin: Boolean get() = name in builtinProofActionNames
     }
 
     data class When(

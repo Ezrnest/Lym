@@ -5,6 +5,6 @@ universe u, v
 public inductive class TraversalSpec<A: Type u>(
     state: Type v,
     initial: state,
-    yielded: state -> A -> state -> Prop,
+    yielded: (state, A, state) -> Prop,
     completed: state -> Prop
 ): Type max(u, v + 1)

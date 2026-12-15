@@ -4,7 +4,9 @@ import lymc.core.CoreBinding
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.render
+import lymc.frontend.ContextTrace
 import lymc.frontend.SourceSpan
+import lymc.frontend.TacticTrace
 
 /** Diagnostic observations are request-local. They carry no authority to publish declarations. */
 internal class LogicObservations(
@@ -12,6 +14,8 @@ internal class LogicObservations(
     private val line: Int = 0,
     private val column: Int = 0,
     private val recordReads: Boolean = false,
+    recordTactics: Boolean = false,
+    recordContexts: Boolean = false,
 ) {
     private data class Goal(val span: SourceSpan, val bindings: List<CoreBinding>, val type: LymTerm)
 
@@ -21,7 +25,15 @@ internal class LogicObservations(
     private var goalSpanLength = Int.MAX_VALUE
     val observesGoals: Boolean get() = source != null
     // Workspace goals have absolute origins. Bundled Prelude sources use manifest-relative paths.
-    val workspaceGoalOnly: Boolean = !recordReads && source != null && java.nio.file.Path.of(source).isAbsolute
+    val acceptsCheckedPrelude: Boolean = !recordReads &&
+        (source?.let { java.nio.file.Path.of(it).isAbsolute } ?: (recordTactics || recordContexts))
+    private val tactics = if (recordTactics) mutableListOf<TacticTrace>() else null
+    val onTactic: ((TacticTrace) -> Unit)? = tactics?.let { traces -> { trace -> traces += trace } }
+    val tacticTrace: List<TacticTrace>? get() = tactics
+    private val contexts = if (recordContexts) mutableListOf<ContextTrace>() else null
+    val onContext: ((ContextTrace) -> Unit)? = contexts?.let { traces -> { trace -> traces += trace } }
+    val contextTrace: List<ContextTrace>? get() = contexts
+    val dependencyReads: List<String>? get() = if (recordReads) reads() else null
 
     fun describeGoals(): String? = matchingGoals.takeIf { it.isNotEmpty() }?.joinToString("\n\n") { goal ->
         buildString {

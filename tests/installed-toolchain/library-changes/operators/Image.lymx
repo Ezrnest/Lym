@@ -1,0 +1,5 @@
+package operators
+
+public fun image(n: Nat): Nat #transparent = n
+
+public theorem self(n: Nat): n == n by proof { @exact(refl) }

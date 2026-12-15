@@ -70,7 +70,8 @@ internal abstract class ReplayCacheFixture {
             }
         }
 
-    protected fun clientSession() = CompilationSession(replayCache(), sharedSourcePrelude = checkedPrelude)
+    protected fun clientSession(libraries: List<LogicLibraryInput> = emptyList()) =
+        CompilationSession(replayCache(), libraries, sharedSourcePrelude = checkedPrelude)
 
     protected fun compile(vararg files: Path, tacticLimits: TacticLimits = TacticLimits()): CheckedCompilation =
         cachedSession(tacticLimits).use {
@@ -97,6 +98,23 @@ internal abstract class ReplayCacheFixture {
 }
 
 internal class ModuleReplayCacheTest : ReplayCacheFixture() {
+    @Test fun restoredProjectionsRetainTheExactPublicationForProofExport() {
+        val files = listOf(source("algebra/Ring.lymx", checkNotNull(javaClass.getResource("/algebra/Ring.lymx")).readText()))
+        val roots = listOf(root.resolve("sources"))
+        val first = root.resolve("cold.lymlib")
+        val second = root.resolve("restored.lymlib")
+        val digest = clientSession().use { it.publishInterface(files, roots, first).sha256 }
+        clientSession().use { session ->
+            assertContains(session.check(files, roots).restoredModules, "algebra")
+            assertEquals(digest, session.publishInterface(files, roots, second).sha256)
+            assertContentEquals(Files.readAllBytes(first), Files.readAllBytes(second))
+        }
+        clientSession().use { session ->
+            session.exportProof("algebra.squareSum", files, roots, root.resolve("square.lymproof"),
+                expectedPublication = digest)
+        }
+    }
+
     @Test fun waitsOnlyForTheMissingForwardDeclaration() {
         val depth = 20
         val chain = buildString {
@@ -181,6 +199,33 @@ internal class ModuleReplayCacheTest : ReplayCacheFixture() {
         provider.writeText(original.replace("a == b", "a == c"))
         val strengthened = assertFailsWith<LogicDiagnostic> { compileClient(client, provider) }
         assertContains(strengthened.message.orEmpty(), "missing static evidence for precondition 'same'")
+    }
+
+    @Test fun sourceWorkRecordsFreshEffectElaborationEvenWhenItsConditionsReplay() {
+        val source = """
+            package counts
+            public fun keep(): Nat #terminating #nothrow = 5
+            public theorem stable(n: Nat): n == n by proof { @exact(refl) }
+        """.trimIndent()
+        val input = source("counts/Work.lym", source)
+        clientSession().use { session ->
+            val roots = listOf(root.resolve("sources"))
+            session.check(listOf(input), roots)
+            input.writeText(source + "\npublic theorem more(n: Nat): n == n by proof { @exact(refl) }")
+            val events = mutableListOf<DeclarationWork>()
+            val edited = session.checkForReport(listOf(input), roots, null, events)
+            val counts = edited.moduleWork.getValue("counts")
+            assertEquals(counts.elaborationAttempts, events.count { !it.replayed })
+            assertEquals(counts.replayedProofGroups, events.count { it.replayed })
+            val keep = edited.selectExport("counts.keep").name
+            assertEquals(listOf(false, true), events.filter { it.name == keep }.map { it.replayed })
+            assertEquals(listOf(true), events.filter { it.name == LName("counts.stable") }.map { it.replayed })
+            assertEquals(listOf(false), events.filter { it.name == LName("counts.more") }.map { it.replayed })
+            events.clear()
+            val repeated = session.checkForReport(listOf(input), roots, null, events)
+            assertContains(repeated.reusedModules, "counts")
+            assertTrue(events.isEmpty())
+        }
     }
 
     @Test fun proofGroupsReplayAcrossProviderChangesOnlyWhileTheirActualReadsMatch() {

@@ -38,7 +38,7 @@ internal class PureLoopElaboration(
         when (statement) {
             is VarStmt -> {
                 val scope = frame.scope
-                val explicit = statement.type?.let { terms.typeAnnotation(it, scope) }
+                val explicit = statement.type?.let { terms.localTypeAnnotation(it, scope) }
                 val groups = terms.initializerGroups(statement.value, scope, statement.type)
                 val initial = terms.programValue(statement.value, scope,
                     explicit ?: terms.localLiteralType(statement.value, scope), generics)

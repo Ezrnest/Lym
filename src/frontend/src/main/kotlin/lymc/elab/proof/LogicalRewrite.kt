@@ -9,6 +9,7 @@ import lymc.core.prop
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
+import lymc.elab.LexicalVisibility
 import lymc.elab.familyApplication
 import lymc.signature.preludeMember
 
@@ -40,7 +41,7 @@ private data class LogicalMap(val rewritten: LymTerm, val forward: LymTerm, val 
 /** Use constructive implication in logical positions. An opaque Prop argument requires equality. */
 internal fun rewriteLogicalGoal(
     queries: CoreTypeQueries, context: CoreContext, goal: LymTerm, same: LogicalEquivalence,
-    evidence: LymTerm, direction: RewriteDirection, visibleNames: Set<LName>,
+    evidence: LymTerm, direction: RewriteDirection, visibleNames: LexicalVisibility,
 ): RewrittenGoal? {
     fun helper(name: String) = checkedLogicalHelper(queries, visibleNames, name)
     val forward = direction == RewriteDirection.FORWARD
@@ -111,7 +112,7 @@ internal fun CoreTypeQueries.hasLogicalHelper(name: LName): Boolean {
     return kind.definition || kind.theorem
 }
 
-internal fun checkedLogicalHelper(queries: CoreTypeQueries, visibleNames: Set<LName>, spelling: String): LymTerm.Const {
+internal fun checkedLogicalHelper(queries: CoreTypeQueries, visibleNames: LexicalVisibility, spelling: String): LymTerm.Const {
     val name = logic.preludeMember(spelling)
     if (name !in visibleNames || !queries.hasLogicalHelper(name)) {
         throw RewriteRuleFailure("requires checked logical support '$name'; import lym.logic.*")

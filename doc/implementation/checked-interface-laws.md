@@ -16,7 +16,9 @@
 
 ## 接口组合
 
-父记录和 `context val` 复用依赖记录的字段和受检访问器。单个父记录占构造器的首个字段，投影名为 `parent`。后序字段使用这个实际父记录的运算和证据。薄接口按普通记录发布构造器、投影及公开签名。 [普通接口源码规则](../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object)
+父记录和 `context val` 复用依赖记录的字段和受检访问器。父记录依次占构造器开头的字段，未命名的单父记录投影名为 `parent`。其余情形使用 `as` 给出的角色名。后序字段可以将此前的实际父记录或其投影作为类型实参。薄接口按普通记录发布构造器、投影及公开签名。 [普通接口源码规则](../language-reference/13-formal-declarations.md#1382-formal-interface-与-formal-object)
+
+[构造诊断](../../src/frontend/src/main/kotlin/lymc/elab/RecordFieldConflict.kt)仅在常规类型检查拒绝实参后运行。它沿原始构造器参数类型找出对早先字段的投影，再比较两份已实例化的记录，按声明顺序报告首个不匹配的可见字段。比较受归约额度限制。不可见的字段不用于细化消息。访问器与源字段的关联取自受检安装记录。
 
 ## 词法上下文
 

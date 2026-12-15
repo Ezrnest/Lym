@@ -1,0 +1,114 @@
+package category
+
+import lym.core.*
+
+universe uC, vC, uD, vD, uE, vE
+
+public inductive class Category(
+    obj: Type uC,
+    hom: (obj, obj) -> Type vC,
+    id: (x: obj) -> hom(x, x),
+    compose: (x: obj, y: obj, z: obj, hom(y, z), hom(x, y)) -> hom(x, z),
+    leftId: (x: obj, y: obj, f: hom(x, y)) -> compose(x, y, y, id(y), f) == f,
+    rightId: (x: obj, y: obj, f: hom(x, y)) -> compose(x, x, y, f, id(x)) == f,
+    assoc: (w: obj, x: obj, y: obj, z: obj, h: hom(y, z), g: hom(x, y), f: hom(w, x)) ->
+        compose(w, y, z, h, compose(w, x, y, g, f)) == compose(w, x, z, compose(x, y, z, h, g), f)
+): Type max(uC + 1, vC + 1)
+
+public inductive class Functor<C: Category.{uC, vC}, D: Category.{uD, vD}>(
+    onObj: C.obj -> D.obj,
+    onHom: (x: C.obj, y: C.obj, C.hom(x, y)) -> D.hom(onObj(x), onObj(y)),
+    preservesId: (x: C.obj) -> onHom(x, x, C.id(x)) == D.id(onObj(x)),
+    preservesCompose: (x: C.obj, y: C.obj, z: C.obj, g: C.hom(y, z), f: C.hom(x, y)) ->
+        onHom(x, z, C.compose(x, y, z, g, f)) ==
+        D.compose(onObj(x), onObj(y), onObj(z), onHom(y, z, g), onHom(x, y, f))
+): Type max(max(uC, vC), max(uD, vD))
+
+public type Natural(C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>,
+    component: (x: C.obj) -> D.hom(F.onObj(x), G.onObj(x))) =
+    (x: C.obj, y: C.obj, f: C.hom(x, y)) ->
+        D.compose(F.onObj(x), F.onObj(y), G.onObj(y), component(y), F.onHom(x, y, f)) ==
+        D.compose(F.onObj(x), G.onObj(x), G.onObj(y), G.onHom(x, y, f), component(x))
+
+public inductive class NatTrans<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
+    component: (x: C.obj) -> D.hom(F.onObj(x), G.onObj(x)),
+    natural: Natural<C, D, F, G, component>
+): Type max(uC, vD)
+
+public ghost fun componentAt<C: Category.{uC, vC}, D: Category.{uD, vD}, F: Functor<C, D>, G: Functor<C, D>>(
+    t: NatTrans<C, D, F, G>, x: C.obj): D.hom(F.onObj(x), G.onObj(x)) #transparent = t.component(x)
+
+public ghost fun identityFunctor(C: Category.{uC, vC}): Functor<C, C> #transparent =
+    Functor<C, C>({ x -> x }, { x, y, f -> f }, { x -> eqRefl(C.id(x)) },
+        { x, y, z, g, f -> eqRefl(C.compose(x, y, z, g, f)) })
+
+public theorem compositeId<C: Category.{uC, vC}, D: Category.{uD, vD}, E: Category.{uE, vE}>(
+    G: Functor<D, E>, F: Functor<C, D>, x: C.obj):
+    G.onHom(F.onObj(x), F.onObj(x), F.onHom(x, x, C.id(x))) == E.id(G.onObj(F.onObj(x))) by proof {
+    @rewrite(F.preservesId(x))
+    @exact(G.preservesId(F.onObj(x)))
+}
+
+public theorem compositeCompose<C: Category.{uC, vC}, D: Category.{uD, vD}, E: Category.{uE, vE}>(
+    G: Functor<D, E>, F: Functor<C, D>, x: C.obj, y: C.obj, z: C.obj, g: C.hom(y, z), f: C.hom(x, y)):
+    G.onHom(F.onObj(x), F.onObj(z), F.onHom(x, z, C.compose(x, y, z, g, f))) ==
+    E.compose(G.onObj(F.onObj(x)), G.onObj(F.onObj(y)), G.onObj(F.onObj(z)),
+        G.onHom(F.onObj(y), F.onObj(z), F.onHom(y, z, g)),
+        G.onHom(F.onObj(x), F.onObj(y), F.onHom(x, y, f))) by proof {
+    @rewrite(F.preservesCompose(x, y, z, g, f))
+    @exact(G.preservesCompose(F.onObj(x), F.onObj(y), F.onObj(z), F.onHom(y, z, g), F.onHom(x, y, f)))
+}
+
+public ghost fun composeFunctor<C: Category.{uC, vC}, D: Category.{uD, vD}, E: Category.{uE, vE}>(
+    G: Functor<D, E>, F: Functor<C, D>): Functor<C, E> #transparent =
+    Functor<C, E>({ x -> G.onObj(F.onObj(x)) },
+        { x, y, f -> G.onHom(F.onObj(x), F.onObj(y), F.onHom(x, y, f)) },
+        compositeId(G, F), compositeCompose(G, F))
+
+public theorem identityNatural<C: Category.{uC, vC}, D: Category.{uD, vD}>(
+    F: Functor<C, D>, x: C.obj, y: C.obj, f: C.hom(x, y)):
+    D.compose(F.onObj(x), F.onObj(y), F.onObj(y), D.id(F.onObj(y)), F.onHom(x, y, f)) ==
+    D.compose(F.onObj(x), F.onObj(x), F.onObj(y), F.onHom(x, y, f), D.id(F.onObj(x))) by proof {
+    @rewrite(D.leftId(F.onObj(x), F.onObj(y), F.onHom(x, y, f)))
+    @rewrite(D.rightId(F.onObj(x), F.onObj(y), F.onHom(x, y, f)))
+    @exact(refl)
+}
+
+public ghost fun identityTrans<C: Category.{uC, vC}, D: Category.{uD, vD}>(
+    F: Functor<C, D>): NatTrans<C, D, F, F> #transparent =
+    NatTrans<C, D, F, F>({ x -> D.id(F.onObj(x)) }, identityNatural(F))
+
+// Paste two commutative squares along their shared edge g.
+public theorem pasteSquares(D: Category.{uD, vD}, x: D.obj, y: D.obj, p: D.obj, q: D.obj, r: D.obj, s: D.obj,
+    f: D.hom(x, y), g: D.hom(p, q), h: D.hom(r, s), a: D.hom(x, p), b: D.hom(y, q), c: D.hom(p, r), d: D.hom(q, s),
+    top: D.compose(x, y, q, b, f) == D.compose(x, p, q, g, a),
+    bottom: D.compose(p, q, s, d, g) == D.compose(p, r, s, h, c)):
+    D.compose(x, y, s, D.compose(y, q, s, d, b), f) == D.compose(x, r, s, h, D.compose(x, p, r, c, a)) by proof {
+    @rewriteBack(D.assoc(x, y, q, s, d, b, f))
+    @rewrite(top)
+    @rewrite(D.assoc(x, p, q, s, d, g, a))
+    @rewrite(bottom)
+    @rewrite(D.assoc(x, p, r, s, h, c, a))
+    @exact(refl)
+}
+
+public ghost fun composeTrans<C: Category.{uC, vC}, D: Category.{uD, vD},
+    F: Functor<C, D>, G: Functor<C, D>, H: Functor<C, D>>(
+    b: NatTrans<C, D, G, H>, a: NatTrans<C, D, F, G>): NatTrans<C, D, F, H> #transparent =
+    NatTrans<C, D, F, H>(
+        { x -> D.compose(F.onObj(x), G.onObj(x), H.onObj(x), b.component(x), a.component(x)) },
+        { x, y, f -> pasteSquares(D, F.onObj(x), F.onObj(y), G.onObj(x), G.onObj(y), H.onObj(x), H.onObj(y),
+            F.onHom(x, y, f), G.onHom(x, y, f), H.onHom(x, y, f),
+            a.component(x), a.component(y), b.component(x), b.component(y), a.natural(x, y, f), b.natural(x, y, f)) })
+
+// Non-injective universe constraints for independent client calls.
+public ghost fun identityAt(C: Category.{max(uC, vC), 0}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
+public ghost fun wideObjects(C: Category.{max(uC, vC), uC}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
+public ghost fun wideArrows(C: Category.{uC, max(uC, vC)}, x: C.obj): C.hom(x, x) #transparent = C.id(x)
+public ghost fun guardedArrows(C: Category.{uC, imax(vC, uC)}, x: C.obj): C.hom(x, x) = C.id(x)
+public ghost fun guardedTarget(C: Category.{uC, imax(uC, vC)}, x: C.obj): C.hom(x, x) = C.id(x)
+
+// The last category takes both of the intermediate universe bounds together.
+public ghost fun through<C: Category.{uC, vC}, D: Category.{max(uC, uD), max(vC, vD)},
+    E: Category.{max(uD, vD), 0}>(G: Functor<D, E>, F: Functor<C, D>, x: C.obj): E.obj =
+    G.onObj(F.onObj(x))

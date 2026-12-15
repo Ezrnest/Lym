@@ -236,15 +236,24 @@ fun readNested(box: Option<Option<Bool>>): Bool = {
 固定索引仍沿用通用消去与转换证书。以下片段使用[依赖生成器中的 `Vec` 定义](../../examples/program-contracts/dependent-generator/dependentgenerator/DependentGenerator.lym)。索引 `Nat.Succ(n)` 排除了空向量，因此只需写非空分支。省略空分支的理由须由内核检查。
 
 ```lym
+import lym.core.*
 import dependentgenerator.Vec
 universe u
 
 fun first<A: Type u, n: Nat>(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
-    case Vec.cons(head, tail) => head
+    case Vec.cons(k, head, tail) => head
 }
 ```
 
-判定分支不可达须提供内核可核验的证据。未解约束不构成这种证据。`@arithmetic` 和 `@smt` 不提供可用于此处的证明证书。 [证明语言](11-proof-language.md)
+构造器的索引参数也占一个模式位置，以上 `k` 是尾部长度。相同规则适用于复合字段。[等高二叉树的客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)从高度为 `Succ(Succ(n))` 的树取出高度为 `Succ(n)` 的左子树，分支中的左子树高度是模式绑定的 `k`。
+
+多个索引可以共同限制分支。例如 [`Mark<A, n, n>`](../../tests/installed-toolchain/indexed/client/Grid.lymx) 的行和列相等。可以省去一维为零、另一维为后继的两个构造器。改为独立的 `Mark<A, r, c>` 时，这两个分支都要覆盖。即使知道行列相等，也不能直接把分支中的两个前驱当成同一个局部变量。
+
+后一索引的类型可以依赖前一索引。例如 `p : Packed<Tag.on, Code.hot>` 中，若第二个索引属于 `Code<Tag.on>`，则同一标签下只接收 `Code.cold` 的构造器也可排除。检查器先[沿标签等式转换索引](../implementation/dependent-constructor-indices.md#后一索引依赖前一索引)，再核对第二个等式。只知道标签而不知道具体代码时，这两个分支都要检查。返回类型也能引用后一索引中的字段。[双载荷帧](../../tests/installed-toolchain/indexed/client/Frame.lymx)的帧头记录两个长度，取第二项时返回类型保留第二个长度。若帧头和[传输方向](../../tests/installed-toolchain/indexed/frame/Transfer.lymx)重复出现这个长度，只有各处在分支中定义相等时，才能用它确定[返回值的长度](../implementation/dependent-constructor-indices.md#多个位置共同确定的字段)。
+
+一个索引还可同时依赖前面多个索引。检查器可以同时要求[索引类型和索引值的等式](../implementation/dependent-constructor-indices.md#多层依赖)，两者在原输入处都须能用自反性证明。若分支里的编号与外部编号不同，仍可使用[同一索引族的构造器互斥性](../implementation/dependent-constructor-indices.md#分支中的编号)排除冲突的分支。
+
+判定分支不可达须提供内核可核验的证据。未解约束不构成这种证据。`@arithmetic` 和 `@smt` 不提供可用于此处的证明证书。 [证明语言](11-proof-language.md) · [固定索引的返回族](../implementation/dependent-constructor-indices.md)
 
 ### 显式返回族
 
@@ -332,7 +341,7 @@ private theorem idEq<A>(): ((x: A) -> x == x) by proof {
 
 每组应用都有函数语义。若编译器能确定中间函数的唯一用途是接收下一组实参，就可以省去中间函数对象。例如，JVM 后端可以把上面的连续调用编译成一次静态调用，依次求值 `x`、`y`、`z`、`w`，再检查末组前提并执行函数体。若 `y` 抛出异常，`z` 和 `w` 都不会求值。 [连续应用的直接调用](../implementation/kotlin-library.md#连续应用的直接调用)
 
-函数形参和局部函数值也按类型中的分组调用。例如，给定 `h: A -> B -> C`，可以连续调用 `h(x)(y)`，也可以先写 `val k = h(x)`，再调用 `k(y)`。即使先写 `val g = h`，调用 `g(x, y)` 仍会报错。 [全函数类型](06-types-and-propositions.md#全函数与参数分组) · [参数分组](05-declarations.md#参数分组) · [闭包实例](#代码名与闭包实例)
+函数形参、顶层 `val` 和局部函数值也按类型中的分组调用。例如，给定 `h: A -> B -> C`，可以连续调用 `h(x)(y)`，也可以先写 `val k = h(x)`，再调用 `k(y)`。即使先写 `val g = h`，调用 `g(x, y)` 仍会报错。 [全函数类型](06-types-and-propositions.md#全函数与参数分组) · [参数分组](05-declarations.md#参数分组) · [闭包实例](#代码名与闭包实例)
 
 显式返回函数的声明也保留调用边界。例如，给定 `fun keep(f: Nat -> Nat -> Nat): Nat -> Nat -> Nat #total = f`，应写 `keep(f)(x)(y)`。写成 `keep(f, x)(y)` 会把 `x` 交给 `keep`，写成 `keep(f)(x, y)` 会把两个实参交给返回函数的第一组。两种写法都会报错。若 `keep` 本身声明了前提，调用 `keep(f)` 时就需满足该前提。返回函数的实参不能用于补齐这次调用的前提或推断类型实参。
 
@@ -349,6 +358,23 @@ fun applyTogether(f: (Nat, Nat) -> Nat, x: Nat, y: Nat): Nat =
 ```
 
 若将 `applySeparate` 中的调用改为 `pass(f)(x, y)`，会给返回函数的第一组多传一个实参。改成 `pass<(Nat, Nat) -> Nat>(f)(x, y)` 则在传入 `f` 时就会报错。要改变分组，见[用 lambda 适配全函数](06-types-and-propositions.md#全函数与参数分组)。
+
+### 构造器作为函数值
+
+有普通字段的归纳构造器可以用作全函数。直接写可见的构造器名，按预期类型推断泛型参数，也可以显式提供类型和索引。
+
+```lym
+import lym.core.*
+
+val bump: Nat -> Nat = Nat.Succ
+val prepend: (Nat, List<Nat>) -> List<Nat> = List.cons
+```
+
+构造器的所有字段组成[同一组参数](06-types-and-propositions.md#全函数与参数分组)。例如 `prepend(1, [])` 合法，`prepend(1)([])` 会缺少第一组的第二个实参。若想先固定头元素，可写 `val push: Nat -> List<Nat> -> List<Nat> = { x -> { xs -> List.cons(x, xs) } }`。字段本身是回调时，传入的函数也要符合该字段的分组。
+
+对于单构造器记录 `Box<A>(value: A)`，`Box.intro` 表示构造器，`Box` 仍可用作类型名。没有字段的构造器给出值。写空括号不能省略所需字段。含 `ghost` 字段的构造器在运行程序中仍须直接调用，构造器的可见性与直接调用相同。
+
+函数的返回类型可以依赖字段。[历史记录的客户](../../tests/installed-toolchain/indexed/client/History.lymx)用 `(i: Nat, Nat) -> Piece<Nat, i>` 保存 `Piece.at`，并用反身性核对它与 `Piece.at<Nat>` 的等式。[提供方](../../tests/installed-toolchain/indexed/frame/History.lymx)直接写 `public val tagPiece #transparent = Piece.at<Nat>`，客户导入后仍须写 `tagPiece(6, x)`。省略类型标注、用另一个 `val` 保存、换名导出都保留这组参数。逻辑项保留构造器本身，运行时由闭包把实参按原来的字段顺序交给它。
 
 ### 具名实参与类型推断
 
@@ -378,9 +404,9 @@ fun incrementAll(xs: List<Nat>): List<Nat> =
 
 ### 重载与上下文实参
 
-对重载调用，先按通常的接收者、已写实参和类型约束筛选及排序。在普通排序相同的候选中，再比较省略的 `context` 参数。显式给出的 `context` 值按普通实参检查。每个省略槽独立采用词法查找。 [Context 参数](13-formal-declarations.md#1381-context-参数)
+对重载调用，先按通常的接收者、已写实参和类型约束筛选及排序。在普通排序相同的候选中，再比较省略的 `context` 参数。显式给出的 `context` 值按普通实参检查。省略的槽按词法作用域查找。若接口声明了 [`out` 参数](13-formal-declarations.md#接口的输出参数)，仅用输入位置选择候选。选中的实际字典可以决定其他槽的输入。 [Context 参数](13-formal-declarations.md#1381-context-参数)
 
-一个重载需要的各个槽都有候选时，以它们实际使用的最外侧词法层作为该重载的层级。层级较内的重载优先。层级相同时，所有槽均为精确匹配的重载优于至少有一个槽使用父视图的重载。缺少任一必需候选的重载不可用。最佳优先级出现多个重载，或其中的上下文槽存在歧义时，编译器报告歧义。所有上下文重载都缺少候选时，可使用同等普通排序下无省略上下文的重载作为默认。上下文槽的数量、父视图的路径长度及声明和书写顺序均不参与排序。
+一个重载需要的各个槽都有候选时，以它们实际使用的最外侧词法层作为该重载的层级。层级较内的重载优先。层级相同时，先选所有槽均精确匹配的重载，其次选只需精确匹配、父投影或父视图的重载，最后考虑需要实例构造函数的重载。缺少任一必需候选的重载不可用。最佳优先级出现多个重载，或其中的上下文槽存在歧义时，编译器报告歧义。所有上下文重载都缺少候选时，可使用同等普通排序下无省略上下文的重载作为默认。上下文槽的数量、父投影或父视图的路径长度及声明和书写顺序均不参与排序。
 
 例如 `render(Nat)` 是默认调用。外层仅提供 `Formatter` 时，选中 `render(Nat, context Formatter)`。内层再提供 `DebugFormat` 时，选中 `render(Nat, context DebugFormat)`。即使内层的调试值也能通过父视图提供 `Formatter`，该层的精确匹配仍优先。若同一最佳层同时提供两个重载分别需要的精确值，调用须显式提供上下文来消歧。
 

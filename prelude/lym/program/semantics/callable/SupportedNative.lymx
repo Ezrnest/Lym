@@ -18,8 +18,8 @@ universe u,v
 // fixes every name below the capture bound. No address operation is runtime code.
 public inductive class NativeRenaming<cutoff: Nat>(
     move: Nat -> Nat,
-    equal: (x: Nat) -> (y: Nat) -> natEqual(move(x),move(y)) == natEqual(x,y),
-    fixed: (x: Nat) -> natLe(Nat.Succ(x),cutoff) -> move(x) == x
+    equal: (x: Nat, y: Nat) -> natEqual(move(x),move(y)) == natEqual(x,y),
+    fixed: (x: Nat, natLe(Nat.Succ(x),cutoff)) -> move(x) == x
 ): Type
 
 // The compiler constructs law from the checked input and outcome types. The

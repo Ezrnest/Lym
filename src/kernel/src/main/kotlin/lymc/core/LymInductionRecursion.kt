@@ -37,6 +37,10 @@ class CoreRecursor internal constructor(
     val targetArgumentOffset: Int
         get() = indexArgumentOffset + indexCount
 
+    /** Checked eliminators used by reduction on the nested fields, in motive order. */
+    val traversalRecursors: List<LName> = if (nestedSpines.isEmpty()) emptyList()
+        else java.util.List.copyOf(nestedSpines.map { it.recursorName })
+
     /** Extra motive domains for nested fields, using the levels of this recursor instance. */
     fun inductionContainers(levels: List<CoreLevel>): List<LymTerm.Const> =
         nestedSpines.map { it.instantiateLevels(universeParameters, levels).head }
@@ -287,7 +291,7 @@ internal object LymInductionRecursion {
             LymTerm.Lam("restEvidence", motive.shift(2).app(bound(0)),
                 combine.shift(3).apps(listOf(child, childEvidence, bound(1), bound(0))))))
         val cases = if (spine.emptyFirst) listOf(empty, cons) else listOf(cons, empty)
-        val traversal = LymTerm.Const(spine.head.name.child("rec"), spine.head.levels + motiveLevel)
+        val traversal = LymTerm.Const(spine.recursorName, spine.head.levels + motiveLevel)
         return traversal.apps(listOf(element, motive) + cases + field)
     }
 

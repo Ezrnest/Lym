@@ -53,10 +53,105 @@ class LogicCheckTest {
     @Test fun publicHelpExcludesMaintenanceCommands() {
         val help = run(0, "--help")
         for (command in listOf("check", "publish", "lookup", "goal")) assertContains(help, "lymc $command ")
-        for (command in listOf("check-prelude", "check-stdlib", "reads", "replay")) {
+        for (command in listOf("check-prelude", "check-stdlib", "reads", "replay", "check-session")) {
             assertFalse("lymc $command " in help)
             run(2, command)
         }
+    }
+
+    @Test fun sessionReportRunsTwoRealChecksAndSeparatesWorkFromTimingOutput() {
+        val input = source("session/Client.lymx", """
+            package session
+            public theorem kept(n: Nat): n == n by proof { @exact(refl) }
+        """)
+        val work = ByteArrayOutputStream()
+        val timing = ByteArrayOutputStream()
+        val args = listOf("check-session", "--module", "customer", "--timings", input)
+        assertEquals(0, runMaintenance(args, PrintStream(work), PrintStream(timing)), timing.toString())
+        val (first, second) = work.toString().split("\"repeat\":")
+        assertContains(first, "\"first\":{\"schemaVersion\":2,")
+        assertContains(first, "\"module\":\"customer\",\"rebuilt\":true,\"reused\":false")
+        assertContains(second, "\"module\":\"customer\",\"rebuilt\":false,\"reused\":true")
+        for (report in listOf(first, second)) {
+            assertContains(report, "\"exports\":[\"kept\"]")
+            assertFalse("timing " in report)
+            assertFalse("declarationWork" in report)
+        }
+        assertEquals(2, timing.toString().lines().count { it == "timing source-check started" })
+        for (phase in listOf("session-first", "session-repeat")) {
+            assertContains(timing.toString(), "timing $phase finished ")
+        }
+        maintain(2, "check-session")
+        maintain(2, "check-session", "--reads", input)
+        maintain(2, "check-session", "--tactic-trace", input)
+    }
+
+    @Test fun sessionReportReplacesPinnedLibrariesAndReplaysTheSameTheoremAfterEachSelection() {
+        fun rules(order: String, file: String): List<String> {
+            val src = source("provider/laws/Rules.lymx", """
+                package laws
+                public theorem initial(n: Nat): n == n by proof { @exact(refl) }
+                public theorem later(n: Nat): n == n by proof { @exact(refl) }
+                public theorem guarded(n: Nat, premise: n == 0): n == n by proof { @exact(refl) }
+                public rulegroup choose { $order }
+            """)
+            val target = root.resolve("$file.lymlib")
+            val receipt = run(0, "publish", "--module", "laws", "--output", target.toString(), src)
+            Files.delete(Path.of(src))
+            return listOf(target.toString(), receipt.lineSequence().single { it.startsWith("sha256=") }.substringAfter('='))
+        }
+
+        val initial = rules("initial, later", "first")
+        val later = rules("later, initial", "second")
+        val guarded = rules("guarded", "unusable")
+        val src = source("customer/client/Pick.lymx", """
+            package client
+            import laws.choose
+            public theorem stable(n: Nat): n == n by proof { @exact(refl) }
+            public theorem pick(n: Nat): n == n by proof { @solve(choose) }
+        """)
+        fun replace(exit: Int, before: List<String>, after: List<String>) = maintain(exit, "check-session",
+            "--library", *before.toTypedArray(), "--next-library", *after.toTypedArray(), "--proof", "client.pick", src)
+        val changed = replace(0, initial, later)
+        val parts = changed.split("\"repeat\":", "\"replaced\":")
+        assertEquals(3, parts.size)
+        val types = parts.map {
+            assertContains(it, "\"proofReplay\":{\"target\":\"client.pick\"")
+            it.substringAfter("\"typeSha256\":\"").substringBefore('"')
+        }
+        assertEquals(64, types.first().length)
+        assertEquals(1, types.distinct().size)
+        assertContains(parts[0], "\"opaque\":[\"laws.initial\"]")
+        val select = """{"module":"client","action":"elaborate","declaration":"client.pick"}"""
+        val keep = """{"module":"client","action":"replay","declaration":"client.stable"}"""
+        assertContains(parts[0], select)
+        assertContains(parts[0], keep.replace("replay", "elaborate"))
+        assertContains(parts[1], "\"declarationWork\":[]")
+        assertContains(parts[2], select)
+        assertContains(parts[2], keep)
+        assertContains(parts[1], "\"opaque\":[\"laws.initial\"]")
+        assertContains(parts[1], "\"module\":\"client\",\"rebuilt\":false,\"reused\":true")
+        assertContains(parts[2], "\"opaque\":[\"laws.later\"]")
+        assertContains(parts[2], "\"module\":\"client\",\"rebuilt\":true")
+        assertContains(parts[2], later.last())
+        assertFalse(initial.last() in parts[2])
+        val failed = replace(1, initial, guarded).substringAfter("\"replaced\":")
+        assertContains(failed, "\"passed\":false")
+        assertContains(failed, "premise")
+        assertContains(failed, select)
+        assertFalse("proofReplay" in failed)
+        val recovered = replace(1, guarded, later)
+        assertFalse("\"repeat\":" in recovered)
+        assertContains(recovered.substringBefore("\"replaced\":"), "\"passed\":false")
+        assertContains(recovered.substringAfter("\"replaced\":"), "\"opaque\":[\"laws.later\"]")
+        val invalid = replace(1, initial, listOf(later.first(), initial.last()))
+        assertContains(invalid.substringAfter("\"replaced\":"), "\"code\":\"check.input\"")
+        run(2, "check", "--next-library", *initial.toTypedArray(), src)
+        run(2, "check", "--proof", "client.pick", src)
+        maintain(2, "check-session", src, "--next-library", later.first())
+        maintain(2, "check-session", "--proof", "client.pick", "--proof", "pick", src)
+        assertContains(maintain(1, "check-session", "--library", *initial.toTypedArray(), "--proof", "other", src),
+            "unknown exported declaration")
     }
 
     @Test fun checkingASourceIncludesItsPackageAndImportsWithoutUnrelatedPackages() {
@@ -110,6 +205,124 @@ class LogicCheckTest {
         run(0, "check", src)
         assertContains(run(1, "check", "--tactic-budget", "65536,4096,1", src), "execution budget exhausted")
         assertContains(run(2, "check", "--tactic-budget", "65536,4096,0", src), "three positive integers")
+    }
+
+    @Test fun tacticTraceIsOptInAndIncludesTheLastAttemptOnFailure() {
+        val src = source("Trace.lymx", """
+            import lym.core.*
+            import lym.proof.plan.*
+            @tactic public fun close(): ProofPlan = ProofPlan.sequence([ProofAction.refl])
+            public theorem planned(flag: Bool): flag == flag by proof { @close() }
+        """)
+        assertFalse("tacticTrace" in run(0, "check", "--json", src))
+        val success = run(0, "check", "--json", "--tactic-trace", src)
+        assertContains(success, "\"tacticTrace\":[{\"span\":")
+        assertContains(success, "\"tactic\":\"close\",\"result\":\"closed\"")
+        assertContains(success, "\"operation\":\"refl\"")
+        assertFalse("dependencyReads" in success)
+        assertContains(run(0, "check", "--tactic-trace", src), "@close closed generation=")
+        val failure = run(1, "check", "--json", "--tactic-trace", "--tactic-budget", "65536,4096,1", src)
+        assertContains(failure, "\"result\":\"executionExhausted\"")
+        assertContains(failure, "\"execution\":1,")
+        assertContains(failure, "execution budget exhausted")
+        val combined = run(0, "check", "--reads", "--tactic-trace", "--context-trace", "--json", src)
+        assertContains(combined, "\"dependencyReads\":")
+        assertContains(combined, "\"tacticTrace\":[{\"span\":")
+        assertContains(combined, "\"contextTrace\":[]")
+    }
+
+    private val contextApi = """
+        package trace
+        import lym.core.*
+        public interface Tag<A: Type> { context val key: Nat }
+        public interface Wrapper<A: Type>: Tag<A> {}
+        public interface Both<A: Type>: Tag<A> as direct, Wrapper<A> as deep {}
+        public interface Box<A: Type> { context val value: Tag<A> }
+        public fun wrap<A: Type>(context t: Tag<A>): Box<A> #transparent = Box.mk<A>(t)
+        public fun unwrap<A: Type>(context b: Box<A>): Tag<A> #transparent = b.value
+        public fun deeper<A: Type>(context t: Tag<List<A>>): Tag<A> = Tag.mk<A>(t.key)
+        public fun read(context t: Tag<Nat>): Nat #transparent = t.key
+    """.trimIndent()
+
+    @Test fun contextTraceCountsOnlyReachedSearchStepsAndKeepsMergedPaths() {
+        val src = source("trace/Trial.lymx", """
+            $contextApi
+            public fun exact(t: Tag<Nat>, b: Both<Nat>): Nat =
+                withContext(t, b, instance unwrap) { read() }
+            public fun merged(t: Tag<Nat>): Nat =
+                withContext(b = Both.mk<Nat>(t, Wrapper.mk<Nat>(t))) { read() }
+            public fun derived(b: Box<Nat>): Nat =
+                withContext(b, instance wrap, instance unwrap) { read() }
+            public fun explicit(t: Tag<Nat>): Nat = read(t)
+        """)
+        val plain = run(0, "check", "--json", src)
+        assertFalse("contextTrace" in plain)
+        val success = run(0, "check", "--json", "--context-trace", src)
+        assertFalse("tacticTrace" in success)
+        assertFalse("dependencyReads" in success)
+        assertEquals(4, success.split("\"kind\":\"argument\"").size - 1)
+        assertContains(success, "\"contextTrace\":[{\"span\":")
+        assertContains(success, "\"bindings\":2,\"parentEdges\":0,\"rules\":0,\"attempts\":0,\"candidates\":1")
+        assertContains(success, "\"result\":\"parent\",\"choices\":[\"b.direct = b.deep.parent\"]")
+        assertContains(success, "\"parentEdges\":3,\"rules\":0,\"attempts\":0,\"candidates\":2")
+        assertContains(success, "\"via\":[\"trace.unwrap\"],\"result\":\"exact\"")
+        assertContains(success, "\"via\":[],\"result\":\"instance\"")
+        assertContains(success, "\"rules\":2,\"attempts\":1,\"candidates\":1")
+        val text = run(0, "check", "--context-trace", src)
+        assertContains(text, "via trace.unwrap exact")
+        assertContains(text, "parentEdges=3 rules=0 attempts=0 candidates=2")
+        val both = run(0, "check", "--tactic-trace", "--context-trace", "--json", src)
+        assertContains(both, "\"tacticTrace\":[]")
+        assertEquals(success.substringAfter("\"contextTrace\":"), both.substringAfter("\"contextTrace\":"))
+        maintain(2, "check-session", "--context-trace", src)
+    }
+
+    @Test fun contextTraceShowsFailedPremisesAndIncompleteSearchesWithoutSelectingAnOuterValue() {
+        fun fail(parameters: String, entries: String): String {
+            val src = source("trace/Bad.lymx",
+                "$contextApi\npublic fun bad($parameters): Nat = withContext($entries) { read() }")
+            return run(1, "check", "--json", "--context-trace", src)
+        }
+        val missing = fail("", "instance unwrap")
+        assertContains(missing, "\"via\":[\"trace.unwrap\"],\"result\":\"missing\"")
+        assertContains(missing, "\"via\":[],\"result\":\"missing\"")
+        val ambiguous = fail("a: Tag<Nat>, b: Tag<Nat>", "left = a, right = b")
+        assertContains(ambiguous, "\"result\":\"ambiguous\",\"choices\":[\"left\",\"right\"]")
+        assertContains(ambiguous, "\"candidates\":2")
+        val cycle = fail("context fallback: Tag<Nat>", "instance wrap, instance unwrap")
+        assertContains(cycle, "\"via\":[\"trace.unwrap\",\"trace.wrap\"],\"result\":\"cycle\"")
+        assertContains(cycle, "\"via\":[],\"result\":\"cycle\"")
+        assertFalse("\"result\":\"exact\"" in cycle)
+        val depth = fail("", "instance deeper")
+        assertContains(depth, "instance search budget exhausted (depth 32)")
+        assertContains(depth, "\"via\":[],\"result\":\"exhausted\"")
+        assertFalse("\"result\":\"missing\"" in depth)
+    }
+
+    @Test fun contextTraceDoesNotRecountReusedOutputInferenceAndUsesTheCurrentProgramScope() {
+        val src = source("trace/Effect.lym", """
+            package trace
+            import lym.core.*
+            import lym.logic.*
+            public fun condition<A>(x: A, y: A, context choice: Decidable<x == y>): Bool #total =
+                if (Eq<A>(x, y)) true else false
+            public interface Reader<C: Type, out A: Type> { fun read(x: C): A }
+            public fun fetch<C: Type, A: Type>(x: C, context reader: Reader<C, A>): A #total = reader.read(x)
+            public fun fetchEffect<C: Type, A: Type>(x: C, context reader: Reader<C, A>): A #nothrow {
+                return reader.read(x)
+            }
+            public fun use(dict: Reader<Nat, Nat>, x: Nat): Nat #nothrow {
+                return withContext(local = dict) {
+                    val y = fetch(x)
+                    fetchEffect(y)
+                }
+            }
+        """)
+        val trace = run(0, "check", "--context-trace", "--json", src)
+        assertContains(trace, "\"kind\":\"decision\"")
+        assertContains(trace, "\"result\":\"exact\",\"choices\":[\"choice\"]")
+        assertContains(trace, "trace.Reader<lym.core.Nat, _>")
+        assertEquals(2, trace.split("\"choices\":[\"local\"]").size - 1)
     }
 
     @Test fun aSourceFreeProjectReportsThePublicTrustAndRejectsRetiredLibraryFormats() {
@@ -370,6 +583,45 @@ class LogicCheckTest {
         val missing = run(1, "check", "--source-root", root.toString(), second.toString())
         assertContains(missing, second.toRealPath().toString())
         assertContains(missing, "hidden")
+    }
+
+    @Test fun privateFilesWithTheSameNameRemainDistinctRegardlessOfTheEntryFile() {
+        fun files(base: String): Pair<Path, Path> {
+            fun file(folder: String, entry: String, value: Boolean) = Path.of(source("$base/$folder/shared/Same.lymx", """
+                package shared
+                private fun hidden(): Bool #total #transparent = $value
+                public fun $entry(): Bool #total #transparent = hidden()
+                public theorem ${entry}Works(): $entry() == $value by proof { @exact(refl) }
+            """))
+            return file("first", "positive", true) to file("second", "negative", false)
+        }
+        fun identities(base: String): List<LName> {
+            val (first, second) = files(base)
+            val roots = listOf(first.parent.parent, second.parent.parent)
+            return CompilationSession().use { session ->
+                val checked = session.check(listOf(second, first), roots)
+                fun hidden(file: Path) = checkNotNull(session.lookupSource(file, roots, "hidden", null).sourceLookup).name
+                val left = hidden(first)
+                val right = hidden(second)
+                assertNotEquals(left, right)
+                assertEquals(first.toRealPath().toString(), checked.origin(left))
+                assertEquals(second.toRealPath().toString(), checked.origin(right))
+                assertFailsWith<LogicInputError> { session.lookupSource(second, roots, left.value, null) }
+                assertFailsWith<LogicInputError> { session.lookupSource(first, roots, right.value, null) }
+                val output = root.resolve("$base.lymlib")
+                val digest = session.writeLocalBuildSnapshot(listOf(first), roots, output)
+                val input = lymc.toolchain.LogicLibraryInput.localSnapshot(output, digest)
+                val client = Path.of(source("$base/client/Observe.lymx", """
+                    package client
+                    import shared.*
+                    public theorem independently(): positive() == true by proof { @exact(positiveWorks()) }
+                    public theorem distinct(): negative() == false by proof { @exact(negativeWorks()) }
+                """))
+                CompilationSession(listOf(input)).use { it.check(listOf(client), listOf(root.resolve(base))) }
+                listOf(left, right)
+            }
+        }
+        assertEquals(identities("one"), identities("elsewhere/copied"))
     }
 
     @Test fun observesAnUnfinishedProofWithinTheProjectCheckScope() {

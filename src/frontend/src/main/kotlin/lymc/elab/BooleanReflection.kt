@@ -75,7 +75,12 @@ internal fun LogicScope.withBooleanConsequences(kernel: CoreTypeQueries, equatio
         else -> return this
     }
     if (!kernel.hasLogicalHelper(helper)) return this
-    var scope = this
+    return withDerivedFacts { booleanConsequences(kernel, equation, path, helper) }
+}
+
+private fun LogicScope.booleanConsequences(
+    kernel: CoreTypeQueries, equation: LymTerm, path: Equality, helper: LName,
+): List<LymTerm> = buildList {
     for (proof in localFacts()) {
         val proposition = reflectedProposition(kernel, path.left, proof) ?: continue
         val bool = CorePrelude.boolType()
@@ -86,7 +91,7 @@ internal fun LogicScope.withBooleanConsequences(kernel: CoreTypeQueries, equatio
         val conclusion = if (helper == boolTrueProof) proposition
             else LymTerm.Pi(proposition, CorePrelude.falseType())
         kernel.checkTerm(context, evidence, conclusion)
-        scope = scope.withFact(evidence)
+        add(evidence)
         // The false branch of != proves double negation. Eliminate it only with
         // the original checked decision, never by assuming excluded middle.
         if (helper == boolFalseRefutation) {
@@ -94,25 +99,24 @@ internal fun LogicScope.withBooleanConsequences(kernel: CoreTypeQueries, equatio
             if (head?.name == reflectNegation && inputs.size == 3) {
                 val (flag, original, certificate) = inputs
                 val decision = LymTerm.App(LymTerm.App(LymTerm.App(LymTerm.Const(decisionOfBool), original), flag), certificate)
-                scope = scope.withDoubleNegationEliminated(kernel, original, decision, evidence)
+                eliminateDoubleNegation(kernel, original, decision, evidence)?.let(::add)
             }
         }
     }
-    return scope
 }
 
 /** A separately supplied Decidable<Not<P>> need not carry a decision for P. */
 internal fun LogicScope.withRefutedDecision(kernel: CoreTypeQueries, subject: LymTerm, evidence: LymTerm): LogicScope {
     val (head, arguments) = familyApplication(subject)
     if (head?.name != decisionNegation || arguments.size != 2) return this
-    return withDoubleNegationEliminated(kernel, arguments[0], arguments[1], evidence)
+    return eliminateDoubleNegation(kernel, arguments[0], arguments[1], evidence)?.let { withFact(it) } ?: this
 }
 
-private fun LogicScope.withDoubleNegationEliminated(
+private fun LogicScope.eliminateDoubleNegation(
     kernel: CoreTypeQueries, proposition: LymTerm, decision: LymTerm, evidence: LymTerm,
-): LogicScope {
-    if (kernel.environment.lookup(decidableOfNotNot) == null) return this
+): LymTerm? {
+    if (kernel.environment.lookup(decidableOfNotNot) == null) return null
     val positive = LymTerm.App(LymTerm.App(LymTerm.App(LymTerm.Const(decidableOfNotNot), proposition), decision), evidence)
     kernel.checkTerm(context, positive, proposition)
-    return withFact(positive)
+    return positive
 }

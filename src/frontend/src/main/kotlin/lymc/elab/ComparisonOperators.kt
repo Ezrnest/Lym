@@ -27,9 +27,10 @@ internal fun checkComparisonContract(
     if (accepted.carrier != CorePrelude.boolType() || accepted.left != bound(0) ||
         accepted.right != LymTerm.Const(trueConstructor) || same.right.usesOuterBinder(0)) invalid(expected)
 
-    // The result and any precondition proofs follow the two source parameters.
-    val left = scope.bindings.lastIndex - declaration.typeParams.size
-    val right = left - 1
+    // Implicit dictionaries may precede, separate or follow the operands.
+    val (leftSlot, rightSlot) = declaration.operatorOperandPositions()
+    val left = scope.bindings.lastIndex - leftSlot
+    val right = scope.bindings.lastIndex - rightSlot
     if (token == "==") {
         val equality = Equality.read(kernel.whnf(scope.context, same.right)) ?: invalid(expected)
         if (!kernel.isDefEq(scope.context, equality.carrier, equality.left, bound(left)) ||

@@ -1,0 +1,9 @@
+package outer
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+import origin.advance
+import middle.twice
+
+public fun caller(n: Nat): Nat #nothrow = advance(twice(n))
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = caller(n)

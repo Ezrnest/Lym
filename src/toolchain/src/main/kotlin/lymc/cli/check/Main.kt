@@ -20,16 +20,18 @@ import lymc.toolchain.InstalledStandardLibrary
 import lymc.toolchain.LogicInputError
 import lymc.toolchain.LogicLibraryInput
 import lymc.toolchain.LogicObservations
+import lymc.toolchain.ProofInput
 import lymc.toolchain.ProjectConfigurationException
 import lymc.toolchain.discoverProject
 import lymc.toolchain.measurePhase
 
 val logicUsage: String = """
-    lymc check [--work] [--reads] [--json] [--cold] [--timings] [--project DIR | SOURCE...]
+    lymc check [--work] [--reads] [--tactic-trace] [--context-trace] [--json] [--cold] [--timings] [--project DIR | SOURCE...]
     lymc publish --output FILE [--cold] [--timings] [--project DIR | SOURCE...]
     lymc lookup NAME [--project DIR | SOURCE]
     lymc goal LINE COLUMN SOURCE [--project DIR]
       Use --source-root DIR for source inputs and --library FILE SHA256 to select a library.
+      For check and publish, --with-worker FILE SHA256 supplies code for linked computations.
       Use --tactic-budget GENERATION,OUTPUT,EXECUTION to set source tactic limits.
       --module NAME groups source packages. Querying a goal in a source module uses the first file.
 """.trimIndent()
@@ -48,8 +50,10 @@ fun runLogic(args: List<String>, out: PrintStream, err: PrintStream): Int {
 internal fun runSourceAction(action: String, args: List<String>, usage: String, out: PrintStream, err: PrintStream): Int {
     val proofGoal = action == "goal"
     val replay = action == "replay"
-    val exportProof = action == "export-proof"
-    val named = action == "lookup" || replay || exportProof
+    val sessionReport = action == "check-session"
+    val exportWorker = action == "export-worker"
+    val export = action == "export-proof" || exportWorker
+    val named = action == "lookup" || replay || export
     val symbol = if (named) args.firstOrNull() else null
     if (named && (symbol == null || symbol.startsWith("-"))) { err.println(usage); return 2 }
     val line = args.getOrNull(0)?.toIntOrNull() ?: 0
@@ -58,12 +62,18 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     val roots = mutableListOf<Path>()
     val files = mutableListOf<Path>()
     val libraries = mutableListOf<LogicLibraryInput>()
+    val workers = mutableListOf<ProofInput>()
+    val nextLibraries = mutableListOf<LogicLibraryInput>()
+    var sessionProof: String? = null
     var reportWork = false
     var reportReads = false
-    var readObservations: LogicObservations? = null
+    var reportTactics = false
+    var reportContexts = false
+    var diagnosticObservations: LogicObservations? = null
     var reportDependencies = false
     var output: Path? = null
     var expectedPublication: String? = null
+    var support = false
     var module: String? = null
     var project: Path? = null
     var json = false
@@ -71,11 +81,10 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
     var timings: CompilationTimings? = null
     var tacticLimits: TacticLimits? = null
     return logicDiagnostics(reject = { diagnostic, text ->
-        val reads = readObservations?.reads()
         if (json) {
-            out.println(renderCheckReport(diagnostic = diagnostic, dependencyReads = reads))
+            out.println(renderCheckReport(diagnostic = diagnostic, observations = diagnosticObservations))
         } else {
-            reads?.forEach(out::println)
+            out.printObservations(diagnosticObservations)
             err.println(text)
         }
         1
@@ -85,15 +94,27 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             val arg = tail.next()
             when {
                 arg == "--source-root" && tail.hasNext() -> roots.add(Path.of(tail.next()))
-                arg == "--library" && tail.hasNext() -> {
+                arg == "--with-worker" && (action == "check" || action == "publish" || export) && tail.hasNext() -> {
                     val location = Path.of(tail.next())
                     if (!tail.hasNext()) { err.println(usage); return 2 }
-                    libraries.add(LogicLibraryInput(location, tail.next()))
+                    workers.add(ProofInput(location, tail.next()))
                 }
-                arg == "--output" && (action == "publish" || exportProof) && output == null && tail.hasNext() -> output = Path.of(tail.next())
-                arg == "--publication" && exportProof && expectedPublication == null && tail.hasNext() ->
+                (arg == "--library" || sessionReport && arg == "--next-library") && tail.hasNext() -> {
+                    val location = Path.of(tail.next())
+                    if (!tail.hasNext()) { err.println(usage); return 2 }
+                    val selection = if (arg == "--library") libraries else nextLibraries
+                    selection.add(LogicLibraryInput(location, tail.next()))
+                }
+                arg == "--proof" && sessionReport && sessionProof == null && tail.hasNext() -> {
+                    val name = tail.next()
+                    if (name.startsWith('-')) { err.println(usage); return 2 }
+                    sessionProof = name
+                }
+                arg == "--output" && (action == "publish" || export) && output == null && tail.hasNext() -> output = Path.of(tail.next())
+                arg == "--publication" && export && expectedPublication == null && tail.hasNext() ->
                     expectedPublication = tail.next()
-                arg == "--project" && !replay && !exportProof &&
+                arg == "--support" && action == "export-proof" && !support -> support = true
+                arg == "--project" && !replay && !export && !sessionReport &&
                     project == null && tail.hasNext() -> {
                     val directory = tail.next()
                     if (directory.startsWith('-')) { err.println(usage); return 2 }
@@ -106,9 +127,12 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 }
                 arg == "--work" && action == "check" -> reportWork = true
                 arg == "--reads" && action == "check" -> reportReads = true
+                arg == "--tactic-trace" && action == "check" -> reportTactics = true
+                arg == "--context-trace" && action == "check" -> reportContexts = true
                 arg == "--json" && action == "check" -> json = true
                 arg == "--cold" && (action == "check" || action == "publish") -> cold = true
-                arg == "--timings" && (action == "check" || action == "publish" || replay || exportProof) -> timings = CompilationTimings(err)
+                arg == "--timings" && (action == "check" || action == "publish" || replay || export || sessionReport) ->
+                    timings = CompilationTimings(err)
                 arg == "--tactic-budget" && !replay -> {
                     tacticLimits = try {
                         readTacticBudget(tail, tacticLimits)
@@ -139,20 +163,23 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
             plan to plan?.extension?.let { InstalledStandardLibrary.resolve(it) }
         }
         val limits = tacticLimits ?: TacticLimits()
-        if (exportProof) {
+        if (export) {
             val destination = output ?: run { err.println(usage); return 2 }
-            if (files.isEmpty()) throw LogicInputError("export-proof requires local source proofs")
-            val receipt = CompilationSession.forProject(libraries, null, timings = timings, tacticLimits = limits).use { session ->
-                session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication)
+            if (files.isEmpty()) throw LogicInputError("$action requires local source declarations")
+            val receipt = CompilationSession.forSources(libraries, null, workers, timings = timings, tacticLimits = limits).use { session ->
+                if (exportWorker) session.exportWorker(checkNotNull(symbol), files, roots, destination, module,
+                    expectedPublication ?: throw LogicInputError("export-worker requires --publication SHA256"))
+                else session.exportProof(checkNotNull(symbol), files, roots, destination, module, expectedPublication, support)
             }
-            out.println("exported proof ${receipt.target}")
+            out.println("exported ${if (exportWorker) "worker" else "proof"} ${receipt.target}")
             out.println("publication=${receipt.publication}")
             out.println("sha256=${receipt.sha256}")
             return 0
         }
         if (action == "publish") {
             val destination = output ?: run { err.println(usage); return 2 }
-            val publication = CompilationSession.forProject(libraries, extension, persist = !cold, timings = timings, tacticLimits = limits).use { session ->
+            val publication = CompilationSession.forSources(libraries, extension, workers, persist = !cold,
+                timings = timings, tacticLimits = limits).use { session ->
                 if (projectPlan == null) session.publishInterface(files, roots, destination, module = module)
                 else session.publishProjectInterface(projectPlan, destination, module = module)
             }
@@ -171,14 +198,21 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 files[0] = source
                 LogicObservations(source = source.toString(), line = line, column = column)
             }
-            reportReads -> LogicObservations(recordReads = true).also { readObservations = it }
+            reportReads || reportTactics || reportContexts -> LogicObservations(
+                recordReads = reportReads, recordTactics = reportTactics, recordContexts = reportContexts,
+            ).also { diagnosticObservations = it }
             else -> null
         }
         val result = try {
-            val check = CompilationSession.forProject(libraries, extension, persist = observations == null && !cold, timings = timings,
+            val check = CompilationSession.forSources(libraries, extension, workers, persist = observations == null && !cold, timings = timings,
                 tacticLimits = limits, verifyPrelude = replay)
             check.use { session ->
-                when {
+                if (sessionReport) {
+                    return reportSession(session, nextLibraries, sessionProof, timings, out) { work ->
+                        session.checkForReport(files, roots, module, work)
+                    }
+                }
+                fun inspect() = when {
                     libraryOnly -> session.checkLibraryFor(checkNotNull(symbol))
                     sourceLookup -> session.lookupSource(files.single(), roots, checkNotNull(symbol), module)
                     projectPlan != null && observations != null -> session.inspectProject(projectPlan, observations)
@@ -187,15 +221,15 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                     module != null -> session.checkModule(module, files, roots)
                     else -> session.check(files, roots)
                 }
+                inspect()
             }
         } catch (failure: LogicDiagnostic) {
             val goal = observations?.describeGoals()
             if (proofGoal && goal != null) { out.println(goal); return 0 }
             throw failure
         }
-        val reads = readObservations?.reads()
         if (json) {
-            out.println(renderCheckReport(result, includeWork = reportWork, dependencyReads = reads))
+            out.println(renderCheckReport(result, includeWork = reportWork, observations = observations))
             return 0
         }
         if (proofGoal) {
@@ -211,7 +245,7 @@ internal fun runSourceAction(action: String, args: List<String>, usage: String, 
                 }
             }
             if (reportWork) out.printCheckWork(result)
-            reads?.forEach(out::println)
+            out.printObservations(observations)
         } else {
             val target = if (sourceLookup) checkNotNull(result.sourceLookup) else result.selectExport(symbol)
             val spelling = target.name.sourceDeclarationSpelling()

@@ -36,11 +36,11 @@ public ghost fun stateCallContract<S: Type,E: Type,St: Type w,sig: Signature.{h}
     CallContract<S,E,St,sig.Arg,sig.Ret> #transparent =
     CallContract<S,E,St,sig.Arg,sig.Ret>(
         { x,s -> stateEntry(select(x,s),x) },
-        allowed,
-        { x,s,out,t -> valueExit<E,sig.Ret(x)>(
+        { x,s -> allowed(x)(s) },
+        { x,s -> { out -> { t -> valueExit<E,sig.Ret(x)>(
             { y -> stateReturned(select(x,s),x,observe(x,s),y,observe(x,t)) },
-            { e -> stateRaised(select(x,s),x,observe(x,s),e,observe(x,t)) },out) },
-        finish)
+            { e -> stateRaised(select(x,s),x,observe(x,s),e,observe(x,t)) },out) } } },
+        { x,s -> finish(x)(s) })
 
 public theorem stateCallPost<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type w,
     m: Machine<S,K,spec,E,St>,sig: Signature.{h},V: Type k,

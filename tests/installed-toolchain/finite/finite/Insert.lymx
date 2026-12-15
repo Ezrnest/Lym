@@ -1,0 +1,138 @@
+package finite
+
+import fixture.quotient.*
+import lym.core.*
+import lym.logic.*
+import lym.logic.decidable.*
+
+universe u
+
+public type Equality(A: Type u) = (x: A, y: A) -> Decidable<x == y>
+
+private fun decideList<A: Type u>(equal: Equality<A>, x: A, xs: List<A>): Decidable<inList(x, xs)> #transparent =
+    when (xs) {
+        case List.nil => decidableFalse()
+        case List.cons(a, tail) => when (equal(x, a)) {
+            case Decidable.isTrue(same) =>
+                Decidable.isTrue<Or<x == a, inList(x, tail)>>(Or.inl<x == a, inList(x, tail)>(same))
+            case Decidable.isFalse(different) => decidableOr(x == a, inList(x, tail),
+                Decidable.isFalse<x == a>(different), decideList(equal, x, tail))
+        }
+    }
+
+private theorem decisionsAgree(P: Prop, Q: Prop, same: P == Q, left: Decidable<P>, right: Decidable<Q>):
+    decide(left) == decide(right) by proof {
+    when (same) {
+        case Eq.refl(at) => {
+            @intro(left) @intro(right)
+            when (left) {
+                case Decidable.isTrue(yes) => {
+                    when (right) {
+                        case Decidable.isTrue(other) => @exact(refl)
+                        case Decidable.isFalse(no) => { @have(impossible, False) { @exact(no(yes)) } when (impossible) {} }
+                    }
+                }
+                case Decidable.isFalse(no) => {
+                    when (right) {
+                        case Decidable.isTrue(yes) => { @have(impossible, False) { @exact(no(yes)) } when (impossible) {} }
+                        case Decidable.isFalse(other) => @exact(refl)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Lift the observable Boolean, then recover its dependent specification by quotient induction.
+public fun has<A: Type u>(equal: Equality<A>, x: A, s: Multiset<A>): Bool #transparent =
+    quotLift<List<A>, swaps.{u}<A>, Bool>(
+        { xs: List<A> -> decide(decideList(equal, x, xs)) },
+        { (xs: List<A>, ys: List<A>, step: swaps(xs, ys)) ->
+            decisionsAgree(inList(x, xs), inList(x, ys), inListStable(x, xs, ys, step),
+                decideList(equal, x, xs), decideList(equal, x, ys))
+        }, s)
+
+public theorem hasIff<A: Type u>(equal: Equality<A>, x: A, s: Multiset<A>):
+    Iff<has(equal, x, s) == true, member(x, s)> by proof {
+    @exact(quotInd<List<A>, swaps.{u}<A>>(
+        { t: Multiset<A> -> Iff<has(equal, x, t) == true, member(x, t)> },
+        { xs: List<A> -> decideTrueIff(inList(x, xs), decideList(equal, x, xs)) }, s))
+}
+
+public fun membership<A: Type u>(equal: Equality<A>, x: A, s: Finset<A>): Decidable<contains(x, s)> #transparent =
+    decisionOfBool(contains(x, s), has(equal, x, s.value), hasIff(equal, x, s.value))
+
+private theorem freshPrepend<A: Type u>(a: A, s: Finset<A>, fresh: Not<contains(a, s)>):
+    nodup(prepend(a, s.value)) by proof {
+    @rewrite(nodupPrepend(a, s.value))
+    @exact(And(fresh, s.property))
+}
+
+private fun insertBy<A: Type u>(a: A, s: Finset<A>, present: Decidable<contains(a, s)>): Finset<A> #transparent =
+    when (present) {
+        case Decidable.isTrue(found) => s
+        case Decidable.isFalse(fresh) =>
+            Subtype<Multiset<A>, nodup.{u}<A>>(prepend(a, s.value), freshPrepend(a, s, fresh))
+    }
+
+public fun insert<A: Type u>(equal: Equality<A>, a: A, s: Finset<A>): Finset<A> #transparent =
+    insertBy(a, s, membership(equal, a, s))
+
+private theorem alreadyPresent<A: Type u>(x: A, a: A, s: Finset<A>, found: contains(a, s)):
+    Iff<contains(x, s), Or<x == a, contains(x, s)>> by proof {
+    @have(backward, Or<x == a, contains(x, s)> -> contains(x, s)) {
+        @intro(either)
+        when (either) {
+            case Or.inl(same) => { @rewrite(same) @exact(found) }
+            case Or.inr(later) => @exact(later)
+        }
+    }
+    @exact(And({ h: contains(x, s) -> Or.inr<x == a, contains(x, s)>(h) }, backward))
+}
+
+private theorem insertedBy<A: Type u>(x: A, a: A, s: Finset<A>, present: Decidable<contains(a, s)>):
+    Iff<contains(x, insertBy(a, s, present)), Or<x == a, contains(x, s)>> by proof {
+    when (present) {
+        case Decidable.isTrue(found) => @exact(alreadyPresent(x, a, s, found))
+        case Decidable.isFalse(fresh) => {
+            @rewriteBack(memberPrepend(x, a, s.value))
+            @exact(iffRefl(member(x, prepend(a, s.value))))
+        }
+    }
+}
+
+public theorem containsInsert<A: Type u>(equal: Equality<A>, x: A, a: A, s: Finset<A>):
+    Iff<contains(x, insert(equal, a, s)), Or<x == a, contains(x, s)>> by proof {
+    @exact(insertedBy(x, a, s, membership(equal, a, s)))
+}
+
+private theorem unchangedBy<A: Type u>(a: A, s: Finset<A>, found: contains(a, s),
+    present: Decidable<contains(a, s)>): insertBy(a, s, present) == s by proof {
+    when (present) {
+        case Decidable.isTrue(other) => @exact(refl)
+        case Decidable.isFalse(no) => { @have(impossible, False) { @exact(no(found)) } when (impossible) {} }
+    }
+}
+
+public theorem insertPresent<A: Type u>(equal: Equality<A>, a: A, s: Finset<A>, found: contains(a, s)):
+    insert(equal, a, s) == s by proof {
+    @exact(unchangedBy(a, s, found, membership(equal, a, s)))
+}
+
+public theorem sizeInsertPresent<A: Type u>(equal: Equality<A>, a: A, s: Finset<A>, found: contains(a, s)):
+    size(insert(equal, a, s)) == size(s) by proof {
+    @rewrite(insertPresent(equal, a, s, found)) @exact(refl)
+}
+
+private theorem growsBy<A: Type u>(a: A, s: Finset<A>, fresh: Not<contains(a, s)>,
+    present: Decidable<contains(a, s)>): size(insertBy(a, s, present)) == Nat.Succ(size(s)) by proof {
+    when (present) {
+        case Decidable.isTrue(found) => { @have(impossible, False) { @exact(fresh(found)) } when (impossible) {} }
+        case Decidable.isFalse(other) => @exact(cardPrepend(a, s.value))
+    }
+}
+
+public theorem sizeInsertFresh<A: Type u>(equal: Equality<A>, a: A, s: Finset<A>, fresh: Not<contains(a, s)>):
+    size(insert(equal, a, s)) == Nat.Succ(size(s)) by proof {
+    @exact(growsBy(a, s, fresh, membership(equal, a, s)))
+}

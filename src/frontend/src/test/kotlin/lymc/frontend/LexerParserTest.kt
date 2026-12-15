@@ -58,6 +58,24 @@ class LexerParserTest {
         assertTrue(recover.noThrowProof != null)
     }
 
+    @Test fun relationalDecreaseAndEffectBoundsStaySeparateFromNamedContracts() {
+        val source = SourceFile("recursive.lym", """
+            fun walk(c: Cell, n: Nat): Unit #terminating #nothrow
+                #decreases (n, Smaller, accessible(n)) #effects(scope(c)) #noescape(c)
+                #unchanged(c) = unit
+        """.trimIndent())
+        val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
+        assertTrue(diagnostics.isEmpty(), diagnostics.joinToString("\n"))
+        val walk = program.declarations.filterIsInstance<FunDecl>().single()
+        val descent = assertIs<WellFoundedDecreaseClause>(walk.wellFoundedDecrease)
+        assertEquals("n", descent.parameter)
+        assertEquals("Smaller", descent.relation.render())
+        assertEquals("accessible(n)", descent.witness.render())
+        assertEquals("scope(c)", walk.effects?.render())
+        assertEquals("c", walk.noEscape.single().parameter)
+        assertIs<Ensures>(walk.contracts.single())
+    }
+
     @Test fun specificationsCheckConflictsAndContext() {
         val invalid = mapOf(
             "fun f(): Nat #pure #pure = 0" to "duplicate pure modifier",

@@ -1,0 +1,38 @@
+package client
+
+import lym.core.*
+import frame.*
+import induction.byBranch
+
+universe u
+
+public fun second<A: Type u, left: Nat, right: Nat>(p: Frame<A, Stage.active, Header.pair(left, right)>):
+    Piece<A, right> #transparent = when (p) {
+    case Frame.data(i, j, x, y) => y
+}
+
+public theorem readSecond<A: Type u, left: Nat, right: Nat>(x: Piece<A, left>, y: Piece<A, right>):
+    second<A, left, right>(Frame.data<A, left, right>(x, y)) == y by proof { @exact(refl) }
+
+public theorem secondIndex<A: Type u, left: Nat, right: Nat>(p: Frame<A, Stage.active, Header.pair(left, right)>):
+    indexOf<A, right>(second<A, left, right>(p)) == right by proof {
+    @induct(p) {
+        case Frame.data(i, j, x, y) => @exact(pieceIndex<A, j>(y))
+    }
+}
+
+public theorem finished<A: Type u>(p: Frame<A, Stage.active, Header.done>): p == Frame.end<A> by proof {
+    when (p) { case Frame.end => @exact(refl) }
+}
+
+public theorem carried<A: Type u, left: Nat, right: Nat>(
+    P: (n: Nat, x: Piece<A, n>) -> Prop, p: Frame<A, Stage.active, Header.pair(left, right)>,
+    h: P(right, second<A, left, right>(p))): P(right, second<A, left, right>(p)) by proof {
+    @byBranch(p)
+}
+
+public theorem active<A: Type u, h: Header<Stage.active>>(goal: Prop, evidence: goal, p: Frame<A, Stage.active, h>):
+    goal by proof { @byBranch(p) }
+
+public theorem general<A: Type u, s: Stage, h: Header<s>>(goal: Prop, evidence: goal, p: Frame<A, s, h>):
+    goal by proof { @byBranch(p) }

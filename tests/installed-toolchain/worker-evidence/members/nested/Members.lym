@@ -1,0 +1,20 @@
+package nested
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+public class Vault(private var left: Nat, private var right: Nat) {
+    public fun other(): Nat = this.right
+    public fun read(): Nat #nothrow = this.left
+}
+
+public class Ticket(val number: Nat) {
+    public fun serial(): Nat #total = this.number
+    public fun unused(): Nat #total = 0
+    public fun inspect(box: Vault): Pair<Nat, Nat> #nothrow = Pair(this.serial(), box.read())
+}
+
+public fun caller(ticket: Ticket, box: Vault): Pair<Nat, Nat> #nothrow = ticket.inspect(box)
+
+public ghost fun entry(ticket: Ticket, box: Vault): LinkedComputation<Unit, Nothing, Pair<Nat, Nat>> #transparent =
+    caller(ticket, box)

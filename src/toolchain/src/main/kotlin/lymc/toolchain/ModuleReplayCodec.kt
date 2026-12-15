@@ -3,7 +3,6 @@ package lymc.toolchain
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.util.IdentityHashMap
 import lymc.artifact.BoundedBytes
 import lymc.artifact.CoreTermCodec
 import lymc.artifact.CoreTermLimits
@@ -87,6 +86,27 @@ internal data class ModuleReplayStep(
     }
 }
 
+/** Only effect members own a proof slot. Pair it before selecting or replaying members. */
+internal fun DeclarationCandidate.NominalClass.membersWithProofs(
+    proofs: List<EffectProofs>,
+): List<Pair<NominalMemberCandidate, EffectProofs?>> {
+    val supplied = proofs.iterator()
+    return members.map { it to if (it.program is DeclarationCandidate.EffectProgram) supplied.next() else null }
+}
+
+/** Iterate a checked replay schedule in the same atomic units used at installation. */
+internal inline fun List<ModuleReplayStep>.forEachSubmission(
+    install: (ModuleReplayStep, List<ModuleReplayStep>?) -> Unit,
+) {
+    var index = 0
+    while (index < size) {
+        val head = this[index]
+        val count = head.recursiveMemberCount
+        install(head, if (count == 0) null else subList(index, index + count))
+        index += count.coerceAtLeast(1)
+    }
+}
+
 internal fun List<ModuleReplayStep>.recursiveGroupMismatch(): String? {
     var start = 0
     while (start < size) {
@@ -125,6 +145,7 @@ internal fun DeclarationCandidate.EffectProgram.supportsRecursiveEffectGroup(): 
 internal val DeclarationCandidate.replayName: LName get() = when (this) {
     is DeclarationCandidate.Definition -> declaration.name
     is DeclarationCandidate.Theorem -> declaration.name
+    is DeclarationCandidate.RuleGroup -> name
     is DeclarationCandidate.Quotient -> declaration.name
     is DeclarationCandidate.Inductive -> inductive.name
     is DeclarationCandidate.MutualInductives -> families.first().inductive.name
@@ -145,29 +166,36 @@ internal fun DataInputStream.coreSection(payload: ByteArray?): DataInputStream {
 /** Encodes installation inputs, including the untrusted proof terms to recheck. */
 internal object ModuleReplayCodec {
     const val maxBytes = 64 * 1024 * 1024
-    internal const val formatVersion = 74
+    internal const val formatVersion = 75
     private val terms = CoreTermCodec(CoreTermLimits(bytes = maxBytes))
 
     fun encode(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = terms::encode)
 
+    /** A deployment carries the checked declaration identity and diagnostic
+     * positions. Local source paths belong only to source-backed replay. */
+    fun encodeWorker(steps: List<ModuleReplayStep>): ByteArray =
+        encode(steps, includeSourcePaths = false, encodeCore = terms::encode)
+
     // The publication keeps a single declaration schedule. Only audits need its theorem bodies.
     fun encodeBundled(steps: List<ModuleReplayStep>): ByteArray =
-        encode(steps, proofs = mutableListOf()) { roots -> terms.encode(shareSubterms(roots)) }
+        encode(steps, proofs = mutableListOf(), encodeCore = ::encodeModuleTerms)
 
-    fun encodeLocal(steps: List<ModuleReplayStep>): ByteArray = encode(steps) { roots ->
+    fun encodeLocal(steps: List<ModuleReplayStep>): ByteArray = encode(steps, encodeCore = ::encodeModuleTerms)
+
+    private fun encodeModuleTerms(roots: List<LymTerm>): ByteArray =
         try {
             terms.encode(roots)
         } catch (_: CoreTermNodeLimitExceeded) {
-            // Independent declarations can repeat identical Core syntax in distinct nodes.
+            // A whole module can exceed the input node budget before the codec interns its DAG.
             terms.encode(shareSubterms(roots))
         }
-    }
 
     private fun encode(
-        steps: List<ModuleReplayStep>, proofs: MutableList<LymTerm>? = null, encodeCore: (List<LymTerm>) -> ByteArray,
+        steps: List<ModuleReplayStep>, proofs: MutableList<LymTerm>? = null, includeSourcePaths: Boolean = true,
+        encodeCore: (List<LymTerm>) -> ByteArray,
     ): ByteArray {
         val metadata = BoundedBytes(maxBytes)
-        val writer = ReplayWriter(metadata)
+        val writer = ReplayWriter(metadata, includeSourcePaths)
         writer.values(steps) { step ->
             writer.writeInt(step.file)
             writer.writeInt(step.declaration)
@@ -301,7 +329,7 @@ private enum class CandidateTag {
     INDEXED_EFFECT_ACCESS, RANGED_EFFECT_ACCESS,
     PURE_EFFECT_PROGRAM, PARTIAL_LOOP_EFFECT_PROGRAM,
     TERMINATING_EFFECT_PROGRAM, QUOTIENT, PROGRAM_VALUE, NOMINAL_REFERENCE_PROTOCOL,
-    MUTUAL_INDUCTIVES, CONTRACTED_LITERALS, BOUNDED_LITERALS, OBSERVED_CLASS,
+    MUTUAL_INDUCTIVES, CONTRACTED_LITERALS, BOUNDED_LITERALS, OBSERVED_CLASS, RULE_GROUP,
 }
 
 private val effectBodyTags = setOf(CandidateTag.EFFECT_PROGRAM, CandidateTag.INDEXED_EFFECT_ACCESS,
@@ -386,6 +414,11 @@ private fun ReplayWriter.candidate(value: DeclarationCandidate, proofs: MutableL
         is DeclarationCandidate.Theorem -> {
             writeByte(CandidateTag.THEOREM.ordinal)
             declaration(value.declaration, proofs)
+        }
+        is DeclarationCandidate.RuleGroup -> {
+            writeByte(CandidateTag.RULE_GROUP.ordinal)
+            name(value.name)
+            values(value.members, ::name)
         }
         is DeclarationCandidate.Quotient -> {
             writeByte(CandidateTag.QUOTIENT.ordinal)
@@ -506,6 +539,7 @@ private fun ReplayReader.candidate(proofs: ((LName) -> LymTerm?)?): DeclarationC
             DeclarationCandidate.Definition(declaration, exported, equation, alias, signature)
         }
         CandidateTag.THEOREM -> DeclarationCandidate.Theorem(declaration(proofs), exported)
+        CandidateTag.RULE_GROUP -> DeclarationCandidate.RuleGroup(name(), values(::name), exported)
         CandidateTag.QUOTIENT -> DeclarationCandidate.Quotient(declaration(), exported)
         CandidateTag.INDUCTIVE -> inductiveCandidate(exported)
         CandidateTag.MUTUAL_INDUCTIVES -> {
@@ -790,7 +824,7 @@ private fun ReplayReader.declaration(proofs: ((LName) -> LymTerm?)? = null): Unc
     return UncheckedDeclaration(name, type, body, readTag(CoreTransparency.entries), flag(), values(::index))
 }
 
-private fun ReplayWriter.inductive(value: UncheckedInductive) {
+internal fun ReplayWriter.inductive(value: UncheckedInductive) {
     name(value.name)
     term(value.type)
     values(value.constructors) { constructor ->
@@ -802,7 +836,7 @@ private fun ReplayWriter.inductive(value: UncheckedInductive) {
     optional(value as? UncheckedRecordClass) { record -> values(record.fieldNames, ::writeString) }
 }
 
-private fun ReplayReader.inductive(): UncheckedInductive {
+internal fun ReplayReader.inductive(): UncheckedInductive {
     val name = name()
     val type = term()
     val constructors = values { UncheckedConstructor(name(), term()) }
@@ -814,7 +848,7 @@ private fun ReplayReader.inductive(): UncheckedInductive {
 }
 
 private fun ReplayWriter.span(span: SourceSpan) {
-    writeString(span.sourcePath)
+    sourcePath(span.sourcePath)
     for (point in listOf(span.start, span.end)) {
         writeInt(point.offset)
         writeInt(point.line)
@@ -837,12 +871,19 @@ private enum class CallableTag(val phase: CallPhase) {
     LOGIC_ONLY(CallPhase.LOGIC_ONLY), PROGRAM(CallPhase.PROGRAM), EFFECTFUL(CallPhase.EFFECTFUL), PROGRAM_VALUE(CallPhase.PROGRAM),
 }
 
-internal class ReplayWriter(metadata: BoundedBytes) : DataOutputStream(metadata) {
+internal class ReplayWriter(metadata: BoundedBytes, private val includeSourcePaths: Boolean = true) : DataOutputStream(metadata) {
     val roots = ArrayList<LymTerm>()
-    private val indices = IdentityHashMap<LymTerm, Int>()
 
     fun name(value: LName) = writeString(value.value)
-    fun term(value: LymTerm) = writeInt(indices.getOrPut(value) { roots.size.also { roots.add(value) } })
+
+    fun sourcePath(path: String?) = writeString(if (includeSourcePaths) path else null)
+
+    // Number occurrences in metadata order. CoreTermCodec shares the nodes themselves.
+    // Sharing roots here by object identity would change indices on re-encoding.
+    fun term(value: LymTerm) {
+        writeInt(roots.size)
+        roots.add(value)
+    }
 
     fun requirements(values: List<CallRequirement>) = values(values, ::requirement)
 

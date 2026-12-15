@@ -1,0 +1,56 @@
+package subgroup
+
+import algebra.*
+import lym.core.*
+
+universe u
+
+// H determines membership. Every closure law is indexed by the very same ambient operations.
+public inductive class Subgroup<A: Type u, g: AddGroup<A>, H: A -> Prop>(
+    zero: H(g.parent.identity),
+    plus: (x: A, y: A, H(x), H(y)) -> H(g.parent.op(x, y)),
+    minus: (x: A, H(x)) -> H(g.neg(x))
+): Type u
+
+public ghost fun carrier<A: Type u, g: AddGroup<A>, H: A -> Prop>(c: Subgroup<A, g, H>): Type u #transparent =
+    Subtype<A, H>
+
+private theorem sameMembers<A: Type u, H: A -> Prop>(a: A, b: A, equal: a == b, x: H(a), y: H(b)):
+    Subtype<A, H>(a, x) == Subtype<A, H>(b, y) by proof {
+    when (equal) { case Eq.refl(at) => { @intro(x) @intro(y) @exact(refl) } }
+}
+
+public theorem memberExt<A: Type u, H: A -> Prop>(x: Subtype<A, H>, y: Subtype<A, H>):
+    x.value == y.value -> x == y by proof {
+    when (x) { case Subtype(a, ha) => {
+        when (y) { case Subtype(b, hb) => {
+            @intro(equal)
+            @exact(sameMembers<A, H>(a, b, equal, ha, hb))
+        } }
+    } }
+}
+
+public fun subZero<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>): Subtype<A, H> #transparent =
+    Subtype<A, H>(g.parent.identity, c.zero)
+
+public fun subAdd<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>,
+    x: Subtype<A, H>, y: Subtype<A, H>): Subtype<A, H> #transparent =
+    Subtype<A, H>(g.parent.op(x.value, y.value), c.plus(x.value, y.value, x.property, y.property))
+
+public fun subNeg<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>,
+    x: Subtype<A, H>): Subtype<A, H> #transparent =
+    Subtype<A, H>(g.neg(x.value), c.minus(x.value, x.property))
+
+public fun subgroupGroup<A: Type u, H: A -> Prop>(context g: AddGroup<A>, context c: Subgroup<A, g, H>):
+    AddGroup<Subtype<A, H>> #transparent =
+    AddGroup.mk<Subtype<A, H>>(
+        Monoid.mk<Subtype<A, H>>(
+            { x, y -> subAdd(g, c, x, y) },
+            subZero(g, c),
+            { x -> memberExt(subAdd(g, c, subZero(g, c), x), x)(g.parent.leftUnit(x.value)) },
+            { x -> memberExt(subAdd(g, c, x, subZero(g, c)), x)(g.parent.rightUnit(x.value)) },
+            { x, y, z -> memberExt(subAdd(g, c, subAdd(g, c, x, y), z), subAdd(g, c, x, subAdd(g, c, y, z)))(
+                g.parent.assoc(x.value, y.value, z.value)) }),
+        { x -> subNeg(g, c, x) },
+        { x -> memberExt(subAdd(g, c, subNeg(g, c, x), x), subZero(g, c))(g.leftInverse(x.value)) },
+        { x -> memberExt(subAdd(g, c, x, subNeg(g, c, x)), subZero(g, c))(g.rightInverse(x.value)) })

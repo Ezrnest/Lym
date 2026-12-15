@@ -77,7 +77,7 @@ public ghost fun fieldScopeCompletion<E: Type,A: Type u,B: A -> Type u,R: Access
 public ghost fun fieldScopeProperty<E: Type,A: Type u,B: A -> Type u,R: AccessBound<A>,W: AccessBound<A>,policy: FieldPayloadPolicy<A>,K: Type,
     image: K -> PublishedCode.{max(h,u)}<Unit,E>,sites: Nat -> Option<K>>():
     ReplyProperty<E,K,image,FieldScopedClosure.{u}<A,B,E,R,W,policy>> #transparent =
-    { allowed,f,issued -> And<FieldScopeReceipt<E,A,B,R,W,policy,K,image,sites,allowed,f,issued>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,f,issued)> }
+    { allowed,f,issued -> And<FieldScopeReceipt.{h,u}<E,A,B,R,W,policy,K,image,sites,allowed,f,issued>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,f,issued)> }
 
 public theorem observeFieldScope<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -> PublishedCode.{max(h,u)}<Unit,E>,
     sites: Nat -> Option<K>,code: PublishedCode.{max(h,u)}<Unit,E>>(
@@ -88,7 +88,7 @@ public theorem observeFieldScope<E: Type,A: Type u,B: A -> Type u,K: Type,image:
     allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,f: FieldScopedClosure.{u}<A,B,E,R,W,policy>,issued: CallbackLiveState<E,K,image>,
     returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),FieldScopedClosure.{u}<A,B,E,R,W,policy>,
         receiveFieldScoped.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,policy,law,first,linked),before,f,issued>):
-    And<FieldScopeReceipt<E,A,B,R,W,policy,K,image,sites,allowed,f,issued>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,f,issued)> by proof {
+    And<FieldScopeReceipt.{h,u}<E,A,B,R,W,policy,K,image,sites,allowed,f,issued>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,f,issued)> by proof {
     @exact({
         val state = CallbackLiveState<E,K,image>
         val spec = linkedSpec<Unit,E,K>(image)
@@ -96,7 +96,7 @@ public theorem observeFieldScope<E: Type,A: Type u,B: A -> Type u,K: Type,image:
         val worker = alignedWorker<Unit,E>(code.shape.sig(env),Signature.{max(h,u)}(A,B),same,code.worker(env))
         val bound = { x: A -> { T: Type max(h,u),op: HeapOp<Unit,T> -> scopedRequest.{h,u}<A,T>(policy,x,R(x),W(x),op) } }
         val property = { g: FieldScopedClosure.{u}<A,B,E,R,W,policy>,at: state ->
-            And<FieldScopeReceipt<E,A,B,R,W,policy,K,image,sites,allowed,g,at>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,g,at)> }
+            And<FieldScopeReceipt.{h,u}<E,A,B,R,W,policy,K,image,sites,allowed,g,at>,fieldScopeCompletion.{h,u}<E,A,B,R,W,policy,K,image,sites>(allowed,g,at)> }
         val public = FieldScopedClosure.{u}<A,B,E,R,W,policy>
         val raw = ClosureHandle.{u,u}<A,B,E>
         val wrap = { g: raw -> FieldScopedClosure.issued.{u}<A,B,E,R,W,policy>(g) }
@@ -162,7 +162,7 @@ public theorem observeFiniteScope<E: Type,A: Type u,B: A -> Type u,K: Type,image
     allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,f: ScopedClosure.{u}<A,B,E,R,W>,issued: CallbackLiveState<E,K,image>,
     returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),ScopedClosure.{u}<A,B,E,R,W>,
         receiveScoped.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,law,first,linked),before,f,issued>):
-    And<ScopedReceipt<E,A,B,R,W,K,image,sites,allowed,f,issued>,finiteScopeAt.{h,u}<E,A,B,R,W,K,image,sites>(allowed,f,issued)> by proof {
+    And<ScopedReceipt.{h,u}<E,A,B,R,W,K,image,sites,allowed,f,issued>,finiteScopeAt.{h,u}<E,A,B,R,W,K,image,sites>(allowed,f,issued)> by proof {
     @exact(observeFieldScope.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,FieldPayloadPolicy.unrestricted<A>,law,first,linked,
         allowed,before,f,issued,returned))
 }
@@ -176,6 +176,6 @@ public theorem observeScoped<E: Type,A: Type u,B: A -> Type u,K: Type,image: K -
     allowed: CallbackLivePolicy<E,K,image>,before: CallbackLiveState<E,K,image>,f: ScopedClosure.{u}<A,B,E,R,W>,issued: CallbackLiveState<E,K,image>,
     returned: Returns<Unit,K,linkedSpec<Unit,E,K>(image),E,CallbackLiveState<E,K,image>,linkedMachine(image,sites,allowed),ScopedClosure.{u}<A,B,E,R,W>,
         receiveScoped.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,law,first,linked),before,f,issued>):
-    ScopedReceipt<E,A,B,R,W,K,image,sites,allowed,f,issued> by proof {
+    ScopedReceipt.{h,u}<E,A,B,R,W,K,image,sites,allowed,f,issued> by proof {
     @exact(observeFiniteScope.{h,u}<E,A,B,K,image,sites,code>(slot,binding,env,same,R,W,law,first,linked,allowed,before,f,issued,returned).left)
 }

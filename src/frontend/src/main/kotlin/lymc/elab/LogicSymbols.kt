@@ -2,6 +2,7 @@ package lymc.elab
 
 import java.util.HexFormat
 import lymc.core.LName
+import lymc.core.LymEnvironment
 import lymc.frontend.CallableSignatureScope
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceShape
@@ -11,7 +12,7 @@ import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
 import lymc.frontend.ordinaryCallableSpelling
 import lymc.frontend.sourceCallableSignature
-import lymc.frontend.sourceFileName
+import lymc.signature.CallableSignature
 import lymc.sir.NominalMemberKind
 
 /** A lexically resolved name whose declaration has not yet been checked in this package transaction. */
@@ -26,7 +27,34 @@ data class ReceiverMember(
     val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY
 }
 
-/** The declaration boundary determines where preconditions are discharged, even when the result is callable. */
+/** Separate the source namespaces even if a token, member and lexical name are spelled alike. */
+sealed interface BindingQuery {
+    val spelling: String
+
+    data class Direct(override val spelling: String) : BindingQuery
+    data class Operator(override val spelling: String) : BindingQuery
+    data class Receiver(override val spelling: String, val arity: Int, val property: Boolean) : BindingQuery {
+        internal fun candidates(
+            names: Map<String, List<LogicNameBinding>>, environment: LymEnvironment,
+            callable: (LName) -> CallableSignature?,
+        ): List<LogicNameBinding> = names[spelling].orEmpty().filter {
+            it.member?.nominalKind?.virtual != true && it.acceptsMemberArity(arity, property, environment, callable)
+        }
+    }
+}
+
+internal fun LogicNameBinding.acceptsMemberArity(
+    arity: Int, property: Boolean, environment: LymEnvironment, callable: (LName) -> CallableSignature?,
+): Boolean {
+    val target = member ?: return false
+    if (target.property != property) return false
+    if (target.arity == arity) return true
+    if (property || arity !in 0 until target.arity) return false
+    val signature = callable(name) ?: return environment.lookup(name) == null
+    return arity == target.arity - signature.contextParameters.size
+}
+
+/** Source distinctions that cannot be recovered from a checked term's type. */
 sealed interface DeclarationShape {
     data class Function(val type: SourceShape.Function, val groupCount: Int = 1) : DeclarationShape {
         val parameterGroups = if (groupCount == 1) emptyList() else type.groupWidths().take(groupCount)
@@ -34,6 +62,8 @@ sealed interface DeclarationShape {
     }
     data class Alias(val type: SourceShape) : DeclarationShape
     data class Value(val type: SourceShape) : DeclarationShape
+    data object Parent : DeclarationShape
+    data class Outputs(val positions: Set<Int>) : DeclarationShape
 }
 
 interface ShapedSymbol {
@@ -128,24 +158,34 @@ fun bindLogicNames(packageName: String?, symbols: List<LogicSymbol>): Map<String
     return bindings.mapValues { it.value.distinct() }
 }
 
-/** Source spellings are independent of file-private kernel identities. */
-fun logicDeclarationName(
-    packageName: String?, sourcePath: String?, spelling: String, visibility: Visibility, fileOrdinal: Int = 0,
-): LName {
-    val owner = buildList {
-        packageName?.let(::add)
-        if (visibility == Visibility.PRIVATE) {
-            val file = requireNotNull(sourcePath).sourceFileName()
-            // The NUL separators cannot occur in a source path. Keep the
-            // original package-relative names for single-root packages.
-            val slot = if (fileOrdinal == 0) file else "\u0000$fileOrdinal\u0000$file"
-            val path = if (packageName.isNullOrEmpty()) slot else packageName.replace('.', '/') + "/" + slot
-            add("\$private" + HexFormat.of().formatHex(path.toByteArray(Charsets.UTF_8)))
+/** Files from different roots may share a package and a filename. Only those
+ * collisions need a discriminator. Never use discovery order: a lookup can
+ * start the very same package at a different file. */
+class LogicDeclarationNames(private val packageName: String?, origins: Collection<String>) {
+    private val privatePrefixes = buildMap {
+        val directory = packageName?.let { it.replace('.', '/') + "/" }.orEmpty()
+        val files = origins.distinct().associateWith { it.substringAfterLast('/').substringAfterLast('\\') }
+        for (group in files.entries.groupBy { it.value }.values) {
+            for ((index, entry) in group.sortedBy { it.key }.withIndex()) {
+                // A zero byte cannot occur in a filename. The delimiter is encoded
+                // along with the rest of the logical file identity, never as a path.
+                val slot = if (group.size == 1) "" else "$index\u0000"
+                val file = directory + slot + entry.value
+                put(entry.key, "\$private" + HexFormat.of().formatHex(file.toByteArray(Charsets.UTF_8)))
+            }
         }
-        add(spelling)
     }
-    return LName(owner.joinToString("."))
+
+    fun name(sourcePath: String?, spelling: String, visibility: Visibility): LName = LName(buildList {
+        packageName?.let(::add)
+        if (visibility == Visibility.PRIVATE) add(privatePrefixes.getValue(requireNotNull(sourcePath)))
+        add(spelling)
+    }.joinToString("."))
 }
+
+/** Single-file binding, including the compiler's references to Prelude sources. */
+fun logicDeclarationName(packageName: String?, sourcePath: String?, spelling: String, visibility: Visibility): LName =
+    LogicDeclarationNames(packageName, listOfNotNull(sourcePath)).name(sourcePath, spelling, visibility)
 
 internal fun nominalMethodDeclaration(owner: ClassDecl, method: ClassMethod, universes: List<LevelAst>? = null): FunDecl {
     val function = method.declaration
@@ -173,17 +213,21 @@ fun logicSymbolsByDeclaration(
 ): Map<Program, List<List<LogicSymbol>>> {
     val first = mutableMapOf<LName, LogicSymbol>()
     val assigned = mutableSetOf<LName>()
+    val owners = programs.groupBy { it.packageName }.mapValues { (pkg, files) ->
+        LogicDeclarationNames(pkg, files.mapNotNull { it.sourcePath })
+    }
     return programs.associateWith { program ->
+        val names = owners.getValue(program.packageName)
         program.declarations.map { declaration ->
-            declarationSymbols(program, declaration, scope) { root, symbol ->
+            declarationSymbols(program, declaration, scope, names) { root, symbol ->
                 // Compare the signature seen by a direct call, including an explicit receiver as slot zero.
                 val direct = when {
                     root !is FunDecl -> null
                     symbol.member?.kind == ReceiverMemberKind.EXTENSION_FUNCTION -> {
                         val signature = sourceCallableSignature(root.typeParams, root.params,
                             owner = program.packageName, references = scope.references(program))
-                        logicDeclarationName(program.packageName, program.sourcePath,
-                            "${root.extensionMemberName}\$overload$signature", root.visibility, scope.fileOrdinal(program))
+                        names.name(program.sourcePath,
+                            "${root.extensionMemberName}\$overload$signature", root.visibility)
                     }
                     root.name != symbol.spelling -> symbol.name
                     else -> null
@@ -206,31 +250,34 @@ private fun FunDecl.declarationShape(scope: CallableSignatureScope, program: Pro
 
 fun logicSymbols(
     program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
-): List<LogicSymbol> = declarationSymbols(program, decl, scope) { _, _ -> }
+): List<LogicSymbol> = declarationSymbols(program, decl, scope,
+    LogicDeclarationNames(program.packageName, listOfNotNull(program.sourcePath))) { _, _ -> }
 
 private inline fun declarationSymbols(
-    program: Program, decl: Decl, scope: CallableSignatureScope, register: (Decl, LogicSymbol) -> Unit,
+    program: Program, decl: Decl, scope: CallableSignatureScope, names: LogicDeclarationNames,
+    register: (Decl, LogicSymbol) -> Unit,
 ): List<LogicSymbol> {
     if (decl is MutualInductiveDecl) {
         val recursorVisibility = decl.families.minOf { family ->
             family.constructors.minOfOrNull { it.visibilityIn(family) } ?: family.visibility
         }
         return decl.families.flatMap { family ->
-            val symbols = logicSymbols(program, family, scope, recursorVisibility)
+            val symbols = logicSymbols(program, family, scope, names, recursorVisibility)
             register(family, symbols.first())
             symbols
         }
     }
-    val symbols = logicSymbols(program, decl, scope, null)
+    val symbols = logicSymbols(program, decl, scope, names, null)
     symbols.firstOrNull()?.let { register(decl, it) }
     return symbols
 }
 
 private fun logicSymbols(
-    program: Program, decl: Decl, scope: CallableSignatureScope, groupVisibility: Visibility?,
+    program: Program, decl: Decl, scope: CallableSignatureScope, names: LogicDeclarationNames, groupVisibility: Visibility?,
 ): List<LogicSymbol> {
     val spelling = when (decl) {
         is ProofDecl -> decl.name
+        is RuleGroupDecl -> decl.name
         is AxiomDecl -> decl.name
         is FunDecl -> ordinaryCallableSpelling(program, decl, scope) ?: decl.name
         is TopValDecl -> decl.name
@@ -246,7 +293,7 @@ private fun logicSymbols(
     if (visibility == Visibility.PRIVATE && program.sourcePath == null) {
         throw LogicDiagnostic(decl.span, "private declaration requires a source file identity")
     }
-    val name = logicDeclarationName(program.packageName, program.sourcePath, spelling, visibility, scope.fileOrdinal(program))
+    val name = names.name(program.sourcePath, spelling, visibility)
     return buildList {
         val implicits = when (decl) {
             is ProofDecl -> decl.typeParams.size
@@ -261,9 +308,10 @@ private fun logicSymbols(
             ReceiverMember(it.params.size - 1, kind)
         }
         val operator = (decl as? FunDecl)?.takeIf { FunModifier.OPERATOR in it.modifiers }?.let {
-            SourceOperators.forDeclaration(it.name, it.params.size, it.span, it.operatorSpec)
+            val arity = it.operatorOperandPositions().size
+            SourceOperators.forDeclaration(it.name, arity, it.span, it.operatorSpec)
                 ?: throw LogicDiagnostic(it.operatorSpec?.span ?: it.span,
-                    SourceOperators.unsupportedDeclarationMessage(it.params.size, it.operatorSpec))
+                    SourceOperators.unsupportedDeclarationMessage(arity, it.operatorSpec))
         }
         val parameters = when (decl) {
             is ProofDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
@@ -283,6 +331,7 @@ private fun logicSymbols(
             decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
             parameters, sourceShape = when (decl) {
                 is FunDecl -> decl.declarationShape(scope, program)
+                is FormalInterfaceDecl -> decl.outputPositions().takeIf { it.isNotEmpty() }?.let(DeclarationShape::Outputs)
                 is TypeAliasDecl -> scope.aliasShape(program, decl)?.let(DeclarationShape::Alias)
                 is TopValDecl -> decl.type?.let { scope.valueShape(program, it) }?.let(DeclarationShape::Value)
                 else -> null
@@ -304,12 +353,14 @@ private fun logicSymbols(
                     is UnsupportedFormalMember -> null
                 }
             }
-            for ((field, fieldVisibility) in fields) {
+            for ((index, entry) in fields.withIndex()) {
+                val (field, fieldVisibility) = entry
                 add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
-                    checkedFamilyMemberOf = name))
+                    checkedFamilyMemberOf = name, sourceShape = if (index < decl.parents.size) DeclarationShape.Parent else null))
             }
             add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,
-                parameterNames = decl.typeParams.map { it.name } + fields.map { it.first }))
+                parameterNames = decl.typeParams.map { it.name } + fields.map { it.first },
+                sourceShape = DeclarationShape.Function(scope.dictionaryShape(program, decl))))
             val recursorVisibility = minOf(visibility, fields.minOfOrNull { it.second } ?: visibility)
             add(LogicSymbol("$spelling.rec", name.child("rec"), recursorVisibility))
         }
@@ -332,9 +383,12 @@ private fun logicSymbols(
             }
             for (ctor in decl.constructors) {
                 val suffix = ctor.name.removePrefix("$spelling.")
-                val labels = decl.typeParams.take(parameters).map { it.name } + ctor.typeParams.map { it.name } + ctor.fields.map { it.name }
-                add(LogicSymbol(ctor.name, name.child(suffix), ctor.visibilityIn(decl), parameters + ctor.typeParams.size,
-                    parameterNames = labels))
+                val generics = decl.typeParams.take(parameters) + ctor.typeParams
+                val labels = generics.map { it.name } + ctor.fields.map { it.name }
+                val shape = if (ctor.fields.isEmpty()) null else
+                    DeclarationShape.Function(scope.constructorShape(program, generics, ctor))
+                add(LogicSymbol(ctor.name, name.child(suffix), ctor.visibilityIn(decl), generics.size,
+                    parameterNames = labels, sourceShape = shape))
             }
             val recursorVisibility = groupVisibility ?: minOf(decl.constructors.minOfOrNull { it.visibilityIn(decl) } ?: visibility,
                 record?.fields?.minOfOrNull { it.fieldVisibilityIn(decl) } ?: visibility)

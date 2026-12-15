@@ -37,17 +37,20 @@ data class DecodedCoreTerms(
 /** The core-term section of a module artifact. Installation is a separate operation. */
 class CoreTermCodec(private val limits: CoreTermLimits = CoreTermLimits()) {
     fun encode(roots: List<LymTerm>): ByteArray {
-        val terms = NodeOrder(roots.asSequence(), limits.nodes, LymTerm::forEachChild)
+        val refs = ReferenceBudget(limits.references)
+        val terms = NodeOrder(roots.asSequence(), limits.nodes, refs, LymTerm::forEachChild)
         val levels = NodeOrder(terms.nodes.asSequence().flatMap { term -> when (term) {
             is LymTerm.Sort -> sequenceOf(term.level)
             is LymTerm.Const -> term.levels.asSequence()
             else -> emptySequence()
-        } }, limits.nodes - terms.nodes.size, CoreLevel::forEachChild, CoreLevel::levelKey)
+        } }, limits.nodes - terms.nodes.size, refs, CoreLevel::forEachChild)
+        levels.intern(CoreLevel::levelKey)
+        val levelId = levels::id
+        terms.intern { term, id -> term.termKey(id, levelId) }
         val bytes = BoundedBytes(limits.bytes)
         val output = DataOutputStream(bytes)
-        val refs = ReferenceBudget(limits.references)
-        fun termRef(term: LymTerm) { refs.use(); output.writeInt(terms.id(term)) }
-        fun levelRef(level: CoreLevel) { refs.use(); output.writeInt(levels.id(level)) }
+        fun termRef(term: LymTerm) = output.writeInt(terms.id(term))
+        fun levelRef(level: CoreLevel) = output.writeInt(levels.id(level))
         output.writeInt(FORMAT)
         output.writeInt(levels.nodes.size)
         for (level in levels.nodes) when (level) {
@@ -271,9 +274,29 @@ private fun CoreLevel.levelKey(id: (CoreLevel) -> Int): LevelKey = when (this) {
     is CoreLevel.IMax -> LevelKey(LevelTag.IMAX, id(left), id(right))
 }
 
+// Equality of kernel terms deliberately ignores diagnostics. Preserve every field
+// of the wire syntax, including binder hints and the origin of evaluated bindings.
+private data class TermKey(
+    val tag: TermTag, val first: Int, val second: Int = -1, val third: Int = -1,
+    val name: String? = null, val origin: CoreBindingOrigin? = null,
+)
+private data class ConstKey(val name: LName, val levels: List<Int>)
+private data class ProjectionKey(val structure: LName, val field: String, val target: Int)
+
+private fun LymTerm.termKey(id: (LymTerm) -> Int, levelId: (CoreLevel) -> Int): Any = when (this) {
+    is LymTerm.BVar -> TermKey(TermTag.VAR, index, name = nameHint)
+    is LymTerm.Sort -> TermKey(TermTag.SORT, levelId(level))
+    is LymTerm.Const -> ConstKey(name, levels.map(levelId))
+    is LymTerm.App -> TermKey(TermTag.APP, id(function), id(argument))
+    is LymTerm.Pi -> TermKey(TermTag.PI, id(domain), id(codomain), name = nameHint)
+    is LymTerm.Lam -> TermKey(TermTag.LAMBDA, id(domain), id(body), name = nameHint)
+    is LymTerm.Let -> TermKey(TermTag.LET, id(type), id(value), id(body), nameHint, bindingOrigin)
+    is LymTerm.Literal -> value
+    is LymTerm.Proj -> ProjectionKey(structureName, fieldName, id(target))
+}
+
 private class NodeOrder<N : Any>(
-    roots: Sequence<N>, limit: Int, children: (N, (N) -> Unit) -> Unit,
-    key: ((N, (N) -> Int) -> Any)? = null,
+    roots: Sequence<N>, limit: Int, refs: ReferenceBudget, children: (N, (N) -> Unit) -> Unit,
 ) {
     private val ids = IdentityHashMap<N, Int>()
     val nodes = ArrayList<N>()
@@ -281,27 +304,39 @@ private class NodeOrder<N : Any>(
     init {
         data class Visit<N>(val node: N, val close: Boolean)
         val work = ArrayDeque<Visit<N>>()
-        val interned = HashMap<Any, Int>()
-        val childId = ::id
         for (root in roots) {
+            refs.use()
             work.addLast(Visit(root, false))
             while (work.isNotEmpty()) {
                 val (node, close) = work.removeLast()
                 val known = ids[node]
                 if (close) {
-                    val index = if (key == null) nodes.size else interned.getOrPut(key(node, childId)) { nodes.size }
-                    ids[node] = index
-                    if (index == nodes.size) nodes.add(node)
+                    ids[node] = nodes.size
+                    nodes.add(node)
                 } else if (known == null) {
                     if (ids.size >= limit) throw CoreTermNodeLimitExceeded()
                     ids[node] = -1
                     work.addLast(Visit(node, true))
-                    children(node) { work.addLast(Visit(it, false)) }
+                    children(node) { refs.use(); work.addLast(Visit(it, false)) }
                 } else {
                     format(known >= 0, "cycle in core-term section")
                 }
             }
         }
+    }
+
+    // Both input graphs have already been bounded by identity. Postorder lets us
+    // renumber in place: every child already has its final ID when its parent is read.
+    fun intern(key: (N, (N) -> Int) -> Any) {
+        val interned = HashMap<Any, Int>()
+        val childId = ::id
+        var size = 0
+        for (node in nodes) {
+            val index = interned.getOrPut(key(node, childId)) { size }
+            ids[node] = index
+            if (index == size) nodes[size++] = node
+        }
+        nodes.subList(size, nodes.size).clear()
     }
 
     fun id(node: N): Int = ids.getValue(node)

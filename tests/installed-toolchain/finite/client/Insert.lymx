@@ -1,0 +1,51 @@
+package client
+
+import finite.*
+import fixture.quotient.*
+import lym.core.*
+import lym.logic.*
+
+universe u
+
+public theorem insertedMembers<A: Type u>(equal: Equality<A>, x: A, a: A, s: Finset<A>):
+    Iff<contains(x, insert(equal, a, s)), Or<x == a, contains(x, s)>> by proof {
+    @exact(containsInsert(equal, x, a, s))
+}
+
+public theorem freshSize<A: Type u>(equal: Equality<A>, a: A, s: Finset<A>, fresh: Not<contains(a, s)>):
+    size(insert(equal, a, s)) == Nat.Succ(size(s)) by proof {
+    @exact(sizeInsertFresh(equal, a, s, fresh))
+}
+
+public theorem repeatedSize<A: Type u>(equal: Equality<A>, a: A, s: Finset<A>, found: contains(a, s)):
+    size(insert(equal, a, s)) == size(s) by proof {
+    @exact(sizeInsertPresent(equal, a, s, found))
+}
+
+private theorem reverseInsertions<A: Type u>(equal: Equality<A>, a: A, b: A, s: Finset<A>, x: A):
+    contains(x, insert(equal, a, insert(equal, b, s))) -> contains(x, insert(equal, b, insert(equal, a, s))) by proof {
+    @intro(found)
+    @destruct(containsInsert(equal, x, a, insert(equal, b, s)), And(removeA, intoAB))
+    @destruct(containsInsert(equal, x, b, insert(equal, a, s)), And(removeB, intoBA))
+    @destruct(containsInsert(equal, x, a, s), And(away, intoA))
+    @have(either, Or<x == a, contains(x, insert(equal, b, s))>) { @exact(removeA(found)) }
+    when (either) {
+        case Or.inl(same) => @exact(intoBA(Or.inr(intoA(Or.inl(same)))))
+        case Or.inr(later) => {
+            @destruct(containsInsert(equal, x, b, s), And(split, intoB))
+            @have(next, Or<x == b, contains(x, s)>) { @exact(split(later)) }
+            when (next) {
+                case Or.inl(same) => @exact(intoBA(Or.inl(same)))
+                case Or.inr(rest) => @exact(intoBA(Or.inr(intoA(Or.inr(rest)))))
+            }
+        }
+    }
+}
+
+// This also covers a == b. The two insertions can have different underlying list orders.
+public theorem insertCommutes<A: Type u>(equal: Equality<A>, a: A, b: A, s: Finset<A>):
+    insert(equal, a, insert(equal, b, s)) == insert(equal, b, insert(equal, a, s)) by proof {
+    @apply(finsetExt)
+    @intro(x)
+    @exact(And(reverseInsertions(equal, a, b, s, x), reverseInsertions(equal, b, a, s, x)))
+}

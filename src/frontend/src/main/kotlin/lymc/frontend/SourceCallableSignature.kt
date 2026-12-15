@@ -27,11 +27,6 @@ class CallableSignatureScope(
     private val external: (String) -> Map<String, String> = { emptyMap() },
 ) {
     private val packages = programs.groupBy { it.packageName.orEmpty() }
-    private val ordinals = packages.mapValues { (_, files) -> privateFileOrdinals(files.mapNotNull { it.sourcePath }) }
-
-    internal fun fileOrdinal(program: Program): Int =
-        ordinals[program.packageName.orEmpty()]?.get(program.sourcePath) ?: 0
-
     private val shared = mutableMapOf<String, Set<String>>()
     private val providers = mutableMapOf<String, Map<String, String>>()
     private val files = mutableMapOf<Program, Map<String, String>>()
@@ -67,6 +62,12 @@ class CallableSignatureScope(
 
     internal fun functionShape(file: Program, function: FunDecl): SourceShape.Function =
         function.functionShape(lookup(file, function.typeParams))
+
+    internal fun constructorShape(file: Program, parameters: List<TypeParam>, case: InductiveCaseDecl): SourceShape.Function =
+        ShapeReader(lookup(file, parameters)).function(case.fields, case.returnType, program = false)
+
+    internal fun dictionaryShape(file: Program, declaration: FormalInterfaceDecl): SourceShape.Function =
+        ShapeReader(lookup(file, declaration.typeParams)).dictionary(declaration)
 
     internal fun valueShape(file: Program, type: TypeAst): SourceShape? =
         typeShape(type) { resolveAlias(file, it) }

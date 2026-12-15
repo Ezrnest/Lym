@@ -13,11 +13,23 @@ import lymc.artifact.readCount
 import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
 import lymc.core.LName
-import lymc.installation.TheoremEvidence
+import lymc.core.UncheckedInductiveBlock
+import lymc.installation.EvidenceDeclaration
 
-internal data class ProofInput(val file: Path, val sha256: String)
+internal data class ProofInput(val file: Path, val sha256: String) {
+    fun readBytes(kind: String): ByteArray {
+        if (!Files.isRegularFile(file)) throw LogicInputError("expected a $kind file: $file")
+        val bytes = Files.newInputStream(file).use { it.readNBytes(LogicLibraryCodec.maxBytes + 1) }
+        if (bytes.size > LogicLibraryCodec.maxBytes) throw LogicInputError("$kind attachment exceeds the byte limit")
+        if (ArtifactIdentity.content(bytes).hex != sha256) throw LogicInputError("$kind SHA-256 mismatch for '$file'")
+        return bytes
+    }
+}
 
 internal data class ProofExportReceipt(val target: LName, val publication: String, val sha256: String)
+
+internal fun Map<ArtifactIdentity, ByteArray>.auditLibraries(origin: Path): List<PublishedLogicLibrary> =
+    map { (identity, bytes) -> PublishedLogicLibrary.forProofAudit(origin, identity, bytes) }
 
 /**
  * The receiver pins the entire record, including the original publication identities and
@@ -29,7 +41,7 @@ internal data class ProofAttachment(
     val publication: ArtifactIdentity,
     val interfaces: Map<ArtifactIdentity, ByteArray>,
     val rules: List<String>,
-    val evidence: List<TheoremEvidence>,
+    val evidence: List<EvidenceDeclaration>,
 ) {
     fun encode(): ByteArray {
         val metadata = BoundedBytes(LogicLibraryCodec.maxBytes)
@@ -44,10 +56,12 @@ internal data class ProofAttachment(
             }
             values(rules, ::writeString)
             values(evidence) { item ->
+                values(item.inductives) { block -> values(block.inductives, ::inductive) }
                 name(item.name)
                 values(item.universes, ::writeInt)
-                term(item.proposition)
-                term(item.proof)
+                term(item.type)
+                term(item.value)
+                writeBoolean(item.theorem)
             }
         }
         val terms = CoreTermCodec().encode(writer.roots)
@@ -62,34 +76,23 @@ internal data class ProofAttachment(
     }
 
     companion object {
-        private const val FORMAT = 0x4C595001
+        private const val FORMAT = 0x4C595003
 
-        fun create(
-            selected: CheckedDeclaration, contents: LogicLibraryContents, imports: List<PublishedLogicLibrary>,
-        ): ProofAttachment {
-            if (selected.owner.name !in contents.modules) {
-                throw LogicInputError("export the proof from the defining module of '${selected.name}'")
-            }
-            val evidence = selected.owner.exportTheoremEvidence(selected.name)
-            val archive = LogicLibraryCodec.encode(contents)
-            val publication = ArtifactIdentity.content(archive)
-            val interfaces = buildMap {
-                val hasTactics = contents.modules.values.any { it.surface?.tacticImplementations?.isNotEmpty() == true }
-                put(publication, if (hasTactics) LogicLibraryCodec.encode(contents, includeTactics = false) else archive)
-                for (library in imports) {
-                    put(library.publication, LogicLibraryCodec.encode(library.contents, includeTactics = false))
-                }
-            }
-            return ProofAttachment(selected.name, publication, interfaces, selected.owner.kernelRules.sorted(), evidence)
+        fun create(selected: CheckedDeclaration, published: AuditPublication): ProofAttachment {
+            val surface = published.contents.modules[selected.owner.name]?.surface
+                ?: throw LogicInputError("export the proof from the defining module of '${selected.name}'")
+            val evidence = selected.owner.exportTheoremEvidence(selected.name, surface)
+            val selection = selected.owner.proofInterface(surface, selected.name, evidence)
+            return ProofAttachment(selected.name, published.publication, published.select(selection), selected.owner.kernelRules.sorted(), evidence)
         }
 
-        fun read(input: ProofInput, root: ProofAttachment? = null): ProofAttachment {
-            if (!Files.isRegularFile(input.file)) throw LogicInputError("expected a proof file: ${input.file}")
-            val bytes = Files.newInputStream(input.file).use { it.readNBytes(LogicLibraryCodec.maxBytes + 1) }
-            if (bytes.size > LogicLibraryCodec.maxBytes) throw LogicInputError("proof attachment exceeds the byte limit")
-            if (ArtifactIdentity.content(bytes).hex != input.sha256) {
-                throw LogicInputError("proof SHA-256 mismatch for '${input.file}'")
-            }
+        fun read(input: ProofInput): ProofAttachment = readRecord(input).bind()
+
+        fun readRecord(input: ProofInput): ProofRecord = decodeRecord(input.readBytes("proof"), input.file)
+
+        fun decode(bytes: ByteArray, origin: Path): ProofAttachment = decodeRecord(bytes, origin).bind()
+
+        private fun decodeRecord(bytes: ByteArray, origin: Path): ProofRecord {
             try {
                 val stream = DataInputStream(bytes.inputStream())
                 format(stream.readInt() == FORMAT, "unsupported proof format")
@@ -97,34 +100,58 @@ internal data class ProofAttachment(
                 with(ReplayReader(stream, roots)) {
                     val target = name()
                     val publication = ArtifactIdentity.parse(readRequiredString())
+                    // Keep byte ranges until the proof's declaration roots are known.
+                    // A supplement never supplies an interface for decoding or installation.
                     val materials = values {
                         val identity = ArtifactIdentity.parse(readRequiredString())
                         val size = readCount(available() - Int.SIZE_BYTES)
-                        if (root == null) {
-                            identity to ByteArray(size).also(::readFully)
-                        } else {
-                            // Supplements may only repeat logical bytes already pinned by the root.
-                            val pinned = root.interfaces[identity]
-                            val offset = bytes.size - available()
-                            if (pinned == null || !java.util.Arrays.equals(bytes, offset, offset + size, pinned, 0, pinned.size)) {
-                                throw LogicInputError("mismatched publication ${identity.hex} for '$target'")
-                            }
-                            skipNBytes(size.toLong())
-                            identity to pinned
-                        }
+                        val offset = bytes.size - available()
+                        skipNBytes(size.toLong())
+                        identity to (offset until offset + size)
                     }
-                    val interfaces = materials.toMap()
-                    format(materials.size == interfaces.size && publication in interfaces, "invalid proof publication records")
+                    val ranges = materials.toMap()
+                    format(materials.size == ranges.size && publication in ranges, "invalid proof publication records")
                     val rules = values(::readRequiredString)
-                    val evidence = values { TheoremEvidence(name(), values(::index), term(), term()) }
+                    val evidence = values {
+                        val blocks = values { UncheckedInductiveBlock(values(::inductive)) }
+                        EvidenceDeclaration(name(), values(::index), term(), term(), flag(), blocks)
+                    }
                     format(available() == 0, "trailing proof metadata")
-                    return ProofAttachment(target, publication, interfaces, rules, evidence)
+                    return ProofRecord(target, publication, rules, evidence, bytes, ranges)
                 }
             } catch (failure: IOException) {
-                throw LogicInputError("invalid proof attachment '${input.file}': ${failure.message}")
+                throw LogicInputError("invalid proof attachment '$origin': ${failure.message}")
             } catch (failure: IllegalArgumentException) {
-                throw LogicInputError("invalid proof attachment '${input.file}': ${failure.message}")
+                throw LogicInputError("invalid proof attachment '$origin': ${failure.message}")
             }
         }
+    }
+}
+
+/** Keep a supplement's interfaces as uninterpreted bytes while checking its
+ * certificate. Only the root record supplies bytes to the logical installer. */
+internal class ProofRecord(
+    val target: LName,
+    val publication: ArtifactIdentity,
+    val rules: List<String>,
+    val evidence: List<EvidenceDeclaration>,
+    private val bytes: ByteArray,
+    private val ranges: Map<ArtifactIdentity, IntRange>,
+) {
+    fun bind(expected: Map<ArtifactIdentity, ByteArray>? = null): ProofAttachment {
+        if (expected != null && ranges.keys != expected.keys) {
+            throw LogicInputError("mismatched publication set for '$target'")
+        }
+        val interfaces = ranges.mapValues { (identity, range) ->
+            if (expected == null) bytes.copyOfRange(range.first, range.last + 1)
+            else {
+                val pinned = expected.getValue(identity)
+                if (!java.util.Arrays.equals(bytes, range.first, range.last + 1, pinned, 0, pinned.size)) {
+                    throw LogicInputError("mismatched publication ${identity.hex} for '$target'")
+                }
+                pinned
+            }
+        }
+        return ProofAttachment(target, publication, interfaces, rules, evidence)
     }
 }

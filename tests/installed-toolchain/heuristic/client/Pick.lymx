@@ -1,0 +1,12 @@
+package client
+
+import lym.logic.Exists
+import zero.initial
+import one.successor
+import search.useBoth
+
+public theorem unchanged(n: Nat): n == n by proof { @exact(refl) }
+
+public theorem pick(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+    @useBoth(initial, successor)
+}

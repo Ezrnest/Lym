@@ -11,6 +11,25 @@ val distributionLicense = rootProject.file("LICENSE")
 val previewJvmOptions = listOf("--enable-preview")
 val compilerCommand = "lymc"
 
+// The same mathematical libraries exercise the in-process checker and the installed distributions.
+sourceSets.test {
+    resources.srcDir(rootProject.file("tests/installed-toolchain/polynomial"))
+    resources.srcDir(rootProject.file("tests/installed-toolchain/structures"))
+}
+
+// Most cross-package tests copy fixture sources into fresh, isolated roots.
+// Changes to those files must invalidate a previous in-process test result.
+tasks.test {
+    inputs.files(rootProject.fileTree("examples/program-contracts/user-proofs") {
+        include("**/*.lym", "**/*.lymx")
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree("tests") {
+        include("installed-toolchain/**/*.lymx", "installed-toolchain/worker-evidence/**/*.lym", "fixtures/language/packages/**/*.lymx")
+        include("fixtures/program-contracts/surface/MeasuredPeerReturns.lym")
+        exclude("installed-toolchain/polynomial/**", "installed-toolchain/structures/**")
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 val jvm = sourceSets.create("jvm")
 jvm.compileClasspath += sourceSets.main.get().output
 configurations.named(jvm.implementationConfigurationName) { extendsFrom(configurations.implementation.get()) }

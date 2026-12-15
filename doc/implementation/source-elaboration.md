@@ -20,6 +20,12 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 ## 表达式、调用和控制流
 
+纯程序中的函数引用在逻辑定义中保留原声明和静态实参。例如 `val op = plus` 的定义体仍是 `plus`，依赖展开后头部的策略可以识别该运算。运行时用闭包表示引用。安装器逐个核对函数类型和闭包绑定器，给原引用依次应用新引入的变量，用普通调用或投影规则检查闭包体。更换目标、交换实参或改变绑定类型均会被拒绝。已经求值的分组前缀继续使用带捕获的显式闭包。[程序对应回归](../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)
+
+归纳构造器的泛型前缀由族的统一参数和构造器自己的参数组成。其余字段形成一个参数组。[源码签名](../../src/frontend/src/main/kotlin/lymc/frontend/SourceCallableSignature.kt)在定义处展开字段类型的别名，保留回调的参数分组，和普通函数一起写入公开接口。接口构造器按父角色、方法和定理的字段顺序建立同一组。方法自己的泛型绑定器、定理的命题结构不从接口参数推断。对记录简写 `Box(...)`，待确定实际构造器后再核对实参。裸类型名 `Box` 仍表示类型。[分组回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctionGroupingTest.kt)
+
+[顶层值的分组](../../src/frontend/src/main/kotlin/lymc/elab/TopLevelValueShapes.kt)在导入名称确定后、恢复声明之前解析。显式类型提供分组。没有标注时，在定义文件中用同一套表达式规则处理函数引用、lambda 和泛型调用。前向引用按依赖顺序处理，循环由正常的声明检查诊断。结果同时进入本包符号、导入、再导出和声明读取记录。无参逻辑常量的裸引用取值的分组，不把空形参表写进箭头类型。[跨文件与换库回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ValueGroupingTest.kt)
+
 ### 局部作用域与共享
 
 `LogicScope` 保存局部绑定、别名、事实、上下文候选和递归来源。对应的 `CoreContext` 供 kernel 按 de Bruijn 索引查询类型。`LexicalBindings` 以持久列表保存源码槽位，并用持久映射记录每个名字最后绑定的位置。进入绑定时与已有作用域共享未修改的结构。离开值块时 `leaveValueBlock` 复用外层的名字索引和事实，后续核心项需要的新增槽位以匿名形式保留。分支精化要同步处理依赖被消去值的绑定和证据。
@@ -48,11 +54,19 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 [全函数程序](../../src/frontend/src/main/kotlin/lymc/elab/PureProgramElaboration.kt) 由 `elaboratePureProgram` 生成 `SirFunction` 和核心定义。存在成功后件时，证书中的 `result` 绑定到该函数的实际应用。[`PureLoopElaboration`](../../src/frontend/src/main/kotlin/lymc/elab/PureLoopElaboration.kt) 把支持的局部赋值和 `while` 转换为新的局部版本与受检循环调用。
 
+结构递归和[关系递归](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)共用[参数抽象](../../src/frontend/src/main/kotlin/lymc/elab/RecursiveParameters.kt)。在泛型前缀之后绑定下降参数，将其余形参和前提按原顺序放入返回族。关系在原词法作用域中解析，再检查它是否只依赖固定的泛型参数。关系形式给 `wellFoundedRec` 传入实际索引、`ghost` 见证和步骤函数。自然数度量形式把度量抽象成下降参数的函数，给 [`measureRec`](../../prelude/lym/math/nat/recursion/Measure.lymx) 传入该函数、实际索引和步骤函数。递归和纯循环共用按度量构造可达性见证的 `measureAccessibility`。
+
+[度量输入](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedInputs.kt)从已检查的度量项取得自由的值参数。只有一项时直接传入该值，多项时用 [Pair 组合](../../src/semantics/src/main/kotlin/lymc/sir/EffectValuePacket.kt)。返回族中的类型和度量表达式使用同一组投影。步骤函数给各分量单独的绑定，在其下重建回调类型，因而匹配每一项时都能细化回调和后续实参。把投影与回调实参传给这层函数时，内核检查原类型和投影重建后的类型定义相等。步骤函数中只开放本轮的参数和前提。匹配下降参数时，回调与其他依赖它的形参一起在分支内细化。
+
+回调要求先给索引和下降证据，再给返回族中的其余实参。递归调用在源码位置构造普通函数，先按源码顺序绑定实参和前提，再绑定下降证据，最后按回调的签名调用。只有一个值参数且没有前提时直接使用回调。证据使用实例化后的实际索引检查，程序对应检查和内核分别核验 SIR 与核心定义。见[递归语义](../language-reference/08-effects-purity-termination.md#良基关系)。
+
 [效果程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt) 先由 `prepareEffectSource` 准备参数、前提和结果，再由 `elaborateEffectBody` 构造核心计算与 `SirEffectFunction`。可变局部以独立身份跟踪当前槽位。分支汇合传递外层仍可见的状态，循环区分回边、退出和函数返回。异常路径保留抛出前的更新，清理代码须处理实际到达的出口。安装时根据声明要求核验访问范围、退出、终止和后件证据。支持范围见[效果与终止](../language-reference/08-effects-purity-termination.md)。
+
+对声明关系的单个效果工作体，前端共用全函数的见证检查，在原参数作用域保留关系和可达性见证。[调用点的下降证明](../../src/frontend/src/main/kotlin/lymc/elab/EffectDescent.kt)以实际子参数和入口参数为目标。若入口参数或其字段经过多层构造器匹配，按从外到内的顺序使用匹配等式，将分支中的证明逐层传回原目标。对自然数度量的登记组仍按声明次序决定每条边需要严格下降还是允许相等。
 
 ## 未实现声明
 
-[普通接口](../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt) 至少声明一个方法或规律，当前拒绝父接口列表、默认实现、默认证明及 `context val` 字段。`object` 必须给出具体目标接口类型，按记录构造器的字段顺序核对方法实现和规律证明。缺失、重复或未知成员会产生诊断。引用协议经 `elaborateReferenceProtocol` 单独处理。见[接口与规律](checked-interface-laws.md#方法与规律)。
+[普通接口](../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt) 支持父记录、方法、规律和 `context val` 字段，拒绝默认实现、默认证明及默认字段值。`object` 必须给出具体目标接口类型，按记录构造器的字段顺序核对方法实现和规律证明。缺失、重复或未知成员会产生诊断。引用协议经 `elaborateReferenceProtocol` 单独处理。见[接口与规律](checked-interface-laws.md#方法与规律)。
 
 ## 已检查库前缀
 

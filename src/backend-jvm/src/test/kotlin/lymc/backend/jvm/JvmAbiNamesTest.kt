@@ -24,6 +24,13 @@ class JvmAbiNamesTest {
         assertEquals("when/容器.class", providerNominalClassEntry("when.容器"))
         val source = HexFormat.of().formatHex("/project/model/File.lym".toByteArray())
         assertEquals("model/Cell\$pFile.class", providerNominalClassEntry("model.\$private$source.Cell"))
+        fun privateCell(file: String): String {
+            val id = HexFormat.of().formatHex("model/$file".toByteArray())
+            return providerNominalClassEntry("model.\$private$id.Cell")
+        }
+        val files = listOf("File.lym", "File.lymx", "File.lymx.lym", "File.LYM", "File.LYMX")
+        assertEquals(files.size, files.map(::privateCell).distinct().size)
+        assertTrue(files.all { sharedLibraryClass.matches(privateCell(it)) })
         assertTrue(sharedLibraryClass.matches(providerNominalClassEntry("model.容器'")))
         for (invalid in listOf("api/\$Fns.class", "api/../Cell.class", "/Cell.class", "java/lang/Object.class")) {
             assertFalse(sharedLibraryClass.matches(invalid))
@@ -56,6 +63,22 @@ class JvmAbiNamesTest {
         assertFailsWith<IllegalArgumentException> {
             JvmValueAbi.forSignatures(emptyList(), storedTypes = listOf(template, variant(JvmValueType.Scalar.INT, false))).classes
         }
+    }
+
+    @Test fun nestedGenericFieldsShareCarriersButReadTheirInstantiatedTypes() {
+        fun wrap(name: String, type: JvmValueType, erased: Boolean) = JvmValueType.Variant(name, listOf(
+            JvmVariantConstructor("$name.wrap", listOf(JvmVariantField.Stored(type, erased))),
+        ))
+        fun frame(type: JvmValueType, erased: Boolean = true) = wrap("model.Frame", wrap("model.Piece", type, erased), false)
+        val flags = frame(JvmValueType.Scalar.BOOLEAN)
+        val ints = frame(JvmValueType.Scalar.INT)
+        assertNotEquals(flags.fieldTypes(0), ints.fieldTypes(0))
+        assertEquals(flags.carrierLayout, ints.carrierLayout)
+        assertNotEquals(flags.carrierLayout, frame(JvmValueType.Scalar.BOOLEAN, erased = false).carrierLayout)
+        val abi = JvmValueAbi.forSignatures(emptyList(), storedTypes = listOf(flags, ints))
+        assertEquals("model.Frame", abi.className(flags))
+        assertEquals(abi.className(flags), abi.className(ints))
+        assertEquals(4, abi.classes.size)
     }
 
     @Test fun virtualMethodsEscapeHostConflictsWithoutStealingOtherSpellings() {

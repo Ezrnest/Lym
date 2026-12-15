@@ -1,0 +1,7 @@
+package first
+import lym.core.*
+import basis.flip
+
+public theorem invert(x: Nat, y: Nat, h: x == y): y == x by proof {
+    @exact(flip(x, y, h))
+}

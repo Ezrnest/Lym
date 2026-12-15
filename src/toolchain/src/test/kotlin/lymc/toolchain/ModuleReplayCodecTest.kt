@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -73,6 +74,7 @@ import lymc.sir.SirLoopRefinement
 import lymc.sir.SirNormalEdge
 import lymc.sir.SirPartialLoopSignature
 import lymc.sir.SirPreservedLocal
+import lymc.sir.SirSourcePoint
 import lymc.sir.SirStateProjection
 import lymc.sir.SirValue
 import org.junit.jupiter.api.io.TempDir
@@ -187,6 +189,8 @@ class ModuleReplayCodecTest {
         assertFailsWith<IOException> { read(revision) }
         val restored = decoded.module.steps
         assertEquals(steps, restored)
+        assertContentEquals(ModuleReplayCodec.encode(steps), ModuleReplayCodec.encode(restored))
+        assertContentEquals(ModuleReplayCodec.encodeBundled(steps), ModuleReplayCodec.encodeBundled(restored))
         val values = restored.map { assertIs<LymTerm.Lam>(assertIs<DeclarationCandidate.Definition>(it.candidate).declaration.value) }
         assertSame(values.first(), values[1])
         assertEquals(listOf("x", "x", "y"), values.map { it.nameHint })
@@ -371,6 +375,27 @@ class ModuleReplayCodecTest {
             assertTrue(telescope.observationPositionsForRequirement(0).isEmpty())
             assertEquals(setOf(0, 1, 2), telescope.observationPositionsForRequirement(1))
         }
+    }
+
+    @Test fun onlyLocalReplayRetainsSourcePathsOfProgramSpansAndIndexUses() {
+        val name = LName("fixture.select")
+        val nat = LymTerm.Const(CorePrelude.NAT)
+        val location = "sources/fixture/Select.lym"
+        val span = spanOf("index", 1, 4, location)
+        val point = SirSourcePoint(location, 1, 2)
+        val sir = SirFunction(name, emptyList(), listOf(nat), nat, SirValue.IndexUse(0, "index", point), 0)
+        val declaration = UncheckedDeclaration(name, LymTerm.Pi(nat, nat), LymTerm.Lam(nat, bound(0)))
+        val candidate = DeclarationCandidate.Program(declaration, sir, null, span, false, false, null, null)
+        val steps = listOf(ModuleReplayStep(0, 0, candidate))
+        fun restored(bytes: ByteArray) = assertIs<DeclarationCandidate.Program>(
+            DataInputStream(bytes.inputStream()).use(ModuleReplayCodec::decode).single().candidate)
+        val local = restored(ModuleReplayCodec.encodeLocal(steps))
+        assertEquals(span, local.postconditionSpan)
+        assertEquals(point, assertIs<SirValue.IndexUse>(local.sir.returned).point)
+        val worker = restored(ModuleReplayCodec.encodeWorker(steps))
+        assertNull(worker.postconditionSpan.sourcePath)
+        assertEquals(span.start.offset, worker.postconditionSpan.start.offset)
+        assertEquals(point.copy(path = null), assertIs<SirValue.IndexUse>(worker.sir.returned).point)
     }
 
     @Test fun preservesPureGhostSlotsInReplayAndThePublicSignature() {

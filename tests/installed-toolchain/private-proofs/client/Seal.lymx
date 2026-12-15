@@ -1,0 +1,14 @@
+package client
+
+import lym.core.*
+import laws.returned
+
+universe u
+
+public theorem used(x: Nat, y: Nat, back: y == x): Nat.Succ(x) == Nat.Succ(y) by proof {
+    @exact(returned<Nat, Nat>(Nat.Succ, x, y, back))
+}
+
+public theorem higher(A: Type u, B: Type u, back: B == A): List<A> == List<B> by proof {
+    @exact(returned<Type u, Type u>({ X: Type u -> List<X> }, A, B, back))
+}

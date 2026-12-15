@@ -32,17 +32,19 @@ fun main(): Bool = selected
 
 ### 规则组
 
-`rulegroup` 的语法把一组定理按声明顺序命名，供证明搜索引用。**当前工具链只解析这一声明，尚不能在 `@solve` 中展开规则组。** 可用的写法是直接列出定理名，如 `@solve(laws.lookupEmpty, laws.lookupInsertOther)`。 [应用规则与搜索](11-proof-language.md#应用规则与搜索)
-
-以下语法片段假定 `collections.laws` 导出两个定理。
+`rulegroup` 把一个或多个已检查的定理按声明顺序命名。默认可见性为 `internal`。成员按声明所在文件的名字解析规则绑定，成员的可见范围须覆盖整组。普通函数、公理、另一规则组和重复定理都不能作为成员。两个别名指向同一定理时也算重复。
 
 ```lym
-import collections.laws as laws
+package laws
+universe u
 
-public rulegroup lookupRules { laws.lookupEmpty, laws.lookupInsertOther }
+public theorem same<A: Type u>(x: A): x == x by proof { @exact(refl) }
+public rulegroup generic { same }
+
+public theorem use(n: Nat): n == n by proof { @solve(generic) }
 ```
 
-成员的可见性、导入、重导出和失效规则见[规则组设计](../roadmap/v0.1.1/proof-automation.md#3-让规则与策略可在库中扩展)。
+导入 `laws.generic as chosen` 后可以写 `@solve(chosen)`。如果各成员都是等式或逻辑等价规则，也可用 `@simpOnly(chosen)`。组保留成员的原声明身份，别名和公开重导出不会重新绑定成员。只导入组时，调用者无法直接通过 `same` 引用成员。规则组没有逻辑类型或展开方程。用法见[应用规则与搜索](11-proof-language.md#应用规则与搜索)及[策略参数](11-proof-language.md#115-自定义-tactic)。
 
 ### 策略声明
 
@@ -92,11 +94,19 @@ inductive class Vec<A: Type, n: Nat>: Type {
 
 独立无索引归纳族可以通过 `Family.nestedRec` 消去形如 `List<Tree<A>>` 的递归字段。递归出现须保持原族的层级和统一参数。容器本身须是可大消去的独立无索引归纳族，只接受一个统一参数，并且恰有空构造器和由一个元素加剩余容器组成的非空构造器。内核读取实际容器的身份和构造器次序。
 
-对 `Tree<A>` 的调用依次提供树的动机、孩子列表的动机、树构造器分支、空列表分支、非空列表分支和待消去的树。树的节点分支取得整个孩子列表的归纳结果。非空列表分支依次取得当前孩子、该孩子的归纳结果、剩余列表及剩余列表的归纳结果。消去器沿用普通消去器的可见性，用于证明与 ghost 定义。证明块中的 `@induct` 可以从当前目标和带类型的假设生成这份调用。 [列表形嵌套归纳](11-proof-language.md#列表形嵌套归纳)
+对 `Tree<A>` 的调用依次提供树的动机、孩子列表的动机、树构造器分支、空列表分支、非空列表分支和待消去的树。树的节点分支取得整个孩子列表的归纳结果。非空列表分支依次取得当前孩子、该孩子的归纳结果、剩余列表及剩余列表的归纳结果。嵌套消去器用于证明与 `ghost` 定义。只有族自身的普通消去器和实际遍历的每个容器消去器均公开，才会导出 `Family.nestedRec`。容器隐藏一个构造器时，外层族仍可公开普通消去器。完整应用中的动机与分支参数可以沿用受检消去器给出的类型，直接写容器名仍需相应的导入。证明块中的 `@induct` 可以从当前目标和带类型的假设生成这份调用。 [列表形嵌套归纳](11-proof-language.md#列表形嵌套归纳)
 
 ## 13.6 匹配与结构递归
 
 值和证明中的 `when` 以及归纳证明中的 `@induct` 共用消去和转换规则。固定、复合或依赖索引需要实际等式，必要时通过 `eqElim` 生成依赖转换。无法解出约束不构成删除分支的理由。
+
+在互归纳组中，`when` 只覆盖当前族。匹配前须能使用该族的消去器。匹配跨族字段时，再根据字段所属的族检查内层分支。[路径示例](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)中，`Right.back(k, Left.zero())` 先选择右族的构造器，再检查左族字段。证明 `Left<0>` 的对象等于 `Left.zero` 只需这一支，`Right<false>` 可以空匹配。
+
+效果分支可匹配允许大消去的数据族，包括带直接自递归和跨族字段的类型。[有状态路径](../../tests/installed-toolchain/worker-evidence/mutual-match/nested/Follow.lym)先求值一次 `inspect(m, r)`，再依次按 `Route`、`Link` 和内层 `Route` 选择分支。字段中的另一族可以带索引。效果匹配当前不接收带高阶递归字段的构造器或显式 `motive`。
+
+[带索引的消息](../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym)用 `Message<Nat, true, Label.at(n)>` 作为效果匹配的主体。各分支共用同一个外层返回类型。可以写全分支，也可省略能从索引前提推出矛盾的构造器。当前至少要写出一个分支。字段按构造器自己的类型进入分支，外层 `n` 保持原值。此处不能用整体别名取得原主体与所选构造器的等式。[队列](../../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym)同时用就绪标记和状态排除三个构造器。验证不了矛盾时仍需给出相应分支。纯值与证明的索引匹配见[返回族](07-expressions-statements.md#74-when-表达式)。
+
+生成的核心项仍调用整组消去器。其他族采用常值命题 `(P: Prop) -> P -> P` 和它的恒等证明，相应的递归结果不进入用户分支。整组的消去层级限制仍然有效。需要跨族归纳假设时使用 [`@induct`](11-proof-language.md#归纳分支的视图)。
 
 ### 13.6.1 嵌套构造子模式
 
@@ -148,6 +158,8 @@ fun resolveConfig(value: Result<Option<Nat>, Bool>, fallback: Nat): Result<Nat, 
 
 结构下降只认可真实构造器递归字段及其不可变别名。嵌套模式保留已有递归资格，但任意内层绑定不会自动取得下降资格。变化参数、索引和每次调用前提重新检查；`@induct` 的归纳假设仍对应消去器的递归字段。
 
+在逻辑定义中，递归字段可以是返回本族的函数。例如 `below: (y: A, r(y, x)) -> AccessibilityTree<A, r, y>` 允许对 `below(y, edge)` 做结构递归。必须传齐字段自身的实参。消去器提供的归纳假设先接收同一组 `y, edge`，再接收递归调用的其余形参和前提。[可达性树的递归](../../tests/installed-toolchain/recursion/edges/Descend.lymx)沿真实子树计算。相同类型的外部函数、包在另一个函数调用中的子树、重新构造的树都没有这项下降资格。当前这种高阶字段下降限于逻辑位置。
+
 `@induct` 分支的 `with` 名字按消去器的递归字段顺序绑定归纳假设，字段模式写 `_` 也可以显式命名对应假设。`_` 自身不引入源码变量或归纳假设名字；少写的 `with` 名字不能按可见数据字段重新排序。例如两个递归字段中第一个写 `_` 时，`with leftIH, rightIH` 的第二个名字仍对应第二个递归字段，不能用第一个名字代替它。
 
 函数可用显式 `Nat` 度量证明非结构调用的下降。互递归、高阶字段递归和一般良基递归按各自的终止性规则检查。匹配对象每次激活求值一次，只有选中的分支体执行。 [终止性](08-effects-purity-termination.md)
@@ -162,7 +174,7 @@ theorem same<A: Type>(x: A): x == x by proof { @exact(refl) }
 
 ## 13.8 Context 参数与 Lexical Context
 
-`context` 允许调用者省略可由词法作用域唯一确定的参数。搜索不会遍历全局实例。
+`context` 允许调用者省略可由词法作用域唯一确定的参数。搜索不会遍历全局实例。[`lymc check --context-trace`](../implementation/project-cli.md#查看词法实例查找) 可显示每次查找经过的词法层、父路径与规则前提。
 
 ### 13.8.1 Context 参数
 
@@ -173,9 +185,9 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
     SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat> = ops
 ```
 
-`context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。参数所需的类型先根据接收者、已写实参和适用的结果约束求解。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
+`context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。先根据接收者、已写实参和适用的结果约束求解查找输入。没有标记[输出参数](#接口的输出参数)的接口以全部参数为输入。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
 
-对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑经受检类的父视图转换可取得所需类型的对象引用。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
+对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑沿接口父记录投影或受检类的父视图转换取得的值，最后考虑本层显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
 
 ### 13.8.2 Formal interface 与 formal object
 
@@ -185,22 +197,54 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 接口方法须为无默认体的纯全函数签名。`context val` 字段声明普通值的类型，不带默认值。后续字段和规律可通过字段名引用该值，也可在需要同类型的 `context` 实参时按词法规则选用它。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
 
-普通接口可在冒号后指定一个已检查的记录类型作为父记录。例如，`Monoid<A>` 通过 `parent.op` 使用 `Semigroup<A>` 的运算，单位元及其左右单位律由 `Monoid<A>` 声明。
+普通接口可在冒号后指定一个或多个已检查的记录类型作为父记录。例如，`Monoid<A>` 通过 `parent.op` 使用 `Semigroup<A>` 的运算，单位元及其左右单位律由 `Monoid<A>` 声明。
 
 ```lym source=../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx
-public interface Semigroup<A: Type> {
+universe u
+
+public interface Semigroup<A: Type u> {
     fun op(left: A, right: A): A
     theorem associativity(a: A, b: A, c: A): op(op(a, b), c) == op(a, op(b, c))
 }
 
-public interface Monoid<A: Type>: Semigroup<A> {
+public interface Monoid<A: Type u>: Semigroup<A> {
     context val identity: A
     theorem leftUnit(value: A): parent.op(identity, value) == value
     theorem rightUnit(value: A): parent.op(value, identity) == value
 }
 ```
 
-父记录对应第一个字段 `context val parent`。`.parent` 读取构造时传入的记录，可以访问它的运算和规律，也可将它显式传给其他函数及 `withContext`。
+单个未命名的父记录对应第一个字段 `context val parent`。`.parent` 读取构造时传入的记录，可以访问它的运算和规律，也可将它显式传给其他函数及 `withContext`。
+
+多个父记录逐个用 `as` 指定角色名。父记录按声明顺序占据开头的字段，后面的类型和规律可以引用前面的角色。若只指定一个父记录，也可用 `as` 给它命名。角色名与其他字段名不得重复。每个字段使用实际传入的值，两个角色的类型相同并不要求它们取值相同。
+
+[环的声明](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)把取负运算及逆元律放在第二个父记录中。类型参数 `base` 指定这些规律使用哪个幺半群。
+
+```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
+public interface Inverses<A: Type u, base: Monoid<A>> {
+    fun neg(x: A): A
+    theorem leftInverse(x: A): base.op(neg(x), x) == base.identity
+    theorem rightInverse(x: A): base.op(x, neg(x)) == base.identity
+}
+```
+
+```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
+public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.parent> as additive {}
+```
+
+构造 `Ring.mk<A>(s, inverseLaws(g))` 时，`g.parent` 必须和 `s.parent` 定义相等。若还须借助一条命题等式，调用方需要先显式搬运相应证据。两个角色各自存储完整字典时，编译器不会按同名字段推断共享关系。 [客户示例](../../tests/installed-toolchain/polynomial/client/Ring.lymx)
+
+查找省略的 `context` 参数时，可以沿可见的父角色连续投影。下例从 `r` 取得 `r.semiring.parent`。半环另有一个同型的普通字段 `multiplication`，它不会自动参与。需要乘法时可直接写 `withUnit(r.semiring.multiplication, x)`。
+
+```lym source=../../tests/installed-toolchain/polynomial/client/Ring.lymx
+public fun inherited<A: Type u>(r: Ring<A>, x: A): A #transparent =
+    withContext(r) { withUnit(x) }
+
+public theorem inheritedParent<A: Type u>(r: Ring<A>, x: A):
+    inherited(r, x) == withUnit(asAddGroup(r).parent, x) by proof { @exact(refl) }
+```
+
+每一步都使用实际接收者，其类型可以依赖同一接收者的早先字段。普通字段即使取名 `parent` 也不产生父角色。同一层的所有父路径同级，较短的路径没有优先权。结果定义相等时合并，冲突时诊断列出来源及路径。[跨包回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)
 
 `object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明，已经初始化的 `context val` 也为后续成员提供词法候选。`.mk` 按同一字段顺序构造字典。
 
@@ -222,11 +266,60 @@ public interface Monoid<A: Type>: Semigroup<A> {
 
 ### 13.8.5 字典实参的解析
 
-接口值可以显式传给 `context` 形参，也可以从调用点的词法上下文取得。省略一组 `context` 实参时，从调用的接收者、已写实参和预期类型确定所需接口，并按[词法查找规则](#1381-context-参数)选择候选。所需类型无法推断、缺少候选或存在歧义时须显式给出相应实参。`withContext(instance …)` 不参与字典合成。 [隐式参数与受控转换](16-elaboration.md#1621-隐式参数与受控转换)
+接口值可以显式传给 `context` 形参，也可以从调用点的词法上下文取得。省略一组 `context` 实参时，从调用的接收者、已写实参和预期类型确定所需接口，并按[词法查找规则](#1381-context-参数)选择候选。所需类型无法推断、缺少候选或存在歧义时须显式给出相应实参。显式实参跳过查找。
+
+#### 接口的输出参数
+
+普通接口的参数可以写 `out`。以 `Reader<C, A>` 为例，给出容器类型 `C` 即可查找，选中的字典决定取值类型 `A`。
+
+```lym
+universe u, v
+public interface Reader<C: Type u, out A: Type v> { fun read(x: C): A }
+public fun fetch<C: Type u, A: Type v>(x: C, context reader: Reader<C, A>): A #transparent = reader.read(x)
+public fun counts(): Reader<Nat, Nat> #transparent = Reader.mk<Nat, Nat>({ x: Nat -> Nat.Succ(x) })
+public fun run(x: Nat): Nat #transparent {
+    val y = withContext(num = counts()) { fetch(x = x) }
+    return y
+}
+```
+
+此处 `x` 确定输入为 `Nat`。即使局部变量 `y` 没有类型标注，编译器也能从 `num` 推断出 `A = Nat`。如果同层还有一个 `Reader<Nat, Bool>`，则两个直接候选冲突。即使写成 `fetch<Nat, Nat>(x)` 或用返回类型要求 `Nat`，也须显式选择，例如 `fetch(x, num)`。内层只有 `Reader<Nat, Bool>` 时，输出与 `Nat` 冲突会在调用处报错。
+
+输出可以有多个，也可以是值索引。输入的类型不能依赖先前的输出。只用于输出参数类型的层级随输出确定。直接值、父投影和构造函数遵守同样的输入限制。确定候选后，用其完整类型推断后续实参、上下文与结果，核对已有约束。若连输入也不能确定，即使作用域内只有一个字典也须补足信息。 [跨包与索引示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/OutputParameterTest.kt)
+
+#### 实例构造函数
+
+`withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，其输入位置须包含所有泛型参数。匹配时先从所需记录的输入推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
+
+例如，下列[半环与加法群的投影函数](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)都能提供所需的加法幺半群。
+
+```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
+public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
+public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.parent
+```
+
+[构造规则回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)把 `r` 保存在普通字段里，在同一层显式启用 `unwrap`、`ringSemiring`、`ringGroup`、`semiringAddition` 和 `groupAddition`。从 `unwrap` 的结果构造的两条加法路径定义相等，可以合并。若将 `groupAddition` 改为 `semiringProduct`，则报出两条不同路径。同层直接提供的值优先于规则，内层可用的规则优先于外层直接值。只有缺少匹配结果或前提时，才继续尝试其他规则或外层。
+
+如果一个前提有多个定义不等的等优候选，且后续前提依赖这个值，查找在此报告歧义。不能用某个候选试探后续前提，再据此改选外层字典。例见[子群与同态](../roadmap/v0.1.1/math-library.md#子群同态与转换)。
+
+一次省略实参的查找最多同时保留 32 个目标。每条父投影路径最长为 32 步，每步投影及每次试探结果记录族相符的规则各占一次额度，合计至多 256 次。重复活动目标按类型定义相等判定。循环和超出额度均中止查找。离开块后恢复原有规则。单独为命题条件选择 `Decidable` 仍按原有判定规则处理。 [隐式参数与受控转换](16-elaboration.md#1621-隐式参数与受控转换)
 
 ## 13.9 Operator
 
 [`operator` 声明](05-declarations.md#运算符声明)将符号关联到可调用的定义。解析时先依照[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)确定操作数的分组。定型时再根据参数类型、词法上下文和可见性选择定义。仅靠返回类型不能区分重载。没有适用候选或存在歧义时，调用被拒绝。
+
+### 运算符的上下文参数
+
+运算符调用遵循[位置调用](#1381-context-参数)的规则。若值形参数量恰好等于操作数数量，每个操作数都显式传入。否则，省略所有 `context` 形参后必须恰好剩下前缀的一个或中缀的两个操作数。下面的 `x + y` 按两边的类型查找字典，再由字典确定结果类型和层级。需要显式选择时可写 `applyAdd(op, x, y)`。
+
+```lym
+universe u, v, w
+public interface Add<A: Type u, B: Type v, out R: Type w> { fun plus(x: A, y: B): R }
+public operator("+", infixl) fun applyAdd<A: Type u, B: Type v, R: Type w>(
+    context op: Add<A, B, R>, x: A, y: B): R #transparent = op.plus(x, y)
+```
+
+[跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextOperatorTest.kt)还覆盖了接口定律中的运算符、缺失和歧义诊断。比较运算的后件按显式操作数的位置检查，不能用省略的上下文值代替左边或右边。
 
 ### 比较运算符的反射证明
 

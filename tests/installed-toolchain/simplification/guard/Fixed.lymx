@@ -1,0 +1,14 @@
+package guard
+
+import lym.core.*
+
+universe u
+
+public fun apply<A: Type u>(f: A -> A, x: A): A #transparent = f(f(x))
+
+public theorem fixed<A: Type u>(f: A -> A, x: A, premise: f(x) == x): apply(f, x) == x by proof {
+    @rewrite(premise)
+    @exact(premise)
+}
+
+public rulegroup atFixedPoints { fixed }

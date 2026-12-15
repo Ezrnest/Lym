@@ -3,11 +3,32 @@ package lymc.elab
 import lymc.core.*
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.Expr
+import lymc.frontend.ast.UniverseParam
 
 internal class LogicUnsolved(span: SourceSpan, detail: String) : LogicDiagnostic(span, detail)
 
+/** Leave arguments in application order, even when the head is a binder or a lambda. */
+internal fun applicationSpine(term: LymTerm): Pair<LymTerm, List<LymTerm>> {
+    val arguments = ArrayList<LymTerm>()
+    var head = term
+    while (head is LymTerm.App) {
+        arguments.add(head.argument)
+        head = head.function
+    }
+    return head to arguments.asReversed()
+}
+
+internal fun familyApplication(type: LymTerm): Pair<LymTerm.Const?, List<LymTerm>> {
+    val (head, arguments) = applicationSpine(type)
+    return (head as? LymTerm.Const) to arguments
+}
+
 /** A missing source argument has no builder. Only solved core terms are passed to kernel queries. */
-internal data class LogicArgument(val span: SourceSpan, val source: Expr?, val build: ((LymTerm?) -> LymTerm)?) {
+internal data class LogicArgument(
+    val span: SourceSpan, val source: Expr?, val build: ((LymTerm?) -> LymTerm)?,
+    val contextHint: ((LymTerm, TelescopeInference, Int) -> LymTerm?)?,
+) {
+    constructor(span: SourceSpan, source: Expr?, build: ((LymTerm?) -> LymTerm)?) : this(span, source, build, null)
     constructor(span: SourceSpan, build: ((LymTerm?) -> LymTerm)?) : this(span, null, build)
 }
 
@@ -96,11 +117,13 @@ internal fun bindNamedArguments(
 
 internal class LogicApplication(
     private val kernel: CoreTypeQueries,
+    private val callerUniverses: List<UniverseParam>,
     context: CoreContext,
     private val declaration: LDeclaration,
     explicitLevels: List<CoreLevel>?,
     private val arguments: List<LogicArgument>,
     private val where: SourceSpan,
+    private val fieldConflict: RecordFieldConflict? = null,
 ) {
     private var context = context
     private val inference = TelescopeInference(arguments.size, declaration.universeParameters, environment = kernel.environment) {
@@ -141,15 +164,22 @@ internal class LogicApplication(
     fun resolvePrefix(
         expected: LymTerm?, replyContext: (() -> CoreContext)? = null,
         ordered: Map<Int, (LymTerm?) -> LymTerm?> = emptyMap(),
-        deferredProofs: Int = 0,
+        deferredBinders: Int = 0,
         evaluationOrder: List<Int>? = null,
+        resultInputs: ContextGoal.Inputs? = null,
     ): ResolvedApplication {
+        if (resultInputs != null) {
+            check(expected == null && domains.size == arguments.size)
+            var returned = result
+            repeat(deferredBinders) { returned = (returned as LymTerm.Pi).codomain }
+            resultInputs.constrain(inference, checkNotNull(returned.withoutInnerBinders(deferredBinders)), domains.size)
+        }
         if (expected != null && domains.size == arguments.size) {
             var returned = result
-            repeat(deferredProofs) { returned = (returned as LymTerm.Pi).codomain }
-            val independent = returned.withoutInnerBinders(deferredProofs)
+            repeat(deferredBinders) { returned = (returned as LymTerm.Pi).codomain }
+            val independent = returned.withoutInnerBinders(deferredBinders)
             if (independent != null) constrainType(independent, expected, domains.size, LevelRelation.AT_MOST)
-            else inference.match(returned, expected.weaken(deferredProofs), domains.size, depth = deferredProofs, sort = LevelRelation.AT_MOST)
+            else inference.match(returned, expected.weaken(deferredBinders), domains.size, depth = deferredBinders, sort = LevelRelation.AT_MOST)
         }
         // Named operands execute in source order while their terms retain declaration positions.
         val pending = evaluationOrder?.toMutableSet()?.apply { addAll(domains.indices) } ?: domains.indices.toMutableSet()
@@ -163,11 +193,17 @@ internal class LogicApplication(
                 val i = it.next()
                 val arg = arguments[i]
                 try {
+                    // A context can determine generic arguments needed by an earlier operand.
+                    // Collect only its type here. Evaluation still follows the written order.
+                    val hint = if (arg.contextHint != null && domain(i) == null) {
+                        arg.contextHint.invoke(kernel.whnf(declarationScopes[i], domains[i]), inference, i)
+                            ?.also { constrainType(domains[i], it, i) }
+                    } else null
                     if (waitingForOperand) {
                         ordered[i]?.invoke(domain(i))?.let { constrainType(domains[i], it, i) }
                         continue
                     }
-                    val term = arg.build?.invoke(domain(i, hint = true)) ?: terms[i] ?: continue
+                    val term = arg.build?.invoke(domain(i, hint = true) ?: hint) ?: terms[i] ?: continue
                     val extended = replyContext?.invoke()
                     if (extended != null && extended !== context) {
                         val added = extended.size - context.size
@@ -179,7 +215,7 @@ internal class LogicApplication(
                     constrainType(domains[i], actual, i)
                     // This domain is fixed once its preceding arguments and universe levels are solved.
                     domain(i)?.let { type ->
-                        kernel.checkTerm(context, term, type)
+                        checkOperand(i, term, type)
                         checked[i] = true
                     }
                     terms[i] = term
@@ -200,22 +236,32 @@ internal class LogicApplication(
         }
         inference.inferArgumentSorts()
         val universes = declaration.universeParameters.map {
-            levels[it] ?: throw LogicUnsolved(where, inference.unresolvedUniverse(declaration.name.sourceDeclarationSpelling()))
+            levels[it] ?: throw LogicUnsolved(where, inference.unresolvedUniverse(declaration.name.sourceDeclarationSpelling(),
+                { id -> callerUniverses.getOrNull(id)?.name ?: "u$id" }, ::describeArgument))
         }
         val supplied = domains.indices.map { i ->
             val value = checkNotNull(terms[i])
             if (!checked[i]) {
                 val type = checkNotNull(domain(i))
-                try {
-                    kernel.checkTerm(context, value, type)
-                } catch (e: CoreKernelException) {
-                    throw LogicDiagnostic(arguments[i].span, e.message ?: "argument does not have the required type")
-                }
+                checkOperand(i, value, type)
             }
             value
         }
         return ResolvedApplication(LymTerm.Const(declaration.name, universes), supplied)
     }
+
+    private fun describeArgument(position: Int): String {
+        var type = declaration.type
+        repeat(position) { type = (type as LymTerm.Pi).codomain }
+        val name = (type as LymTerm.Pi).nameHint?.takeIf { it != "_" }?.let { " '$it'" }.orEmpty()
+        val start = arguments[position].span.start
+        return "argument ${position + 1}$name at ${start.line}:${start.column}"
+    }
+
+    private fun checkOperand(position: Int, term: LymTerm, type: LymTerm) =
+        kernel.checkArgument(context, term, type, arguments[position].span) {
+            fieldConflict?.describe(context, declaration, position, type, kernel.infer(context, term))
+        }
 
     private fun constrainType(
         formal: LymTerm, actual: LymTerm, arity: Int, sort: LevelRelation = LevelRelation.AT_LEAST,
@@ -252,6 +298,17 @@ internal class LogicApplication(
 
 }
 
+internal inline fun CoreTypeQueries.checkArgument(
+    context: CoreContext, term: LymTerm, type: LymTerm, span: SourceSpan, detail: () -> String? = { null },
+) {
+    try {
+        checkTerm(context, term, type)
+    } catch (e: CoreKernelException) {
+        if (e.missingDeclaration != null) throw e
+        throw LogicDiagnostic(span, detail() ?: e.message ?: "argument does not have the required type").also { it.initCause(e) }
+    }
+}
+
 /** Local functions (and dependent results which reduce to functions) have ordinary Pi binders. */
 internal fun applyChecked(kernel: CoreTypeQueries, context: CoreContext, head: LymTerm, args: List<LogicArgument>): LymTerm {
     var term = head
@@ -259,11 +316,7 @@ internal fun applyChecked(kernel: CoreTypeQueries, context: CoreContext, head: L
         val pi = kernel.whnf(context, kernel.infer(context, term)) as? LymTerm.Pi
             ?: throw LogicDiagnostic(argument.span, "logical application requires a function")
         val value = argument.build?.invoke(pi.domain) ?: throw LogicUnsolved(argument.span, "unresolved logical argument")
-        try {
-            kernel.checkTerm(context, value, pi.domain)
-        } catch (e: CoreKernelException) {
-            throw LogicDiagnostic(argument.span, e.message ?: "argument does not have the required type")
-        }
+        kernel.checkArgument(context, value, pi.domain, argument.span)
         term = LymTerm.App(term, value)
     }
     return term

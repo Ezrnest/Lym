@@ -12,8 +12,8 @@ import lymc.frontend.ast.FunDecl
 
 /** Capture expected declaration identities before a test deletes or replaces the provider source. */
 internal fun Path.functionNames(source: String = Files.readString(this)): (String) -> LName {
-    // Module discovery resolves symlinks before deriving file-private identities.
-    // canonicalPath also works for an absent fixture whose text was supplied.
+    // ModuleSources resolves symlinks before deriving private names. Some tests prepare
+    // the expected identity before writing the file, so resolve its existing ancestors too.
     val program = parseLogic(SourceFile(toFile().canonicalPath, source))
     val scope = CallableSignatureScope(listOf(program))
     val names = program.declarations.filterIsInstance<FunDecl>().groupBy(

@@ -8,9 +8,9 @@ universe u
 // Registered fields have resolved keys. Enclosing body projections do not
 // participate in this certificate.
 public inductive class SeparatedObjectFieldLayout<actual: ObjectDescription.{u, u}>(
-    apart: (readView: ObjectDescription.{u, u}) -> (reader: RegisteredObjectField<actual, readView>) ->
-        (writeView: ObjectDescription.{u, u}) -> (writer: RegisteredObjectField<actual, writeView>) ->
-        Not<reader.index == writer.index> ->
+    apart: (readView: ObjectDescription.{u, u}, reader: RegisteredObjectField<actual, readView>,
+        writeView: ObjectDescription.{u, u}, writer: RegisteredObjectField<actual, writeView>,
+        Not<reader.index == writer.index>) ->
         storeLensPreserves(registeredObjectFieldLens(reader), registeredObjectFieldLens(writer))
 ): Prop
 

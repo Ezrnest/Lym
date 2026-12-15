@@ -1,0 +1,75 @@
+package client
+
+import lym.core.*
+import lym.math.nat.*
+import algebra.*
+
+universe u
+
+public theorem shared<A: Type u>(r: Ring<A>):
+    asSemiring(r).parent == asAddGroup(r).parent by proof { @exact(refl) }
+
+public fun inherited<A: Type u>(r: Ring<A>, x: A): A #transparent =
+    withContext(r) { withUnit(x) }
+
+public theorem inheritedParent<A: Type u>(r: Ring<A>, x: A):
+    inherited(r, x) == withUnit(asAddGroup(r).parent, x) by proof { @exact(refl) }
+
+public theorem reuse<A: Type u>(r: Ring<A>, x: A):
+    withUnit(asSemiring(r).parent, x) == x by proof {
+    @exact(unitLaw(asAddGroup(r).parent, x))
+}
+
+public fun addZero<A: Type u>(r: Ring<A>, x: A): A #transparent {
+    val add = combine(asSemiring(r).parent)
+    return add(x, r.semiring.parent.identity)
+}
+
+public theorem addZeroLaw<A: Type u>(r: Ring<A>, x: A): addZero(r, x) == x by proof {
+    @exact(asAddGroup(r).parent.rightUnit(x))
+}
+
+public theorem multiplyInverse<A: Type u>(r: Ring<A>, x: A, y: A):
+    r.semiring.parent.op(r.semiring.multiplication.op(x, y), r.semiring.multiplication.op(x, asAddGroup(r).neg(y))) ==
+        asAddGroup(r).parent.identity by proof {
+    @rewriteBack(r.semiring.leftDistrib(x, y, asAddGroup(r).neg(y)))
+    @rewrite(asAddGroup(r).rightInverse(y))
+    @exact(r.semiring.mulZero(x))
+}
+
+public fun explicitChoice<A: Type u>(r: Ring<A>, x: A): A =
+    withContext(addition = r.semiring.parent, multiplication = r.semiring.multiplication) {
+        withUnit(addition, withUnit(multiplication, x))
+    }
+
+public fun rebuild<A: Type u>(r: Ring<A>): Ring<A> #transparent =
+    Ring.mk<A>(asSemiring(r), inverseLaws(asAddGroup(r)))
+
+public theorem roundTrip<A: Type u>(r: Ring<A>): rebuild(r) == r by proof {
+    when (r) {
+        case Ring.mk(base, inverse) => {
+            when (inverse) {
+                case Inverses.mk(neg, left, right) => @exact(refl)
+            }
+        }
+    }
+}
+
+public val addition: Monoid<Nat> #transparent =
+    Monoid.mk<Nat>(plus, Nat.Zero, plusZeroLeft, plusZeroRight, plusAssoc)
+
+public val multiplication: Monoid<Nat> #transparent =
+    Monoid.mk<Nat>(times, 1, plusZeroRight, { x: Nat ->
+        eqTrans(times(x, 1), times(1, x), x, timesComm(x, 1), plusZeroRight(x))
+    }, timesAssoc)
+
+public val naturals: CommSemiring<Nat> #transparent =
+    CommSemiring.mk<Nat>(Semiring.mk<Nat>(addition, multiplication, plusComm,
+        timesZeroLeft, timesZeroRight, timesPlusRight, timesPlusLeft), timesComm)
+
+public theorem expand(x: Nat, y: Nat):
+    (x + y) * (x + y) == (x * x + x * y) + (x * y + y * y) by proof {
+    @exact(squareSum(naturals, x, y))
+}
+
+public theorem compute(): square(naturals.parent, 2 + 3) == 25 by proof { @exact(refl) }

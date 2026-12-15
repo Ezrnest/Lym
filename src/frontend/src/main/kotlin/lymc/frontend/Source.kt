@@ -5,22 +5,6 @@ data class SourceFile(
     val text: String,
 )
 
-/** Keep the diagnostic origin, including its directory, out of a
- * published declaration's file identity. Multiple roots can supply
- * identically named files to one package. The package's file order is
- * recorded in a local snapshot and reconstructed by its reader. */
-fun privateFileOrdinals(origins: List<String>): Map<String, Int> {
-    val counts = mutableMapOf<String, Int>()
-    return origins.associateWith { origin ->
-        val file = origin.sourceFileName()
-        val ordinal = counts.getOrDefault(file, 0)
-        counts[file] = ordinal + 1
-        ordinal
-    }
-}
-
-internal fun String.sourceFileName(): String = substringAfterLast('/').substringAfterLast('\\')
-
 fun String.isLymSourcePath(): Boolean = endsWith(".lym", ignoreCase = true) || isPureLymSourcePath()
 
 internal fun String.isPureLymSourcePath(): Boolean = endsWith(".lymx", ignoreCase = true)

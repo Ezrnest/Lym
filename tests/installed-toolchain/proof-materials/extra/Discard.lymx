@@ -1,0 +1,5 @@
+package extra
+import lym.core.*
+import spare.unrelated
+
+public theorem elsewhere(x: Bool): x == x by proof { @exact(unrelated(x)) }

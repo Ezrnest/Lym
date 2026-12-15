@@ -92,8 +92,8 @@ public theorem keepVirtualSelection<S: Type,T: Type h,H: Type h,b: Heap.{h}<S>,a
 
 // The lookup depends on the receiver's registered allocation, independently of cell writes.
 public inductive class ClassViewAt<S: Type,To: Type h,b: Heap.{h}<S>,source: ObjectDescription.{h,h},ref: Ref<S,ObjectValue<source>>,name: String,target: String>(
-    reply: Option<To>, transition: (other: Heap.{h}<S>) ->
-        allocationDescription(other.origins,ref.id) == allocationDescription(b.origins,ref.id) ->
+    reply: Option<To>, transition: (other: Heap.{h}<S>,
+        allocationDescription(other.origins,ref.id) == allocationDescription(b.origins,ref.id)) ->
         HeapStep<S,Option<To>,HeapOp.view<S,To>(source,ref,name,target),other,reply,other>
 ): Type (h + 1)
 

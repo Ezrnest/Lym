@@ -183,9 +183,20 @@ internal class ModuleChecker(
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val onPreludeInstalled: ((CheckedModuleSnapshot) -> Unit)? = null,
     private val timings: CompilationTimings? = null,
+    private val workTrace: MutableList<DeclarationWork>? = null,
+    private val workers: Map<LName, WorkerAttachment> = emptyMap(),
 ) {
-    private val installation = ModuleInstallation()
     private val complete = linkedMapOf<String, CheckedModuleSnapshot>()
+    private fun installedLibraries(): Map<CheckedModule, LibraryOrigin> =
+        complete.values.mapNotNull { snapshot -> snapshot.library?.let { snapshot.module to it } }.toMap()
+    private val usedWorkers = hashSetOf<LName>()
+    private val installation = if (libraries.isEmpty()) ModuleInstallation() else {
+        val verifier = WorkerVerification({ installedLibraries().workerPublication(it) }, libraries.values.distinct()) { name ->
+            usedWorkers.add(name)
+            workers[name]
+        }
+        ModuleInstallation(verifier::verify)
+    }
     private val reused = linkedSetOf<String>()
     private val restored = linkedSetOf<String>()
     private val imported = linkedSetOf<String>()
@@ -205,13 +216,17 @@ internal class ModuleChecker(
     private val pendingSymbols = mutableListOf<Map<String, List<LogicSymbol>>>()
     private val implicitParameters = mutableMapOf<LName, Int>()
     private val primaryConstructors = mutableSetOf<LName>()
+    private val dictionaryOutputs = mutableMapOf<LName, Set<Int>>()
     private val jvmNames = mutableMapOf<String, Pair<String, String?>>()
     private val sourceWork = mutableMapOf<String, SourceModuleWork>()
     private val nativeScopes = mutableMapOf<String, LogicModuleScope>()
     private var sourceMatch: CheckedDeclaration? = null
 
-    fun checkRequested(packages: List<String> = emptyList()): List<LogicPackage> =
-        (sources.requested.map { it.packageName.orEmpty() } + packages).distinct().map { check(it) }
+    fun checkRequested(packages: List<String> = emptyList()): List<LogicPackage> {
+        val checked = (sources.requested.map { it.packageName.orEmpty() } + packages).distinct().map { check(it) }
+        workers.keys.firstOrNull { it !in usedWorkers }?.let { throw LogicInputError("unrelated worker for '$it'") }
+        return checked
+    }
 
     fun snapshot(): Map<String, CheckedModuleSnapshot> = complete.toMap()
 
@@ -293,7 +308,9 @@ internal class ModuleChecker(
         val elaborator = SourceElaborator(file, scope.imports.getValue(file),
             packageNames = scope.scopes.getValue(packageName).shared,
             declarationSymbols = scope.declarationSymbols.getValue(file))
-        val reference = elaborator.checkedLexicalNames(binding.reference, module::hasCheckedFamilyMember).singleOrNull()
+        val reference = elaborator.checkedLexicalNames(binding.reference) { owner, member ->
+            module.hasCheckedFamilyMember(owner, member, elaborator::lexicallyVisible)
+        }.singleOrNull()
             ?: reject("native reference '${binding.reference}' must select one visible checked function")
         val executable = complete.values.firstNotNullOfOrNull { it.module.localExecutableOf(reference) } as? CheckedExecutable.Pure
             ?: reject("native reference '${binding.reference}' requires an ordinary checked function with a body")
@@ -319,7 +336,7 @@ internal class ModuleChecker(
             complete.keys.filter { it in sourceWork },
             reused.toList(), restored.toList(),
             imported.toList(),
-            complete.values.mapNotNull { snapshot -> snapshot.library?.let { snapshot.module to it } }.toMap(),
+            installedLibraries(),
             complete.keys.associateWith { name ->
                 val work = sourceWork[name]
                 ModuleCheckWork(work?.elaborationAttempts ?: 0, work?.generatedContractConditions ?: 0,
@@ -433,14 +450,15 @@ internal class ModuleChecker(
         val restoredModule = if (identity != null) {
             restore(source.name, artifacts, identity, fileScopes, recursiveGroups, resourceOrigins, quotientFile, ::install)
         } else null
-        val collectSteps = identity != null || capture?.publicOnly == false || (bundled && capturePrelude != null)
+        val collectSteps = identity != null || capture?.requiresSteps == true || (bundled && capturePrelude != null)
         val steps = if (restoredModule == null && collectSteps) mutableListOf<ModuleReplayStep>() else null
         var checkedGroups: List<ProofGroupReplay> = emptyList()
         val module = if (restoredModule != null) {
             restored.add(source.name)
             restoredModule
         } else {
-            val work = SourceModuleWork().also { sourceWork[source.name] = it }
+            val work = SourceModuleWork(source.name, if (source.isToolchainOwned) null else workTrace)
+            sourceWork[source.name] = work
             val prelude = complete["<prelude>"]
             val hasGroups = sources.cacheProofGroups && prelude != null && parsed.any { it.proofGroupSources.isNotEmpty() }
             val groupIdentity = if (hasGroups && artifacts != null) {
@@ -464,7 +482,9 @@ internal class ModuleChecker(
             }
         }
         val unavailable = scopes.asSequence().flatMap { it.symbolsByFile.values.asSequence().flatten() }
-            .filter { symbol -> symbol.checkedFamilyMemberOf?.let { !module.hasCheckedFamilyMember(it, symbol.name) } == true }
+            .filter { symbol -> symbol.checkedFamilyMemberOf?.let {
+                !module.hasCheckedFamilyMember(it, symbol.name) { symbol.visibility != Visibility.PUBLIC }
+            } == true }
             .mapTo(mutableSetOf(), LogicSymbol::name)
         plan.requireAvailableImports(unavailable)
         check(module.exports == scopes.flatMapTo(mutableSetOf()) { it.publicNames } - unavailable) {
@@ -524,7 +544,7 @@ internal class ModuleChecker(
                 if (provider.contents.packageModules.getValue(pkg).surface != null) put(pkg, provider.publication)
             }
         }
-        val projection = if (capture.publicOnly) module.publicationProjection() else null
+        val projection = if (capture.publicOnly) module.publicationProjection(::workerIdentity) else null
         val references = projection?.references()?.toSet().orEmpty()
         projectPublication?.let { project ->
             val sourceOwners = buildMap {
@@ -539,7 +559,9 @@ internal class ModuleChecker(
         val interfaceImports = if (projection == null) emptySet() else {
             // A published computation can contain Prelude operations introduced by elaboration.
             // Record their checked owner alongside the source imports when restoring the interface.
-            val support = references.mapNotNullTo(linkedSetOf()) { preludeExportPackages[it] }
+            // These are derived dependencies. A hash-set iteration order must not affect
+            // the publication digest seen by an independent proof or worker exporter.
+            val support = references.mapNotNullTo(sortedSetOf()) { preludeExportPackages[it] }
             for (pkg in support) {
                 if (imports.add(pkg)) capture.bootstrap[pkg] = bootstrapIdentity(sources.preludeModule)
             }
@@ -549,8 +571,10 @@ internal class ModuleChecker(
             projection?.surface, externalInterfaces, interfaceImports)
         if (!capture.publicOnly) {
             claim.validateScope(plan.scopes, visibleExports(dependencies.values))
-            claim.validateEffectParameterNames(module)
         }
+        claim.validateSourceBindings(module)
+        // Keep the checked order intact until the requested implementation closure is known.
+        if (capture.collectWorkers) capture.workers[source.name] = steps
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })
     }
 
@@ -562,7 +586,9 @@ internal class ModuleChecker(
             declarationSymbols = plan.declarationSymbols.getValue(file))
         fun declaredHere(name: LName) = plan.scopes.values.any { name in it.declaredNames }
         fun importedOwner(name: LName) = complete.values.firstOrNull { name in it.module.exports }?.module
-        val candidates = elab.checkedLexicalNames(query.spelling, module::hasCheckedFamilyMember)
+        val candidates = elab.checkedLexicalNames(query.spelling) { owner, member ->
+            module.hasCheckedFamilyMember(owner, member, elab::lexicallyVisible)
+        }
         val name = candidates.singleOrNull() ?: throw LogicInputError(if (candidates.isEmpty()) {
             "unknown declaration '${query.spelling}' in source '${query.source}'"
         } else "ambiguous declaration '${query.spelling}' in source '${query.source}': ${candidates.joinToString()}")
@@ -656,12 +682,12 @@ internal class ModuleChecker(
                 claim.validateInterfaceSymbols()
                 installation.installInterface(name, modules, visibleExports(visibleImports.values) + implicitCoreReferences,
                     scopes.values.flatMapTo(linkedSetOf()) { it.publicNames }, surface, checkpoint, publication = publicIdentity.hex)
-                    .also(claim::validateEffectParameterNames)
+                    .also(claim::validateSourceBindings)
             } else {
                 claim.validateScope(scopes, visibleExports(dependencies.values))
                 installModule(name, modules, scopes.values, checkpoint, decisionReexports(exports, scopes)) { sessions ->
                     replaySteps(sessions, claim.steps)
-                }.also(claim::validateEffectParameterNames)
+                }.also(claim::validateSourceBindings)
             }
         } catch (failure: IOException) {
             library.reject("invalid scope for '$name' (${failure.message})")
@@ -702,6 +728,7 @@ internal class ModuleChecker(
         module: CheckedModule, scopes: Map<String, PackageScopes>, exports: Map<String, Map<String, List<Export>>>,
         library: PublishedLogicLibrary?,
     ): Map<String, LogicPackage> {
+        val public = scopes.values.flatMapTo(mutableSetOf()) { it.publicNames }
         val unavailable = buildSet {
             for (step in steps) {
                 val candidate = step.candidate as? DeclarationCandidate.Inductive ?: continue
@@ -710,10 +737,10 @@ internal class ModuleChecker(
                     family.fieldNames.mapTo(this, family.name::child)
                 }
                 val nested = candidate.optionalNestedRecursorName() ?: continue
-                if (!module.hasCheckedFamilyMember(family.name, nested)) add(nested)
+                if (!module.hasCheckedFamilyMember(family.name, nested) { nested !in public }) add(nested)
             }
         }
-        if (module.exports != scopes.values.flatMapTo(mutableSetOf()) { it.publicNames } - unavailable) {
+        if (module.exports != public - unavailable) {
             val error = "public declarations of '$name' differ from its interface"
             library?.reject(error) ?: throw LogicInputError(error)
         }
@@ -793,19 +820,20 @@ internal class ModuleChecker(
         for (files in pendingSymbols) for (declarations in files.values) for (symbol in declarations) {
             implicitParameters[symbol.name] = symbol.implicitParameters
             if (symbol.primaryConstructor) primaryConstructors.add(symbol.name)
+            (symbol.sourceShape as? DeclarationShape.Outputs)?.let { dictionaryOutputs[symbol.name] = it.positions }
         }
         pendingSymbols.clear()
         val generics = java.util.Map.copyOf(implicitParameters)
         val primary = java.util.Set.copyOf(primaryConstructors)
-        val activeReads = arrayOfNulls<ProofGroupReads>(plan.files.size)
+        val outputs = java.util.Map.copyOf(dictionaryOutputs)
         val elaborators = plan.files.mapIndexed { file, program ->
             SourceElaborator(
                 program, plan.imports.getValue(program), implicitParameters = generics, primaryConstructors = primary,
-                onLookup = { spelling, span, options ->
-                    activeReads[file]?.lookup(spelling, options)
-                    observations?.lookup(spelling, span, options)
-                },
+                dictionaryOutputs = outputs,
+                onLookup = { spelling, span, options -> observations?.lookup(spelling, span, options) },
                 onGoal = observations?.takeIf { it.observesGoals }?.let { it::goal },
+                onTactic = if (bundled) null else observations?.onTactic,
+                onContext = if (bundled) null else observations?.onContext,
                 bundledPrelude = bundled, packageNames = plan.scopes.getValue(program.packageName.orEmpty()).shared,
                 pendingEffectTargets = pendingEffects,
                 declarationSymbols = plan.declarationSymbols.getValue(program),
@@ -860,7 +888,9 @@ internal class ModuleChecker(
                     if (memberCount != 0) {
                         val declarations = program.declarations.subList(index, index + memberCount).map { it as FunDecl }
                         val checked = scopes[file].declaration {
-                            work.elaborationAttempts += declarations.size
+                            for (offset in declarations.indices) {
+                                work.attempt(fileScope.declarations[index + offset].firstOrNull()?.name)
+                            }
                             checkRecursiveGroup(elab, declarations, file, index) { proposition, nominals, span ->
                                 decisions(null, null, proposition, nominals, span)
                             }
@@ -878,7 +908,7 @@ internal class ModuleChecker(
                     var freshEffect: DeclarationCandidate.EffectProgram? = null
                     val recovered = saved?.let { group ->
                         restoreProofGroup(group, elab, scopes[file]) {
-                            work.elaborationAttempts++
+                            work.attempt(current)
                             freshEffect = elaborateSource(elab, declaration, { proposition, nominals, span ->
                                 decisions(current, null, proposition, nominals, span)
                             }) as? DeclarationCandidate.EffectProgram
@@ -886,33 +916,28 @@ internal class ModuleChecker(
                         }
                     }
                     val step = if (recovered != null) {
-                        work.replayedProofGroups++
+                        work.replay(recovered.candidate.replayName)
                         groups.checked.add(checkNotNull(saved))
                         recovered
                     } else {
                         val read = proofSource?.takeUnless { declaration is FunDecl }?.let {
-                            ProofGroupReads(elab, it, ::ownedByPinnedPrelude)
+                            ProofGroupReads(elab, it, proofGroupInputs)
                         }
                         val onEquationRead = read?.let { it::equation }
                             ?: current?.let { observations?.equationObserver(declaration.span, it) }
-                        activeReads[file] = read
                         var group: ProofGroupReplay? = null
-                        try {
-                            scopes[file].declaration(onEquationRead, includeLocalEquations = read != null) {
-                                if (freshEffect == null) work.elaborationAttempts++
-                                val checked = checkDeclaration(elab, declaration, file, index, file == quotientFile, freshEffect) {
-                                    proposition, nominals, span -> decisions(current, read, proposition, nominals, span)
-                                }
-                                group = when {
-                                    proofSource == null -> null
-                                    (checked.effectProofs?.conditionCount() ?: 0) > 0 -> ProofGroupReplay(proofSource, checked)
-                                    else -> read?.finish(this, checked)
-                                }
-                                checked
-                            }.also { group?.let { groups?.checked?.add(it) } }
-                        } finally {
-                            activeReads[file] = null
-                        }
+                        scopes[file].declaration(onEquationRead, includeLocalEquations = read != null) {
+                            if (freshEffect == null) work.attempt(current)
+                            val checked = checkDeclaration(elab, declaration, file, index, file == quotientFile, freshEffect, read) {
+                                proposition, nominals, span -> decisions(current, read, proposition, nominals, span)
+                            }
+                            group = when {
+                                proofSource == null -> null
+                                (checked.effectProofs?.conditionCount() ?: 0) > 0 -> ProofGroupReplay(proofSource, checked)
+                                else -> read?.finish(this, checked)
+                            }
+                            checked
+                        }.also { group?.let { groups?.checked?.add(it) } }
                     }
                     pendingDecisions.remove(step.candidate.replayName)
                     if (recovered == null) work.recordConditions(step)
@@ -939,7 +964,7 @@ internal class ModuleChecker(
                     replayEffect(candidate, checkNotNull(group.step.effectProofs))
                     group.step.copy(candidate = candidate)
                 } else {
-                    if (!reads.matches(group.step, this, elab, ::ownedByPinnedPrelude)) return@declaration null
+                    if (!reads.matches(group.step, this, elab, proofGroupInputs)) return@declaration null
                     installCandidate(group.step.candidate)
                     group.step
                 }
@@ -954,48 +979,27 @@ internal class ModuleChecker(
             null
         }
 
-    private fun ownedByPinnedPrelude(name: LName): Boolean = complete.getValue("<prelude>").module.ownsDeclaration(name)
+    private val proofGroupInputs by lazy(LazyThreadSafetyMode.NONE) {
+        ProofGroupInputs(complete.getValue("<prelude>").module, libraries.values)
+    }
 
     private fun InstallationTransaction.replaySteps(
         sessions: List<InstallationFileScope>, steps: List<ModuleReplayStep>, resourceOrigins: List<String> = emptyList(),
         quotientFile: Int = -1,
     ) {
-        var index = 0
-        while (index < steps.size) {
-            val step = steps[index]
-            val memberCount = step.recursiveMemberCount
-            if (memberCount != 0) {
-                sessions[step.file].declaration {
-                    recursiveEffectPrograms(steps.subList(index, index + memberCount).map {
-                        (it.candidate as DeclarationCandidate.EffectProgram).recursiveWorker(checkNotNull(it.effectProofs))
-                    })
-                }
-                index += memberCount
-                continue
-            }
+        steps.forEachSubmission { step, group ->
             sessions[step.file].declaration {
                 val candidate = step.candidate
                 when {
+                    group != null -> replayRecursiveGroup(group)
                     candidate is DeclarationCandidate.EffectProgram ->
                         replayEffect(candidate, checkNotNull(step.effectProofs))
-                    candidate is DeclarationCandidate.NominalClass && candidate.members.isNotEmpty() -> {
-                        val byName = candidate.members.associateBy { it.name }
-                        val effectProofs = candidate.members.filter { it.program is DeclarationCandidate.EffectProgram }
-                            .map { it.name }.zip(step.memberProofs).toMap()
-                        val declarations = candidate.members.map { member ->
-                            NominalMemberDeclaration(member.name.value.substringAfterLast('.'), member.program.exported, member.kind)
-                        }
-                        nominalClassWithMembers(candidate.name, candidate.recipe, candidate.exported, declarations) { member ->
-                            val item = byName[member.name]
-                                ?: throw CoreKernelException("member '${member.name}' differs from its class declaration")
-                            member.installMember(item.program, effectProofs[member.name])
-                        }
-                    }
+                    candidate is DeclarationCandidate.NominalClass && candidate.members.isNotEmpty() ->
+                        replayMembers(candidate, step.memberProofs)
                     else -> installCandidate(candidate, step.file == quotientFile)
                 }
             }
-            registerPrimitives(step, resourceOrigins)
-            index++
+            if (group == null) registerPrimitives(step, resourceOrigins)
         }
     }
 
@@ -1076,7 +1080,7 @@ private fun sourceEffectInterfaceIdentity(
     }
 }
 
-private fun InstallationTransaction.replayEffect(candidate: DeclarationCandidate.EffectProgram, proofs: EffectProofs) =
+internal fun InstallationTransaction.replayEffect(candidate: DeclarationCandidate.EffectProgram, proofs: EffectProofs) =
     replayEffectProgram(candidate.sir, candidate.definition, candidate.exported,
         noThrow = candidate.noThrow, access = candidate.access, postconditions = candidate.postconditions,
         proofs = proofs, loopWorkers = candidate.loopWorkers, terminating = candidate.terminating,
@@ -1092,11 +1096,23 @@ private fun EffectProofs.conditionCount(): Int {
     return count
 }
 
-private class SourceModuleWork {
+private class SourceModuleWork(private val module: String, private val trace: MutableList<DeclarationWork>?) {
     var elaborationAttempts: Int = 0
+        private set
     var replayedProofGroups: Int = 0
+        private set
     var generatedContractConditions: Int = 0
         private set
+
+    fun attempt(name: LName?) {
+        elaborationAttempts++
+        trace?.add(DeclarationWork(module, name, replayed = false))
+    }
+
+    fun replay(name: LName) {
+        replayedProofGroups++
+        trace?.add(DeclarationWork(module, name, replayed = true))
+    }
 
     fun recordConditions(step: ModuleReplayStep) {
         when (val item = step.candidate) {
@@ -1176,6 +1192,12 @@ private fun List<ModuleReplayStep>.sourceMismatch(
     return null
 }
 
+internal fun InstallationTransaction.replayRecursiveGroup(group: List<ModuleReplayStep>) {
+    recursiveEffectPrograms(group.map {
+        (it.candidate as DeclarationCandidate.EffectProgram).recursiveWorker(checkNotNull(it.effectProofs))
+    })
+}
+
 private fun DeclarationCandidate.EffectProgram.recursiveWorker(proofs: EffectProofs? = null): RecursiveEffectWorker =
     RecursiveEffectWorker(sir, definition, exported, loopWorkers, noThrow = noThrow, supplied = proofs,
         access = access, postconditions = postconditions, terminating = terminating)
@@ -1205,7 +1227,7 @@ private fun InstallationTransaction.checkRecursiveGroup(
     elab: SourceElaborator, declarations: List<FunDecl>, file: Int, index: Int,
     defaultDecisions: (LName, Map<Int, LName>, SourceSpan) -> List<DefaultDecisionCandidate>,
 ): List<ModuleReplayStep> {
-    val members = elab.elaborateEffectGroup(declarations, queryKernel(), ::queryCallable, ::queryRecordAccessor,
+    val members = elab.elaborateEffectGroup(declarations, queryKernel(), ::queryCallable, ::queryRecordBinding,
         ::queryGhostParameters, isNominalClass = { queryNominalClass(it) != null },
         nominalObservation = ::queryObservation, guardProjection = ::queryGuardProjection,
         nominalField = ::queryNominalField, nominalAllocation = ::queryNominalAllocation,
@@ -1247,11 +1269,11 @@ private fun InstallationTransaction.checkRecursiveGroup(
 
 private fun InstallationTransaction.checkDeclaration(
     elab: SourceElaborator, decl: Decl, file: Int, index: Int, quotientDeclaredHere: Boolean,
-    freshEffect: DeclarationCandidate.EffectProgram?,
+    freshEffect: DeclarationCandidate.EffectProgram?, reads: DeclarationReads?,
     defaultDecisions: (LName, Map<Int, LName>, SourceSpan) -> List<DefaultDecisionCandidate>,
 ): ModuleReplayStep =
     try {
-        val candidate = freshEffect ?: elaborateSource(elab, decl, defaultDecisions)
+        val candidate = freshEffect ?: elaborateSource(elab, decl, defaultDecisions, reads = reads)
         if (decl is ClassDecl && candidate is DeclarationCandidate.NominalClass && decl.methods.isNotEmpty()) {
             val functions = decl.methods.associate {
                 candidate.name.child(it.name) to (it.nominalKind() to elab.nominalMethod(decl, it, candidate.recipe.universeParameters))
@@ -1300,8 +1322,8 @@ private fun InstallationTransaction.checkDeclaration(
 private fun InstallationTransaction.elaborateSource(
     elab: SourceElaborator, decl: Decl,
     defaultDecisions: (LName, Map<Int, LName>, SourceSpan) -> List<DefaultDecisionCandidate>,
-    member: NominalMemberScope? = null,
-): DeclarationCandidate = elab.elaborate(decl, queryKernel(), ::queryCallable, ::queryRecordAccessor, ::queryGhostParameters,
+    member: NominalMemberScope? = null, reads: DeclarationReads? = null,
+): DeclarationCandidate = elab.elaborate(decl, queryKernel(), ::queryCallable, ::queryRecordBinding, ::queryGhostParameters,
     isNominalClass = { queryNominalClass(it) != null },
     nominalObservation = member?.let { it::queryObservation } ?: ::queryObservation, guardProjection = ::queryGuardProjection,
     nominalField = member?.let { it::queryField } ?: ::queryNominalField,
@@ -1324,7 +1346,22 @@ private fun InstallationTransaction.elaborateSource(
     nominalUpcast = ::queryNominalUpcast, knowsNominalClass = ::knowsNominalClass,
     referenceIdentity = ::queryReferenceIdentity, linkedEntry = ::queryLinkedEntry, nominalLayoutEvidence = ::queryNominalLayoutEvidence,
     runtimeDecisionProjection = ::queryRuntimeDecisionProjection, purePostcondition = ::queryPurePostcondition,
-    tacticImplementation = ::queryTacticImplementation, canUseEliminator = ::canUseEliminator)
+    tacticImplementation = ::queryTacticImplementation, ruleGroup = ::queryRuleGroup, canUseEliminator = ::canUseEliminator,
+    reads = reads)
+
+internal fun InstallationTransaction.replayMembers(
+    candidate: DeclarationCandidate.NominalClass, proofs: List<EffectProofs>,
+) {
+    val declarations = candidate.members.map { member ->
+        NominalMemberDeclaration(member.name.value.substringAfterLast('.'), member.program.exported, member.kind)
+    }
+    val programs = candidate.membersWithProofs(proofs).iterator()
+    nominalClassWithMembers(candidate.name, candidate.recipe, candidate.exported, declarations) { member ->
+        val (item, evidence) = programs.next()
+        if (item.name != member.name) throw CoreKernelException("member '${member.name}' differs from its class declaration")
+        member.installMember(item.program, evidence)
+    }
+}
 
 private fun NominalMemberScope.installMember(item: DeclarationCandidate.MemberProgram, supplied: EffectProofs? = null): EffectProofs? =
     when (item) {
@@ -1344,10 +1381,11 @@ private fun NominalMemberScope.installMember(item: DeclarationCandidate.MemberPr
 private fun DeclarationCandidate.EffectProgram.normalExitProofSearch() =
     if (noThrow) ScopedProofSearch(sourceNormalExitProofSearch()) else null
 
-private fun InstallationTransaction.installCandidate(item: DeclarationCandidate, quotientDeclaredHere: Boolean = false) {
+internal fun InstallationTransaction.installCandidate(item: DeclarationCandidate, quotientDeclaredHere: Boolean = false) {
     when (item) {
         is DeclarationCandidate.Definition -> define(item.declaration, item.exported, item.exportEquation, item.typeAlias, item.callSignature)
         is DeclarationCandidate.Theorem -> theorem(item.declaration, item.exported)
+        is DeclarationCandidate.RuleGroup -> ruleGroup(item.name, item.members, item.exported)
         is DeclarationCandidate.Quotient -> {
             if (!quotientDeclaredHere) {
                 throw CoreKernelException("the quotient primitive must be declared in the Prelude's $quotientSource")

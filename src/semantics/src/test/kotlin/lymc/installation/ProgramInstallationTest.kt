@@ -11,6 +11,7 @@ import lymc.core.LymTerm
 import lymc.core.UncheckedConstructor
 import lymc.core.UncheckedDeclaration
 import lymc.core.UncheckedInductive
+import lymc.core.UncheckedInductiveBlock
 import lymc.core.UncheckedRecordClass
 import lymc.core.bound
 import lymc.core.lccInductive
@@ -31,6 +32,60 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class ProgramInstallationTest {
+    @Test fun functionReferenceRequiresTheCheckedHeadDomainsAndArgumentOrder() {
+        val tag = LymTerm.Const(LName("ops.Tag"))
+        val first = LName("ops.first")
+        val second = LName("ops.second")
+        val signature = LymTerm.Pi(tag, LymTerm.Pi(tag, tag))
+        val store = ModuleInstallation()
+        val provider = store.install("ops") {
+            inductive(UncheckedInductive(tag.name, type(0), listOf(UncheckedConstructor(tag.name.child("one"), tag))))
+            for ((slot, function) in listOf(first, second).withIndex()) {
+                program(SirFunction(function, emptyList(), listOf(tag, tag), tag, SirValue.Local(slot), 0),
+                    UncheckedDeclaration(function, signature, LymTerm.Lam(tag, LymTerm.Lam(tag, bound(1 - slot)))))
+            }
+        }
+        fun install(owner: String, target: LName = first, order: List<Int> = listOf(0, 1),
+                    domains: List<LymTerm> = listOf(tag, tag)) = store.install(owner, listOf(provider)) {
+            val name = LName("$owner.op")
+            val closure = SirValue.Lambda(domains, SirValue.Call(target, emptyList(), emptyList(), order.map { SirValue.Local(it) }))
+            program(SirFunction(name, emptyList(), emptyList(), signature, closure, 0, isValue = true),
+                UncheckedDeclaration(name, signature, LymTerm.Const(first)))
+        }
+        assertNotNull(install("original").programOf(LName("original.op"))).prepare()
+        assertFailsWith<CoreKernelException> { install("changed", second) }
+        assertFailsWith<CoreKernelException> { install("reversed", order = listOf(1, 0)) }
+        assertFailsWith<CoreKernelException> { install("missing", order = listOf(0)) }
+        assertFailsWith<CoreKernelException> { install("wrong", domains = listOf(tag, type(0))) }
+    }
+
+    @Test fun constructorReferenceChecksTheOriginalFamilyConstructorAndFieldOrder() {
+        val tag = LymTerm.Const(LName("ops.Tag"))
+        val edge = LymTerm.Const(LName("ops.Edge"))
+        val first = edge.name.child("left")
+        val second = edge.name.child("right")
+        val signature = LymTerm.Pi(tag, LymTerm.Pi(tag, edge))
+        val store = ModuleInstallation()
+        val provider = store.install("ops") {
+            inductive(UncheckedInductive(tag.name, type(0), listOf(UncheckedConstructor(tag.name.child("one"), tag))))
+            inductive(UncheckedInductive(edge.name, type(0), listOf(
+                UncheckedConstructor(first, signature), UncheckedConstructor(second, signature))))
+        }
+        fun install(owner: String, family: LName = edge.name, constructor: LName = first,
+                    order: List<Int> = listOf(0, 1)) = store.install(owner, listOf(provider)) {
+            val name = LName("$owner.op")
+            val body = SirValue.Constructor(family, constructor, fields = order.map { SirValue.Local(it) })
+            val closure = SirValue.Lambda(listOf(tag, tag), body)
+            program(SirFunction(name, emptyList(), emptyList(), signature, closure, 0, isValue = true),
+                UncheckedDeclaration(name, signature, LymTerm.Const(first)))
+        }
+        assertNotNull(install("original").programOf(LName("original.op"))).prepare()
+        assertFailsWith<CoreKernelException> { install("family", family = tag.name) }
+        assertFailsWith<CoreKernelException> { install("other", constructor = second) }
+        assertFailsWith<CoreKernelException> { install("reversed", order = listOf(1, 0)) }
+        assertFailsWith<CoreKernelException> { install("missing", order = listOf(0)) }
+    }
+
     @Test fun anImportedPureCallCarriesItsErasedSignatureWithoutAProgramBody() {
         val tag = LymTerm.Const(LName("library.Tag"))
         val target = LName("library.keep")
@@ -343,6 +398,60 @@ class ProgramInstallationTest {
         assertContains(assertFailsWith<CoreKernelException> { entry.function }.message.orEmpty(), "needs a checked structural entry")
     }
 
+    @Test fun changingAnIndexCannotChangeAValueCapturedByTheOriginalRecursor() {
+        val shade = LymTerm.Const(LName("m.Shade"))
+        val light = LymTerm.Const(shade.name.child("light"))
+        val dark = LymTerm.Const(shade.name.child("dark"))
+        val chain = LymTerm.Const(LName("m.Chain"))
+        val end = LymTerm.Const(chain.name.child("end"))
+        val step = LymTerm.Const(chain.name.child("step"))
+        fun at(index: LymTerm) = LymTerm.App(chain, index)
+        val levels = listOf(level(1))
+        val motive = LymTerm.Lam(shade, LymTerm.Lam(at(bound(0)), shade))
+        val function = LName("m.original")
+        val fixed = LName("m.fixed")
+        val installed = ModuleInstallation().install("m") {
+            inductive(UncheckedInductive(shade.name, type(0), listOf(
+                UncheckedConstructor(light.name, shade), UncheckedConstructor(dark.name, shade))))
+            inductive(UncheckedInductive(chain.name, LymTerm.Pi(shade, type(0)), listOf(
+                UncheckedConstructor(end.name, at(light)), UncheckedConstructor(step.name, LymTerm.Pi(at(light), at(dark))))))
+            val recursor = checkNotNull(environment.lookupInductive(chain.name)).recursor
+            // The base case returns the outer index, even under the recursive call at light.
+            val next = LymTerm.Lam(at(light), LymTerm.Lam(shade, bound(0)))
+            val body = listOf(motive, bound(1), next, bound(1), bound(0))
+                .fold(LymTerm.Const(recursor.recursorName, levels) as LymTerm, LymTerm::App)
+            val match = SirValue.Match(chain.name, levels, emptyList(), listOf(bound(1)), motive, SirValue.Local(1), listOf(
+                SirCase(end.name, emptyList(), SirValue.IndexUse(0, "n")),
+                SirCase(step.name, listOf(at(light), shade), SirValue.RecursiveCall(0, 2)),
+            ), structuralReturn = true)
+            val candidate = SirFunction(function, emptyList(), listOf(shade, at(bound(0))), shade, match, 1)
+            program(candidate, UncheckedDeclaration(function, LymTerm.Pi(shade, LymTerm.Pi(at(bound(0)), shade)),
+                LymTerm.Lam(shade, LymTerm.Lam(at(bound(0)), body))))
+
+            // fixed<i: Shade, saved: Chain<i>>(x: Chain<i>) has a constant
+            // base case, but saved cannot follow a recursive change of i.
+            val domains = listOf(shade, at(bound(0)), at(bound(1)))
+            val closed = listOf(motive, light, next, bound(2), bound(0))
+                .fold(LymTerm.Const(recursor.recursorName, levels) as LymTerm, LymTerm::App)
+            val selection = SirValue.Match(chain.name, levels, emptyList(), listOf(bound(2)), motive, SirValue.Local(2), listOf(
+                SirCase(end.name, emptyList(), SirValue.Constructor(shade.name, light.name)),
+                SirCase(step.name, listOf(at(light), shade), SirValue.RecursiveCall(0, 3)),
+            ), structuralReturn = true)
+            val signature = domains.foldRight(shade as LymTerm) { domain, rest -> LymTerm.Pi(domain, rest) }
+            val definition = domains.foldRight(closed) { domain, rest -> LymTerm.Lam(domain, rest) }
+            program(SirFunction(fixed, emptyList(), domains, shade, selection, 2), UncheckedDeclaration(fixed, signature, definition))
+        }
+        val checked = checkNotNull(installed.programOf(function))
+        val outer = checked.specialize(emptyList(), listOf(dark))
+        assertEquals(dark, outer.bind(listOf(LymTerm.App(step, end))).normalizeCall())
+        assertEquals(light, checked.specialize(emptyList(), listOf(light)).bind(listOf(end)).normalizeCall())
+        assertContains(assertFailsWith<CoreKernelException> { outer.function }.message.orEmpty(), "needs a checked structural entry")
+        val item = LymTerm.App(step, end)
+        val saved = checkNotNull(installed.programOf(fixed)).specialize(emptyList(), listOf(dark, item))
+        assertEquals(light, saved.bind(listOf(item)).normalizeCall())
+        assertContains(assertFailsWith<CoreKernelException> { saved.function }.message.orEmpty(), "needs a checked structural entry")
+    }
+
     private fun keep(postcondition: LymTerm?) =
         SirFunction(name, listOf(universe.id), domains, resultType, SirValue.Local(1), 1, postcondition)
 
@@ -552,6 +661,49 @@ class ProgramInstallationTest {
         assertContains(assertFailsWith<CoreKernelException> {
             install(cases, wrongHypothesis)
         }.message.orEmpty(), "changes the induction hypothesis")
+    }
+
+    @Test fun mutualMatchMustUseTheSelectedMotiveAndOnlyTheErasedIdentityCompanions() {
+        val source = LymTerm.Const(LName("m.Source"))
+        val packet = LymTerm.Const(LName("m.Packet"))
+        val emit = packet.name.child("emit")
+        val ready = source.name.child("ready")
+        val types = UncheckedInductiveBlock(listOf(
+            UncheckedInductive(source.name, type(0), listOf(UncheckedConstructor(ready, source))),
+            UncheckedInductive(packet.name, type(0), listOf(UncheckedConstructor(emit, LymTerm.Pi(source, packet)))),
+        ))
+        val pick = LName("m.pick")
+        val levels = listOf(level(1))
+        val proposition = LymTerm.Pi(prop(), LymTerm.Pi(bound(0), bound(1)))
+        val identity = LymTerm.Lam(prop(), LymTerm.Lam(bound(0), bound(0)))
+        val motive = LymTerm.Lam(packet, source)
+        val fields = listOf(source, proposition)
+        val branch = SirCase(emit, fields, SirValue.Local(1))
+        fun definition(primary: LymTerm = source, other: LymTerm = proposition, evidence: LymTerm = identity): UncheckedDeclaration {
+            val recursor: LymTerm = LymTerm.Const(packet.name.child("rec"), levels)
+            val body = listOf(LymTerm.Lam(source, other), LymTerm.Lam(packet, primary), evidence,
+                fields.foldRight(bound(1), LymTerm::Lam), bound(0)).fold(recursor, LymTerm::App)
+            return UncheckedDeclaration(pick, LymTerm.Pi(packet, source), LymTerm.Lam(packet, body))
+        }
+        fun install(candidate: UncheckedDeclaration, cases: List<SirCase> = listOf(branch)) = ModuleInstallation().install("m") {
+            inductives(types, setOf(source.name, packet.name), emptySet(), emptyMap())
+            val match = SirValue.Match(packet.name, levels, emptyList(), emptyList(), motive, SirValue.Local(0), cases)
+            program(SirFunction(pick, emptyList(), listOf(packet), source, match, 0), candidate)
+        }
+        assertNotNull(install(definition()).programOf(pick))
+        fun reject(candidate: UncheckedDeclaration, reason: String) {
+            LymKernel.create().apply {
+                checkInductiveBlock(types)
+                checkDeclaration(candidate)
+            }
+            assertContains(assertFailsWith<CoreKernelException> { install(candidate) }.message.orEmpty(), reason)
+        }
+        reject(definition(primary = LymTerm.Let(type(0), source, bound(0))), "selected motive")
+        reject(definition(other = LymTerm.Let(prop(), proposition, bound(0))), "companion motive")
+        reject(definition(evidence = LymTerm.Let(proposition, identity, bound(0))), "companion case")
+        assertContains(assertFailsWith<CoreKernelException> {
+            install(definition(), listOf(SirCase(ready, emptyList(), SirValue.Proof(identity)), branch))
+        }.message.orEmpty(), "checked recursor signature")
     }
 
     @Test fun recordCorrespondenceChecksMemberIdentityAndProofClassification() {

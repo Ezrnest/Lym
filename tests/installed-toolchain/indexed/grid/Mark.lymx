@@ -1,0 +1,29 @@
+package grid
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+public inductive class Mark<A: Type u, row: Nat, column: Nat>: Type u {
+    case origin(value: A): Mark<A, Zero, Zero>
+    case vertical<r: Nat>(value: A): Mark<A, Succ(r), Zero>
+    case horizontal<c: Nat>(value: A): Mark<A, Zero, Succ(c)>
+    case interior<r: Nat, c: Nat>(value: A): Mark<A, Succ(r), Succ(c)>
+}
+
+public inductive class Position<A: Type u, row: Nat, column: Nat>: Type u {
+    case at(i: Nat, j: Nat, x: A): Position<A, i, j>
+}
+
+public fun read<A: Type u, r: Nat, c: Nat>(p: Mark<A, r, c>): Position<A, r, c> #transparent = when (p) {
+    case Mark.origin(x) => Position.at<A>(Zero, Zero, x)
+    case Mark.vertical(i, x) => Position.at<A>(Succ(i), Zero, x)
+    case Mark.horizontal(j, x) => Position.at<A>(Zero, Succ(j), x)
+    case Mark.interior(i, j, x) => Position.at<A>(Succ(i), Succ(j), x)
+}
+
+public theorem readInterior<A: Type u, r: Nat, c: Nat>(a: A):
+    read(Mark.interior<A, r, c>(a)) == Position.at<A>(Succ(r), Succ(c), a) by proof {
+    @exact(refl)
+}

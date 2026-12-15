@@ -1,0 +1,66 @@
+package nested
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+import lym.logic.falseElim
+import lym.logic.wellfounded.*
+import lym.math.nat.compare.natSuccInjective
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+// The relation belongs to this program. Its proofs certify the actual two indices.
+private type Previous(y: Nat, x: Nat) = Succ(y) == x
+private type At(x: Nat) = AccessibilityTree<Nat, Previous, x>
+
+private theorem noPrevious(y: Nat, edge: Previous<y, Zero>): False by proof {
+    when (edge) {}
+}
+
+private fun access(x: Nat): At<x> #total = when (x) {
+    case Zero => AccessibilityTree.step<Nat, Previous, Zero>(
+        { y, edge -> falseElim<At<y>>(noPrevious(y, edge)) })
+    case Succ(previous) => AccessibilityTree.step<Nat, Previous, Succ(previous)>({ y, edge ->
+        transport(At, previous, y, natSuccInjective(previous, y, eqSym(Succ(y), Succ(previous), edge)), access(previous))
+    })
+}
+
+public class Report(var count: Nat, var done: Bool)
+public class Halt(message: String): RuntimeException(message)
+
+private fun run(r: Report, n: Nat, fail: Bool, issue: RuntimeException): Bool
+    #terminating #throws RuntimeException
+    #decreases (n, Previous, access(n))
+    #reads { r.count } #modifies { r.count, r.done }
+    #ensures { r.done == result }
+    #ensures throws { (error == issue) ∧ (r.done == false) }
+= when (n) {
+    case Zero => if (fail) {
+        r.done = false
+        throw issue
+    } else {
+        r.done = true
+        true
+    }
+    case Succ(k) => {
+        r.count = Succ(r.count)
+        run(r, k, fail, issue)
+    }
+}
+
+public fun caller(n: Nat, fail: Bool): Pair<Nat, Pair<Pair<Bool, String>, Bool>> #terminating #nothrow {
+    val r = Report(0, true)
+    val issue = Halt("stopped")
+    val answer = try {
+        val value = run(r, n, fail, issue)
+        Pair<Bool, String>(value, "ok")
+    } catch {
+        case caught: RuntimeException => {
+            check { (caught == issue) ∧ (r.done == false) } by proof { @assumption() }
+            Pair(sameRef(caught, issue), caught.message)
+        }
+    }
+    return (r.count, (answer, r.done))
+}
+
+public ghost fun entry(n: Nat, fail: Bool): LinkedComputation<Unit, RuntimeException, Pair<Nat, Pair<Pair<Bool, String>, Bool>>> #transparent =
+    caller(n, fail)

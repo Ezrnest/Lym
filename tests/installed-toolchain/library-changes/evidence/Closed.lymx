@@ -1,0 +1,8 @@
+package evidence
+
+import algebra.*
+import subgroup.*
+
+universe u
+
+public interface Closed<A: Type u, g: AddGroup<A>, H: A -> Prop>: Subgroup<A, g, H> as law {}

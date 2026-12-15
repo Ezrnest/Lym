@@ -27,7 +27,8 @@ private fun Decl.freeze(): Decl = when (this) {
     is TypeAliasDecl -> copy(typeParams = typeParams.frozen { it.freeze() }, params = params.frozen { it.freeze() },
         body = body.freeze())
     is QuotientDecl -> copy(params = params.frozen { it.freeze() }, sort = sort.freeze())
-    is FormalInterfaceDecl -> copy(typeParams = typeParams.frozen { it.freeze() }, parents = parents.frozen { it.freeze() },
+    is FormalInterfaceDecl -> copy(typeParams = typeParams.frozen { it.freeze() },
+        parents = parents.frozen { it.copy(type = it.type.freeze()) },
         members = members.frozen { it.freeze() })
     is FormalObjectDecl -> copy(typeParams = typeParams.frozen { it.freeze() }, targetType = targetType?.freeze(),
         members = members.frozen { it.freeze() })

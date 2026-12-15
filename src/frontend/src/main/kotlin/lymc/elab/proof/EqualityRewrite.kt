@@ -11,9 +11,12 @@ import lymc.core.LymTerm
 import lymc.core.PROP_SORT_LEVEL
 import lymc.core.abstractOccurrences
 import lymc.core.bound
+import lymc.core.equivalentTo
 import lymc.core.instantiateArguments
 import lymc.core.termDependencies
 import lymc.core.weaken
+import lymc.elab.LexicalVisibility
+import lymc.elab.applicationSpine
 import lymc.elab.familyApplication
 
 internal data class Equality(
@@ -21,8 +24,11 @@ internal data class Equality(
 ) : RewriteRelation {
     fun proposition(): LymTerm = CorePrelude.eqType(carrier, left, right, level)
 
-    /** Build the implication between the predicate at the two ends of the equality. */
-    fun transport(evidence: LymTerm, predicate: LymTerm, fromRight: Boolean = false): LymTerm {
+    /** Move a value along the equality in a family of the indicated sort.
+     * For a propositional family this is the usual rewrite implication. */
+    fun transport(
+        evidence: LymTerm, predicate: LymTerm, fromRight: Boolean = false, resultLevel: CoreLevel = PROP_SORT_LEVEL,
+    ): LymTerm {
         val motivePredicate = predicate.weaken(3)
         val atLeft = LymTerm.App(motivePredicate, bound(2))
         val atRight = LymTerm.App(motivePredicate, bound(1))
@@ -33,7 +39,7 @@ internal data class Equality(
             LymTerm.Lam("path", path, LymTerm.Pi(input, output.weaken(1)))))
         val reflexiveCase = LymTerm.Lam("at", carrier,
             LymTerm.Lam("evidence", LymTerm.App(predicate.weaken(1), bound(0)), bound(0)))
-        val recursor = LymTerm.Const(CorePrelude.EQ_REC, listOf(level, PROP_SORT_LEVEL))
+        val recursor = LymTerm.Const(CorePrelude.EQ_REC, listOf(level, resultLevel))
         return listOf(carrier, motive, reflexiveCase, left, right, evidence)
             .fold<LymTerm, LymTerm>(recursor, LymTerm::App)
     }
@@ -52,7 +58,7 @@ internal data class Equality(
 
 internal enum class RewriteDirection { FORWARD, BACKWARD }
 
-internal data class RewrittenGoal(val goal: LymTerm, val transport: LymTerm)
+internal data class RewrittenGoal(val goal: LymTerm, val transport: LymTerm, val conversionOnly: Boolean = false)
 
 internal fun rewriteEqualityGoal(
     queries: CoreTypeQueries,
@@ -61,17 +67,17 @@ internal fun rewriteEqualityGoal(
     equality: Equality,
     evidence: LymTerm,
     direction: RewriteDirection,
-    visibleNames: Set<LName>? = null,
+    visibleNames: LexicalVisibility? = null,
 ): RewrittenGoal? {
     val forward = direction == RewriteDirection.FORWARD
     val from = if (forward) equality.left else equality.right
     val to = if (forward) equality.right else equality.left
-    fun check(body: LymTerm, replacement: LymTerm): RewrittenGoal {
+    fun check(body: LymTerm, replacement: LymTerm, conversionOnly: Boolean = false): RewrittenGoal {
         val rewritten = body.instantiateArguments(listOf(replacement))
         val predicate = LymTerm.Lam("at", equality.carrier, body)
         val transport = equality.transport(evidence, predicate, fromRight = forward)
         queries.checkTerm(context, transport, LymTerm.Pi(rewritten, goal.weaken(1)))
-        return RewrittenGoal(rewritten, transport)
+        return RewrittenGoal(rewritten, transport, conversionOnly)
     }
 
     // Instantiate the case motive without unfolding its named calls. Rewriting the
@@ -106,11 +112,18 @@ internal fun rewriteEqualityGoal(
     val normalizedFrom = if (forward) normalized.left else normalized.right
     val normalizedTo = if (forward) normalized.right else normalized.left
     val reduced = queries.normalizeType(context, goal).abstractOccurrences(normalizedFrom)
-    if (reduced != null && (reduced != written || normalizedTo != to)) return check(reduced, normalizedTo)
+    if (reduced != null && (reduced != written || normalizedTo != to)) {
+        // An explicit rewrite may request this transport. Repeated simplification must
+        // distinguish changing an occurrence from merely normalizing an unrelated wrapper.
+        return check(reduced, normalizedTo, conversionOnly = normalizedFrom == normalizedTo)
+    }
     writtenFailure?.let { throw it }
     val unreduced = target.abstractOccurrences(from) ?: return null
     return check(unreduced, to)
 }
+
+private fun LymTerm.Const.sameInstance(other: LymTerm.Const): Boolean =
+    name == other.name && levels.size == other.levels.size && levels.indices.all { levels[it].equivalentTo(other.levels[it]) }
 
 /** Use conversion to find the endpoint without normalizing unrelated parts of the motive. */
 private fun exposeOccurrences(
@@ -130,10 +143,12 @@ private fun exposeOccurrences(
     val localEndpoint = endpoint.weaken(depth)
     if (goal == localEndpoint) return goal
 
-    val instantiated = instantiateCaseMotive(goal)
-    if (instantiated !== goal) expose(instantiated)?.let { return it }
-    val (candidateHead, candidateArguments) = familyApplication(goal)
-    if (candidateHead == head && candidateArguments.size == arity) {
+    val (function, candidateArguments) = applicationSpine(goal)
+    if (function is LymTerm.Lam && candidateArguments.isNotEmpty()) {
+        expose(applyLambdaPrefix(function, candidateArguments))?.let { return it }
+    }
+    val candidateHead = function as? LymTerm.Const
+    if (candidateHead != null && candidateArguments.size == arity && candidateHead.sameInstance(head)) {
         val matches = try {
             queries.isDefEq(context, queries.infer(context, localEndpoint), goal, localEndpoint)
         } catch (_: CoreKernelException) {
@@ -180,11 +195,14 @@ private fun exposeOccurrences(
     }
 }
 
-private fun instantiateCaseMotive(term: LymTerm): LymTerm {
+/** Substitute all indices and the subject together. Normalizing the goal
+ * instead can compute away the named call the rule is meant to rewrite. */
+internal fun instantiateCaseMotive(term: LymTerm): LymTerm {
     var result = term
     while (result is LymTerm.App) {
-        val function = result.function as? LymTerm.Lam ?: break
-        result = function.body.instantiateArguments(listOf(result.argument))
+        val (head, arguments) = applicationSpine(result)
+        if (head !is LymTerm.Lam) break
+        result = applyLambdaPrefix(head, arguments)
     }
     return result
 }
@@ -196,8 +214,13 @@ private fun exposeCall(
     head: LymTerm.Const,
     arguments: List<LymTerm>,
 ): LymTerm? {
-    var body = queries.whnf(context, head)
+    val body = queries.whnf(context, head)
     if (body == head) return null
+    return applyLambdaPrefix(body, arguments)
+}
+
+private fun applyLambdaPrefix(function: LymTerm, arguments: List<LymTerm>): LymTerm {
+    var body = function
     var consumed = 0
     while (body is LymTerm.Lam && consumed < arguments.size) {
         body = body.body

@@ -1,0 +1,27 @@
+package client
+
+import lym.logic.Exists
+import zero.initial
+import one.successor
+import search.useOnly
+import search.useBoth
+
+public theorem onlyFirst(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+    @useOnly(initial)
+}
+
+public theorem tied(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+    @useBoth(initial, successor)
+}
+
+public theorem reversed(P: Nat -> Prop, p: P(0), q: P(1)): Exists<Nat, P> by proof {
+    @useBoth(successor, initial)
+}
+
+public theorem reconsider(P: Nat -> Prop, q: P(1)): Exists<Nat, P> by proof {
+    @useBoth(initial, successor)
+}
+
+public theorem higher<A: Type 1>(x: A): x == x by proof {
+    @useBoth(successor, initial)
+}

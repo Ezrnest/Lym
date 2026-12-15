@@ -33,6 +33,9 @@ data class ModuleCheckWork(
     val replayedProofGroups: Int = 0,
 )
 
+/** Request-local source work, including retries and work before a diagnostic. No replay authority. */
+internal data class DeclarationWork(val module: String, val name: LName?, val replayed: Boolean)
+
 internal data class TrustedInterfacePublication(val module: String, val interfaceSha256: String, val sha256: String)
 
 /** Checked packages and the work performed by this request, including their reached modules. */
@@ -112,9 +115,18 @@ class CheckedCompilation internal constructor(
     internal fun libraryPublicationOf(module: CheckedModule): String? = libraries[module]?.publication?.hex
     private fun libraryOwner(name: LName) = libraries.keys.singleOrNull { name in it.exports }
     internal fun libraryPublicationOf(symbol: LName): String? = libraryOwner(symbol)?.let(::libraryPublicationOf)
+    internal fun proofOwnerOrNull(name: LName): CheckedModule? = libraries.keys.singleOrNull { it.ownsPublishedTheorem(name) }
     internal fun proofOwner(name: LName): CheckedModule =
-        libraryOwner(name)
-            ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
+        proofOwnerOrNull(name) ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
+    internal fun workerPublication(name: LName): Pair<CheckedModule, String> = libraries.workerPublication(name)
+
+    internal fun proofDeclarations(references: Map<CheckedModule, Set<LName>>): List<ProofDeclarations> =
+        libraries.map { (owner, origin) ->
+            ProofDeclarations(origin.publication.hex, owner.name, owner.publishedCoreUsage(references))
+        }.sortedWith(compareBy(ProofDeclarations::publication, ProofDeclarations::module))
+
+    internal fun sourceWorkerOwner(name: LName): CheckedModule? =
+        reached.values.map { it.module }.distinct().singleOrNull { it !in libraries && name in it.exports }
 
     internal fun trustedInterfacePublications(): List<TrustedInterfacePublication> =
         libraries.mapNotNull { (module, origin) ->
@@ -238,6 +250,7 @@ class CompilationSession internal constructor(
     private val bundledPrelude: PreludeOrigin? = null,
     private val tacticLimits: TacticLimits = TacticLimits(),
     private val sharedSourcePrelude: AtomicReference<CheckedModuleSnapshot>? = null,
+    workerInputs: List<ProofInput> = emptyList(),
 ) : AutoCloseable {
     constructor() : this(null, sharedSourcePrelude = checkedSourcePrelude)
     constructor(libraries: List<LogicLibraryInput>) : this(libraries, emptyList())
@@ -273,13 +286,19 @@ class CompilationSession internal constructor(
             libraries: List<LogicLibraryInput>, standardLibrary: InstalledStandardLibrary?, persist: Boolean = true,
             timings: CompilationTimings? = null, tacticLimits: TacticLimits = TacticLimits(),
             verifyPrelude: Boolean = false,
+        ): CompilationSession = forSources(libraries, standardLibrary, emptyList(), persist, timings, tacticLimits, verifyPrelude)
+
+        internal fun forSources(
+            libraries: List<LogicLibraryInput>, standardLibrary: InstalledStandardLibrary?, workers: List<ProofInput>,
+            persist: Boolean = true, timings: CompilationTimings? = null, tacticLimits: TacticLimits = TacticLimits(),
+            verifyPrelude: Boolean = false,
         ): CompilationSession = CompilationSession(
             if (persist) ModuleReplayCache.forInstallation() else null, libraries, standardLibrary = standardLibrary, timings = timings,
             bundledPrelude = when {
                 !persist -> null
                 verifyPrelude -> PreludeOrigin.SOURCE
                 else -> PreludeOrigin.PUBLICATION
-            }, tacticLimits = tacticLimits,
+            }, tacticLimits = tacticLimits, workerInputs = workers,
             sharedSourcePrelude = checkedSourcePrelude.takeIf { persist && expandedToolchain },
         )
     }
@@ -289,6 +308,8 @@ class CompilationSession internal constructor(
         val byPackage: Map<String, PublishedLogicLibrary>,
     )
 
+    private val workers = WorkerAttachment.readAll(workerInputs)
+    private val workerPaths = workerInputs.map { it.file.toRealPath() }
     private var selectedLibraries = readLibraries(libraryInputs)
     private val libraryInputPaths get() = selectedLibraries.inputPaths
     private val libraries get() = selectedLibraries.byPackage
@@ -337,6 +358,11 @@ class CompilationSession internal constructor(
     fun check(
         files: List<Path>, roots: List<Path> = emptyList(), checkpoint: () -> Unit = {},
     ): CheckedCompilation = compile(files, roots, checkpoint, observations = null) { it }
+
+    // Unlike elaborator observations, this records only work already required by a normal cached check.
+    internal fun checkForReport(
+        files: List<Path>, roots: List<Path>, module: String?, work: MutableList<DeclarationWork>?,
+    ): CheckedCompilation = compile(files, roots, {}, observations = null, requestedModule = module, workTrace = work) { it }
 
     fun checkProject(plan: ProjectPlan, checkpoint: () -> Unit = {}): CheckedProject =
         compileProject(plan, checkpoint, observations = null) { CheckedProject(it, plan) }
@@ -415,20 +441,85 @@ class CompilationSession internal constructor(
         checkpoint: () -> Unit = {},
     ): LibraryInterfacePublication = publishSurface(files, roots, output, module, checkpoint, project = null)
 
+    private fun auditPublication(checked: CheckedCompilation, contents: LogicLibraryContents, module: String): AuditPublication {
+        val used = checked.trustedInterfacePublications().mapTo(hashSetOf()) { it.sha256 }
+        return AuditPublication(contents, libraries.values.distinct().filter { it.fileIdentity.hex in used }, module)
+    }
+
+    /** The immutable checked Prelude is the only module shared with the issuing request. */
+    private fun LogicLibraryCapture.checkPublishedInputs(
+        records: List<PublishedLogicLibrary>, target: LName,
+    ): CheckedCompilation = forProofAudit(records, timings).use { session ->
+        verifiedPrelude?.let { prelude ->
+            check(prelude.bundledPrelude == PreludeOrigin.SOURCE && prelude.importProviders.isEmpty() &&
+                prelude.library == null && prelude.module.trustedAxioms.isEmpty())
+            session.snapshot = Snapshot(modules = mapOf(prelude.module.name to prelude))
+        }
+        session.checkLibraryFor(target.value)
+    }
+
     @Synchronized internal fun exportProof(
         target: String, files: List<Path>, roots: List<Path>, output: Path, module: String? = null,
-        expectedPublication: String? = null,
-    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}) { capture, destination, checked ->
-        val selected = checked.selectExport(target)
-        val used = checked.trustedInterfacePublications().mapTo(hashSetOf()) { it.sha256 }
-        val dependencies = libraries.values.distinct().filter { it.fileIdentity.hex in used }
-        val attachment = ProofAttachment.create(selected, capture.contents(), dependencies)
+        expectedPublication: String? = null, support: Boolean = false,
+    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}, kind = PublicationKind.PROOF) { capture, destination, checked ->
+        val selected = if (support) {
+            if (expectedPublication == null) throw LogicInputError("--support requires --publication SHA256")
+            if (target.isBlank()) throw LogicInputError("expected an exact theorem identity for --support")
+            val name = LName(target)
+            // Only the defining module can supply a hidden theorem. Evidence export
+            // also checks that the original interface actually includes its signature.
+            val owner = checked.modules.singleOrNull { name !in it.exports && it.ownsDeclaration(name) }
+                ?: throw LogicInputError("expected the exact identity of a local non-exported theorem for --support: '$target'")
+            CheckedDeclaration(name, owner)
+        } else checked.selectExport(target)
+        val attachment = ProofAttachment.create(selected, auditPublication(checked, capture.contents(), selected.owner.name))
         val publication = attachment.publication.hex
         if (expectedPublication != null && expectedPublication != publication) {
             throw LogicInputError("publication mismatch for '${attachment.target}': expected $expectedPublication, got $publication")
         }
-        val digest = capture.writeBytes(destination, attachment.encode())
+        val bytes = attachment.encode()
+        timings.measurePhase("proof-preflight") {
+            val decoded = ProofAttachment.decode(bytes, destination)
+            val imported = capture.checkPublishedInputs(decoded.interfaces.auditLibraries(destination), selected.name)
+            decoded.checkForExport(imported, selected.name, support)
+        }
+        val digest = capture.writeBytes(destination, bytes)
         ProofExportReceipt(attachment.target, publication, digest)
+    }
+
+    @Synchronized internal fun exportWorker(
+        target: String, files: List<Path>, roots: List<Path>, output: Path, module: String?, expectedPublication: String,
+    ): ProofExportReceipt = publishLibraryInterface(files, roots, output, module, {}, kind = PublicationKind.WORKER) { capture, destination, checked ->
+        val selected = checked.selectExport(target)
+        val contents = capture.contents()
+        val surface = contents.modules[selected.owner.name]?.surface
+        if (surface == null || selected.name !in surface.workerIdentities) {
+            throw LogicInputError("no published linked computation for '${selected.name}'")
+        }
+        val published = auditPublication(checked, contents, selected.owner.name)
+        val publication = published.publication
+        if (expectedPublication != publication.hex) {
+            throw LogicInputError("publication mismatch for '${selected.name}': expected $expectedPublication, got ${publication.hex}")
+        }
+        fun encode(name: LName, owner: CheckedModule): ByteArray =
+            selectWorker(name, publication, capture.workers.getValue(owner.name), owner.workerEvidenceDeclarations(name)).encode()
+        val bytes = encode(selected.name, selected.owner)
+        // A local helper or hidden layout may be available only in the issuer's source environment.
+        // Commit the output only if the serialized selection is sufficient on the public interface.
+        timings.measurePhase("worker-preflight") {
+            val records = published.select().auditLibraries(destination)
+            val imported = capture.checkPublishedInputs(records, selected.name)
+            WorkerVerification(imported::workerPublication, records) { name ->
+                if (name == selected.name) WorkerAttachment.decode(bytes, destination)
+                else {
+                    val owner = checked.sourceWorkerOwner(name)
+                    if (owner == null || owner.name !in capture.workers) workers[name]
+                    else WorkerAttachment.decode(encode(name, owner), destination)
+                }
+            }.verify(selected.name)
+        }
+        val digest = capture.writeBytes(destination, bytes)
+        ProofExportReceipt(selected.name, publication.hex, digest)
     }
 
     @Synchronized fun publishProjectInterface(
@@ -495,6 +586,7 @@ class CompilationSession internal constructor(
     private fun <T> publishLibraryInterface(
         files: List<Path>, roots: List<Path>, output: Path, module: String?, checkpoint: () -> Unit,
         standardLibrarySources: StandardLibrarySources? = null, project: ProjectPlan? = null,
+        kind: PublicationKind = PublicationKind.INTERFACE,
         finish: (LogicLibraryCapture, Path, CheckedCompilation) -> T,
     ): T {
         val destination = publicationDestination(output)
@@ -511,9 +603,9 @@ class CompilationSession internal constructor(
             }
         }
         val sources = project?.sources ?: files
-        val inputs = (project?.packages?.values?.flatten() ?: files).map { it.toRealPath() } + libraryInputPaths +
+        val inputs = (project?.packages?.values?.flatten() ?: files).map { it.toRealPath() } + libraryInputPaths + workerPaths +
             project?.projectDependencies?.keys.orEmpty() + listOfNotNull(standardLibrary?.jvmFile)
-        val capture = LogicLibraryCapture(inputs, publicOnly = true, project = projectPublication)
+        val capture = LogicLibraryCapture(inputs, kind, projectPublication)
         capture.checkOutput(destination)
         val name = module ?: projectPublication?.packages?.first() ?: standardLibrarySources?.let { "LymStdlib" }
         return compile(sources, project?.roots ?: roots, checkpoint, observations = null, publication = capture, requestedModule = name,
@@ -533,7 +625,7 @@ class CompilationSession internal constructor(
         files: List<Path>, roots: List<Path>, output: Path, checkpoint: () -> Unit = {},
     ): String {
         val destination = publicationDestination(output)
-        val capture = LogicLibraryCapture(files.map { it.toRealPath() } + libraryInputPaths)
+        val capture = LogicLibraryCapture(files.map { it.toRealPath() } + libraryInputPaths, PublicationKind.ARCHIVE)
         capture.checkOutput(destination)
         return compile(files, roots, checkpoint, observations = null, publication = capture) {
             checkpoint()
@@ -558,21 +650,24 @@ class CompilationSession internal constructor(
         project: ProjectPlan? = null,
         sourceLookup: SourceDeclarationLookup? = null,
         standardLibrarySources: StandardLibrarySources? = null,
+        workTrace: MutableList<DeclarationWork>? = null,
         finish: (CheckedCompilation) -> T,
     ): T {
         check(!closed) { "compilation session is closed" }
         check(!checking) { "compilation session is already checking" }
         checking = true
-        // A private build archive needs the declaration submissions that produced its proofs.
-        val privateArchive = publication?.publicOnly == false
-        val reuse = observations == null && !privateArchive
+        // A worker audit and a private build archive both need the original declaration submissions.
+        val requiresSteps = publication?.requiresSteps == true
+        // A deployment is a request-local input. Never restore or publish a module
+        // under a source-only key when its linked entry uses a worker attachment.
+        val reuse = observations == null && !requiresSteps && workers.isEmpty()
         val artifacts = if (reuse) replayCache?.Request() else null
-        // A goal in a workspace file cannot observe the bundled Prelude. A read trace can.
+        // Workspace goals and execution traces need no observations inside the bundled Prelude.
         // Observations never publish a snapshot, even after successfully checking the goal.
         val sharedPrelude = when {
             prelude || preludeRoot != null -> null
             observations == null -> sharedSourcePrelude
-            observations.workspaceGoalOnly -> checkedSourcePrelude
+            observations.acceptsCheckedPrelude -> checkedSourcePrelude
             else -> null
         }
         try {
@@ -585,7 +680,7 @@ class CompilationSession internal constructor(
                 }
                 val local = when {
                     reuse -> snapshot.modules
-                    privateArchive -> snapshot.modules.archiveDependencies()
+                    requiresSteps -> snapshot.modules.archiveDependencies()
                     else -> emptyMap()
                 }
                 val bootstrap = sources.preludeModule.name
@@ -610,24 +705,26 @@ class CompilationSession internal constructor(
                     }
                 }
                 val bootstrapOrigin = when {
-                    // A workspace goal observes only the selected source, even with local caching disabled.
-                    observations?.workspaceGoalOnly == true -> PreludeOrigin.PUBLICATION
+                    observations?.acceptsCheckedPrelude == true -> PreludeOrigin.PUBLICATION
                     bundledPrelude == null || observations != null -> null
-                    prelude || privateArchive -> PreludeOrigin.SOURCE
+                    prelude || requiresSteps || publication?.checksEvidence == true -> PreludeOrigin.SOURCE
                     else -> bundledPrelude
                 }
                 val driver = ModuleChecker(sources, observations, previous, checkpoint, artifacts, libraries, publication, sourceLookup,
                     bundledPrelude = bootstrapOrigin, tacticLimits = tacticLimits,
-                    onPreludeInstalled = publishPrelude, timings = timings)
+                    onPreludeInstalled = publishPrelude, timings = timings, workTrace = workTrace, workers = workers)
                 val requested = driver.checkRequested(if (prelude) sources.preludeModule.packages else packages)
                 val nativeTargets = project?.let(driver::checkNativeTargets).orEmpty()
                 checkpoint()
                 check(!closed) { "compilation session is closed" }
                 val result = driver.result(requested, nativeTargets, includePreludeInventory = prelude)
                 val checked = driver.snapshot()
+                if (publication?.checksEvidence == true) {
+                    publication.verifiedPrelude = checked[bootstrap]?.takeIf { it.bundledPrelude == PreludeOrigin.SOURCE }
+                }
                 val next = when {
                     reuse -> Snapshot(sources.snapshot(), checked)
-                    privateArchive -> Snapshot(snapshot.sources,
+                    requiresSteps -> Snapshot(snapshot.sources,
                         snapshot.modules.filterValues { it.library == null } + checked.archiveDependencies())
                     else -> snapshot
                 }

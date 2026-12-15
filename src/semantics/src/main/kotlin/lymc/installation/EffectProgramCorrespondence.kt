@@ -48,6 +48,8 @@ import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectIterationResult
 import lymc.sir.EffectLoopBack
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectMeasure
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.EffectValueRefinement
 import lymc.sir.EffectValuePacket
@@ -68,6 +70,8 @@ import lymc.sir.PartialLoopWorkerCandidate
 import lymc.sir.ProgramLocalDefinition
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.IndexedObjectOperand
+import lymc.sir.FieldMatchTelescope
+import lymc.sir.matchCases
 import lymc.sir.RecordFieldBinding
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.RegisteredEffectCallback
@@ -780,6 +784,7 @@ internal fun checkEffectProgramCorrespondence(
         return EffectProofStep.Bind(handleType, candidate[4], next, methodCreation = creation) to next
     }
     val recursiveSlots = linkedMapOf<LName, Int>()
+    val recursionOrder = if (sir.measure is EffectMeasure.Natural) EffectRecursionOrder(peers.keys.toList()) else null
     fun peerTelescope(name: LName): EffectArgumentTelescope = peerArguments[name] ?: peers.getValue(name).arguments
     for (instance in recursiveTargets) {
         val name = instance.target
@@ -959,15 +964,8 @@ internal fun checkEffectProgramCorrespondence(
         bindParameter(proposition)
     }
     val authoredMeasureSlots = typeSlots + (firstAuthoredValueSlot until context.size)
-    fun measureAtEntry(measure: LymTerm, depth: Int): LymTerm =
-        measure.instantiateArguments(authoredMeasureSlots.map { bound(depth - 1 - it) })
-    sir.measure?.let { measure ->
-        if (measure.maxLooseBVarIndex >= authoredMeasureSlots.size ||
-            measure.firstUniverseParameterOutside(sir.universeParameters) != null) {
-            reject("recursive measure uses a binder outside its authored telescope")
-        }
-        kernel.checkTerm(context, measureAtEntry(measure, context.size), LymTerm.Const(CorePrelude.NAT))
-    }
+    fun entryArguments(depth: Int) = authoredMeasureSlots.map { bound(depth - 1 - it) }
+    if (sir.measure != null) checkWorkerMeasure(kernel, context, sir, entryArguments(context.size))
     val ghostEntrySlots = sir.parameterTypes.indices.filter(checkedArguments::isGhostArgument).map { firstAuthoredValueSlot + it }
     val erasedEntrySlots = typeSlots.toSet() + (firstErasedValueSlot until context.size) + ghostEntrySlots
     val scopeSize = context.size
@@ -983,7 +981,7 @@ internal fun checkEffectProgramCorrespondence(
     val openReplies = IdentityHashMap<SirEffectTerminator, MutableList<CheckedEffectValueType>>()
     val openFinalizerReplies = IdentityHashMap<SirEffectTerminator.Cleanup, MutableList<CheckedEffectValueType>>()
     val openStates = IdentityHashMap<SirEffectTerminator, MutableList<List<CheckedEffectValueType>>>()
-    val matches = IdentityHashMap<SirEffectTerminator.Match, MutableList<CheckedEffectValueType>>()
+    val matches = IdentityHashMap<SirEffectTerminator.Match, MutableList<CheckedMatchOccurrence>>()
     val runtimeGuardEliminations = IdentityHashMap<LymTerm, CheckedRuntimeGuardReferences>()
     val staticCallApplications = IdentityHashMap<LymTerm, List<LymTerm>>()
     val failureViewReferences = linkedSetOf<LName>()
@@ -1899,6 +1897,317 @@ internal fun checkEffectProgramCorrespondence(
                 scope = scope.extend(next.nameHint, next.domain).extend(success.nameHint, success.domain)
                 return step
             }
+            fun checkInvocation(end: SirEffectTerminator.Invocation): EffectProofStep.Bind {
+                val role = when (end) {
+                    is SirEffectTerminator.Invoke -> "call"
+                    is SirEffectTerminator.InvokeBound -> "bound call"
+                    is SirEffectTerminator.InvokeVirtual -> "virtual call"
+                }
+                if (end.next.target != index + 1 || index == blocks.lastIndex) reject("invalid $role continuation in block $index")
+                val boundCapture = (end as? SirEffectTerminator.InvokeBound)?.let { invoke ->
+                    if (invoke.handle.index !in EffectCore.ambientBinders until lexicalSize(scopeSize)) {
+                        reject("bound call uses an out-of-scope handle operand")
+                    }
+                    (boundCallableSlots[coreSlot(invoke.handle.index)] as? CapturedBoundMethod)?.takeIf { it.origin.target == invoke.target }
+                        ?: reject("bound call must use the actual locally bound handle for '${invoke.target}'")
+                }
+                val virtual = (end as? SirEffectTerminator.InvokeVirtual)?.let {
+                    virtualCalls[it] ?: reject("no checked virtual slot for '${it.target}'")
+                } ?: boundCapture?.virtual
+                val peer = if (end is SirEffectTerminator.Invoke) peers[end.target] else null
+                val staticWorker = (end as? SirEffectTerminator.Invoke)?.let { staticWorkers[it.target] }
+                val registered = (end as? SirEffectTerminator.Invoke)?.takeIf { peer == null && staticWorker == null }
+                    ?.let { registeredCalls.getValue(it.instance) }
+                val callee = if (virtual != null || peer != null) null
+                    else registered?.signatureAt(scopeSize) ?: callees.getValue(end.target)
+                val declaredReply = virtual?.returnType ?: peer?.returnType ?: checkNotNull(callee).returnType
+                val mayFail = mayRaise(peer, callee)
+                if (mayFail) transfers.failureOrigins?.include(null)
+                val capturesFailure = mayFail && packetsFailure
+                if (end.capturesFailure != capturesFailure) reject("call changes whether it captures the actual exception")
+                val candidate = operands(body, coreHead(EffectCore.bind), 6)
+                val boundMethod = boundCapture?.takeIf { virtual == null }?.let { boundSignatures.getValue(it.origin.target) }
+                val outcomeCarrier = registered?.outcomeCarrier ?: boundMethod?.outcomeCarrier
+                val actual = if (capturesFailure && outcomeCarrier == null) {
+                    operands(candidate[4], coreHead(EffectCleanupOperands.captureCall), 4).last()
+                } else candidate[4]
+                val receiverOperand = boundCapture?.origin?.receiver ?: (end as? SirEffectTerminator.InvokeVirtual)?.receiver
+                val receiver = boundCapture?.let { LymTerm.BVar(scopeSize - 1 - it.receiverSlot) }
+                    ?: receiverOperand?.let(::localOperand)
+                val boundOperands = boundCapture?.let { operands(actual, coreHead(EffectCore.invoke), 6) }
+                var virtualSite: EffectProofVirtualCall? = null
+                var staticCall: CheckedStaticEffectCall? = null
+                val (telescope, packed, site) = when (end) {
+                    is SirEffectTerminator.Invoke -> {
+                        val arguments = if (peer != null) peerTelescope(end.target) else checkNotNull(callee).arguments
+                        if (staticWorker != null) {
+                            if (end.instance.typeArguments.isNotEmpty() || end.instance.universeArguments.isNotEmpty() ||
+                                end.instance.packsValueIndices || end.decrease != null || mayFail) {
+                                reject("static call to '${end.target}' changes the checked leaf signature")
+                            }
+                            val operands = operands(actual, LymTerm.Const(end.target), 2 + arguments.workerDomains.size)
+                            if (operands.take(2) != staticTypes(scopeSize)) {
+                                reject("static call to '${end.target}' changes the actual system or exception carrier")
+                            }
+                            staticCall = CheckedStaticEffectCall(staticWorker.points, operands)
+                            // Scope checking walks the original worker, including the surrounding packed binders.
+                            var original = actual
+                            while (true) original = staticCallOrigins[original] ?: break
+                            staticCallApplications[original] = if (original === actual) operands
+                                else operands(original, LymTerm.Const(end.target), operands.size)
+                        }
+                        val family = if (staticCall == null) registered?.familyAt(scopeSize)
+                            ?: arguments.resultFamily(declaredReply, argumentAccessor) else null
+                        val types = family?.let { staticTypes(scopeSize) + it.domain + it }
+                        val invocation = if (types == null) null else if (peer != null) {
+                            val operands = operands(actual, coreHead(EffectCore.invoke), 6)
+                            val handle = bound(scopeSize - 1 - recursiveSlots.getValue(end.target))
+                            if (operands.take(5) != types + handle) {
+                                reject("call in block $index changes the registered recursive handle for '${end.target}'")
+                            }
+                            EffectProofInvocation.Recursive(end.target, handle, operands.last())
+                        } else {
+                            val operands = operands(actual, coreHead(EffectCore.callRegistered), 7)
+                            val codeSlot = checkNotNull(registered).codeSlot
+                            val code = bound(scopeSize - 1 - codeSlot)
+                            val ready = bound(scopeSize - codeSlot - EffectCore.callCapabilityBinders)
+                            if (operands.take(6) != types + code + ready) {
+                                reject("call in block $index changes the canonical target or registered capability for '${end.target}'")
+                            }
+                            EffectProofInvocation.Named(end.instance, code, ready, operands.last())
+                        }
+                        Triple(arguments, invocation?.argument, invocation)
+                    }
+                    is SirEffectTerminator.InvokeBound -> {
+                        val capturedReceiver = checkNotNull(receiver)
+                        val invocation = checkNotNull(boundOperands)
+                        val actualPacket = invocation.last()
+                        val handle = bound(scopeSize - 1 - coreSlot(end.handle.index))
+                        if (virtual == null) {
+                            val method = checkNotNull(boundMethod)
+                            if (actual != method.invoke(system(scopeSize), error(scopeSize), handle, capturedReceiver,
+                                    actualPacket, argumentAccessor)) {
+                                reject("bound call changes the actual created handle or captured receiver for '${end.target}'")
+                            }
+                            Triple(method.arguments(capturedReceiver), actualPacket, null)
+                        } else {
+                            val pair = LymTerm.Const(EffectCallOperands.pair.child("intro"), EffectCallOperands.pairLevels)
+                            val contents = operands(actualPacket, pair, 4)
+                            val packet = contents.last()
+                            if (actual != virtual.invokeBound(system(scopeSize), error(scopeSize), handle, capturedReceiver,
+                                    packet, argumentAccessor)) {
+                                reject("bound virtual call changes the selected handle or captured receiver for '${end.target}'")
+                            }
+                            virtualSite = EffectProofVirtualCall(virtual, contents[2], packet, selectedHandle = invocation[4])
+                            Triple(virtual.arguments, packet, null)
+                        }
+                    }
+                    is SirEffectTerminator.InvokeVirtual -> {
+                        val slot = checkNotNull(virtual)
+                        val actualReceiver = receiver ?: reject("virtual call needs a checked local receiver")
+                        if (!kernel.isTypeDefEq(scope, kernel.infer(scope, actualReceiver), slot.receiverType)) {
+                            reject("virtual call changes the installed receiver type for '${end.target}'")
+                        }
+                        val invocation = operands(actual, coreHead(VirtualEffectCall.operation), 7)
+                        val packet = invocation.last()
+                        if (actual != slot.invoke(system(scopeSize), error(scopeSize), actualReceiver, packet, argumentAccessor)) {
+                            reject("virtual call changes the checked slot or receiver for '${end.target}'")
+                        }
+                        virtualSite = EffectProofVirtualCall(slot, invocation[4], packet)
+                        Triple(slot.arguments, packet, null)
+                    }
+                }
+                val arguments = staticCall?.operands?.drop(2)
+                    ?: telescope.checkedConstructorArguments(checkNotNull(packed), argumentAccessor, ::operands, ::reject)
+                val decoded = telescope.decodeOperands(arguments)
+                if (end.arguments.size != decoded.values.size) reject("$role changes the authored argument count")
+                val valueIndices = (end as? SirEffectTerminator.Invoke)?.valueIndices.orEmpty()
+                if (valueIndices.size != decoded.valueIndices.size || valueIndices.map { specializeReply(it, scopeSize) } != decoded.valueIndices) {
+                    reject("$role changes an actual logical value index")
+                }
+                for ((position, operand) in end.arguments.withIndex()) {
+                    val detail = "$role changes authored argument ${position + 1}"
+                    if (telescope.isGhostArgument(decoded.valueIndices.size + position)) {
+                        if (operand !is SirValue.Ghost || specializeReply(operand.term, scopeSize) != decoded.values[position]) {
+                            reject("$role changes ghost argument ${position + 1}")
+                        }
+                    } else checkReturnValue(operand, decoded.values[position], detail)
+                }
+                if (publication != null) {
+                    val operands = if (receiver == null) decoded.values else listOf(receiver) + decoded.values
+                    val protection = if (peer == null) callee?.contract?.access?.noEscape else peerProtection[end.target]
+                    publication.invoke(scope, end.target, operands, protection.orEmpty(), ::authoredParameter)
+                }
+                val callInstance = (end as? SirEffectTerminator.Invoke)?.instance ?: EffectCallInstance(virtual?.slot ?: end.target)
+                val target = RuntimeGuardCallee.Effect(callInstance)
+                val authoredArguments = when {
+                    virtual != null -> virtual.sourceArguments
+                    peer != null -> telescope
+                    registered != null || staticCall != null -> callees.getValue(end.target).arguments
+                    boundMethod != null && boundMethod.allocationSlot == null -> boundMethod.signature.arguments
+                    else -> null
+                }
+                val declaredObservations = authoredArguments?.entryObservations.orEmpty()
+                if (virtual?.checksEntryRequirements == true) {
+                    val actual = (listOf(virtual.entryReceiver(checkNotNull(receiver))) + decoded.values).toMutableList()
+                    for (premise in virtual.sourceArguments.requirements) {
+                        val proposition = premise.proposition.instantiateArguments(actual)
+                        val proof = facts.firstOrNull { kernel.isTypeDefEq(scope, it.proposition, proposition) }?.proof
+                            ?: reject("cannot prove requires ${virtual.target} for its actual receiver and arguments")
+                        kernel.checkTerm(scope, proof, proposition)
+                        actual.add(proof)
+                    }
+                }
+                val entryReads = checkEntry(target, declaredObservations, decoded.observations, end.arguments,
+                    receiverOperand, receiver)
+                val reply = when {
+                    virtual != null -> virtual.resultFor(decoded.values)
+                    peer != null -> declaredReply.instantiateArguments(decoded.values)
+                    registered != null || staticCall != null -> checkNotNull(callee).resultFor(decoded.workerValues)
+                    else -> declaredReply
+                }
+                if (guardEntrance != null) {
+                    if (receiverOperand == null) {
+                        noteGuardedCall(end, target, decoded.all, end.arguments,
+                            callInstance.universeArguments, entryReads)
+                    } else {
+                        noteGuardedCall(end, target, listOf(checkNotNull(receiver)) + decoded.declarationOperands,
+                            listOf(receiverOperand) + end.arguments, entryReads = entryReads)
+                    }
+                    if (guardEntrance.matchedCall?.site !== end) {
+                        reject("runtime guard success does not supply evidence to its checked call")
+                    }
+                }
+                consumeEntry(end, entryReads)
+                val escapingType = if (peer != null) {
+                    if (end.target !in escapingPeers) null else peer.coreErrorType as? LymTerm.Const
+                        ?: reject("escaping recursive call needs a checked exception carrier")
+                } else callee?.takeIf { it.mayEscape }?.errorBound
+                if (virtual == null) {
+                    val instance = (end as? SirEffectTerminator.Invoke)?.takeIf { registered != null }?.instance
+                    val typeArguments = if (instance == null) emptyMap() else {
+                        val declaration = callees.getValue(end.target)
+                        val parameters = declaration.arguments.typeParameters
+                        val moved = if (instance.packsValueIndices) declaration.valueIndexPositions else emptyList()
+                        // Only type arguments supply classifiers. Other fixed slots can hold
+                        // contracts and proofs, interleaved with types in the registered prefix.
+                        buildMap {
+                            var fixed = 0
+                            for (position in parameters.indices) {
+                                if (position in moved) continue
+                                val actual = instance.typeArguments[fixed++]
+                                if (isEffectTypeParameter(parameters[position].type)) put(position, actual)
+                            }
+                        }
+                    }
+                    val instantiated = instance != null && (instance.typeArguments.isNotEmpty() || instance.packsValueIndices)
+                    // An open receiver can also occur under a record, a variant or a function.
+                    // Retain the checked packet's actual types, including caller-local indices.
+                    val instantiatedArguments = if (!instantiated) emptyList() else decoded.values.indices.map { position ->
+                        val slot = decoded.valueIndices.size + position
+                        val type = telescope.parameterTypes[slot].instantiateArguments(decoded.workerValues.take(slot))
+                        CheckedEffectValueType(scope, type)
+                    }
+                    val instantiatedResult = if (instantiated) CheckedEffectValueType(scope, reply) else null
+                    val callbackArguments = if (site !is EffectProofInvocation.Named && site !is EffectProofInvocation.Recursive) emptyMap()
+                    else buildMap {
+                        val authored = peerArguments[end.target] ?: callees.getValue(end.target).arguments
+                        for (position in normalCallbackParameters(authored)) {
+                            val local = end.arguments[position] as? SirValue.Local
+                                ?: reject("call to '${end.target}' needs a registered callback at argument ${position + 1}")
+                            val origin = callbackOrigin(local)
+                            if (origin != null) {
+                                put(position, origin)
+                            } else if (callbackParameter(local) == null) {
+                                reject("call to '${end.target}' needs a registered callback or an authored callback parameter at argument ${position + 1}")
+                            }
+                        }
+                    }
+                    val nominalParameterOrigins = if (site !is EffectProofInvocation.Named) emptyMap()
+                        else nominalParameterOrigins(end.target, decoded.values)
+                    val fieldCallbacks = if (site !is EffectProofInvocation.Named) emptySet() else {
+                        calledFieldAdmissions(end.target).mapNotNullTo(linkedSetOf()) { admission ->
+                            (end.arguments[admission.parameter] as? SirValue.Local)?.let { callbackInField(it, admission.field) }
+                        }
+                    }
+                    val invocation = CheckedEffectInvocationSite(boundCapture?.origin, escapingType, typeArguments,
+                        instantiatedArguments, instantiatedResult, callbackArguments, nominalParameterOrigins, fieldCallbacks)
+                    calls.record(end, invocation)
+                } else {
+                    val admission = if (boundCapture == null) nominalAdmission(virtual, checkNotNull(receiver))
+                        else boundCapture.nominalAdmission
+                    val invocation = CheckedVirtualInvocationSite(virtual, boundCapture?.origin, admission)
+                    calls.record(end, invocation)
+                }
+                val invocation = when (site) {
+                    is EffectProofInvocation.Named -> {
+                        if ((end as? SirEffectTerminator.Invoke)?.decrease != null) {
+                            reject("a nonrecursive call cannot carry recursive descent evidence")
+                        }
+                        site.copy(checked = CheckedCallOperands(decoded, reply, outcomeCarrier))
+                    }
+                    is EffectProofInvocation.Recursive -> {
+                        val evidence = (end as SirEffectTerminator.Invoke).decrease
+                        val parentMeasure = sir.measure
+                        val childMeasure = checkNotNull(peer).measure
+                        val descent = if (parentMeasure != null && childMeasure != null) {
+                            val supplied = evidence ?: reject("recursive call to '${end.target}' needs evidence that its actual arguments decrease")
+                            if (supplied.firstUniverseParameterOutside(sir.universeParameters) != null) {
+                                reject("recursive descent evidence uses a universe outside the worker's scope")
+                            }
+                            checkStaticFactReferences?.invoke(supplied, supplied)
+                            val parent = parentMeasure.at(entryArguments(scope.size))
+                            val proof = specializeReply(supplied, scope.size)
+                            when (parentMeasure) {
+                                is EffectMeasure.Relational -> {
+                                    if (end.target != sir.name || childMeasure != parentMeasure) {
+                                        reject("a recursive relation must call the same registered worker")
+                                    }
+                                    val child = parentMeasure.at(decoded.all)
+                                    kernel.checkTerm(scope, proof, parentMeasure.goal(child, parent))
+                                    CheckedRecursiveDescent(child, parent, proof)
+                                }
+                                is EffectMeasure.Natural -> {
+                                    if (childMeasure !is EffectMeasure.Natural) reject("recursive call changes the measure type")
+                                    val child = childMeasure.at(decoded.all)
+                                    val order = checkNotNull(recursionOrder).relation(sir.name, end.target)
+                                    try {
+                                        kernel.checkTerm(scope, proof, order.goal(child, parent))
+                                    } catch (failure: CoreKernelException) {
+                                        val required = when (order) {
+                                            EffectRecursionOrder.Relation.SMALLER -> "strict decrease"
+                                            EffectRecursionOrder.Relation.AT_MOST -> "non-increase"
+                                        }
+                                        reject("actual recursive call to '${end.target}' needs $required in registration order: ${failure.message}")
+                                    }
+                                    CheckedRecursiveDescent(child, parent, proof)
+                                }
+                            }
+                        } else {
+                            if (evidence != null || parentMeasure != childMeasure) {
+                                reject("recursive call to '${end.target}' changes its group's termination discipline")
+                            }
+                            null
+                        }
+                        site.copy(actualArguments = decoded.values, descent = descent)
+                    }
+                    null -> if (virtual == null && boundCapture != null) {
+                        val operands = checkNotNull(boundOperands)
+                        EffectProofInvocation.Bound(boundCapture.origin, operands[4], checkNotNull(packed), checkNotNull(receiver),
+                            operands[2], operands[3], CheckedCallOperands(decoded, reply, outcomeCarrier))
+                    } else null
+                    else -> site
+                }
+                if (end is SirEffectTerminator.Invoke && registered != null && end.target in returnedCallbackDepths &&
+                    !capturesFailure && outcomeCarrier == null) {
+                    val shape = EffectCallbackType.shape(kernel.whnf(scope, reply))
+                    if (shape?.hasSupportedBound != true) reject("returned callback changes its checked signature")
+                    boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end, returnedCallbackDepths.getValue(end.target)))
+                    openReplies.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, reply))
+                }
+                return enterInvocation(candidate, actual, reply, capturesFailure, end.failureState, invocation, virtualSite,
+                    outcomeCarrier).copy(staticCall = staticCall)
+            }
             val checkedStep = when (val end = block.end) {
                 is SirEffectTerminator.Return, is SirEffectTerminator.FunctionReturn -> {
                     if (index != blocks.lastIndex) reject("return in block $index leaves unreachable blocks")
@@ -2557,18 +2866,24 @@ internal fun checkEffectProgramCorrespondence(
                         reject("match needs a scoped data subject")
                     }
                     val subjectSort = checkNotNull(sortOf(scope, subjectType)).normalize()
-                    val (head, parameters) = kernel.whnf(scope, subjectType).constantApplication()
+                    val (head, arguments) = kernel.whnf(scope, subjectType).constantApplication()
                         ?: reject("match needs a checked inductive subject")
                     val family = kernel.environment.lookupInductive(head.name) ?: reject("missing checked '${head.name}' elimination")
                     val recursor = family.recursor
-                    if (recursor.blockInductiveNames != listOf(head.name) || recursor.indexCount != 0 ||
-                        recursor.motiveLevelParameter == null || recursor.parameterCount != parameters.size ||
-                        recursor.constructorCases.isEmpty() || recursor.constructorCases.any { case ->
-                            case.recursiveFields.any { it.inductiveName != head.name || it.indexTerms.isNotEmpty() ||
-                                it.higherOrderBinders.isNotEmpty() }
-                        } ||
-                        end.cases.map { it.constructor } != recursor.constructorCases.map { it.constructorName }) {
-                        reject("match must follow the checked unindexed constructor cases")
+                    val layouts = recursor.matchCases
+                    val retained = end.cases.map { it.constructor }
+                    val selectedNames = retained.toSet()
+                    val restricted = retained.size < layouts.size
+                    if (recursor.motiveLevelParameter == null ||
+                        family.familyArity != arguments.size || retained.isEmpty() || restricted && recursor.indexCount == 0 ||
+                        layouts.any { case -> case.recursiveFields.any { it.higherOrderBinders.isNotEmpty() } } ||
+                        retained != layouts.map { it.constructorName }.filter { it in selectedNames }) {
+                        reject("match must follow the checked constructor cases")
+                    }
+                    val parameters = arguments.take(recursor.parameterCount)
+                    val indices = arguments.drop(recursor.parameterCount)
+                    if (indices.isNotEmpty() && (end.observesSubject || end.dependentResult)) {
+                        reject("indexed match needs an independent computation result without a subject observation")
                     }
                     val levels = family.universeParameters.zip(head.levels).toMap()
                     val elimination = LymTerm.Const(recursor.recursorName, recursor.universeParameters.map {
@@ -2577,38 +2892,53 @@ internal fun checkEffectProgramCorrespondence(
                     val selectionTerm = bind?.get(4) ?: body
                     val observation = if (end.observesSubject) selectionTerm as? LymTerm.App
                         ?: reject("match lacks its checked subject observation") else null
-                    val selection = operands(observation?.function ?: selectionTerm, elimination, recursor.fixedArgumentCount)
+                    val selection = if (restricted) {
+                        val applied = selectionTerm.constantApplication() ?: reject("missing indexed match application")
+                        if (applied.first != elimination) reject("indexed match changes its recursor")
+                        applied.second
+                    } else operands(observation?.function ?: selectionTerm, elimination, recursor.fixedArgumentCount)
+                    val conditions = if (restricted) recursor.indexConditions(selection)
+                        ?: reject("missing index coverage for omitted constructor cases") else emptyList()
                     val subject = selection[recursor.targetArgumentOffset]
                     checkLocal(end.subject, subject)
-                    matches.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, subjectType))
                     val target = apply(coreHead(EffectCore.computation), staticTypes(scopeSize) + armResult.type)
-                    val domain = apply(head, parameters)
+                    val telescope = FieldMatchTelescope(family, head, parameters)
+                    val domain = telescope.domain
                     val dependent = if (!end.dependentResult) null else {
-                        if (joined != null || observation != null || armCompletion !is RegionCompletion.Ordinary ||
+                        if (joined != null || armCompletion !is RegionCompletion.Ordinary ||
                             armResult !is EffectRegionResult || armResult.type != armResult.normal || armCompletion.carried.isNotEmpty()) {
                             reject("dependent match needs an ordinary terminal result")
                         }
                         armResult.type.abstractOccurrences(subject) ?: reject("match result does not depend on its actual subject")
                     }
-                    val result = when {
-                        observation != null -> {
-                            if (observation.argument != CorePrelude.eqRefl(domain, subject, subjectSort)) {
-                                reject("match changes its observation of the evaluated subject")
-                            }
-                            val equality = CorePrelude.eqType(domain.weaken(1), subject.weaken(1), bound(0), subjectSort)
-                            LymTerm.Pi(equality, target.weaken(2))
+                    val atSubject = if (dependent == null) target.weaken(recursor.indexCount + 1) else
+                        apply(coreHead(EffectCore.computation), staticTypes(scopeSize).map { it.weaken(1) } + dependent)
+                    val result = if (observation != null) {
+                        if (observation.argument != CorePrelude.eqRefl(domain, subject, subjectSort)) {
+                            reject("match changes its observation of the evaluated subject")
                         }
-                        dependent != null -> apply(coreHead(EffectCore.computation), staticTypes(scopeSize).map { it.weaken(1) } + dependent)
-                        else -> target.weaken(1)
+                        val equality = CorePrelude.eqType(domain.weaken(1), subject.weaken(1), bound(0), subjectSort)
+                        LymTerm.Pi(equality, atSubject.weaken(1))
+                    } else atSubject
+                    val motive = telescope.motive(if (restricted)
+                        recursor.checkedIndexMotive(kernel, scope, selection, result, conditions, ::reject) else result)
+                    if (selection.take(parameters.size) != parameters) reject("match changes constructor parameters")
+                    if (selection.subList(recursor.indexArgumentOffset, recursor.targetArgumentOffset) != indices) {
+                        reject("match changes the indices of its evaluated subject")
                     }
-                    val motive = LymTerm.Lam(domain, result)
-                    if (selection.take(parameters.size) != parameters || selection[recursor.motiveArgumentOffset] != motive) {
-                        reject("match changes constructor parameters or the computation motive")
-                    }
+                    val selected = recursor.checkedMatchArguments(selection.subList(parameters.size, recursor.fixedArgumentCount),
+                        motive, kernel, ::reject)
                     val arms = linkedMapOf<LName, EffectProofArm>()
-                    for ((caseIndex, case) in end.cases.withIndex()) {
-                        val arm = selection[recursor.caseArgumentOffset + caseIndex]
-                        val constructor = recursor.constructorCases[caseIndex]
+                    val exclusions = linkedMapOf<LName, LymTerm>()
+                    val live = end.cases.iterator()
+                    for ((caseIndex, constructor) in layouts.withIndex()) {
+                        val arm = selected[caseIndex]
+                        if (constructor.constructorName !in selectedNames) {
+                            exclusions[constructor.constructorName] = recursor.excludedFieldCase(kernel, scope, constructor,
+                                arm, head.levels, parameters, conditions, target, workUniverse.succ().succ(), ::reject)
+                            continue
+                        }
+                        val case = live.next()
                         if (case.binders.size != constructor.fieldCount) {
                             reject("match changes the constructor field count")
                         }
@@ -2641,8 +2971,20 @@ internal fun checkEffectProgramCorrespondence(
                                 ignoredSlots += armScope.size
                                 armScope = armScope.extend(recursive.nameHint, recursive.domain)
                                 armBody = recursive.body
-                                binders += EffectProofArm.Binder.UnusedRecursiveResult
+                                binders += EffectProofArm.Binder.UnusedCoreBinder
                             }
+                        }
+                        repeat(conditions.size) {
+                            val proof = armBody as? LymTerm.Lam ?: reject("missing index premise binder")
+                            ignoredSlots += armScope.size
+                            armScope = armScope.extend(proof.nameHint, proof.domain)
+                            armBody = proof.body
+                            binders += EffectProofArm.Binder.UnusedCoreBinder
+                        }
+                        // Later premises can use earlier transports. Only the live
+                        // computation must be independent of the entire telescope.
+                        if (conditions.indices.any { armBody.usesOuterBinder(it) }) {
+                            reject("live match arm consumes an index coverage premise")
                         }
                         val instance = fieldPositions?.let { slots ->
                             val depth = armScope.size - scopeSize
@@ -2664,7 +3006,8 @@ internal fun checkEffectProgramCorrespondence(
                         }
                         val depth = armScope.size - scopeSize
                         val completion = if (dependent == null) armCompletion.weaken(depth) else {
-                            val branch = dependent.weaken(depth, under = 1).instantiateArguments(listOf(checkNotNull(instance)))
+                            val branch = dependent.weaken(depth, under = 1).instantiateArguments(
+                                listOf(checkNotNull(instance).weaken(if (observation == null) 0 else 1)))
                             RegionCompletion.Ordinary(EffectRegionResult(branch, workUniverse = workUniverse))
                         }
                         checkRegion(case.region.blocks, armBody,
@@ -2672,9 +3015,13 @@ internal fun checkEffectProgramCorrespondence(
                             completion, transfers)
                         arms[case.constructor] = EffectProofArm.Checked(armScope, armBody, binders)
                     }
+                    matches.getOrPut(end, ::mutableListOf).add(CheckedMatchOccurrence(CheckedEffectValueType(scope, subjectType),
+                        exclusions.keys.toList()))
                     val application = if (observation == null) selection else selection + observation.argument
                     val checkedSelection = EffectProofStep.Selection(elimination to application, subject, arms,
-                        observedSubjectSort = subjectSort.takeIf { observation != null })
+                        indexExclusions = exclusions,
+                        observedSubjectSort = subjectSort.takeIf { observation != null },
+                        observedResultType = armResult.type.takeIf { observation != null && dependent != null })
                     if (bind == null) checkedSelection else {
                         proofPoints[selectionTerm] = checkedSelection
                         val join = bind[5] as? LymTerm.Lam ?: reject("match has no checked join continuation")
@@ -2690,296 +3037,7 @@ internal fun checkEffectProgramCorrespondence(
                             normalJoin = entered.normal)
                     }
                 }
-                is SirEffectTerminator.Invocation -> {
-                    val role = when (end) {
-                        is SirEffectTerminator.Invoke -> "call"
-                        is SirEffectTerminator.InvokeBound -> "bound call"
-                        is SirEffectTerminator.InvokeVirtual -> "virtual call"
-                    }
-                    if (end.next.target != index + 1 || index == blocks.lastIndex) reject("invalid $role continuation in block $index")
-                    val boundCapture = (end as? SirEffectTerminator.InvokeBound)?.let { invoke ->
-                        if (invoke.handle.index !in EffectCore.ambientBinders until lexicalSize(scopeSize)) {
-                            reject("bound call uses an out-of-scope handle operand")
-                        }
-                        (boundCallableSlots[coreSlot(invoke.handle.index)] as? CapturedBoundMethod)?.takeIf { it.origin.target == invoke.target }
-                            ?: reject("bound call must use the actual locally bound handle for '${invoke.target}'")
-                    }
-                    val virtual = (end as? SirEffectTerminator.InvokeVirtual)?.let {
-                        virtualCalls[it] ?: reject("no checked virtual slot for '${it.target}'")
-                    } ?: boundCapture?.virtual
-                    val peer = if (end is SirEffectTerminator.Invoke) peers[end.target] else null
-                    val staticWorker = (end as? SirEffectTerminator.Invoke)?.let { staticWorkers[it.target] }
-                    val registered = (end as? SirEffectTerminator.Invoke)?.takeIf { peer == null && staticWorker == null }
-                        ?.let { registeredCalls.getValue(it.instance) }
-                    val callee = if (virtual != null || peer != null) null
-                        else registered?.signatureAt(scopeSize) ?: callees.getValue(end.target)
-                    val declaredReply = virtual?.returnType ?: peer?.returnType ?: checkNotNull(callee).returnType
-                    val mayFail = mayRaise(peer, callee)
-                    if (mayFail) transfers.failureOrigins?.include(null)
-                    val capturesFailure = mayFail && packetsFailure
-                    if (end.capturesFailure != capturesFailure) reject("call changes whether it captures the actual exception")
-                    val candidate = operands(body, coreHead(EffectCore.bind), 6)
-                    val boundMethod = boundCapture?.takeIf { virtual == null }?.let { boundSignatures.getValue(it.origin.target) }
-                    val outcomeCarrier = registered?.outcomeCarrier ?: boundMethod?.outcomeCarrier
-                    val actual = if (capturesFailure && outcomeCarrier == null) {
-                        operands(candidate[4], coreHead(EffectCleanupOperands.captureCall), 4).last()
-                    } else candidate[4]
-                    val receiverOperand = boundCapture?.origin?.receiver ?: (end as? SirEffectTerminator.InvokeVirtual)?.receiver
-                    val receiver = boundCapture?.let { LymTerm.BVar(scopeSize - 1 - it.receiverSlot) }
-                        ?: receiverOperand?.let(::localOperand)
-                    val boundOperands = boundCapture?.let { operands(actual, coreHead(EffectCore.invoke), 6) }
-                    var virtualSite: EffectProofVirtualCall? = null
-                    var staticCall: CheckedStaticEffectCall? = null
-                    val (telescope, packed, site) = when (end) {
-                        is SirEffectTerminator.Invoke -> {
-                            val arguments = if (peer != null) peerTelescope(end.target) else checkNotNull(callee).arguments
-                            if (staticWorker != null) {
-                                if (end.instance.typeArguments.isNotEmpty() || end.instance.universeArguments.isNotEmpty() ||
-                                    end.instance.packsValueIndices || end.decrease != null || mayFail) {
-                                    reject("static call to '${end.target}' changes the checked leaf signature")
-                                }
-                                val operands = operands(actual, LymTerm.Const(end.target), 2 + arguments.workerDomains.size)
-                                if (operands.take(2) != staticTypes(scopeSize)) {
-                                    reject("static call to '${end.target}' changes the actual system or exception carrier")
-                                }
-                                staticCall = CheckedStaticEffectCall(staticWorker.points, operands)
-                                // Scope checking walks the original worker, including the surrounding packed binders.
-                                var original = actual
-                                while (true) original = staticCallOrigins[original] ?: break
-                                staticCallApplications[original] = if (original === actual) operands
-                                    else operands(original, LymTerm.Const(end.target), operands.size)
-                            }
-                            val family = if (staticCall == null) registered?.familyAt(scopeSize)
-                                ?: arguments.resultFamily(declaredReply, argumentAccessor) else null
-                            val types = family?.let { staticTypes(scopeSize) + it.domain + it }
-                            val invocation = if (types == null) null else if (peer != null) {
-                                val operands = operands(actual, coreHead(EffectCore.invoke), 6)
-                                val handle = bound(scopeSize - 1 - recursiveSlots.getValue(end.target))
-                                if (operands.take(5) != types + handle) {
-                                    reject("call in block $index changes the registered recursive handle for '${end.target}'")
-                                }
-                                EffectProofInvocation.Recursive(end.target, handle, operands.last())
-                            } else {
-                                val operands = operands(actual, coreHead(EffectCore.callRegistered), 7)
-                                val codeSlot = checkNotNull(registered).codeSlot
-                                val code = bound(scopeSize - 1 - codeSlot)
-                                val ready = bound(scopeSize - codeSlot - EffectCore.callCapabilityBinders)
-                                if (operands.take(6) != types + code + ready) {
-                                    reject("call in block $index changes the canonical target or registered capability for '${end.target}'")
-                                }
-                                EffectProofInvocation.Named(end.instance, code, ready, operands.last())
-                            }
-                            Triple(arguments, invocation?.argument, invocation)
-                        }
-                        is SirEffectTerminator.InvokeBound -> {
-                            val capturedReceiver = checkNotNull(receiver)
-                            val invocation = checkNotNull(boundOperands)
-                            val actualPacket = invocation.last()
-                            val handle = bound(scopeSize - 1 - coreSlot(end.handle.index))
-                            if (virtual == null) {
-                                val method = checkNotNull(boundMethod)
-                                if (actual != method.invoke(system(scopeSize), error(scopeSize), handle, capturedReceiver,
-                                        actualPacket, argumentAccessor)) {
-                                    reject("bound call changes the actual created handle or captured receiver for '${end.target}'")
-                                }
-                                Triple(method.arguments(capturedReceiver), actualPacket, null)
-                            } else {
-                                val pair = LymTerm.Const(EffectCallOperands.pair.child("intro"), EffectCallOperands.pairLevels)
-                                val contents = operands(actualPacket, pair, 4)
-                                val packet = contents.last()
-                                if (actual != virtual.invokeBound(system(scopeSize), error(scopeSize), handle, capturedReceiver,
-                                        packet, argumentAccessor)) {
-                                    reject("bound virtual call changes the selected handle or captured receiver for '${end.target}'")
-                                }
-                                virtualSite = EffectProofVirtualCall(virtual, contents[2], packet, selectedHandle = invocation[4])
-                                Triple(virtual.arguments, packet, null)
-                            }
-                        }
-                        is SirEffectTerminator.InvokeVirtual -> {
-                            val slot = checkNotNull(virtual)
-                            val actualReceiver = receiver ?: reject("virtual call needs a checked local receiver")
-                            if (!kernel.isTypeDefEq(scope, kernel.infer(scope, actualReceiver), slot.receiverType)) {
-                                reject("virtual call changes the installed receiver type for '${end.target}'")
-                            }
-                            val invocation = operands(actual, coreHead(VirtualEffectCall.operation), 7)
-                            val packet = invocation.last()
-                            if (actual != slot.invoke(system(scopeSize), error(scopeSize), actualReceiver, packet, argumentAccessor)) {
-                                reject("virtual call changes the checked slot or receiver for '${end.target}'")
-                            }
-                            virtualSite = EffectProofVirtualCall(slot, invocation[4], packet)
-                            Triple(slot.arguments, packet, null)
-                        }
-                    }
-                    val arguments = staticCall?.operands?.drop(2)
-                        ?: telescope.checkedConstructorArguments(checkNotNull(packed), argumentAccessor, ::operands, ::reject)
-                    val decoded = telescope.decodeOperands(arguments)
-                    if (end.arguments.size != decoded.values.size) reject("$role changes the authored argument count")
-                    val valueIndices = (end as? SirEffectTerminator.Invoke)?.valueIndices.orEmpty()
-                    if (valueIndices.size != decoded.valueIndices.size || valueIndices.map { specializeReply(it, scopeSize) } != decoded.valueIndices) {
-                        reject("$role changes an actual logical value index")
-                    }
-                    for ((position, operand) in end.arguments.withIndex()) {
-                        val detail = "$role changes authored argument ${position + 1}"
-                        if (telescope.isGhostArgument(decoded.valueIndices.size + position)) {
-                            if (operand !is SirValue.Ghost || specializeReply(operand.term, scopeSize) != decoded.values[position]) {
-                                reject("$role changes ghost argument ${position + 1}")
-                            }
-                        } else checkReturnValue(operand, decoded.values[position], detail)
-                    }
-                    if (publication != null) {
-                        val operands = if (receiver == null) decoded.values else listOf(receiver) + decoded.values
-                        val protection = if (peer == null) callee?.contract?.access?.noEscape else peerProtection[end.target]
-                        publication.invoke(scope, end.target, operands, protection.orEmpty(), ::authoredParameter)
-                    }
-                    val callInstance = (end as? SirEffectTerminator.Invoke)?.instance ?: EffectCallInstance(virtual?.slot ?: end.target)
-                    val target = RuntimeGuardCallee.Effect(callInstance)
-                    val authoredArguments = when {
-                        virtual != null -> virtual.sourceArguments
-                        peer != null -> telescope
-                        registered != null || staticCall != null -> callees.getValue(end.target).arguments
-                        boundMethod != null && boundMethod.allocationSlot == null -> boundMethod.signature.arguments
-                        else -> null
-                    }
-                    val declaredObservations = authoredArguments?.entryObservations.orEmpty()
-                    if (virtual?.checksEntryRequirements == true) {
-                        val actual = (listOf(virtual.entryReceiver(checkNotNull(receiver))) + decoded.values).toMutableList()
-                        for (premise in virtual.sourceArguments.requirements) {
-                            val proposition = premise.proposition.instantiateArguments(actual)
-                            val proof = facts.firstOrNull { kernel.isTypeDefEq(scope, it.proposition, proposition) }?.proof
-                                ?: reject("cannot prove requires ${virtual.target} for its actual receiver and arguments")
-                            kernel.checkTerm(scope, proof, proposition)
-                            actual.add(proof)
-                        }
-                    }
-                    val entryReads = checkEntry(target, declaredObservations, decoded.observations, end.arguments,
-                        receiverOperand, receiver)
-                    val reply = when {
-                        virtual != null -> virtual.resultFor(decoded.values)
-                        peer != null -> declaredReply.instantiateArguments(decoded.values)
-                        registered != null || staticCall != null -> checkNotNull(callee).resultFor(decoded.workerValues)
-                        else -> declaredReply
-                    }
-                    if (guardEntrance != null) {
-                        if (receiverOperand == null) {
-                            noteGuardedCall(end, target, decoded.all, end.arguments,
-                                callInstance.universeArguments, entryReads)
-                        } else {
-                            noteGuardedCall(end, target, listOf(checkNotNull(receiver)) + decoded.declarationOperands,
-                                listOf(receiverOperand) + end.arguments, entryReads = entryReads)
-                        }
-                        if (guardEntrance.matchedCall?.site !== end) {
-                            reject("runtime guard success does not supply evidence to its checked call")
-                        }
-                    }
-                    consumeEntry(end, entryReads)
-                    val escapingType = if (peer != null) {
-                        if (end.target !in escapingPeers) null else peer.coreErrorType as? LymTerm.Const
-                            ?: reject("escaping recursive call needs a checked exception carrier")
-                    } else callee?.takeIf { it.mayEscape }?.errorBound
-                    if (virtual == null) {
-                        val instance = (end as? SirEffectTerminator.Invoke)?.takeIf { registered != null }?.instance
-                        val typeArguments = if (instance == null) emptyMap() else {
-                            val declaration = callees.getValue(end.target)
-                            val parameters = declaration.arguments.typeParameters
-                            val moved = if (instance.packsValueIndices) declaration.valueIndexPositions else emptyList()
-                            // Only type arguments supply classifiers. Other fixed slots can hold
-                            // contracts and proofs, interleaved with types in the registered prefix.
-                            buildMap {
-                                var fixed = 0
-                                for (position in parameters.indices) {
-                                    if (position in moved) continue
-                                    val actual = instance.typeArguments[fixed++]
-                                    if (isEffectTypeParameter(parameters[position].type)) put(position, actual)
-                                }
-                            }
-                        }
-                        val instantiated = instance != null && (instance.typeArguments.isNotEmpty() || instance.packsValueIndices)
-                        // An open receiver can also occur under a record, a variant or a function.
-                        // Retain the checked packet's actual types, including caller-local indices.
-                        val instantiatedArguments = if (!instantiated) emptyList() else decoded.values.indices.map { position ->
-                            val slot = decoded.valueIndices.size + position
-                            val type = telescope.parameterTypes[slot].instantiateArguments(decoded.workerValues.take(slot))
-                            CheckedEffectValueType(scope, type)
-                        }
-                        val instantiatedResult = if (instantiated) CheckedEffectValueType(scope, reply) else null
-                        val callbackArguments = if (site !is EffectProofInvocation.Named && site !is EffectProofInvocation.Recursive) emptyMap()
-                        else buildMap {
-                            val authored = peerArguments[end.target] ?: callees.getValue(end.target).arguments
-                            for (position in normalCallbackParameters(authored)) {
-                                val local = end.arguments[position] as? SirValue.Local
-                                    ?: reject("call to '${end.target}' needs a registered callback at argument ${position + 1}")
-                                val origin = callbackOrigin(local)
-                                if (origin != null) {
-                                    put(position, origin)
-                                } else if (callbackParameter(local) == null) {
-                                    reject("call to '${end.target}' needs a registered callback or an authored callback parameter at argument ${position + 1}")
-                                }
-                            }
-                        }
-                        val nominalParameterOrigins = if (site !is EffectProofInvocation.Named) emptyMap()
-                            else nominalParameterOrigins(end.target, decoded.values)
-                        val fieldCallbacks = if (site !is EffectProofInvocation.Named) emptySet() else {
-                            calledFieldAdmissions(end.target).mapNotNullTo(linkedSetOf()) { admission ->
-                                (end.arguments[admission.parameter] as? SirValue.Local)?.let { callbackInField(it, admission.field) }
-                            }
-                        }
-                        val invocation = CheckedEffectInvocationSite(boundCapture?.origin, escapingType, typeArguments,
-                            instantiatedArguments, instantiatedResult, callbackArguments, nominalParameterOrigins, fieldCallbacks)
-                        calls.record(end, invocation)
-                    } else {
-                        val admission = if (boundCapture == null) nominalAdmission(virtual, checkNotNull(receiver))
-                            else boundCapture.nominalAdmission
-                        val invocation = CheckedVirtualInvocationSite(virtual, boundCapture?.origin, admission)
-                        calls.record(end, invocation)
-                    }
-                    val invocation = when (site) {
-                        is EffectProofInvocation.Named -> {
-                            if ((end as? SirEffectTerminator.Invoke)?.decrease != null) {
-                                reject("a nonrecursive call cannot carry recursive descent evidence")
-                            }
-                            site.copy(checked = CheckedCallOperands(decoded, reply, outcomeCarrier))
-                        }
-                        is EffectProofInvocation.Recursive -> {
-                            val evidence = (end as SirEffectTerminator.Invoke).decrease
-                            val parentMeasure = sir.measure
-                            val childMeasure = checkNotNull(peer).measure
-                            val descent = if (parentMeasure != null && childMeasure != null) {
-                                val supplied = evidence ?: reject("recursive call to '${end.target}' needs evidence that its actual arguments decrease")
-                                if (supplied.firstUniverseParameterOutside(sir.universeParameters) != null) {
-                                    reject("recursive descent evidence uses a universe outside the worker's scope")
-                                }
-                                checkStaticFactReferences?.invoke(supplied, supplied)
-                                val parent = measureAtEntry(parentMeasure, scope.size)
-                                val child = childMeasure.instantiateArguments(decoded.all)
-                                val proof = specializeReply(supplied, scope.size)
-                                val goal = apply(LymTerm.Const(EffectLoopOperands.less), listOf(child, parent))
-                                kernel.checkTerm(scope, proof, goal)
-                                CheckedRecursiveDescent(child, parent, proof)
-                            } else {
-                                if (evidence != null || parentMeasure != childMeasure) {
-                                    reject("recursive call to '${end.target}' changes its group's termination discipline")
-                                }
-                                null
-                            }
-                            site.copy(actualArguments = decoded.values, descent = descent)
-                        }
-                        null -> if (virtual == null && boundCapture != null) {
-                            val operands = checkNotNull(boundOperands)
-                            EffectProofInvocation.Bound(boundCapture.origin, operands[4], checkNotNull(packed), checkNotNull(receiver),
-                                operands[2], operands[3], CheckedCallOperands(decoded, reply, outcomeCarrier))
-                        } else null
-                        else -> site
-                    }
-                    if (end is SirEffectTerminator.Invoke && registered != null && end.target in returnedCallbackDepths &&
-                        !capturesFailure && outcomeCarrier == null) {
-                        val shape = EffectCallbackType.shape(kernel.whnf(scope, reply))
-                        if (shape?.hasSupportedBound != true) reject("returned callback changes its checked signature")
-                        boundCallableSlots[scopeSize] = CapturedCallback(CheckedCallbackSource.Returned(end, returnedCallbackDepths.getValue(end.target)))
-                        openReplies.getOrPut(end, ::mutableListOf).add(CheckedEffectValueType(scope, reply))
-                    }
-                    enterInvocation(candidate, actual, reply, capturesFailure, end.failureState, invocation, virtualSite,
-                        outcomeCarrier).copy(staticCall = staticCall)
-                }
+                is SirEffectTerminator.Invocation -> checkInvocation(end)
                 is SirEffectTerminator.BindFunction -> {
                     if (end.next.target != index + 1 || index == blocks.lastIndex) reject("invalid callback binding continuation")
                     val callback = checkedCallbacks[end.instance]?.weakenAmbient(scopeSize - typeScope)

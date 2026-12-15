@@ -34,6 +34,7 @@ import lymc.mir.MirValueType
 import lymc.mir.MirVariant
 import lymc.mir.MirVariantConstructor
 import lymc.mir.MirVariantField
+import lymc.mir.VariantCases
 import lymc.mir.builtinExceptionOf
 import lymc.mir.toEffectValue
 
@@ -86,11 +87,12 @@ internal fun RuntimeDataType.toMirType(): MirDataType = MirDataType(
         )
         is RuntimeArray -> MirArray(shape.element.toMirResultType())
         is RuntimeIndexedArray -> MirArray(shape.element.toMirResultType(), mutable = true)
-        is RuntimeVariant -> MirVariant(shape.constructors.map { constructor ->
+        is RuntimeVariant -> MirVariant(VariantCases(shape.constructors, shape.companions.mapKeys { it.key.value }).map { constructor ->
             MirVariantConstructor(constructor.name.value, constructor.fields.map { field ->
                 when (field) {
                     is RuntimeVariantField.Stored -> MirVariantField.Stored(field.type.toMirResultType(), field.familyParameter)
                     is RuntimeVariantField.Self -> MirVariantField.Self
+                    is RuntimeVariantField.Peer -> MirVariantField.Peer(field.family.value)
                 }
             })
         }, opaque = shape.opaque, specialized = shape.specialized)
@@ -141,6 +143,11 @@ internal fun RuntimeNominalType.mirConstructorTypes(): List<MirEffectType>? =
 internal fun RuntimeNominalType.mirExceptionMessage(): MirExceptionMessage? {
     val builtin = builtinExceptionOf(name.value) ?: return null
     val messageSlot = if (builtin.parent == null) {
+        val message = declaration.stable?.fields?.singleOrNull()
+        require(message != null && message.spelling == "message" && message.storageOwner == name &&
+            message.storageSlot == builtin.messageFieldSlot) {
+            "builtin exception '$name' needs its declared message projection"
+        }
         declaration.stableArguments.singleOrNull()
     } else {
         (parentConstructor?.singleOrNull() as? RuntimeParentArgument.Parameter)?.slot

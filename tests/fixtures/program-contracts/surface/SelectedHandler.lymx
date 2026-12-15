@@ -13,7 +13,7 @@ public fun schema(_: Unit): CodeSpec.{0} #transparent = CodeSpec.{0}(Nat,{ _ -> 
 public fun row(issue: Nat): ClosureEntry<Unit,schema> #transparent = ClosureEntry<Unit,schema>(Unit.unit,issue)
 public fun empty(): Registry<Unit,Unit,schema> #transparent = Registry<Unit,Unit,schema>([])
 public fun table(issue: Nat): Registry<Unit,Unit,schema> #transparent = extendRegistry(empty(),row(issue))
-public fun body(_: Unit,issue: Nat,accepted: Bool): Action<Bool> #transparent =
+public fun body(_: Unit,issue: Nat)(accepted: Bool): Action<Bool> #transparent =
     if (accepted) Computation.done<Unit,Nat,Bool>(accepted) else Computation.raise<Unit,Nat,Bool>(issue)
 public ghost fun machine(issue: Nat): Machine<Unit,Unit,schema,Nat,Memory> #transparent =
     heapMachine<Unit,Unit,schema,Nat>(table(issue),body)
@@ -23,11 +23,11 @@ public type Access = RequestPolicy.{0,1}<Unit,Memory>
 public ghost fun access(_: Bool,_: Memory): Access #transparent = { T,op,at -> False }
 public ghost fun admitted(_: Bool,_: Memory): Prop #transparent = True
 public ghost fun post(issue: Nat,x: Bool,s: Memory): Exit<Nat,Bool> -> Memory -> Prop #transparent =
-    { e,t -> And<t == s,exitCondition<Nat,Bool,Memory>({ b: Bool,after: Memory -> b == x },{ err: Nat,after: Memory -> err == issue },e,t)> }
+    { e -> { t -> And<t == s,exitCondition<Nat,Bool,Memory>({ b: Bool,after: Memory -> b == x },{ err: Nat,after: Memory -> err == issue },e,t)> } }
 
 private theorem checkedBody(issue: Nat,x: Bool,s: Memory):
-    And<RequestWlp<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,access(x,s),post(issue,x,s),body(Unit.unit,issue,x),s>,
-        True -> HasCompletion(Unit,Unit,schema,Nat,Memory,machine(issue),Bool,body(Unit.unit,issue,x),s)> by proof {
+    And<RequestWlp<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,access(x,s),post(issue,x,s),body(Unit.unit,issue)(x),s>,
+        True -> HasCompletion(Unit,Unit,schema,Nat,Memory,machine(issue),Bool,body(Unit.unit,issue)(x),s)> by proof {
     when (x) {
         case true => @exact(And(doneWlp<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,access(true,s),post(issue,true,s)>(
             true,s,heapAtomicUnique<Unit,Unit,schema,Nat>(table(issue),body),And(eqRefl(s),eqRefl(true))),{ _: True ->
@@ -45,7 +45,7 @@ private theorem selectedAt(issue: Nat,x: Bool,s: Memory):
         val valid = registerFn(empty(),row(issue))
         val m = machine(issue)
         val code = resolveBody<Unit,Unit,schema,Action,Bool,{ _: Bool -> Bool }>(table(issue),f,body,valid,x)
-        val expected = body(Unit.unit,issue,x)
+        val expected = body(Unit.unit,issue)(x)
         val same = issuedBodyAfterGrowth<Unit,Unit,schema,Action>(empty(),row(issue),table(issue),
             RegistryGrowth.same<Unit,Unit,schema>(table(issue)),body,x)
         val law = { q: Action<Bool> -> And<RequestWlp<Unit,Unit,schema,Nat,Memory,m,Bool,access(x,s),post(issue,x,s),q,s>,

@@ -53,6 +53,8 @@ Unit Nothing False Bool Int Nat unit true false
 | [循环头](14-ebnf.md#语句与循环) | `progress`、`yield`、`done`、`#invariant`、`#decreases`、`#exits` |
 | [值匹配的返回族](07-expressions-statements.md#显式返回族) | `motive` |
 
+单行记录和类型别名之后可以直接开始 `mutual { ... }`、`rulegroup 名字 { ... }`、`ref interface` 或 `native 名字 for ...` 声明。仅出现上下文标识符时，仍可用它指代类型，例如 `type Label = Box<rulegroup>`。[相邻声明的解析测试](../../src/frontend/src/test/kotlin/lymc/frontend/EverydaySyntaxParserTest.kt)
+
 `#` 是保留的规格前缀，不能声明为运算符。字符串中的 `#` 保持为文本。
 
 ### 复合符号

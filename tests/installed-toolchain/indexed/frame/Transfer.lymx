@@ -1,0 +1,21 @@
+package frame
+
+import lym.core.*
+
+universe u
+
+public inductive class Direction<s: Stage, h: Header<s>>: Type {
+    case waiting: Direction<Stage.waiting, Header.idle>
+    case closed: Direction<Stage.active, Header.done>
+    case send(left: Nat, right: Nat): Direction<Stage.active, Header.pair(left, right)>
+    case receive(left: Nat, right: Nat): Direction<Stage.active, Header.pair(left, right)>
+}
+
+public inductive class Transfer<A: Type u, s: Stage, h: Header<s>, direction: Direction<s, h>>: Type u {
+    case queued: Transfer<A, Stage.waiting, Header.idle, Direction.waiting>
+    case stopped: Transfer<A, Stage.active, Header.done, Direction.closed>
+    case outgoing<i: Nat, j: Nat>(first: Piece<A, i>, second: Piece<A, j>):
+        Transfer<A, Stage.active, Header.pair(i, j), Direction.send(i, j)>
+    case incoming<i: Nat, j: Nat>(first: Piece<A, i>, second: Piece<A, j>):
+        Transfer<A, Stage.active, Header.pair(i, j), Direction.receive(i, j)>
+}

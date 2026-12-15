@@ -1,0 +1,83 @@
+package algebra
+
+import lym.core.*
+import lym.math.nat.compare.natEqual
+import lym.math.nat.order.natLeBool
+
+universe u
+
+// A rank guides sorting. The value itself remains part of the checked polynomial.
+public inductive class Factor<A: Type u>(rank: Nat, value: A): Type u
+public type Product(A: Type u) = List<Factor<A>>
+public type Polynomial(A: Type u) = List<Product<A>>
+
+public ghost fun factorBefore<A: Type u>(x: Factor<A>, y: Factor<A>): Bool #transparent =
+    natLeBool(x.rank, y.rank)
+
+public ghost fun termBefore<A: Type u>(xs: Product<A>, ys: Product<A>): Bool #transparent = when (xs) {
+    case List.nil => true
+    case List.cons(x, rest) => when (ys) {
+        case List.nil => false
+        case List.cons(y, tail) => if (natEqual(x.rank, y.rank)) termBefore(rest, tail) else factorBefore(x, y)
+    }
+}
+
+public ghost fun productValue<A: Type u>(s: CommSemiring<A>)(xs: Product<A>): A #transparent =
+    foldValues(s.parent.multiplication, { factor: Factor<A> -> factor.value }, xs)
+
+public ghost fun evaluate<A: Type u>(s: CommSemiring<A>, p: Polynomial<A>): A #transparent =
+    foldValues(s.parent.parent, productValue(s), p)
+
+public ghost fun sum<A: Type u>(p: Polynomial<A>, q: Polynomial<A>): Polynomial<A> #transparent =
+    orderedSum(termBefore<A>, p, q)
+
+public ghost fun scale<A: Type u>(xs: Product<A>, q: Polynomial<A>): Polynomial<A> #transparent = when (q) {
+    case List.nil => List.nil<Product<A>>
+    case List.cons(ys, rest) => List.cons<Product<A>>(orderedSum(factorBefore<A>, xs, ys), scale(xs, rest))
+}
+
+public ghost fun expand<A: Type u>(p: Polynomial<A>, q: Polynomial<A>): Polynomial<A> #transparent = when (p) {
+    case List.nil => List.nil<Product<A>>
+    case List.cons(xs, rest) => sum(scale(xs, q), expand(rest, q))
+}
+
+public theorem evaluateSum<A: Type u>(s: CommSemiring<A>, p: Polynomial<A>, q: Polynomial<A>):
+    evaluate(s, sum(p, q)) == s.parent.parent.op(evaluate(s, p), evaluate(s, q)) by proof {
+    @exact(orderedSumSound(s.parent.parent, s.parent.addComm, productValue(s), termBefore<A>, p, q))
+}
+
+private theorem evaluateProduct<A: Type u>(s: CommSemiring<A>, xs: Product<A>, ys: Product<A>):
+    productValue(s)(orderedSum(factorBefore<A>, xs, ys)) ==
+        s.parent.multiplication.op(productValue(s)(xs), productValue(s)(ys)) by proof {
+    @exact(orderedSumSound(s.parent.multiplication, s.mulComm,
+        { factor: Factor<A> -> factor.value }, factorBefore<A>, xs, ys))
+}
+
+private theorem evaluateScale<A: Type u>(s: CommSemiring<A>, xs: Product<A>, q: Polynomial<A>):
+    evaluate(s, scale(xs, q)) == s.parent.multiplication.op(productValue(s)(xs), evaluate(s, q)) by proof {
+    @induct(q) {
+        case List.nil => @exact(eqSym(s.parent.multiplication.op(productValue(s)(xs), s.parent.parent.identity),
+            s.parent.parent.identity, s.parent.mulZero(productValue(s)(xs))))
+        case List.cons(ys, rest) with ih => {
+            @rewrite(evaluateProduct(s, xs, ys))
+            @rewrite(ih)
+            @rewrite(s.parent.leftDistrib(productValue(s)(xs), productValue(s)(ys), evaluate(s, rest)))
+            @exact(refl)
+        }
+    }
+}
+
+public theorem evaluateExpansion<A: Type u>(s: CommSemiring<A>, p: Polynomial<A>, q: Polynomial<A>):
+    evaluate(s, expand(p, q)) == s.parent.multiplication.op(evaluate(s, p), evaluate(s, q)) by proof {
+    @induct(p) {
+        case List.nil => @exact(eqSym(s.parent.multiplication.op(s.parent.parent.identity, evaluate(s, q)),
+            s.parent.parent.identity, s.parent.zeroMul(evaluate(s, q))))
+        case List.cons(xs, rest) with ih => {
+            @rewrite(evaluateSum(s, scale(xs, q), expand(rest, q)))
+            @rewrite(evaluateScale(s, xs, q))
+            @rewrite(ih)
+            @rewrite(s.parent.rightDistrib(productValue(s)(xs), evaluate(s, rest), evaluate(s, q)))
+            @exact(refl)
+        }
+    }
+}

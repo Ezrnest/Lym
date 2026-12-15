@@ -8,7 +8,7 @@ universe u,v
 public inductive class StoreLens<Whole: Type u, Part: Type v>(
     read: Whole -> Part,
     write: (Whole, Part) -> Whole,
-    readWritten: (whole: Whole) -> (part: Part) -> read(write(whole, part)) == part
+    readWritten: (whole: Whole, part: Part) -> read(write(whole, part)) == part
 ): Type max(u, v)
 
 // Match the original declaring class and field. Two views of an inherited

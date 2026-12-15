@@ -1,6 +1,7 @@
 package lymc.elab
 
 import lymc.core.CoreContext
+import lymc.core.CoreKernelException
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
@@ -99,6 +100,34 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun nestedMatchForwardsTheDependentCallbackButNotTheStructuralHypothesis() {
+        val source = """
+            package lym.core
+            public inductive class Length: Type {
+                case zero: Length
+                case next(k: Length): Length
+            }
+            public inductive class Chain<n: Length>: Type {
+                case empty: Chain<Length.zero>
+                case link<k: Length>(tail: Chain<k>): Chain<Length.next(k)>
+            }
+            public fun build<W: Length -> Type>(n: Length, w: W(n),
+                call: (k: Length, W(n)) -> Chain<k>): Chain<n> = when (n) {
+                case Length.zero => Chain.empty
+                case Length.next(m) => when (m) {
+                    case Length.zero => Chain.link<Length.zero>(Chain.empty)
+                    case Length.next(k) => Chain.link<Length.next(k)>(Chain.link<k>(call(k, w)))
+                }
+            }
+        """
+        installMatches("Build.lymx", source)
+        val error = assertFailsWith<LogicDiagnostic> {
+            installMatches("Build.lymx", source.replace("call(k, w)", "build<W>(k, w, call)"))
+        }
+        assertContains(error.message.orEmpty(), "recursive call needs a direct smaller constructor field")
+    }
+
+    @Test
     fun explicitLevelsAndTypeArgumentsDescribeTheSameApplication() {
         val source = parseLogic(SourceFile("Levels.lymx", """
             universe u
@@ -144,6 +173,7 @@ class IndexedEliminationTest {
             public ghost fun take(wide: Box.{max(u,v)}, left: Box.{u}): Tag = Tag.mark
             public ghost fun other(left: Box.{u}, wide: Box.{max(v,u)}): Tag = Tag.mark
             public ghost fun single(wide: Box.{max(u,v)}): Tag = Tag.mark
+            public ghost fun produce(): Box.{max(u,v)} = Box.{max(u,v)}(Tag)
         """
         val environment = check(declarations + """
             public ghost fun explicit(wide: Box.{2}, left: Box.{1}): Tag = take.{1,2}(wide, left)
@@ -162,19 +192,28 @@ class IndexedEliminationTest {
         assertEquals(listOf(level(1), level(2)), callee("swapped").levels)
         assertEquals(listOf(level(0), level(0)), callee("zero").levels)
 
-        fun reject(call: String, reason: String) {
+        fun reject(call: String, reason: String, vararg details: String) {
             val failure = assertFailsWith<LogicDiagnostic> {
                 check(declarations + """
                     public ghost fun bad(wide: Box.{2}, larger: Box.{3}): Tag = $call
                 """)
             }
             assertContains(failure.message.orEmpty(), reason)
+            for (detail in details) assertContains(failure.message.orEmpty(), detail)
         }
-        reject("single(wide)", "missing positions 1, 2")
-        reject("take(wide, wide)", "missing positions 2")
-        reject("take(wide, larger)", "incompatible universe arguments")
-        reject("other(larger, wide)", "incompatible universe arguments")
+        reject("single(wide)", "missing positions 1, 2", "argument 1 'wide' at", "(Box level 1) requires max(?1, ?2) = 2")
+        reject("take(wide, wide)", "missing positions 2", "argument 2 'left' at", "requires ?1 = 2")
+        for (call in listOf("take(wide, larger)", "take(left = larger, wide = wide)")) {
+            reject(call, "incompatible universe arguments", "argument 1 'wide' at", "argument 2 'left' at",
+                "requires max(?1, ?2) = 2", "requires ?1 = 3")
+        }
+        reject("other(larger, wide)", "incompatible universe arguments", "argument 1 'left' at",
+            "argument 2 'wide' at", "requires max(?2, ?1) = 2", "requires ?1 = 3")
         reject("take.{1,1}(wide, wide)", "type mismatch")
+        val result = assertFailsWith<LogicDiagnostic> {
+            check(declarations + "\npublic ghost fun bad(): Box.{2} = produce()")
+        }
+        assertContains(result.message.orEmpty(), "expected result (Box level 1) requires max(?1, ?2) = 2")
     }
 
     @Test
@@ -324,6 +363,29 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun conditionsBindTheirProofBeforeDependentArgumentsInBothBranches() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Bool: Type { case true: Bool; case false: Bool }
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public fun choose<W: Bool -> Type>(flag: Bool, x: W(flag), y: W(flag)): W(flag) #transparent =
+                if (flag) x else y
+            public theorem atTrue<W: Bool -> Type>(x: W(true), y: W(true)): choose<W>(true,x,y) == x
+                by proof { @exact(refl) }
+            public theorem atFalse<W: Bool -> Type>(x: W(false), y: W(false)): choose<W>(false,x,y) == y
+                by proof { @exact(refl) }
+        """
+        installMatches("Choose.lymx", source)
+        val error = assertFailsWith<CoreKernelException> {
+            installMatches("Choose.lymx", source.replace("if (flag) x else y", "if (flag) y else x"))
+        }
+        assertContains(error.message.orEmpty(), "type mismatch")
+    }
+
+    @Test
     fun proofCasesIntroduceTheRefinedLocalsBeforeUsingTheirEvidence() {
         val source = """
             public inductive class Tag: Type {
@@ -417,6 +479,120 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun recursiveInstancesFollowTheFieldIndicesInTheDeclaredOrder() {
+        val source = """
+            public inductive class Length: Type {
+                case zero: Length
+                case next(k: Length): Length
+            }
+            public inductive class Grid<A: Type, x: Length, y: Length>: Type {
+                case end: Grid<A, Length.zero, Length.zero>
+                case step<i: Length, j: Length>(value: A, rest: Grid<A, j, i>): Grid<A, Length.next(i), Length.next(j)>
+            }
+            public fun copy<A: Type, y: Length, x: Length>(g: Grid<A, x, y>): Grid<A, x, y> = when (g) {
+                case Grid.end => Grid.end<A>
+                case Grid.step(i, j, value, rest) => Grid.step<A, i, j>(value, copy<A, i, j>(rest))
+            }
+        """
+        for (text in listOf(source, source.replace("fun copy", "ghost fun copy"))) {
+            for (call in listOf("copy<A, i, j>", "copy<A, _, j>", "copy<A>", "copy")) {
+                installMatches("Copy.lymx", text.replace("copy<A, i, j>", call))
+            }
+            val wrong = assertFailsWith<LogicDiagnostic> { check(text.replace("copy<A, i, j>", "copy<A, j, i>")) }
+            assertContains(wrong.message.orEmpty(), "index does not match the smaller field")
+            val changed = assertFailsWith<LogicDiagnostic> { check(text.replace("copy<A, i, j>", "copy<Length, i, j>")) }
+            assertContains(changed.message.orEmpty(), "must keep its type arguments")
+        }
+    }
+
+    @Test
+    fun higherOrderDescentKeepsArgumentsAndOnlyAcceptsActualFieldApplications() {
+        val source = """
+            public inductive class Flag: Type {
+                case left: Flag
+                case right: Flag
+            }
+            public inductive class Tree: Type {
+                case leaf(value: Flag): Tree
+                case branch(child: Flag -> Tree): Tree
+            }
+            private ghost fun keep(tree: Tree): Tree #transparent = tree
+            public ghost fun read(tree: Tree, selector: Flag, other: Flag -> Tree): Flag #transparent = when (tree) {
+                case Tree.leaf(value) => value
+                case Tree.branch(child) => read(child(selector), selector, other)
+            }
+            public ghost fun selected(): Flag #transparent =
+                read(Tree.branch({ x -> Tree.leaf(x) }), Flag.right, { _ -> Tree.leaf(Flag.left) })
+        """
+        val direct = "read(child(selector), selector, other)"
+        for (next in listOf(direct,
+            "{ val choose = child; val picked = choose(selector); read(picked, selector, other) }")) {
+            val kernel = check(source.replace(direct, next))
+            assertTrue(kernel.isDefEq(CoreContext.empty, LymTerm.Const(LName("selected")), LymTerm.Const(LName("Flag.right"))))
+        }
+        for (invalid in listOf("other(selector)", "keep(child(selector))", "tree",
+            "{ val choose = other; choose(selector) }")) {
+            val failure = assertFailsWith<LogicDiagnostic> { check(source.replace("child(selector)", invalid)) }
+            assertContains(failure.message.orEmpty(), "recursive call needs a direct smaller constructor field")
+        }
+        val program = assertFailsWith<LogicDiagnostic> { check(source.replace("ghost fun read", "fun read")) }
+        assertContains(program.message.orEmpty(), "function field requires a logical position")
+    }
+
+    @Test
+    fun dataAliasesPreserveTheOriginalFieldInProgramAndLogicalRecursion() {
+        val source = """
+            public inductive class Count: Type {
+                case zero: Count
+                case next(k: Count): Count
+            }
+            public fun copy(n: Count, another: Count): Count = when (n) {
+                case Count.zero => Count.zero
+                case Count.next(k) => {
+                    val tail = k
+                    val alias = tail
+                    Count.next(copy(alias, another))
+                }
+            }
+        """
+        for (text in listOf(source, source.replace("fun copy", "ghost fun copy"))) {
+            installMatches("Alias.lymx", text)
+            for (other in listOf("n", "another", "Count.next(k)")) {
+                val wrong = assertFailsWith<LogicDiagnostic> { check(text.replace("tail = k", "tail = $other")) }
+                assertContains(wrong.message.orEmpty(), "recursive call needs a direct smaller constructor field")
+            }
+        }
+    }
+
+    @Test
+    fun aRecursiveHypothesisDoesNotBroadenTheDeclaredSubject() {
+        val source = """
+            public inductive class Length: Type {
+                case zero: Length
+                case next(k: Length): Length
+            }
+            public inductive class Chain<n: Length>: Type {
+                case empty: Chain<Length.zero>
+                case push<k: Length>(tail: Chain<k>): Chain<Length.next(k)>
+            }
+            public fun count<n: Length>(xs: Chain<Length.next(n)>): Length = when (xs) {
+                case Chain.empty => Length.zero
+                case Chain.push(k, tail) => Length.next(count<n>(tail))
+            }
+        """
+        for (text in listOf(source, source.replace("fun count", "ghost fun count"))) {
+            for (call in listOf("count<n>", "count")) {
+                val wrong = assertFailsWith<LogicDiagnostic> { check(text.replace("count<n>", call)) }
+                assertContains(wrong.message.orEmpty(), "does not match the declared subject indices")
+            }
+            check(text.replace("Chain<Length.next(n)>", "Chain<Length.zero>").replace("Chain<k>", "Chain<Length.zero>"))
+            val follower = text.replace("count<n: Length>(xs: Chain<Length.next(n)>)", "count<n: Length, prior: Chain<n>>(xs: Chain<n>)")
+            val dependent = assertFailsWith<LogicDiagnostic> { check(follower.replace("count<n>", "count")) }
+            assertContains(dependent.message.orEmpty(), "do not fit parameter 'prior'")
+        }
+    }
+
+    @Test
     fun destructuringRestoresDependentFieldsAndRefinesTheWholeAlias() {
         val source = """
             public inductive class Tag: Type {
@@ -500,6 +676,309 @@ class IndexedEliminationTest {
     }
 
     @Test
+    fun aLaterFixedIndexUsesTheEarlierEqualityAtItsActualCarrier() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Tag: Type {
+                case off: Tag
+                case on: Tag
+            }
+            public inductive class Code<t: Tag>: Type {
+                case idle: Code<Tag.off>
+                case cold: Code<Tag.on>
+                case hot: Code<Tag.on>
+            }
+            public inductive class Packed<t: Tag, c: Code<t>>: Type {
+                case rest: Packed<Tag.off, Code.idle>
+                case cool: Packed<Tag.on, Code.cold>
+                case warm(value: Tag): Packed<Tag.on, Code.hot>
+            }
+            public fun read(p: Packed<Tag.on, Code.hot>): Tag =
+                when (p) { case Packed.warm(x) => x }
+            public theorem atHot(goal: (t: Tag, c: Code<t>, p: Packed<t, c>) -> Prop,
+                step: (x: Tag) -> goal(Tag.on, Code.hot, Packed.warm(x)),
+                p: Packed<Tag.on, Code.hot>): goal(Tag.on, Code.hot, p) by proof {
+                @induct(p) { case Packed.warm(x) => @exact(step(x)) }
+            }
+        """
+        check(source)
+        val missing = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case warm(value:", "case also: Packed<Tag.on, Code.hot>\n                case warm(value:"))
+        }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Packed.also'")
+        val explicit = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case Packed.warm(x) => x", "case Packed.cool => Tag.off\n                    case Packed.warm(x) => x"))
+        }
+        assertContains(explicit.message.orEmpty(), "case 'lym.core.Packed.cool' is unreachable")
+        assertFailsWith<LogicDiagnostic> { check(source.replace("@exact(step(x))", "@exact(step(Tag.on))")) }
+        val open = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("read(p: Packed<Tag.on, Code.hot>", "read<c: Code<Tag.on>>(p: Packed<Tag.on, c>"))
+        }
+        assertContains(open.message.orEmpty(), "missing constructor case 'lym.core.Packed.cool'")
+    }
+
+    @Test
+    fun aThirdIndexCanDistinguishCasesAfterDependentTransport() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+
+            public inductive class Stage: Type { case off: Stage; case on: Stage }
+            public inductive class Code<t: Stage>: Type {
+                case wait: Code<Stage.off>
+                case stop: Code<Stage.on>
+                case go: Code<Stage.on>
+            }
+            public inductive class Slot<t: Stage, c: Code<t>>: Type {
+                case hold: Slot<Stage.off, Code.wait>
+                case done: Slot<Stage.on, Code.stop>
+                case left: Slot<Stage.on, Code.go>
+                case right: Slot<Stage.on, Code.go>
+            }
+            public inductive class Packet<t: Stage, c: Code<t>, s: Slot<t,c>>: Type {
+                case a: Packet<Stage.off, Code.wait, Slot.hold>
+                case b: Packet<Stage.on, Code.stop, Slot.done>
+                case l: Packet<Stage.on, Code.go, Slot.left>
+                case r(x: Stage): Packet<Stage.on, Code.go, Slot.right>
+            }
+            public fun extract(p: Packet<Stage.on, Code.go, Slot.right>): Stage #transparent =
+                when (p) { case Packet.r(x) => x }
+            public theorem saved(x: Stage): extract(Packet.r(x)) == x by proof { @exact(refl) }
+            public theorem atRight(goal: (t: Stage, c: Code<t>, s: Slot<t,c>, p: Packet<t,c,s>) -> Prop,
+                step: (x: Stage) -> goal(Stage.on, Code.go, Slot.right, Packet.r(x)),
+                p: Packet<Stage.on, Code.go, Slot.right>): goal(Stage.on, Code.go, Slot.right, p) by proof {
+                @induct(p) { case Packet.r(x) => @exact(step(x)) }
+            }
+        """
+        check(source)
+        // The last two cases agree even on the fourth constructor. Only
+        // disjointness of its argument rules out the other stamped bit.
+        check(source.substringBefore("public inductive class Packet") + """
+            public inductive class Seal<t: Stage, c: Code<t>, s: Slot<t,c>>: Type {
+                case stamped(bit: Stage): Seal<Stage.on, Code.go, Slot.right>
+                case other: Seal<Stage.on, Code.go, Slot.left>
+            }
+            public inductive class Token<t: Stage, c: Code<t>, s: Slot<t,c>, k: Seal<t,c,s>>: Type {
+                case ignore: Token<Stage.on, Code.go, Slot.left, Seal.other>
+                case off: Token<Stage.on, Code.go, Slot.right, Seal.stamped(Stage.off)>
+                case on(value: Stage): Token<Stage.on, Code.go, Slot.right, Seal.stamped(Stage.on)>
+            }
+            public fun extract(p: Token<Stage.on, Code.go, Slot.right, Seal.stamped(Stage.on)>): Stage #transparent =
+                when (p) { case Token.on(x) => x }
+            public theorem saved(x: Stage): extract(Token.on(x)) == x by proof { @exact(refl) }
+        """)
+        val missing = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case r(x:", "case alt: Packet<Stage.on, Code.go, Slot.right>\n                case r(x:"))
+        }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Packet.alt'")
+        val explicit = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case Packet.r(x) => x", "case Packet.l => Stage.off\n                    case Packet.r(x) => x"))
+        }
+        assertContains(explicit.message.orEmpty(), "case 'lym.core.Packet.l' is unreachable")
+        val open = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("extract(p: Packet<Stage.on, Code.go, Slot.right>",
+                "extract<s: Slot<Stage.on, Code.go>>(p: Packet<Stage.on, Code.go, s>"))
+        }
+        assertContains(open.message.orEmpty(), "missing constructor case 'lym.core.Packet.l'")
+        assertFailsWith<LogicDiagnostic> { check(source.replace("@exact(step(x))", "@exact(step(Stage.off))")) }
+    }
+
+    @Test
+    fun transportedConstructorTagsRemainDisjointWithArbitraryPositions() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+
+            public inductive class Stage: Type { case off: Stage; case on: Stage }
+            public inductive class Code<t: Stage>: Type {
+                case wait: Code<Stage.off>
+                case stop: Code<Stage.on>
+                case go(n: Stage): Code<Stage.on>
+            }
+            public inductive class Slot<t: Stage, c: Code<t>>: Type {
+                case hold: Slot<Stage.off, Code.wait>
+                case done: Slot<Stage.on, Code.stop>
+                case left(i: Stage): Slot<Stage.on, Code.go(i)>
+                case right(i: Stage): Slot<Stage.on, Code.go(i)>
+            }
+            public inductive class Packet<t: Stage, c: Code<t>, s: Slot<t,c>>: Type {
+                case a: Packet<Stage.off, Code.wait, Slot.hold>
+                case b: Packet<Stage.on, Code.stop, Slot.done>
+                case l(i: Stage): Packet<Stage.on, Code.go(i), Slot.left(i)>
+                case r(i: Stage, x: Stage): Packet<Stage.on, Code.go(i), Slot.right(i)>
+            }
+            public fun extract<n: Stage>(p: Packet<Stage.on, Code.go(n), Slot.right(n)>): Stage #transparent =
+                when (p) { case Packet.r(i,x) => x }
+            public theorem saved(n: Stage, x: Stage): extract<n>(Packet.r(n,x)) == x by proof { @exact(refl) }
+            public theorem atRight<n: Stage>(goal: Prop, ok: goal, p: Packet<Stage.on, Code.go(n), Slot.right(n)>):
+                goal by proof { @induct(p) { case Packet.r(i, x) => @exact(ok) } }
+        """
+        check(source)
+        val part = source.substringBefore("public theorem saved")
+        check(part.replace("extract<n: Stage>", "fixed").replace("go(n), Slot.right(n)>", "go(Stage.on), Slot.right(Stage.on)>"))
+        val skipped = assertFailsWith<LogicDiagnostic> {
+            check(part.replace("case r(i:", "case extra(j: Stage): Packet<Stage.on, Code.go(j), Slot.right(j)>\n                case r(i:"))
+        }
+        assertContains(skipped.message.orEmpty(), "missing constructor case 'lym.core.Packet.extra'")
+        val explicit = assertFailsWith<LogicDiagnostic> {
+            check(part.replace("case Packet.r(i,x)", "case Packet.l(j) => j\n                    case Packet.r(i,x)"))
+        }
+        assertContains(explicit.message.orEmpty(), "case 'lym.core.Packet.l' is unreachable")
+        val partial = assertFailsWith<LogicDiagnostic> {
+            check(part.replace("extract<n: Stage>", "extract<n: Stage, s: Slot<Stage.on, Code.go(n)>>")
+                .replace("go(n), Slot.right(n)>", "go(n), s>"))
+        }
+        assertContains(partial.message.orEmpty(), "missing constructor case 'lym.core.Packet.l'")
+
+        val indexed = source.substringBefore("public inductive class Packet")
+            .replace("public inductive class Slot", """
+                public fun same(n: Stage): Stage #transparent = n
+                public inductive class Slot
+            """.trimIndent())
+            .replace("case right(i: Stage): Slot<Stage.on, Code.go(i)>",
+                "case right(i: Stage): Slot<Stage.on, Code.go(same(i))>") + """
+            public inductive class Piece<n: Stage>: Type { case at(index: Stage): Piece<index> }
+            public inductive class Delivery<t: Stage, c: Code<t>, s: Slot<t,c>>: Type {
+                case left<i: Stage>(x: Piece<i>): Delivery<Stage.on, Code.go(i), Slot.left(i)>
+                case right<i: Stage>(x: Piece<i>): Delivery<Stage.on, Code.go(i), Slot.right(i)>
+            }
+            public fun keep<n: Stage>(p: Delivery<Stage.on, Code.go(n), Slot.right(n)>): Piece<n> #transparent =
+                when (p) { case Delivery.right(i,x) => x }
+            public theorem keeps<n: Stage>(x: Piece<n>): keep<n>(Delivery.right<n>(x)) == x by proof { @exact(refl) }
+        """
+        check(indexed)
+        // The same spelling in two independent positions fixes neither
+        // binder. Returning either field against the outer n is unsound.
+        val separate = indexed + """
+            public inductive class Pairing<a: Code<Stage.on>, b: Code<Stage.on>>: Type {
+                case empty: Pairing<Code.stop, Code.stop>
+                case both<i: Stage,j: Stage>(x: Piece<i>,y: Piece<j>): Pairing<Code.go(i),Code.go(j)>
+            }
+            public fun choose<n: Stage>(p: Pairing<Code.go(n),Code.go(n)>, original: Piece<n>): Piece<n> =
+                when (p) { case Pairing.both(i,j,x,y) => original }
+        """
+        check(separate)
+        for (field in listOf("x", "y")) {
+            assertFailsWith<LogicDiagnostic> { check(separate.replace("=> original", "=> $field")) }
+        }
+    }
+
+    @Test
+    fun aPairOfEqualWrittenTagsStillTransportsAlongTwoDifferentSlots() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Flag: Type { case on: Flag; case off: Flag }
+            public inductive class Edge<a: Flag, b: Flag>: Type {
+                case up: Edge<Flag.off, Flag.on>
+                case stop: Edge<Flag.on, Flag.on>
+                case stay: Edge<Flag.on, Flag.on>
+            }
+            public inductive class Hop<a: Flag, b: Flag, e: Edge<a, b>>: Type {
+                case first: Hop<Flag.off, Flag.on, Edge.up>
+                case last: Hop<Flag.on, Flag.on, Edge.stop>
+                case again(x: Flag): Hop<Flag.on, Flag.on, Edge.stay>
+            }
+            public fun extract(p: Hop<Flag.on, Flag.on, Edge.stay>): Flag #transparent =
+                when (p) { case Hop.again(x) => x }
+            public theorem saved(x: Flag): extract(Hop.again(x)) == x by proof { @exact(refl) }
+        """
+        check(source)
+        val missing = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("p: Hop<Flag.on, Flag.on, Edge.stay>", "p: Hop<Flag.on, Flag.on, Edge.stop>"))
+        }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Hop.last'")
+    }
+
+    @Test
+    fun indexedConstructorFieldsSpecializeTheReturnTelescopeAndFixedEndpoints() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Tag: Type { case idle: Tag; case active: Tag }
+            public inductive class Code<t: Tag>: Type {
+                case skip: Code<Tag.idle>
+                case done: Code<Tag.active>
+                case pair(left: Tag, right: Tag): Code<Tag.active>
+            }
+            public inductive class Part<t: Tag>: Type { case item(value: Tag): Part<value> }
+            public inductive class Frame<t: Tag, c: Code<t>>: Type {
+                case empty: Frame<Tag.idle, Code.skip>
+                case end: Frame<Tag.active, Code.done>
+                case both<a: Tag, b: Tag>(left: Part<a>, right: Part<b>): Frame<Tag.active, Code.pair(a,b)>
+            }
+            public fun second<a: Tag, b: Tag>(p: Frame<Tag.active, Code.pair(a,b)>): Part<b> #transparent =
+                when (p) { case Frame.both(i, j, x, y) => y }
+            public theorem read<a: Tag, b: Tag>(x: Part<a>, y: Part<b>):
+                second<a,b>(Frame.both<a,b>(x,y)) == y by proof { @exact(refl) }
+            public theorem finished(p: Frame<Tag.active, Code.done>): p == Frame.end by proof {
+                when (p) { case Frame.end => @exact(refl) }
+            }
+        """
+        check(source)
+        val function = source.substringBefore("public theorem read")
+        assertFailsWith<LogicDiagnostic> { check(function.replace("x, y) => y", "x, y) => x")) }
+        val absent = assertFailsWith<LogicDiagnostic> {
+            check(source.replace("case end:", "case alternate: Frame<Tag.active, Code.done>\n                case end:"))
+        }
+        assertContains(absent.message.orEmpty(), "missing constructor case 'lym.core.Frame.alternate'")
+        assertFailsWith<LogicDiagnostic> {
+            check(function.replace("Frame<Tag.active, Code.pair(a,b)>): Part<b>", "Frame<Tag.active, Code.pair(a,a)>): Part<a>"))
+        }
+    }
+
+    @Test
+    fun anExplicitDependentParameterCanBeRebasedWithoutAnEqualityForAnOpenIndex() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Code<A: Type u>: Type {
+                case left: Code<A>
+                case right: Code<A>
+            }
+            public inductive class Packed<T: Type u, c: Code<T>>: Type (u + 1) {
+                case choose<T: Type u>(value: T): Packed<T, Code.left<T>>
+                case other<T: Type u>(value: T): Packed<T, Code.right<T>>
+            }
+            public ghost fun choose<A: Type u>(p: Packed<A, Code.left<A>>): A =
+                when (p) { case Packed.choose(T, x) => x }
+        """
+        check(source)
+        assertFailsWith<LogicDiagnostic> { check(source.replace("p: Packed<A, Code.left<A>>", "p: Packed<A, Code.right<A>>")) }
+    }
+
+    @Test
     fun fixedIndexProofRefinesTheScrutineeInItsGoal() {
         val source = """
             package lym.core
@@ -541,6 +1020,99 @@ class IndexedEliminationTest {
         assertFailsWith<LogicDiagnostic> {
             check(source.replace("Chain<Length.next(n)>): goal(Length.next(n),value)", "Chain<n>): goal(n,value)"))
         }
+    }
+
+    @Test
+    fun fixedConstructorEndpointsSpecializeEvenWithoutProjectedFields() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Flag: Type {
+                case off: Flag
+                case on: Flag
+            }
+            public inductive class Cell<row: Flag, column: Flag>: Type {
+                case origin: Cell<Flag.off, Flag.off>
+                case edge: Cell<Flag.on, Flag.off>
+                case corner: Cell<Flag.on, Flag.on>
+            }
+            public theorem atEdge(x: Cell<Flag.on, Flag.off>): x == Cell.edge by proof {
+                when (x) { case Cell.edge => @exact(refl) }
+            }
+            public theorem atCorner(x: Cell<Flag.on, Flag.on>): x == Cell.corner by proof {
+                @induct(x) {
+                    case Cell.corner => @exact(refl)
+                }
+            }
+        """
+        check(source)
+        val extra = "case another: Cell<Flag.on, Flag.on>"
+        val two = source.replace("case corner:", "$extra\n                case corner:")
+        val missing = assertFailsWith<LogicDiagnostic> { check(two) }
+        assertContains(missing.message.orEmpty(), "missing constructor case 'lym.core.Cell.another'")
+        assertFailsWith<LogicDiagnostic> {
+            check(two.replace("case Cell.corner =>", "case Cell.another => @exact(refl)\n                    case Cell.corner =>"))
+        }
+    }
+
+    @Test
+    fun compoundFieldsAndRepeatedFieldsNeverCreateAnEqualityBetweenDistinctBinders() {
+        val source = """
+            package lym.core
+            universe u
+            public inductive class Unit: Type { case unit: Unit }
+            public inductive class False: Prop {}
+            public inductive class Eq<A: Sort u, left: A, right: A>: Prop {
+                case refl(value: A): Eq<A,value,value>
+            }
+            public inductive class Length: Type {
+                case zero: Length
+                case next(prior: Length): Length
+            }
+            public inductive class Key: Type {
+                case none: Key
+                case pair(x: Length, y: Length): Key
+            }
+            public inductive class Tag<key: Key>: Type {
+                case empty: Tag<Key.none>
+                case both(a: Length, b: Length): Tag<Key.pair(a,b)>
+            }
+            public inductive class Entry<k: Length>: Type { case make(n: Length): Entry<n> }
+            public inductive class Token<key: Key>: Type {
+                case none: Token<Key.none>
+                case unknown(k: Key): Token<k>
+            }
+            public fun retain<n: Length>(p: Token<Key.pair(n,n)>, fixed: Entry<n>): Entry<n> #transparent =
+                when (p) { case Token.unknown(k) => fixed }
+            public theorem keeps<n: Length>(fixed: Entry<n>):
+                retain<n>(Token.unknown(Key.pair(n,n)),fixed) == fixed by proof { @exact(refl) }
+            public fun second<n: Length>(s: Tag<Key.pair(n,Length.next(n))>): Entry<Length.next(n)> =
+                when (s) { case Tag.both(a,b) => Entry.make(b) }
+            public theorem shadow<n: Length>(P: (k: Key, t: Tag<k>) -> Prop, s: Tag<Key.pair(n,n)>):
+                (n: Length) -> P(Key.pair(n,n),Tag.both(n,n)) -> P(Key.pair(n,n),Tag.both(n,n)) by proof {
+                when (s) {
+                    case Tag.both(a,b) => {
+                        @intro(j)
+                        @intro(h)
+                        @exact(h)
+                    }
+                }
+            }
+            public theorem diagonal<n: Length>(P: (k: Key, t: Tag<k>) -> Prop,
+                step: (a: Length,b: Length) -> P(Key.pair(a,b),Tag.both(a,b)), s: Tag<Key.pair(n,n)>):
+                P(Key.pair(n,n),s) by proof {
+                when (s) { case Tag.both(a,b) => @exact(step(a,b)) }
+            }
+        """
+        check(source)
+        assertFailsWith<LogicDiagnostic> { check(source.replace("Entry.make(b)", "Entry.make(a)")) }
+        assertFailsWith<LogicDiagnostic> { check(source.replace("step(a,b)", "step(a,a)")) }
+        assertFailsWith<LogicDiagnostic> { check(source.replace("Key.pair(n,Length.next(n))", "Key.none")) }
     }
 
     @Test

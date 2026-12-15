@@ -56,8 +56,8 @@ public type CallReceipt(S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type
     X: Type h,B: X -> Type h,call: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,failed: X -> E -> Prop,demand: Prop,issued: St) =
     IssuedReceipt<S,K,spec,E,St,m,X,B,call,requestContract<S,E,St,X,B>(
         { _: X,s: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)> },
-        { _: X,_: St,T: Type h,_: HeapOp<S,T>,_: St -> True },
-        { x: X,_: St,out: Exit<E,B(x)>,_: St -> valueExit<E,B(x)>(ok(x),failed(x),out) },{ _: X,_: St -> demand })>
+        { _: X,_: St -> { T: Type h,_: HeapOp<S,T>,_: St -> True } },
+        { x: X,_: St -> { out: Exit<E,B(x)> -> { _: St -> valueExit<E,B(x)>(ok(x),failed(x),out) } } },{ _: X,_: St -> demand })>
 
 public theorem issuedContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: Type (h + 1),m: Machine<S,K,spec,E,St>,X: Type h,B: X -> Type h>(
     call: (x: X) -> Computation<S,E,B(x)>,worker: (x: X) -> Computation<S,E,B(x)>,ok: (x: X) -> B(x) -> Prop,
@@ -66,8 +66,8 @@ public theorem issuedContract<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St
     CallReceipt<S,K,spec,E,St,m,X,B,call,ok,failed,demand,issued> by proof {
     @exact(issuedRequestContract<S,K,spec,E,St,m,X,B>(call,worker,issued,
         { _: X,s: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(s)> },
-        { _: X,_: St,T: Type h,_: HeapOp<S,T>,_: St -> True },
-        { x: X,_: St,out: Exit<E,B(x)>,_: St -> valueExit<E,B(x)>(ok(x),failed(x),out) },{ _: X,_: St -> demand },
+        { _: X,_: St -> { T: Type h,_: HeapOp<S,T>,_: St -> True } },
+        { x: X,_: St -> { out: Exit<E,B(x)> -> { _: St -> valueExit<E,B(x)>(ok(x),failed(x),out) } } },{ _: X,_: St -> demand },
         { _,_,growth -> growth },unique,selection,{ x,s,_ -> law(x,s) }))
 }
 
@@ -85,7 +85,7 @@ public theorem receiptExit<S: Type,K: Type,spec: K -> CodeSpec.{h},E: Type,St: T
         val native = transport({ p: Computation<S,E,B(x)> -> Runs<S,K,spec,E,St,m,B(x),p,s,out,t> },call(x),invoke,calls(x),run)
         val admit = { _: X,b: St -> RegistryGrowth<S,K,spec,m.registry(issued),m.registry(b)> }
         val access = { _: X,_: St -> { T: Type h,_: HeapOp<S,T>,_: St -> True } }
-        val exit = { v: X,_: St -> { ex: Exit<E,B(v)>,_: St -> valueExit<E,B(v)>(ok(v),bad(v),ex) } }
+        val exit = { v: X,_: St -> { ex: Exit<E,B(v)> -> { _: St -> valueExit<E,B(v)>(ok(v),bad(v),ex) } } }
         val total = { _: X,_: St -> demand }
         val contract = requestContract<S,E,St,X,B>(admit,access,exit,total)
         observedPost<S,K,spec,E,St,m,B(x),invoke,s,permits(contract,x,s),ensuresExit(contract,x,s)>(proved(x,s,growth).right.left,

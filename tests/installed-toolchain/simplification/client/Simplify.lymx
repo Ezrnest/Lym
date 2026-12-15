@@ -1,0 +1,35 @@
+package client
+
+import lym.core.*
+import guard.apply
+import guard.atFixedPoints as fixed
+import boxes.box
+import boxes.unpack
+import strategy.simplify
+import strategy.simplifyWith
+
+universe u
+
+public theorem localFact<A: Type u>(f: A -> A, g: A -> A, x: A, point: f(x) == x):
+    g(apply(f, x)) == g(x) by proof {
+    @simplify(fixed, unpack, false)
+}
+
+public theorem useBoth<A: Type u>(flag: Bool, g: A -> A, x: A): g(apply(box<A>(flag), x)) == g(x) by proof {
+    @simplify(fixed, unpack, true)
+}
+
+public theorem byHand<A: Type u>(flag: Bool, g: A -> A, x: A): g(apply(box<A>(flag), x)) == g(x) by proof {
+    @simpOnly(fixed, unpack, fixed)
+    @simp()
+}
+
+public theorem twice<A: Type u>(flag: Bool, f: A -> A, g: A -> A, x: A, point: f(x) == x):
+    g(box<A>(flag)(apply(f, x))) == g(x) by proof {
+    @simplify(unpack, fixed, true)
+}
+
+public theorem additional<A: Type 1>(flag: Bool, g: A -> A, x: A, y: A, path: x == y):
+    g(box<A>(flag)(x)) == g(y) by proof {
+    @simplifyWith(unpack, path)
+}

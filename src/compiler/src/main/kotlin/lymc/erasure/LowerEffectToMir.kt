@@ -690,10 +690,10 @@ private fun lowerEffectFunction(
                         val read = source.stableFieldOf(end) ?: reject("no checked stable field read '${value.field.spelling}'")
                         val _ = layout(read.owner)
                         val owner = layout(read.storageOwner)
-                        val field = owner.stableFields.getOrNull(read.storageSlot)
+                        val field = owner.stableFieldType(read.storageSlot)
                             ?: reject("unsupported stable field slot '${value.field.spelling}'")
                         val receiver = value.receiver as? SirValue.Local ?: reject("stable field needs a retained receiver")
-                        val target = newBinding(field.type)
+                        val target = newBinding(field)
                         instructions += MirEffectInstruction.Bind(target,
                             MirValue.ReadStableField(owner.nominal, read.storageSlot, local(receiver, slots)))
                         SourceSlot.Retained(target)
@@ -745,7 +745,7 @@ private fun lowerEffectFunction(
                     join(result, stateTypes(end, it.state?.types.orEmpty().size))
                 }
                 val cases = checked.cases.zip(entries).map { (case, entry) -> MirEffectCase(case.name.value, entry.block) }
-                finish(MirEffectTerminator.Match(type, local(end.subject, slots), cases, merge?.block))
+                finish(MirEffectTerminator.Match(type, local(end.subject, slots), cases, merge?.block, checked.excluded.map { it.value }))
                 for ((index, case) in end.cases.withIndex()) {
                     val entry = entries[index]
                     val retained = checked.cases[index].fields.map { it.sourceIndex }.zip(sourceSlots(entry.replies)).toMap()

@@ -5,6 +5,7 @@ import lymc.mir.MirBuiltinScalars
 import lymc.mir.MirDataType
 import lymc.mir.MirValueType
 import lymc.mir.MirVariantField
+import lymc.mir.VariantCases
 
 internal data class JvmStringArguments(val type: JvmValueType.Variant, val empty: Int, val cons: Int)
 
@@ -25,8 +26,11 @@ internal sealed interface JvmCommandResult {
 
     data class NativeArray(val type: JvmValueType.Array, val element: JvmCommandResult) : JvmCommandResult
 
-    class Variant(val type: JvmValueType.Variant, val list: ListDisplay?, cases: List<Case>) : JvmCommandResult {
-        val cases: List<Case> = java.util.List.copyOf(cases)
+    data class Variant(val type: JvmValueType.Variant, val list: ListDisplay?, val block: VariantCases<Case>) : JvmCommandResult {
+        constructor(type: JvmValueType.Variant, list: ListDisplay?, cases: List<Case>) : this(type, list, VariantCases(cases))
+        val cases: List<Case> get() = block.selected
+
+        fun peer(target: String) = Variant(type.peer(target), null, block.peer(type.classifier, target))
     }
 
     class Case(val constructor: String, val displayName: String, fields: List<Field>) {
@@ -36,6 +40,7 @@ internal sealed interface JvmCommandResult {
     data class ListDisplay(val empty: Int, val cons: Int, val storesHead: Boolean)
 
     data object Self : JvmCommandResult
+    data class Peer(val classifier: String) : JvmCommandResult
 
     /** A null slot means that the record shares its single field's carrier. */
     data class Field(val slot: Int?, val result: JvmCommandResult)

@@ -16,10 +16,10 @@ universe u, v
 public inductive class ObjectArrayBody<Backing: Type u, Element: Type u, length: Size>: Type u {
     private case indexed(read: (Backing, Index<length>) -> Element,
         write: (Backing, Index<length>, Element) -> Backing,
-        ghost readsWritten: (body: Backing) -> (index: Index<length>) -> (value: Element) ->
+        ghost readsWritten: (body: Backing, index: Index<length>, value: Element) ->
             read(write(body, index, value), index) == value,
-        ghost retainsOther: (body: Backing) -> (index: Index<length>) -> (other: Index<length>) -> (value: Element) ->
-            Not<index.value.toNat == other.value.toNat> ->
+        ghost retainsOther: (body: Backing, index: Index<length>, other: Index<length>, value: Element,
+            Not<index.value.toNat == other.value.toNat>) ->
             read(write(body, index, value), other) == read(body, other)): ObjectArrayBody<Backing, Element, length>
 }
 

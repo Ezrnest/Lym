@@ -298,6 +298,118 @@ class EffectTerminationTest {
         assertContains(failure.message.orEmpty(), "needs evidence that its actual measure decreases")
     }
 
+    @Test fun measuredGroupClosesEveryCallPremiseAtTheActualSelectedWorkers() {
+        val source = root.resolve("joint").createDirectories().resolve("Proof.lym")
+        val authored = """
+            package joint
+            import lym.core.*
+            import lym.math.nat.order.*
+
+            mutual {
+                public fun first(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => 0
+                    case Succ(k) => {
+                        check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                        val a = third(k)
+                        val b = first(k)
+                        second(k, Nat.Succ(a))
+                        second(k, b)
+                    }
+                }
+                public fun second(n: Nat, seed: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => seed
+                    case Succ(k) => {
+                        check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                        third(k)
+                    }
+                }
+                public fun third(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => 1
+                    case Succ(k) => {
+                        check { Lt<k, Nat.Succ(k)> } by proof { @exact(ltSucc(k)) }
+                        first(k)
+                    }
+                }
+            }
+        """.trimIndent()
+        source.writeText(authored)
+        val snapshot = root.resolve("peers.lymlib")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), snapshot) }
+        Files.delete(source)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { session ->
+            val checked = session.checkLibraryFor("joint.first")
+            val members = listOf("first", "second", "third").map { checked.declarationName("joint.$it") }
+            val owner = checked.selectExport("joint.first").owner
+            fun dependencies(name: LName): Set<LName> {
+                val certificate = assertNotNull(owner.localDeclarationEvidence(name))
+                assertTrue(certificate.localProofAvailable)
+                assertTrue(certificate.trustedAxioms.isEmpty())
+                return termDependencies(certificate.type, null)
+            }
+            val below = LName("lym.program.semantics.callable.LinkedRankedWorkerBelow")
+            val group = dependencies(members.first().child("\$groupBelow"))
+            assertContains(group, below)
+            assertContains(group, LName("lym.logic.wellfounded.AccessibilityTree"))
+            for (name in members) {
+                owner.replay(name)
+                assertTrue(assertNotNull(owner.effectInterfaceOf(name)).terminating)
+                assertContains(dependencies(name.child("\$terminationStep")), below)
+                val final = dependencies(name.child("\$termination"))
+                assertFalse(below in final)
+                assertContains(final, LName("lym.program.semantics.HasCompletion"))
+                assertContains(final, LName("lym.program.semantics.callable.SelectedWorkerFrom"))
+                assertTrue(final.containsAll(members))
+            }
+        }
+        source.writeText(authored.replace("second(k, b)", "second(b, k)"))
+        val failure = assertFailsWith<IllegalArgumentException> {
+            CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        }
+        assertContains(failure.message.orEmpty(), "needs evidence that its actual measure does not increase")
+    }
+
+    @Test fun measuredGroupAcceptsAProvenBoundOnlyOnLaterMembers() {
+        val source = root.resolve("phasebounds").createDirectories().resolve("Bounds.lym")
+        val authored = """
+            package phasebounds
+
+            import lym.core.*
+            import lym.math.nat.order.*
+
+            mutual {
+                public fun start(n: Nat, k: Nat): Nat #terminating #nothrow
+                    #requires static { natLe(k,n) } #decreases { n } = pass(k)
+                public fun strict(n: Nat, k: Nat): Nat #terminating #nothrow
+                    #requires static { Lt<k,n> } #decreases { n } = pass(k)
+                public fun pass(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+                    case Zero => 0
+                    case Succ(k) => {
+                        check { natLe(k,k) } by proof { @exact(natLeReflexive(k)) }
+                        start(k, k)
+                    }
+                }
+            }
+        """.trimIndent()
+        source.writeText(authored)
+        CompilationSession().use { session ->
+            val checked = session.check(listOf(source), listOf(root))
+            for (method in listOf("start", "strict", "pass")) {
+                val (name, owner) = checked.selectExport("phasebounds.$method")
+                assertTrue(assertNotNull(owner.localDeclarationEvidence(name.child("\$termination"))).trustedAxioms.isEmpty())
+            }
+        }
+        fun reject(change: String, diagnostic: String) {
+            source.writeText(change)
+            val failure = assertFailsWith<IllegalArgumentException> {
+                CompilationSession().use { it.check(listOf(source), listOf(root)) }
+            }
+            assertContains(failure.message.orEmpty(), diagnostic)
+        }
+        reject(authored.replace("natLe(k,n)", "natLe(n,k)"), "actual measure does not increase")
+        reject(authored.replace("check { natLe(k,k) } by proof { @exact(natLeReflexive(k)) }", ""),
+            "missing static evidence for precondition")
+    }
+
     @Test fun discardedSourceDoesNotConsumeHeapSnapshotIdentities() {
         val source = root.resolve("points").createDirectories().resolve("Keep.lym")
         val authored = """

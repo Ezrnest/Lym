@@ -6,7 +6,6 @@ import lymc.core.LRecordClass
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.UncheckedConstructor
-import lymc.core.UncheckedDeclaration
 import lymc.core.UncheckedRecordClass
 import lymc.core.bound
 import lymc.core.instantiateArguments
@@ -29,11 +28,15 @@ import lymc.frontend.ast.UnsupportedFormalMember
 import lymc.frontend.ast.Visibility
 import lymc.frontend.ast.declaredName
 import lymc.frontend.ast.recordMembers
-import lymc.sir.SirFunction
 import lymc.sir.SirValue
 import lymc.sir.NominalClassRecipe
 import lymc.sir.ReferenceProtocol
 import lymc.sir.ReferenceProtocolMember
+import lymc.signature.firstDependentInput
+
+internal fun FormalInterfaceDecl.outputPositions(): Set<Int> = buildSet {
+    typeParams.forEachIndexed { index, parameter -> if (parameter.isOutput) add(index) }
+}
 
 internal fun elaborateReferenceProtocol(
     declaration: FormalInterfaceDecl, name: LName, terms: LogicTerms,
@@ -60,11 +63,17 @@ internal fun elaborateInterfaceRecord(
     declaration: FormalInterfaceDecl, name: LName, terms: LogicTerms, kernel: LymKernel, hidden: Set<LName>,
 ): DeclarationCandidate.Inductive {
     if (declaration.parents.size > 1) {
-        throw LogicDiagnostic(declaration.span, "multiple interface parents need explicit shared fields")
+        for (parent in declaration.parents) {
+            if (parent.role == null) throw LogicDiagnostic(parent.span, "multiple interface parents require an explicit 'as' role for each parent")
+        }
     }
     val members = declaration.recordMembers()
     if (members.isEmpty()) throw LogicDiagnostic(declaration.span, "interface must declare checked members")
-    val parameters = terms.bind(LogicScope(), declaration.typeParams, emptyList())
+    val parameters = terms.bind(LogicScope(), declaration.typeParams, emptyList(), interfaceParameters = true)
+    firstDependentInput(parameters.bindings, declaration.outputPositions())?.let { index ->
+        val input = declaration.typeParams[index]
+        throw LogicDiagnostic(input.span, "interface input '${input.name}' cannot depend on an output parameter")
+    }
     val queries = kernel.typeQueries()
     var scope = parameters
     var universe = level(1)
@@ -157,7 +166,9 @@ internal fun elaborateInterfaceObject(
             ?: throw LogicDiagnostic(member.span, "object member '$field' has no checked interface field")
         val (authored, value) = elaborateObjectMember(member, before, terms, kernel)
         if (!kernel.isTypeDefEq(before.context, expected.domain, authored)) {
-            throw LogicDiagnostic(member.span, "object member '$field' has a different type from the checked field of '${record.name}'")
+            val conflict = terms.fieldConflict.describe(before.context, record.constructors.single().declaration,
+                record.parameterCount + slot, expected.domain, authored)
+            throw LogicDiagnostic(member.span, conflict ?: "object member '$field' has a different type from the checked field of '${record.name}'")
         }
         kernel.checkTerm(before.context, value.term, expected.domain)
         val proof = terms.isProofType(before, expected.domain)
@@ -176,11 +187,8 @@ internal fun elaborateInterfaceObject(
     val construction = PureValue(SirValue.Constructor(record.name, constructor.name, owner.levels, static, fields),
         (static + values).fold(constructor as LymTerm, LymTerm::App))
     val value = frame.bindings.foldRight(construction, terms::programLet)
-    val universes = terms.usedUniverses()
-    val sir = SirFunction(name, universes, emptyList(), result, value.sir, 0, isValue = true)
-    val definition = UncheckedDeclaration(name, result, value.term, universeParameters = universes)
-    return DeclarationCandidate.Program(definition, sir, null, declaration.span,
-        declaration.visibility == Visibility.PUBLIC, exportEquation = false, intrinsic = null, decision = null)
+    return programValueCandidate(name, result, value, terms, declaration.span,
+        declaration.visibility == Visibility.PUBLIC, exportEquation = false)
 }
 
 private fun elaborateObjectMember(

@@ -18,7 +18,7 @@ public fun interpretNoThrow<S: Type,F: Type,A: Type h>(p: Computation<S,Nothing,
 
 public fun interpretNoThrowMember<S: Type,F: Type,Env: Type h>(member: RecursiveMember<S,Nothing,Env>):
     RecursiveMember<S,F,Env> #transparent = RecursiveMember<S,F,Env>(member.owner,member.A,member.B,
-        { env,arg -> interpretNoThrow<S,F,member.B(arg)>(member.worker(env,arg)) })
+        { env -> { arg -> interpretNoThrow<S,F,member.B(arg)>(member.worker(env)(arg)) } })
 
 public fun interpretNoThrowGroup<S: Type,F: Type,Env: Type h>(group: RecursiveGroup<S,Nothing,Env>):
     RecursiveGroup<S,F,Env> #transparent = RecursiveGroup<S,F,Env>(List.map(group.members,

@@ -1,0 +1,11 @@
+package coefficients
+
+import algebra.*
+
+universe u
+
+public type Scalars(A: Type u) = Ring<A>
+
+// This alternative must have no effect unless the customer registers it.
+public fun product<A: Type u>(context r: Ring<A>): Monoid<A> #transparent =
+    r.semiring.multiplication

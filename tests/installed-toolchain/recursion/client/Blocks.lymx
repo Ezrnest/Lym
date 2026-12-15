@@ -1,0 +1,23 @@
+package client
+
+import lym.core.*
+import lym.collections.*
+import lym.math.nat.plus
+import fill.blocks
+import step.Series
+
+universe u
+
+public theorem order<A: Type u>(x: A, y: A):
+    blocks<A>(x, 1, y, 2, true) ==
+        Series.more<A, 2>(x, Series.more<A, 1>(y, Series.more<A, 0>(y, Series.empty<A>))) by proof {
+    @exact(refl)
+}
+
+public fun runs(left: Nat, right: Nat): List<Nat> #transparent =
+    entries<Nat, plus(left, right)>(blocks<Nat>(3, left, 7, right, true))
+
+public theorem both(): runs(2, 3) == [3, 3, 7, 7, 7] by proof { @exact(refl) }
+public theorem first(): runs(3, 0) == [3, 3, 3] by proof { @exact(refl) }
+public theorem last(): runs(0, 2) == [7, 7] by proof { @exact(refl) }
+public theorem neither(): runs(0, 0) == [] by proof { @exact(refl) }

@@ -1,0 +1,51 @@
+package client
+
+import lym.core.*
+import lym.math.nat.order.*
+import lym.math.nat.recursion.measureRecUnfold
+import route.*
+
+private type FlagAt(c: Cursor) = Bool
+
+public fun turn(c: Cursor, call: (d: Cursor, Lt<height(d), height(c)>) -> Bool): Bool #transparent = when (c) {
+    case Cursor(n, light) => when (n) {
+        case Nat.Zero => light
+        case Nat.Succ(k) => call(Cursor(k, !light), ltSucc(k))
+    }
+}
+
+private theorem agrees(c: Cursor, a: (d: Cursor, Lt<height(d), height(c)>) -> Bool,
+    b: (d: Cursor, Lt<height(d), height(c)>) -> Bool,
+    agree: (d: Cursor, h: Lt<height(d), height(c)>) -> a(d, h) == b(d, h)):
+    turn(c, a) == turn(c, b) by proof {
+    when (c) {
+        case Cursor(n, light) => {
+            @intro(left)
+            @intro(right)
+            @intro(equal)
+            when (n) {
+                case Nat.Zero => { @intro(x) @intro(y) @intro(same) @exact(refl) }
+                case Nat.Succ(k) => {
+                    @intro(x)
+                    @intro(y)
+                    @intro(same)
+                    @exact(same(Cursor(k, !light), ltSucc(k)))
+                }
+            }
+        }
+    }
+}
+
+public theorem unfold(c: Cursor): finish(c) == turn(c, { d, _ -> finish(d) }) by proof {
+    @exact(measureRecUnfold<Cursor, FlagAt, height, c>(turn, agrees))
+}
+
+public theorem turnOnce(k: Nat, light: Bool):
+    finish(Cursor(Nat.Succ(k), light)) == finish(Cursor(k, !light)) by proof {
+    @rewrite(unfold(Cursor(Nat.Succ(k), light)))
+    @exact(refl)
+}
+
+public theorem atZero(light: Bool): finish(Cursor(0, light)) == light by proof { @exact(refl) }
+public theorem odd(): route(9, true) == false by proof { @exact(refl) }
+public theorem even(): route(8, true) == true by proof { @exact(refl) }

@@ -51,6 +51,11 @@ internal fun publishJvmFixtureLibrary(
 )
 
 internal fun publishJvmFixtureLibrary(
+    sources: List<Path>, sourceRoot: Path, jar: Path, entries: List<String>,
+    checkTargets: (LibraryTargets) -> Unit = {},
+): PublishedJvmFixture = publishJvmFixtureLibrary(sources, listOf(sourceRoot), jar, entries, checkTargets = checkTargets)
+
+internal fun publishJvmFixtureLibrary(
     sources: List<Path>, roots: List<Path>, jar: Path, entries: List<String> = emptyList(),
     dependencies: List<LogicLibraryInput> = emptyList(),
     standardLibrary: StandardLibrarySources? = null,

@@ -1,0 +1,75 @@
+package client
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.collections.*
+import lym.logic.wellfounded.*
+import stride.*
+
+universe u, v
+
+// The provider descends by two. The client proves a one-step equation at every length.
+public theorem next(k: Nat): countdown(Succ(k)) == Chain.push<k>(k, countdown(k)) by proof {
+    @induct(k) {
+        case Zero => @exact(refl)
+        case Succ(m) with ih => {
+            @rewrite(unfold(Succ(Succ(m))))
+            @rewrite(ih)
+            @exact(refl)
+        }
+    }
+}
+
+public theorem four(): countdown(4) == Chain.push<3>(3, Chain.push<2>(2,
+    Chain.push<1>(1, Chain.push<0>(0, Chain.empty)))) by proof { @exact(refl) }
+
+public theorem actualEdge<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
+    tree: AccessibilityTree<A, r, x>, step: (a: A, (b: A, r(b, a)) -> B(b)) -> B(a)):
+    wellFoundedRec<A, r, B>(x, tree, step) ==
+    step(x, { b, e -> wellFoundedRec<A, r, B>(b, accessibilityBelow<A, r, x>(tree, b, e), step) }) by proof {
+    @exact(wellFoundedRecUnfold<A, r, B, x>(tree, step))
+}
+
+public theorem anyWitness<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
+    left: AccessibilityTree<A, r, x>, right: AccessibilityTree<A, r, x>,
+    step: (a: A, (b: A, r(b, a)) -> B(b)) -> B(a), respects: RespectsCalls<A, r, B, step>):
+    wellFoundedRec<A, r, B>(x, left, step) == wellFoundedRec<A, r, B>(x, right, step) by proof {
+    @exact(wellFoundedRecIndependent<A, r, B, x>(step, respects, left, right))
+}
+
+public fun values<n: Nat>(chain: Chain<n>): List<Nat> #transparent = when (chain) {
+    case Chain.empty => []
+    case Chain.push(k, item, rest) => List.cons(item, values(rest))
+}
+
+public fun mapChain<n: Nat>(f: Nat -> Nat, chain: Chain<n>): Chain<n> #transparent = when (chain) {
+    case Chain.empty => Chain.empty
+    case Chain.push(k, item, rest) => Chain.push<k>(f(item), mapChain(f, rest))
+}
+
+public theorem readMap<n: Nat>(f: Nat -> Nat, chain: Chain<n>):
+    values(mapChain(f, chain)) == List.map(values(chain), f) by proof {
+    @induct(chain) {
+        case Chain.empty => @exact(refl)
+        case Chain.push(k, item, rest) with ih =>
+            @exact(congrArg({ tail: List<Nat> -> List.cons(f(item), tail) },
+                values(mapChain(f, rest)), List.map(values(rest), f), ih))
+    }
+}
+
+public fun run(n: Nat): Pair<List<Nat>, List<Nat>> #transparent =
+    Pair(values(mapChain({ x: Nat -> Succ(x) }, countdown(n))), values(countdown(3)))
+
+public theorem observed(): run(2) == Pair([2, 1], [2, 1, 0]) by proof { @exact(refl) }
+
+public fun explicitMap<n: Nat>(f: Nat -> Nat, chain: Chain<n>): Chain<n> #transparent = when (chain) {
+    case Chain.empty => Chain.empty
+    case Chain.push(k, item, rest) => Chain.push<k>(f(item), explicitMap<k>(f, rest))
+}
+
+public theorem explicitSame<n: Nat>(f: Nat -> Nat, chain: Chain<n>):
+    explicitMap(f, chain) == mapChain(f, chain) by proof { @exact(refl) }
+
+public fun runExplicit(n: Nat): List<Nat> #transparent =
+    values(explicitMap({ x: Nat -> Succ(x) }, countdown(n)))

@@ -4,15 +4,16 @@ import java.math.BigInteger
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
-import lymc.core.CoreOccurrenceSpecialization
 import lymc.core.CorePrelude
 import lymc.core.LName
+import lymc.core.LymEnvironment
 import lymc.core.LymKernel
 import lymc.core.LymTerm
 import lymc.core.UncheckedDeclaration
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.level
+import lymc.core.substituteConstants
 import lymc.core.termDependencies
 import lymc.core.weaken
 import lymc.signature.preludeName
@@ -35,16 +36,33 @@ private val stringType = LymTerm.Const(LName("lym.core.String"))
 private val callable = LName("lym.program.semantics.callable")
 private val factorySelectionsAtCode = callable.child("linkedFactorySelectionsAtCode")
 
-internal fun logicalEntryType(source: CheckedEffectInterface): LymTerm? {
+// A handler may catch every raised error. The linked table still carries those
+// errors between rows, independently of the public bound on escaping errors.
+private val CheckedEffectProgram.linkedError get() = sir.coreErrorType ?: LymTerm.Const(CorePrelude.NOTHING)
+
+internal fun CheckedEffectProgram.logicalEntryType(): LymTerm? = logicalEntryType(sourceInterface, linkedError)
+
+private fun logicalEntryType(source: CheckedEffectInterface, error: LymTerm): LymTerm? {
     val arguments = source.arguments
     if (source.universeParameters.isNotEmpty() || arguments.typeParameters.isNotEmpty() ||
         arguments.requirements.isNotEmpty() || arguments.entryObservations.isNotEmpty()) return null
-    val result = applyConstant(linkedComputationFamily, rank,
-        listOf(CorePrelude.unitType(), LymTerm.Const(source.errorBound ?: CorePrelude.NOTHING), source.returnType))
+    val result = applyConstant(linkedComputationFamily, rank, listOf(CorePrelude.unitType(), error, source.returnType))
     return arguments.workerDomains.foldRight(result, LymTerm::Pi)
 }
 
-internal data class LogicalEffectEntry(val declaration: UncheckedDeclaration, val exposesRequest: Boolean)
+/** Only the signed computation supplies the table's error type in a thin
+ * interface. The full domain, result and ambient arguments are checked again. */
+internal fun ImportedEffectCall.logicalEntryType(declared: LymTerm, exception: (LName) -> Boolean): LymTerm? {
+    var result = declared
+    repeat(sourceInterface.arguments.workerDomains.size) {
+        result = (result as? LymTerm.Pi)?.codomain ?: return null
+    }
+    val (head, arguments) = result.constantApplication() ?: return null
+    if (head.name != linkedComputationFamily || arguments.size != 3) return null
+    val error = arguments[1] as? LymTerm.Const ?: return null
+    if (error.levels.isNotEmpty() || error.name != CorePrelude.NOTHING && !exception(error.name)) return null
+    return logicalEntryType(sourceInterface, error)
+}
 
 /** The same checked dispatch image supplies registration terms to execution and proof checking. */
 internal class EffectDispatchImage(
@@ -56,7 +74,7 @@ internal class EffectDispatchImage(
 ) {
     val kernel = implementation.copy()
     val system = CorePrelude.unitType()
-    val error = entry.sir.coreErrorType ?: LymTerm.Const(CorePrelude.NOTHING)
+    val error = entry.linkedError
     val ambient = listOf(system, error)
     val table: LymTerm
     val key: LymTerm
@@ -274,15 +292,21 @@ internal class EffectDispatchImage(
         return body((context.size - 1 downTo 0).map(::bound), context)
     }
 
-    fun logicalEntry(name: LName, type: LymTerm): LogicalEffectEntry {
+    fun logicalEntry(
+        name: LName, type: LymTerm, external: Collection<CheckedModule>,
+        imports: LymEnvironment = publication.environment,
+    ): LogicalEffectEntry {
         val body = openBody()
         val domains = entry.sir.arguments.workerDomains
-        val request = initialRequest(body)?.let { linked(body.result, it) }?.takeUnless { reflected ->
+        // A separately pinned worker supplies code, never a new public computation equation.
+        val request = if (external.isNotEmpty()) null else initialRequest(body)?.let { linked(body.result, it) }?.takeUnless { reflected ->
             termDependencies(reflected, null).any { it == entry.sir.name || findProgram(it) != null }
         }
         val value = request ?: linked(body.result, body.program)
-        val declaration = UncheckedDeclaration(name, type, domains.foldRight(value, LymTerm::Lam))
-        return LogicalEffectEntry(declaration, exposesRequest = request != null)
+        val raw = domains.foldRight(value, LymTerm::Lam)
+        val declaration = UncheckedDeclaration(name, type, raw)
+        return if (external.isEmpty()) LogicalEffectEntry(declaration, exposesRequest = request != null)
+        else closeDeployment(kernel, imports, publication.environment, declaration, external)
     }
 
     // Keep the observable request and any immediate return under its actual reply binder.
@@ -652,10 +676,8 @@ internal class EffectDispatchImage(
             val declaration = checkNotNull(kernel.environment.lookup(program.name))
             // Publish the actual deployment after delta-reducing precisely its checked static edges.
             // No private effect symbols are required to use the resulting computation equation.
-            val worker = program.staticCalls.sorted().fold(checkNotNull(declaration.value)) { body, target ->
-                val leaf = checkNotNull(kernel.environment.lookup(target)?.value)
-                CoreOccurrenceSpecialization(LymTerm.Const(target), leaf, 0)(body)
-            }
+            val leaves = program.staticCalls.associateWith { checkNotNull(kernel.environment.lookup(it)) }
+            val worker = checkNotNull(declaration.value).substituteConstants(leaves)
             if (!kernel.isDefEq(CoreContext.empty, declaration.type, head, worker)) {
                 reject("closed static worker '${program.name}' changes its checked computation")
             }

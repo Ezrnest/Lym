@@ -13,6 +13,7 @@ import lymc.core.type
 import lymc.erasure.lowerToMir
 import lymc.launcher.JVM_ENTRY_CLASS
 import lymc.launcher.JVM_METADATA_FILE
+import lymc.mir.MirCase
 import lymc.mir.MirFunction
 import lymc.mir.MirLoopCase
 import lymc.mir.MirLoopRegion
@@ -185,6 +186,163 @@ class JvmReturnIntegrationTest {
         }
     }
 
+    private fun recursionSource(owner: String, file: String = "Countdown.lymx"): Path {
+        val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .map { it.resolve("tests/installed-toolchain/recursion/$owner/$file") }
+            .first { Files.isRegularFile(it) }
+        return Files.copy(source, Files.createDirectories(output.resolve(owner)).resolve(source.fileName))
+    }
+
+    @Test fun wellFoundedSourceUsesTheSelectedIndexAndEvaluatesTheNextSeed() {
+        val provider = recursionSource("step", "Series.lymx")
+        val client = recursionSource("client", "Series.lymx")
+        val entry = CompilationSession().use {
+            it.check(listOf(provider, client), listOf(output)).program("client.runSeries").prepare()
+        }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("series.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10)) {
+                assertEquals((8 until 8 + n).toList().toString(), executable.display(8, n))
+            }
+        }
+    }
+
+    @Test fun measuredBlocksPreserveEachSegmentAcrossChangesOfEitherIndex() {
+        val files = listOf(recursionSource("step", "Series.lymx"), recursionSource("fill", "Blocks.lymx"),
+            recursionSource("client", "Series.lymx"), recursionSource("client", "Blocks.lymx"))
+        val entry = CompilationSession().use {
+            it.check(files, listOf(output)).program("client.runs").prepare()
+        }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("blocks.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (left in listOf(0, 1, 4)) for (right in listOf(0, 1, 3)) {
+                assertEquals((List(left) { 3 } + List(right) { 7 }).toString(), executable.display(left, right))
+            }
+        }
+    }
+
+    @Test fun wellFoundedSourceErasesTheCustomWitnessAndEvaluatesTheOriginalExample() {
+        val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .map { it.resolve("tests/fixtures/language/checked-well-founded-recursion.lym") }.first { Files.isRegularFile(it) }
+        val file = Files.copy(source, Files.createDirectories(output.resolve("examples/wellfounded")).resolve("Depth.lym"))
+        val entry = CompilationSession().use {
+            it.check(listOf(file), listOf(output)).program("examples.wellfounded.surfaceDepth").prepare()
+        }
+        val candidate = lowerToMir(entry)
+        val checked = CheckedMir.verifyErasure(entry, candidate)
+        assertFalse(candidate.functions.any { it.name.substringAfterLast('.').substringBefore('$') == "access" })
+        val jar = output.resolve("depth.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 8, 41)) assertEquals((40 + n).toString(), executable.display(n))
+        }
+    }
+
+    @Test fun measuredSourceErasesTheGhostDistanceAndKeepsTheRebuiltCursor() {
+        val source = recursionSource("route", "Trail.lymx")
+        val entry = CompilationSession().use {
+            it.check(listOf(source), listOf(output)).program("route.route").prepare()
+        }
+        val candidate = lowerToMir(entry)
+        val checked = CheckedMir.verifyErasure(entry, candidate)
+        assertFalse(candidate.functions.any { it.name.contains("height") || it.name.contains("measureAccessibility") })
+        val jar = output.resolve("route.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 9, 20)) for (start in listOf(false, true)) {
+                assertEquals((start xor (n % 2 == 1)).toString(), executable.display(n, start))
+            }
+        }
+    }
+
+    @Test fun wellFoundedCountdownReturnsEveryIndexInOrderAcrossTwoStepCalls() {
+        val provider = recursionSource("stride")
+        val entry = CompilationSession().use {
+            it.check(listOf(provider), listOf(output)).program("stride.countdown").prepare()
+        }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("countdown.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10)) {
+                val expected = (0 until n).fold("Chain.empty") { tail, k -> "Chain.push($k, $tail)" }
+                assertEquals(expected, executable.display(n))
+            }
+        }
+    }
+
+    @Test fun changingErasedIndicesUseTheCheckedTailAtEachStructuralCall() {
+        val provider = recursionSource("stride")
+        val client = recursionSource("client")
+        val entry = CompilationSession().use {
+            it.check(listOf(provider, client), listOf(output)).program("client.run").prepare()
+        }
+        val candidate = lowerToMir(entry)
+        val checked = CheckedMir.verifyErasure(entry, candidate)
+        val (position, reader) = candidate.functions.withIndex().first { it.value.name.contains("values") }
+        val selection = assertIs<MirValue.Match>(reader.returnExpression)
+        val (empty, push) = selection.cases
+        val cons = assertIs<MirValue.Constructor>(push.body)
+        val tail = assertIs<MirValue.Call>(cons.fields.last())
+        assertEquals(1, tail.arguments.size)
+        assertIs<MirValue.Local>(tail.arguments.single())
+        val wrong = MirValue.Call(tail.target, listOf(MirValue.Parameter(0)), tail.typeArguments)
+        val wrongCons = MirValue.Constructor(cons.type, cons.constructor, listOf(cons.fields.first(), wrong))
+        val changed = candidate.functions.toMutableList()
+        val invalid = MirValue.Match(selection.subjectType, selection.subject, selection.result,
+            listOf(empty, MirCase(push.constructor, wrongCons)))
+        changed[position] = MirFunction(reader.name, reader.ordinaryParameterTypes, reader.ordinaryReturnType, invalid, reader.typeBinders)
+        val failure = assertFailsWith<IllegalArgumentException> { CheckedMir.verifyErasure(entry, MirProgram(changed)) }
+        assertContains(failure.message.orEmpty(), "changes the returned operand")
+        val jar = output.resolve("countdown.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10)) {
+                assertEquals("(${(n downTo 1).toList()}, [2, 1, 0])", executable.display(n))
+            }
+        }
+    }
+
+    @Test fun explicitlyNamedIndicesAreErasedAtTheSameRecursiveCall() {
+        val provider = recursionSource("stride")
+        val client = recursionSource("client")
+        val entry = CompilationSession().use {
+            it.check(listOf(provider, client), listOf(output)).program("client.runExplicit").prepare()
+        }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("explicit.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { executable ->
+            for (n in listOf(0, 1, 2, 5, 10)) assertEquals((n downTo 1).toList().toString(), executable.display(n))
+        }
+    }
+
+    @Test fun immutableAliasesInARecursiveBranchKeepTheSelectedTail() {
+        val source = Files.writeString(output.resolve("Aliases.lymx"), """
+            import lym.core.*
+            public fun size(xs: List<Nat>): Nat #transparent = when (xs) {
+                case List.nil => 0
+                case List.cons(x, tail) => {
+                    val rest = tail
+                    val next = rest
+                    Nat.Succ(size(next))
+                }
+            }
+            public fun length(n: Nat): Pair<Nat, Nat> #transparent =
+                Pair(size([]), size([n, n, 3]))
+            public theorem result(): length(7) == Pair(0, 3) by proof { @exact(refl) }
+        """.trimIndent())
+        val entry = CompilationSession().use { it.check(listOf(source)).program("length").prepare() }
+        val checked = CheckedMir.verifyErasure(entry, lowerToMir(entry))
+        val jar = output.resolve("aliases.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(0, 3)", runtime.display(7)) }
+    }
+
     @Test fun anErasedRecursiveCallbackWaitsForProofAndUsesTheSuppliedIndex() {
         val source = Files.writeString(output.resolve("Entry.lymx"), """
             package recursion
@@ -201,7 +359,9 @@ class JvmReturnIntegrationTest {
                     case Nat.Succ(prior) => Nat.Succ(proceed(prior)(natLeReflexive(Nat.Succ(prior))))
                 }
             }
-            public fun entry(at: Nat): Nat = natStrongRec<Answer>(step, at)
+            public fun entry(at: Nat): Nat = natStrongRec<Answer>({ current, call ->
+                step(current, { k -> { edge -> call(k, edge) } })
+            }, at)
         """.trimIndent())
         val entry = CompilationSession().use { it.check(listOf(source)).program("recursion.entry").prepare() }
         val candidate = lowerToMir(entry)

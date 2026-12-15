@@ -15,6 +15,7 @@ import lymc.core.instantiateArgumentsUnder
 import lymc.core.prop
 import lymc.core.universeParam
 import lymc.core.weaken
+import lymc.frontend.SourceSpan
 import lymc.frontend.ast.Ensures
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.FunDecl
@@ -36,6 +37,17 @@ import lymc.sir.NominalFieldOperand
 import lymc.sir.purePostconditionName
 import lymc.sir.runtimeRequirementLiteral
 
+/** A named, checked nullary computation, read without an application in source. */
+internal fun programValueCandidate(
+    name: LName, type: LymTerm, value: PureValue, terms: LogicTerms, span: SourceSpan,
+    exported: Boolean, exportEquation: Boolean,
+): DeclarationCandidate.Program {
+    val universes = terms.usedUniverses()
+    val sir = SirFunction(name, universes, emptyList(), type, value.sir, 0, isValue = true)
+    val definition = UncheckedDeclaration(name, type, value.term, universeParameters = universes)
+    return DeclarationCandidate.Program(definition, sir, null, span, exported, exportEquation, intrinsic = null, decision = null)
+}
+
 internal fun elaboratePureProgram(
     declaration: FunDecl,
     name: LName,
@@ -54,8 +66,7 @@ internal fun elaboratePureProgram(
         else -> false
     }
     if (!total ||
-        declaration.hasAccessBound ||
-        declaration.hasDecreaseClause || declaration.noThrowProof != null ||
+        declaration.hasAccessBound || declaration.noThrowProof != null ||
         declaration.noEscape.isNotEmpty() || declaration.throwsTypes != null ||
         declaration.tacticAnnotation != null || declaration.coercionRoles.isNotEmpty() ||
         declaration.mutualGroup != null
@@ -153,13 +164,22 @@ internal fun elaboratePureProgram(
     if (declaration.comparisonToken != null) checkComparisonContract(declaration, postScope, postcondition, kernel.typeQueries())
     val checkedReturn: ((LogicScope, PureValue) -> LymTerm)? =
         if (ensures != null && postconditions.all { it.proof == null } && remaining == 0) ::certify else null
-    fun programValue(expression: Expr): PureProgramBody =
-        terms.programDefinition(expression, scope, result, declaration.typeParams.size, name, checkedReturn)
+    val decrease = declaration.wellFoundedDecrease?.span ?: declaration.decreases?.span
+    fun programValue(expression: Expr): PureProgramBody {
+        val span = decrease
+            ?: return terms.programDefinition(expression, scope, result, declaration.typeParams.size, name, checkedReturn)
+        if (declaration.extensionMemberName != null || observedFields.isNotEmpty() || remaining > 0 ||
+            declaration.ghostParameterPositions().isNotEmpty()) {
+            throw LogicDiagnostic(span, "well-founded recursion needs a single group of ordinary top-level parameters")
+        }
+        return wellFoundedProgram(terms, kernel.typeQueries(), scope, result, span, declaration, expression)
+    }
 
     val checkedBody = try {
         terms.totalDefinition = TotalDefinition(name, requirements, finalRequirements)
         if (body != null) programValue(body) else {
             val script = checkNotNull(proofBody)
+            if (decrease != null) throw LogicDiagnostic(decrease, "well-founded recursion requires a program body")
             val elimination = script.statements.singleOrNull() as? ProofStmt.When
             if (elimination != null && elimination.branches.isEmpty()) {
                 programValue(Expr.When(elimination.subject, emptyList(), elimination.span))

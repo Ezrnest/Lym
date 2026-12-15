@@ -1,0 +1,24 @@
+package client
+
+import lym.core.*
+import binary.*
+import inspect.reverseWith
+
+universe u, v
+
+public theorem symbolic<A: Sort u>(x: A, y: A, h: related(x, y)): related(y, x) by proof {
+    @reverseWith(swap<A>, h)
+}
+
+public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related(x, y)):
+    related(y, x) by proof {
+    @reverseWith(swap<B>, h)
+}
+
+public theorem guarded<A: Sort imax(u,v)>(x: A, y: A, h: related(x, y)): related(y, x) by proof {
+    @reverseWith(swap<A>, h)
+}
+
+public theorem concrete(x: Nat, y: Nat, h: related(x, y)): related(y, x) by proof {
+    @reverseWith(swap<Bool>, h)
+}

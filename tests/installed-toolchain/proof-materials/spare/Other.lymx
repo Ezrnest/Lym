@@ -1,0 +1,4 @@
+package spare
+import lym.core.*
+
+public theorem unrelated(x: Bool): x == x by proof { @exact(refl) }

@@ -33,6 +33,7 @@ import lymc.core.normalize
 import lymc.core.projectCoreImplementation
 import lymc.core.projectCoreInterface
 import lymc.core.replayTheoremClosure
+import lymc.core.sameStructure
 import lymc.core.shareSubterms
 import lymc.core.termDependencies
 import lymc.core.trustedAxiomsOf
@@ -43,6 +44,7 @@ import lymc.core.weaken
 import lymc.intrinsic.FixedWidthInteger
 import lymc.intrinsic.IntrinsicOperation
 import lymc.signature.CallPhase
+import lymc.signature.firstDependentInput
 import lymc.signature.NominalFieldName
 import lymc.signature.ParameterField
 import lymc.signature.preludeMember
@@ -61,6 +63,8 @@ import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirementArgument
 import lymc.sir.EffectCallOperands
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectMeasure
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectLoopArguments
 import lymc.sir.EffectValueRefinement
 import lymc.sir.EffectRegionResult
@@ -158,7 +162,8 @@ class EffectPostconditionException internal constructor(
 ) :
     RuntimeException(message, cause)
 
-/** Local proof terms. Replay must independently check their types and scope, including a private completion for heap proofs. */
+/** Local proof terms. Replay must independently check their types and scope, including a private completion for heap proofs.
+ * With measured peer calls, termination carries the member step. The group proof is always reconstructed. */
 class EffectProofs(
     val normalExits: EffectNormalProof?, val dataAccess: LymTerm?, postconditions: List<LymTerm>, val purity: LymTerm? = null,
     val publicObservation: EffectObservationProof? = null, val termination: LymTerm? = null,
@@ -255,7 +260,14 @@ private class PreparedEffectGroup(
     val normalClaims: Set<LName>,
     val protections: Map<LName, List<Int>>,
     val arguments: Map<LName, EffectArgumentTelescope>,
+    val measuredPeers: PendingMeasuredPeers?,
 )
+
+/** Local to the atomic recursive declaration. No member can be published before the induction closes. */
+private class PendingMeasuredPeers {
+    val workers = mutableListOf<CheckedLinkedWorkers>()
+    val references = measuredGroupReferences.toMutableSet()
+}
 
 internal sealed interface EffectCallBinding {
     val name: LName
@@ -420,8 +432,10 @@ class CheckedModule private constructor(
     private val ghostParameters: Map<LName, Set<Int>>,
     private val constructorParameters: Map<LName, Int>,
     private val tacticImplementations: Map<LName, CheckedCoreImplementation>,
+    private val ruleGroups: Map<LName, List<LName>>,
     internal val imports: List<CheckedModule>,
     private val interfaceImports: Set<LName>?,
+    private val deploymentSupport: Set<LName>,
 ) {
     val kernelRules: List<String> get() = checked.environment.primitiveRuleIds
 
@@ -465,10 +479,14 @@ class CheckedModule private constructor(
 
     /** Includes checked private and generated declarations needed to track ownership at publication. */
     fun ownsDeclaration(name: LName): Boolean {
-        if (name in effectPrograms || name in recordAccessors) return true
+        if (name in deploymentSupport) return false
+        if (name in effectPrograms || name in recordAccessors || name in ruleGroups) return true
         val declaration = checked.environment.lookup(name) ?: return false
         return imports.none { it.checked.environment.lookup(name) === declaration }
     }
+
+    private fun externalDeclaration(name: LName): Boolean =
+        name in deploymentSupport || imports.any { it.checked.environment.lookup(name) != null }
 
     /** Inspect a source declaration's checked facts without replaying its proof or exposing a body. */
     fun localDeclarationEvidence(name: LName): CheckedDeclarationEvidence? {
@@ -510,9 +528,53 @@ class CheckedModule private constructor(
     fun hasPropOnlyElimination(family: LName): Boolean =
         checked.environment.lookupInductive(family)?.recursor?.motivePolicy == CoreRecursorMotivePolicy.PROP_ONLY
 
-    fun hasCheckedFamilyMember(owner: LName, member: LName): Boolean {
+    /** The checked telescope fixes the total arity and the uniform prefix.
+     * The source interface supplies the split between additional parameters
+     * and fields. A record exposes every field, including the ghost ones. */
+    fun visitConstructorInputs(owner: LName, visit: (name: LName, arity: Int, prefix: IntRange) -> Unit) {
+        val family = checked.environment.lookupInductive(owner) ?: return
+        for (case in family.recursor.constructorCases) {
+            if (case.inductiveName != owner) continue
+            val name = case.constructorName
+            val arity = family.parameterCount + case.fieldCount
+            val last = if (family is LRecordClass) family.parameterCount else ghostParameters[name]?.minOrNull() ?: arity
+            visit(name, arity, family.parameterCount..last)
+        }
+    }
+
+    /** A public nested recursor has already passed the container checks in
+     * its defining module. Only provisional names need local permissions. */
+    fun hasCheckedFamilyMember(owner: LName, member: LName, local: (LName) -> Boolean): Boolean {
         val family = checked.environment.lookupInductive(owner) ?: return false
-        return family.nestedRecursor?.recursorName == member || family is LRecordClass && member in family.projectionNames
+        val nested = family.nestedRecursor
+        if (nested?.recursorName == member) {
+            fun published(name: LName) = name in exports ||
+                interfaceImports?.contains(name) != false && imports.any { name in it.exports }
+            return published(member) || nested.traversalRecursors.all { published(it) || local(it) }
+        }
+        return family is LRecordClass && member in family.projectionNames
+    }
+
+    /** A source package may offer only an initial sequence of checked record values as parent roles. */
+    fun supportsRecordParents(projections: Set<LName>): Boolean {
+        if (projections.isEmpty()) return true
+        val groups = projections.groupBy { name ->
+            val field = recordAccessors[name] ?: return false
+            if (field.projection != name || field.isGhost) return false
+            field.family
+        }
+        val kernel = checked.copy()
+        return groups.all { (owner, fields) ->
+            val record = kernel.environment.lookupInductive(owner) as? LRecordClass ?: return false
+            record.projectionNames.take(fields.size).all { it in projections } &&
+                kernel.hasRecordPrefix(record, fields.size)
+        }
+    }
+
+    fun supportsDictionaryOutputs(name: LName, outputs: Set<Int>): Boolean {
+        val family = checked.environment.lookupInductive(name) as? LRecordClass ?: return false
+        return outputs.isNotEmpty() && outputs.all { it in family.parameterBinders.indices } &&
+            firstDependentInput(family.parameterBinders, outputs) == null
     }
 
     fun nominalClassOf(name: LName): CheckedNominalClass? =
@@ -603,10 +665,27 @@ class CheckedModule private constructor(
     /** Project only the public logical meaning and compiler metadata needed by source consumers. */
     fun publicationInterface(): PublishedModuleInterface = publicationProjection().surface
 
-    fun publicationProjection(): ModuleInterfaceProjection {
-        val owned = checked.environment.allDeclarations().mapNotNullTo(linkedSetOf()) { declaration ->
-            declaration.name.takeUnless { name -> imports.any { it.checked.environment.lookup(name) != null } }
+    private fun ownedCoreNames(): Set<LName> =
+        checked.environment.allDeclarations().mapNotNullTo(linkedSetOf()) { declaration ->
+            declaration.name.takeUnless(::externalDeclaration)
         }
+
+    /** Only an original interface declaration present in the referring scope counts.
+     * A fresh, private step of an isolated proof may bear an unrelated module's name. */
+    fun publishedCoreUsage(references: Map<CheckedModule, Set<LName>>): PublishedCoreUsage {
+        check(interfaceImports != null)
+        val owned = ownedCoreNames()
+        val reached = owned.filter { symbol ->
+            val original = checked.environment.lookup(symbol)
+            references.any { (scope, names) ->
+                symbol in names && scope.checked.environment.lookup(symbol) === original
+            }
+        }
+        return PublishedCoreUsage(owned.size, reached.sorted())
+    }
+
+    fun publicationProjection(identifyWorker: ((List<WorkerDeclaration>) -> String)? = null): ModuleInterfaceProjection {
+        val owned = ownedCoreNames()
         val publishedClasses = nominalClasses.values.filter { it.name in exports }.map { it to it.publicLayout() }
         val constructorNames = publishedClasses.mapNotNullTo(hashSetOf()) { it.second.opaqueConstructor }
         val callbackReferences = linkedSetOf<LName>()
@@ -637,7 +716,7 @@ class CheckedModule private constructor(
         val purePostconditions = pureCalls.mapNotNull { call ->
             call.postcondition?.let { call.name to it }
         }.toMap()
-        val coreRoots = (exports - effects.map { it.name }.toSet()) + effectAxioms + purePostconditions.values
+        val coreRoots = (exports - effects.map { it.name }.toSet() - ruleGroups.keys) + effectAxioms + purePostconditions.values
         val accessors = recordAccessors.values.filter { it.projection in exports }.distinct()
         val signatures = buildMap {
             putAll(logicalSignatures.filterKeys { it in exports })
@@ -648,11 +727,19 @@ class CheckedModule private constructor(
         val core = checked.projectCoreInterface(publicOwned,
             coreRoots + accessors.map { it.accessor }, checked.selectedInterfaceEquations(publicOwned), regenerateClasses)
         val publicEntries = core.entries.associateBy { it.providedName() }
+        val workerIdentities = if (identifyWorker == null) emptyMap() else buildMap {
+            for (effect in effects) {
+                val symbol = effect.name.child("\$linkedEntry")
+                if (symbol !in publicEntries || effectPrograms[effect.name] !is CheckedEffectProgram) continue
+                val entry = checkNotNull(checked.environment.lookup(symbol))
+                put(effect.name, identifyWorker(workerDeclarations(effect.name, entry)))
+            }
+        }
         val tacticReferences = linkedSetOf<LName>()
         val tacticBodies = buildMap {
             for ((name, signature) in signatures) {
                 if (signature.tacticReferenceParameters == null || checked.environment.lookup(name)?.value == null) continue
-                val implementation = checked.projectCoreImplementation(publicOwned, name, regenerateClasses)
+                val implementation = checked.projectCoreImplementation(publicOwned, setOf(name), regenerateClasses)
                 val support = implementation.entries.filter { entry ->
                     val published = publicEntries[entry.providedName()]
                     published == null || entry is CoreInterfaceEntry.Definition && published is CoreInterfaceEntry.Signature
@@ -665,7 +752,8 @@ class CheckedModule private constructor(
         }
         val surface = PublishedModuleInterface(core.entries, effects, signatures, accessors, ghostParameters.filterKeys { it in exports },
             publishedClasses.map { it.second }, pureNominalOwners = pureNominalOwners, purePostconditions = purePostconditions,
-            constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies)
+            constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies,
+            ruleGroups = ruleGroups.filterKeys { it in exports }, workerIdentities = workerIdentities)
         return ModuleInterfaceProjection(surface, core.externalReferences + tacticReferences + callbackReferences)
     }
 
@@ -771,11 +859,11 @@ class CheckedModule private constructor(
         return image.entry.postconditions.map { checkLinkedFieldPostcondition(image, body, it) }
     }
 
-    private fun effectDispatchImage(name: LName): EffectDispatchImage {
+    private fun effectDispatchImage(name: LName, deployed: Set<CheckedModule> = emptySet()): EffectDispatchImage {
         val entry = (effectPrograms[name] as? CheckedEffectProgram)?.takeIf { name in exports && it.virtualMethod == null }
             ?: throw CoreKernelException("no exported effectful program '$name'")
         val modules = executionModules()
-        return EffectDispatchImage(entry, checked, implementation,
+        return dispatchImage(entry, checked, deployed, { implementation },
             { target -> modules.firstNotNullOfOrNull { it.effectPrograms[target] as? CheckedEffectProgram } },
             { projection -> modules.firstNotNullOfOrNull { it.recordAccessors[projection]?.accessor } })
     }
@@ -801,6 +889,7 @@ class CheckedModule private constructor(
     private fun declarationAxioms(name: LName): Set<LName> {
         (effectPrograms[name] as? ImportedEffectCall)?.let { return it.axioms }
         if (trustedAxioms.isEmpty()) return emptySet()
+        ruleGroups[name]?.let { return checked.environment.trustedAxiomsOf(it.toSet()) }
         val modules = executionModules()
         val roots = certificatesOf(name, modules).ifEmpty { listOf(recordAccessors[name]?.accessor ?: name) }.toMutableSet()
         // A thin interface retains the postcondition's trust dependencies without a replayable certificate.
@@ -821,16 +910,7 @@ class CheckedModule private constructor(
 
     private fun deployedEffectPrograms(name: LName, modules: Collection<CheckedModule>): Set<EffectCallBinding> {
         val entry = effectPrograms[name] ?: return emptySet()
-        return buildSet {
-            val pending = ArrayDeque(listOf(entry))
-            while (pending.isNotEmpty()) {
-                val program = pending.removeFirst()
-                if (!add(program) || program !is CheckedEffectProgram) continue
-                for (target in program.executionTargets + program.recursiveGroup?.members.orEmpty() + program.virtualNormalTargets) {
-                    modules.firstNotNullOfOrNull { it.effectPrograms[target] }?.let(pending::addLast)
-                }
-            }
-        }
+        return deploymentClosure(entry) { target -> modules.firstNotNullOfOrNull { it.effectPrograms[target] } }
     }
 
     /** Replay the original proof at its recorded publication scope. */
@@ -860,29 +940,204 @@ class CheckedModule private constructor(
         return CheckedProofReplay(java.util.Collections.unmodifiableMap(owners), replay.opaqueTheorems, replay.axioms)
     }
 
-    /** Retain only the selected ordinary theorem and its own module's checked proof dependencies. */
-    fun exportTheoremEvidence(target: LName): List<TheoremEvidence> {
-        if (target !in exports || target !in certificates ||
-            checked.environment.lookup(target)?.kind != LDeclarationKind.CHECKED_THEOREM) {
-            throw CoreKernelException("no exported theorem certificate for '$target'")
-        }
-        return replayDependencies(target).certificates.mapNotNull { (name, owner) ->
-            if (owner !== this) return@mapNotNull null
-            val declaration = checkNotNull(checked.environment.lookup(name))
-            TheoremEvidence(name, declaration.universeParameters, declaration.type, certificates.getValue(name))
+    /** A deployment registers the entire recursive group, even peers without a call from this entry. */
+    private fun workerClosure(target: LName): Set<LName> =
+        deployedEffectPrograms(target, listOf(this)).filterIsInstance<CheckedEffectProgram>().mapTo(linkedSetOf()) { it.name }
+
+    fun workerEvidenceDeclarations(target: LName): List<WorkerDeclaration> {
+        val entry = checked.environment.lookup(target.child("\$linkedEntry"))
+            ?: throw CoreKernelException("no checked linked entry for '$target'")
+        return workerDeclarations(target, entry)
+    }
+
+    /** A checked theorem's original proof may be needed inside a private static argument.
+     * The caller still checks the substituted candidate in its own public environment. */
+    internal fun workerEquation(name: LName): UncheckedDeclaration? {
+        val declaration = checked.environment.lookup(name) ?: return null
+        val body = when (declaration.kind) {
+            LDeclarationKind.CHECKED_DEFINITION -> declaration.value
+            LDeclarationKind.CHECKED_THEOREM -> certificates[name]
+            else -> null
+        } ?: return null
+        return UncheckedDeclaration(name, declaration.type, body, universeParameters = declaration.universeParameters)
+    }
+
+    private val workerTypes by lazy {
+        WorkerTypes(checked.environment, nominalClasses.values, exports, ghostParameters, constructorParameters, ::ownsDeclaration) { step ->
+            recordAccessors[step]?.accessor ?: imports.firstNotNullOfOrNull { it.recordAccessors[step]?.accessor } ?: step
         }
     }
 
+    internal val workerTypeSupport by lazy { workerTypes.implementationNames() }
+
+    private fun workerDeclarations(
+        target: LName, entry: lymc.core.DeclarationShape, deployed: Set<CheckedModule> = emptySet(),
+    ): List<WorkerDeclaration> {
+        val roots = workerClosure(target).flatMapTo(linkedSetOf()) { listOf(it) + certificatesOf(it, listOf(this)) }
+        return checked.environment.workerDeclarations(entry, roots, certificates, workerTypes, programs, effectPrograms, exports) { name ->
+            externalDeclaration(name) || deployed.any { it.ownsDeclaration(name) }
+        }
+    }
+
+    /** Reinstall the operation graph, clauses and proof terms in a separate transaction. Only
+     * selected public layouts and declared imports are available before checking the private inputs.
+     * Build the computation from the new dispatch image, never from the imported observation. */
+    fun verifyWorkerEvidence(
+        target: LName, selection: WorkerSelection, resolve: (LName) -> VerifiedWorkerEvidence,
+        install: InstallationTransaction.((LName) -> Unit) -> Unit,
+    ): VerifiedWorkerEvidence {
+        val symbol = target.child("\$linkedEntry")
+        val entry = checked.environment.lookup(symbol)
+        if (interfaceImports == null || target !in exports || effectPrograms[target] !is ImportedEffectCall ||
+            entry == null || !ownsDeclaration(symbol)) {
+            throw CoreKernelException("no published linked computation for '$target'")
+        }
+        // Regenerate the provider's layouts. Importing the provider itself here would also
+        // import the very effect contract and public observation that are being checked.
+        val visibleImports = interfaceImports
+        val regenerate = selection.regenerate
+        val declaredLayouts = selection.declaredLayouts
+        val publicLayouts = regenerate + declaredLayouts
+        if (regenerate.any { it in declaredLayouts } || publicLayouts.any { it !in exports || it !in nominalClasses }) {
+            throw CoreKernelException("unknown public worker layout for '$target'")
+        }
+        val layouts = regenerate.associateWith { nominalClasses.getValue(it).publicLayout() }.toMutableMap()
+        val replay = check(name, imports, emptySet(), {}, visibleImports, prelude = null) {
+            // A public field may itself use a checked local family. Rebuild the pinned class
+            // at its declaration position, between that family and the first worker using it.
+            file(visibleImports) {
+                install { layout ->
+                    val spec = layouts.remove(layout) ?: throw CoreKernelException("unexpected worker layout '$layout'")
+                    workerLayout(spec)
+                }
+            }
+            if (layouts.isNotEmpty()) throw CoreKernelException("missing worker layout '${layouts.keys.first()}'")
+            for (family in selection.families) registerConstructorParameters(family, selection.staticParameters)
+            if (constructorParameters != selection.staticParameters) throw CoreKernelException("invalid worker constructor parameters")
+        }
+        val program = replay.effectPrograms[target] as? CheckedEffectProgram
+            ?: throw CoreKernelException("missing worker implementation for '$target'")
+        val closure = replay.workerClosure(target)
+        // Installing an owner with private storage necessarily regenerates its public constructor.
+        val constructors = declaredLayouts.mapNotNullTo(hashSetOf()) { nominalClasses[it]?.opaqueConstructor }
+        if (target !in replay.exports || replay.effectPrograms.keys.any { it !in closure && it !in constructors }) {
+            throw CoreKernelException("unrelated worker implementation for '$target'")
+        }
+        val type = program.logicalEntryType()
+            ?: throw CoreKernelException("unsupported linked computation for '$target'")
+        val links = WorkerLinks(replay.effectPrograms, closure, imports, resolve)
+        val image = replay.effectDispatchImage(target, links.modules)
+        val external = links.modules.filterNot { it.name in selection.publishedTogether }
+        val rebuilt = image.logicalEntry(symbol, type, external)
+        if (links.modules.isNotEmpty()) {
+            if (external.size == links.modules.size) rebuilt.checkIn(replay.checked.copy())
+            else image.kernel.checkDeclaration(rebuilt.declaration)
+        }
+        val body = entry.value
+        if (!type.sameStructure(entry.type) || rebuilt.exposesRequest != (body != null) ||
+            body != null && !body.sameStructure(checkNotNull(rebuilt.declaration.value))) {
+            throw CoreKernelException("worker implementation differs from the publication for '$target'")
+        }
+        val implementation = replay.workerDeclarations(target, rebuilt.declaration, links.modules)
+        val included = implementation.mapTo(hashSetOf()) { it.name }
+        val required = implementation.mapNotNull { it.family }
+        if (required.mapTo(hashSetOf()) { it.family.name } != selection.families) {
+            throw CoreKernelException("missing or unrelated worker family for '$target'")
+        }
+        for (family in required) {
+            val name = family.family.name
+            if (!family.matchesPublication(workerTypes.family(name))) {
+                throw CoreKernelException("worker family '$name' differs from the publication for '$target'")
+            }
+        }
+        if (replay.programs.keys.any { it !in included }) {
+            throw CoreKernelException("unrelated worker helper for '$target'")
+        }
+        checked.environment.checkWorkerLogic(selection, implementation)
+        val authored = closure + replay.programs.keys + selection.theorems + selection.definitions
+        if (authored.any { (it in replay.exports) != (it in exports) }) {
+            throw CoreKernelException("worker implementation differs from the publication for '$target': declaration visibility")
+        }
+        for (name in replay.nominalClasses.keys) {
+            if (name !in included) throw CoreKernelException("unrelated worker layout '$name' for '$target'")
+            if ((name in exports) != (name in publicLayouts)) {
+                throw CoreKernelException("worker layout '$name' differs from its published visibility")
+            }
+        }
+        val surface = replay.publicationInterface()
+        val signature = surface.effects.single { it.name == target }
+        val obligations = replay.certificates.keys.intersect(included) - selection.theorems
+        val dependencies = replay.checked.environment.evidenceReport(
+            target, selection.theorems, closure + obligations, { replay.workerTypes.references(it, it in declaredLayouts) }, links.entries)
+        return VerifiedWorkerEvidence(signature, surface.nominalClasses.filter { it.name in declaredLayouts },
+            dependencies, implementation, this, links.modules + replay)
+    }
+
+    /** Reconstruct the declaration selection from an original interface in the defining scope. */
+    fun proofInterface(surface: PublishedModuleInterface, target: LName, evidence: List<EvidenceDeclaration>): ProofInterface? =
+        checked.environment.selectProofInterface(surface, target, evidence, nominalClasses)
+
+    /** Export only the local proofs and private equations needed beyond the pinned interface. */
+    fun exportTheoremEvidence(target: LName, surface: PublishedModuleInterface): List<EvidenceDeclaration> {
+        if (target !in certificates || checked.environment.lookup(target)?.kind != LDeclarationKind.CHECKED_THEOREM) {
+            throw CoreKernelException("no exported theorem certificate for '$target'")
+        }
+        if (surface.core.none { it is CoreInterfaceEntry.Signature && it.theorem && it.name == target }) {
+            throw CoreKernelException("no published theorem signature for '$target'")
+        }
+        // Layout definitions belong to the class bundle, including initializers sealed on publication.
+        val generated = nominalClasses.values.flatMapTo(hashSetOf()) { it.generatedNames }
+        return checked.collectEvidence(target, surface, certificates) { name ->
+            name in generated || imports.any { it.checked.environment.lookup(name) != null }
+        }
+    }
+
+    /** Transparent equations can depend on signatures without a public source spelling. */
+    fun ownsPublishedTheorem(target: LName): Boolean =
+        interfaceImports != null && checked.environment.lookup(target)?.kind == LDeclarationKind.IMPORTED_THEOREM &&
+            ownsDeclaration(target)
+
     /** Recheck a selected proof on a fresh transaction, never making its private helpers public. */
-    fun verifyTheoremEvidence(target: LName, evidence: List<TheoremEvidence>): VerifiedTheoremEvidence {
-        if (interfaceImports == null || target !in exports ||
-            checked.environment.lookup(target)?.kind != LDeclarationKind.IMPORTED_THEOREM) {
+    fun verifyTheoremEvidence(target: LName, evidence: List<EvidenceDeclaration>): VerifiedTheoremEvidence {
+        if (!ownsPublishedTheorem(target)) {
             throw CoreKernelException("expected a published theorem '$target' in '$name'")
         }
-        val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
-            installTheoremEvidence(checked, target, evidence)
+        fun requireLocal(symbol: LName) {
+            if (imports.any { it.checked.environment.lookup(symbol) != null || symbol in it.exports }) {
+                throw CoreKernelException("cannot replace imported declaration '$symbol'")
+            }
         }
-        return verified.checked.environment.evidenceReport(target, verified.certificates.keys)
+        fun requirePrivate(symbol: LName) {
+            requireLocal(symbol)
+            if (checked.environment.lookup(symbol) != null || symbol in exports) {
+                throw CoreKernelException("cannot replace published declaration '$symbol'")
+            }
+        }
+        val supplied = hashSetOf<LName>()
+        for (item in evidence) {
+            for (block in item.inductives) {
+                if (block.inductives.isEmpty()) throw CoreKernelException("empty inductive evidence for '${item.name}'")
+                for (member in block.inductives) {
+                    requirePrivate(member.name)
+                    if (!supplied.add(member.name)) throw CoreKernelException("duplicate evidence for '${member.name}'")
+                }
+            }
+            val symbol = item.name
+            if (!supplied.add(symbol)) throw CoreKernelException("duplicate evidence for '$symbol'")
+            requireLocal(symbol)
+            val signature = checked.environment.lookup(symbol)
+            if (signature == null && symbol !in exports) continue // Fresh private helper on the isolated fork.
+            if (!item.theorem) throw CoreKernelException("cannot replace published declaration '$symbol'")
+            if (signature?.kind != LDeclarationKind.IMPORTED_THEOREM ||
+                signature.universeParameters != item.universes || !signature.type.sameStructure(item.type)) {
+                throw CoreKernelException("certificate does not match published theorem '$symbol'")
+            }
+        }
+        if (target !in supplied) throw CoreKernelException("missing certificate for '$target'")
+        val verified = check(name, imports, emptySet(), {}, interfaceImports, prelude = null) {
+            installTheoremEvidence(checked, evidence, supplied, ::requirePrivate)
+        }
+        return verified.checked.environment.evidenceReport(target, supplied)
     }
 
     private fun replayRoots(name: LName, modules: Collection<CheckedModule>): List<LName> {
@@ -931,6 +1186,33 @@ class CheckedModule private constructor(
     }.toList()
 
     internal companion object {
+        /** The public environment keeps exactly its original imports. Only this
+         * private dispatch image may consult rechecked implementation bodies. */
+        fun dispatchImage(
+            entry: CheckedEffectProgram, publication: LymKernel, deployed: Collection<CheckedModule>,
+            local: () -> LymKernel, program: (LName) -> CheckedEffectProgram?, accessor: (LName) -> LName?,
+        ): EffectDispatchImage {
+            if (deployed.isEmpty()) return EffectDispatchImage(entry, publication, local(), program, accessor)
+            val view = publication.copy()
+            for (provider in deployed) view.importFrom(provider.checked)
+            return EffectDispatchImage(entry, publication, view.implementationKernel(),
+                { name -> program(name) ?: deployed.firstNotNullOfOrNull { it.effectPrograms[name] as? CheckedEffectProgram } },
+                { name -> accessor(name) ?: deployed.firstNotNullOfOrNull { it.recordAccessors[name]?.accessor } })
+        }
+
+        fun sourceDeployment(
+            entry: CheckedEffectProgram, find: (LName) -> EffectCallBinding?,
+            resolve: (LName) -> VerifiedWorkerEvidence,
+        ): Set<CheckedModule> = buildSet {
+            for (call in deploymentClosure(entry, find)) if (call is ImportedEffectCall) {
+                val supplied = resolve(call.name)
+                if (supplied.signature.name != call.name || supplied.publisher.effectPrograms[call.name] !== call) {
+                    throw CoreKernelException("wrong deployment for '${call.name}' in '${entry.name}'")
+                }
+                addAll(supplied.deployment)
+            }
+        }
+
         fun check(
             name: String,
             imports: List<CheckedModule>,
@@ -938,6 +1220,7 @@ class CheckedModule private constructor(
             checkpoint: () -> Unit,
             visibleImports: Set<LName>?,
             prelude: PreludeOrigin?,
+            resolveWorker: ((LName) -> VerifiedWorkerEvidence)? = null,
             build: InstallationTransaction.() -> Unit,
         ): CheckedModule {
             val kernel = LymKernel.create()
@@ -1003,11 +1286,20 @@ class CheckedModule private constructor(
             }
             val importedExports = imports.flatMapTo(mutableSetOf()) { it.exports }
             if (visibleImports != null) importedExports.retainAll(visibleImports)
+            val importedGroups = buildMap {
+                for (dependency in imports) for ((group, members) in dependency.ruleGroups) {
+                    if (group !in dependency.exports || group !in importedExports) continue
+                    if (kernel.environment.lookup(group) != null || put(group, members) != null) {
+                        throw CoreKernelException("conflicting imported rule group '$group'")
+                    }
+                }
+            }
             val tx = InstallationTransaction(kernel, importedExports,
                 explicitAxioms, checkpoint, importedPrograms = importedPrograms, importedAccessors = importedAccessors,
                 importedLogicalSignatures = importedLogicalSignatures, importedGhosts = importedGhosts, importedClasses = importedClasses,
                 importedEffects = importedEffects, importedDecisions = importedDecisions, importedPureCalls = importedPureCalls,
-                prelude = prelude, importedTacticImplementations = importedTacticImplementations)
+                prelude = prelude, importedTacticImplementations = importedTacticImplementations, importedRuleGroups = importedGroups,
+                resolveWorker = resolveWorker)
             try {
                 tx.build()
                 val publication = tx.seal()
@@ -1027,7 +1319,8 @@ class CheckedModule private constructor(
                     buildMap {
                         for (dependency in imports) putAll(dependency.constructorParameters)
                         putAll(tx.constructorParameters)
-                    }, java.util.Map.copyOf(tx.tacticImplementations), imports, visibleImports)
+                    }, java.util.Map.copyOf(tx.tacticImplementations), java.util.Map.copyOf(tx.ruleGroups), imports, visibleImports,
+                    java.util.Set.copyOf(tx.deploymentSupport))
             } finally {
                 tx.close()
             }
@@ -1039,7 +1332,7 @@ class CheckedModule private constructor(
 enum class PreludeOrigin { SOURCE, PUBLICATION }
 
 /** Successful snapshots remain usable after a later check replaces the current module. */
-class ModuleInstallation {
+class ModuleInstallation(private val resolveWorker: ((LName) -> VerifiedWorkerEvidence)? = null) {
     private val modules = mutableMapOf<String, CheckedModule>()
 
     @Synchronized fun lookup(name: String): CheckedModule? = modules[name]
@@ -1104,7 +1397,7 @@ class ModuleInstallation {
             modules[name]
         }
         val next = CheckedModule.check(name, dependencies, java.util.Set.copyOf(explicitAxioms), checkpoint, visibleImports,
-            prelude, build)
+            prelude, resolveWorker.takeIf { visibleImports == null && prelude == null }, build)
         synchronized(this) {
             checkImports(name, closure)
             if (modules[name] !== previous) throw CoreKernelException("concurrent publication of '$name'")
@@ -1146,6 +1439,7 @@ class InstallationFileScope internal constructor(
     private val opaque = mutableSetOf<LName>()
 
     internal operator fun contains(name: LName): Boolean = name in names || name in shared
+    internal fun shared(name: LName): Boolean = name in shared
 
     internal fun visibleNames(): Sequence<LName> = names.asSequence() + shared.asSequence().filterNot(names::contains)
 
@@ -1242,6 +1536,8 @@ class InstallationTransaction internal constructor(
     private val importedPureCalls: Map<LName, ImportedPureCall> = emptyMap(),
     private val prelude: PreludeOrigin? = outer?.prelude,
     private val importedTacticImplementations: Map<LName, CheckedCoreImplementation> = emptyMap(),
+    private val importedRuleGroups: Map<LName, List<LName>> = emptyMap(),
+    private val resolveWorker: ((LName) -> VerifiedWorkerEvidence)? = outer?.resolveWorker,
 ) {
     private val bundledPrelude get() = prelude != null
     private val priorEnvironment = kernel.environment
@@ -1249,12 +1545,14 @@ class InstallationTransaction internal constructor(
     private var open = true
     private var checking = false
     internal val exports = linkedSetOf<LName>()
+    internal val deploymentSupport = linkedSetOf<LName>()
     internal val certificates = linkedMapOf<LName, LymTerm>()
     internal val programs = linkedMapOf<LName, ProgramBinding>()
     internal val publishedPureCalls = linkedMapOf<LName, ImportedPureCall>()
     internal val effectPrograms = linkedMapOf<LName, EffectCallBinding>()
     internal val logicalSignatures = linkedMapOf<LName, CallableSignature>()
     internal val tacticImplementations = linkedMapOf<LName, CheckedCoreImplementation>()
+    internal val ruleGroups = linkedMapOf<LName, List<LName>>()
     internal val recordAccessors = linkedMapOf<LName, RecordFieldBinding>()
     internal val nominalClasses = linkedMapOf<LName, CheckedNominalClass>()
     private val nominalProjections = mutableMapOf<LName, CheckedNominalClass>()
@@ -1284,28 +1582,30 @@ class InstallationTransaction internal constructor(
         ensureOpen()
         val symbol = name.child("\$linkedEntry")
         val program = findEffectProgram(name) ?: return null
-        val expected = logicalEntryType(program.sourceInterface) ?: return null
         if (snapshot.environment.lookup(symbol) == null) {
-            snapshot.checkDeclaration(linkedEntryDefinition(name, symbol)?.declaration ?: return null)
+            val entry = linkedEntryDefinition(name, symbol, snapshot) ?: return null
+            entry.checkIn(snapshot)
         }
         val declared = checkNotNull(snapshot.environment.lookup(symbol))
-        if (!snapshot.isTypeDefEq(CoreContext.empty, declared.type, expected)) {
+        val expected = when (program) {
+            is CheckedEffectProgram -> program.logicalEntryType()
+            is ImportedEffectCall -> program.logicalEntryType(declared.type) { hasNominalAncestor(it, exceptionRoot, checkVisibility = false) }
+        }
+        if (expected == null || !snapshot.isTypeDefEq(CoreContext.empty, declared.type, expected)) {
             throw CoreKernelException("published linked entry '$name' disagrees with its effect signature")
         }
         return symbol
     }
 
-    private fun linkedEntryDefinition(name: LName, symbol: LName): LogicalEffectEntry? {
+    private fun linkedEntryDefinition(name: LName, symbol: LName, scope: LymKernel): LogicalEffectEntry? {
         val program = findEffectProgram(name) as? CheckedEffectProgram ?: return null
-        val type = logicalEntryType(program.sourceInterface) ?: return null
+        val type = program.logicalEntryType() ?: return null
         if (program.virtualMethod != null) return null
-        val image = EffectDispatchImage(program, kernel, kernel.implementationKernel(),
+        val deployed = resolveWorker?.let { CheckedModule.sourceDeployment(program, ::findEffectProgram, it) }.orEmpty()
+        val image = CheckedModule.dispatchImage(program, scope, deployed, scope::implementationKernel,
             { findEffectProgram(it) as? CheckedEffectProgram }, { findRecordAccessor(it)?.accessor })
-        return image.logicalEntry(symbol, type)
+        return image.logicalEntry(symbol, type, deployed, (outer ?: this).priorEnvironment)
     }
-
-    private fun linkedEntryOwner(symbol: LName): LName? =
-        if (symbol.value.endsWith(".\$linkedEntry")) LName(symbol.value.substringBeforeLast('.')) else null
 
     /** A descriptor and its layout theorem are checked together and share their actual arguments. */
     fun queryNominalLayoutEvidence(context: CoreContext, goal: LymTerm): LymTerm? {
@@ -1394,11 +1694,12 @@ class InstallationTransaction internal constructor(
                 checkSupportType(recipe.name, recipe.type)
                 for (constructor in recipe.constructors) checkSupportType(constructor.name, constructor.type)
                 val family = checkNotNull(kernel.environment.lookupInductive(recipe.name))
-                val nested = family.nestedRecursor?.recursorName
-                if (nested != null && nested in publicNames &&
+                val nested = family.nestedRecursor
+                if (nested != null && nested.recursorName in publicNames &&
                     (family.recursor.recursorName !in publicNames || family.constructors.any { it.name !in publicNames } ||
-                        family is LRecordClass && !publicNames.containsAll(family.projectionNames))) {
-                    throw CoreKernelException("published nested recursor '$nested' exposes a private member")
+                        family is LRecordClass && !publicNames.containsAll(family.projectionNames) ||
+                        nested.traversalRecursors.any { it !in publicNames && it !in importedExports })) {
+                    throw CoreKernelException("published nested recursor '${nested.recursorName}' exposes a private member")
                 }
             }
             is CoreInterfaceEntry.Regenerate -> Unit
@@ -1585,7 +1886,11 @@ class InstallationTransaction internal constructor(
             localNames.add(name)
         }
         if (constructors.isNotEmpty()) throw CoreKernelException("public interface omits a nominal constructor signature")
-        if (publicNames.any { it !in imported && it !in effectPrograms && it !in recordAccessors }) {
+        for ((group, members) in surface.ruleGroups) {
+            if (group !in publicNames) throw CoreKernelException("rule group '$group' outside the public interface")
+            installRuleGroup(group, members, exported = true, publishedNames = publicNames)
+        }
+        if (publicNames.any { it !in imported && it !in effectPrograms && it !in recordAccessors && it !in ruleGroups }) {
             throw CoreKernelException("public interface omits a declaration")
         }
         if (surface.constructorParameters.isNotEmpty()) {
@@ -1657,6 +1962,22 @@ class InstallationTransaction internal constructor(
     fun queryTacticImplementation(name: LName): CheckedCoreImplementation? {
         ensureOpen()
         return findTacticImplementation(name)
+    }
+
+    fun queryRuleGroup(name: LName): List<LName>? {
+        ensureOpen()
+        return if (visibleInFile(name)) findRuleGroup(name) else null
+    }
+
+    private fun findRuleGroup(name: LName): List<LName>? =
+        ruleGroups[name] ?: outer?.findRuleGroup(name) ?: importedRuleGroups[name]
+
+    /** A group authorizes only its checked theorem constants, never their short names or private dependencies. */
+    private fun visibleRuleMember(name: LName): Boolean {
+        if (priorEnvironment.lookup(name)?.kind?.theorem != true) return false
+        val owner = outer ?: this
+        return owner.ruleGroups.any { (group, members) -> visibleInFile(group) && name in members } ||
+            owner.importedRuleGroups.any { (group, members) -> visibleInFile(group) && name in members }
     }
 
     fun canUseEliminator(name: LName): Boolean {
@@ -2032,9 +2353,13 @@ class InstallationTransaction internal constructor(
         }
     }
 
-    fun queryRecordAccessor(projection: LName): RecordFieldBinding? {
+    fun queryRecordAccessor(projection: LName): RecordFieldBinding? =
+        queryRecordBinding(projection)?.takeIf { it.projection == projection }
+
+    /** Checked association in either direction. Visibility remains attached to the source projection. */
+    fun queryRecordBinding(name: LName): RecordFieldBinding? {
         ensureOpen()
-        return findRecordAccessor(projection)?.takeIf { it.projection == projection }
+        return findRecordAccessor(name)
     }
 
     fun queryRuntimeDecisionProjection(scope: CoreContext, accessor: LName, receiver: LymTerm): RuntimeDecisionProjection? {
@@ -2166,6 +2491,20 @@ class InstallationTransaction internal constructor(
     private fun registerNominalLayout(layout: CheckedNominalClass) {
         nominalClasses[layout.name] = layout
         nominalProjections.indexNominalProjections(layout)
+    }
+
+    /** Restore only an authenticated layout, without importing the issuer's worker signatures. */
+    internal fun workerLayout(specification: PublishedNominalClass): Unit = submit {
+        for (type in specification.declaredTypes) checkReferences(type)
+        val parent = specification.parent?.let(::findNominalClass)
+        for (observation in specification.observations) for (snapshot in observation.snapshots) {
+            snapshot.projections.forEach(::checkReference)
+        }
+        val layout = restoreNominalClass(specification, parent, kernel, { admitTheorem(it) }, declaresVirtualSlots = false,
+            snapshots = NominalSnapshotLayouts(kernel, ::findNominalClass, ::findRecordAccessor))
+        registerNominalLayout(layout)
+        recordName(layout.name, exported = true)
+        equations.addAll(layout.layoutEquations)
     }
 
     private fun MutableMap<LName, CheckedNominalClass>.indexNominalProjections(layout: CheckedNominalClass) {
@@ -2580,9 +2919,9 @@ class InstallationTransaction internal constructor(
             val owner = linkedEntryOwner(reference) ?: continue
             if (kernel.environment.lookup(reference) == null) {
                 if (findEffectProgram(owner) == null || !referenceVisible(owner)) rejectInvisibleReference(owner)
-                val entry = linkedEntryDefinition(owner, reference)
+                val entry = linkedEntryDefinition(owner, reference, kernel)
                     ?: throw CoreKernelException("no checked linked entry for '$owner'")
-                kernel.checkDeclaration(entry.declaration)
+                deploymentSupport.addAll(entry.checkIn(kernel))
                 recordName(reference, false)
                 // Only an actual checked request is an equation in a selected public logical view.
                 (if (entry.exposesRequest) equations else opaque).add(reference)
@@ -2673,8 +3012,13 @@ class InstallationTransaction internal constructor(
                 val owner = findPureCallBinding(source)?.nominalOwner ?: findEffectProgram(source)?.nominalOwner
                 val visibleMember = owner != null && visibleInFile(owner) && publicName(name)
                 val visibleLayout = nominalLayoutTheoremOwner(name)?.let(::visibleInFile) == true
-                if (!visibleMember && !visibleLayout && !visibleEliminator(name)) return false
+                if (!visibleMember && !visibleLayout && !visibleEliminator(name) && !visibleRuleMember(name)) return false
             }
+            // A provisional local name can be shared before its container has
+            // been checked. Never confer more access than that container's recursor.
+            val recursor = priorEnvironment.lookupRecursorByName(name)
+            if (recursor != null && recursor.traversalRecursors.isNotEmpty() && !publicName(name) &&
+                recursor.traversalRecursors.any { !publicName(it) && !referenceVisible(it) }) return false
         }
         return outer?.referenceVisible(name) != false
     }
@@ -2743,6 +3087,7 @@ class InstallationTransaction internal constructor(
     }
 
     private fun recordName(name: LName, exported: Boolean) {
+        if (findRuleGroup(name) != null) throw CoreKernelException("declaration '$name' conflicts with a rule group")
         if (findEffectProgram(name)?.virtualMethod != null && kernel.environment.lookup(name) != null) {
             throw CoreKernelException("declaration '$name' conflicts with an installed virtual member")
         }
@@ -2816,25 +3161,75 @@ class InstallationTransaction internal constructor(
         if (declaration.value != null) (if (exportEquation) equations else opaque).add(declaration.name)
     }
 
+    /** Ordered search metadata has no type, equation, proof term or entry in the kernel. */
+    fun ruleGroup(name: LName, members: List<LName>, exported: Boolean = true): Unit = submit {
+        installRuleGroup(name, members, exported)
+    }
+
+    private fun installRuleGroup(
+        name: LName, members: List<LName>, exported: Boolean, publishedNames: Set<LName>? = null,
+    ) {
+        if (kernel.environment.lookup(name) != null || findEffectProgram(name) != null || name in localNames ||
+            name in outer?.localNames.orEmpty()) throw CoreKernelException("duplicate declaration '$name'")
+        val ordered = java.util.List.copyOf(members)
+        if (ordered.isEmpty() || ordered.toSet().size != ordered.size) {
+            throw CoreKernelException("rule group '$name' requires distinct, nonempty theorem references")
+        }
+        for (member in ordered) {
+            if (kernel.environment.lookup(member)?.kind?.theorem != true) {
+                throw CoreKernelException("rule group '$name' expects a checked theorem, found '$member'")
+            }
+            val publishedHere = member in publishedNames.orEmpty()
+            if (!publishedHere && !visibleInFile(member)) rejectInvisibleReference(member)
+            if (!publishedHere && !publicName(member) &&
+                (exported || fileScope?.shared(name) == true && !fileScope.shared(member))) {
+                throw CoreKernelException("theorem '$member' is less visible than rule group '$name'")
+            }
+        }
+        recordName(name, exported)
+        ruleGroups[name] = ordered
+    }
+
     fun theorem(declaration: UncheckedDeclaration, exported: Boolean = true): Unit =
         submit { installTheorem(declaration, exported) }
 
     internal fun installTheoremEvidence(
-        publication: LymKernel, target: LName, evidence: List<TheoremEvidence>,
+        publication: LymKernel, evidence: List<EvidenceDeclaration>, supplied: Set<LName>,
+        requirePrivate: (LName) -> Unit,
     ): Unit = submit {
-        val supplied = publication.checkedEvidenceNames(priorEnvironment, target, evidence)
         val remaining = publication.environment.allDeclarations().mapNotNullTo(hashSetOf()) { declaration ->
             declaration.name.takeIf { priorEnvironment.lookup(it) == null }
         }
-        for (item in evidence) {
-            val support = publication.theoremSupport(item, kernel.environment, remaining, supplied)
+        fun requireSupport(owner: LName, references: Set<LName>) {
+            val support = publication.theoremSupport(owner, references, kernel.environment, remaining, supplied)
             if (support.isNotEmpty()) {
                 val installed = kernel.installPinnedCoreInterface(support)
                 localNames.addAll(installed)
                 remaining.removeAll(installed)
             }
-            val declaration = UncheckedDeclaration(item.name, item.proposition, item.proof, universeParameters = item.universes)
-            installTheorem(declaration, exported = false)
+        }
+        for (item in evidence) {
+            for (block in item.inductives) {
+                requireSupport(block.inductives.first().name, block.externalTypes())
+                // Only kernel-generated members enter this proof scope. Source accessors
+                // are ordinary private definitions and must arrive as separate evidence.
+                for (family in checkInductiveFamilies(block)) for (symbol in family.generatedMembers()) {
+                    if (symbol != family.name) requirePrivate(symbol)
+                    recordName(symbol, exported = false)
+                }
+            }
+            val references = termDependencies(item.type, item.value)
+            requireSupport(item.name, references)
+            val declaration = UncheckedDeclaration(item.name, item.type, item.value, universeParameters = item.universes)
+            try {
+                if (item.theorem) installTheorem(declaration, exported = false)
+                else installDefinition(declaration, exported = false, exportEquation = false)
+            } catch (failure: CoreKernelException) {
+                val opaque = references.filter { kernel.environment.lookup(it)?.kind == LDeclarationKind.IMPORTED_DEFINITION }
+                if (opaque.isEmpty()) throw failure
+                throw CoreKernelException("evidence for '${item.name}' references signature-only definitions " +
+                    "${opaque.sorted()}: ${failure.message}", failure.missingDeclaration)
+            }
             remaining.remove(item.name)
         }
     }
@@ -3050,12 +3445,22 @@ class InstallationTransaction internal constructor(
             if (measured && candidates.any { it.sir.measure == null || !it.terminating }) {
                 throw CoreKernelException("a measured recursive group needs a measure and termination contract on every member")
             }
+            if (candidates.size > 1 && candidates.any { it.sir.measure is EffectMeasure.Relational }) {
+                throw CoreKernelException("a mutual effect group requires natural measures")
+            }
             val group = prepareEffectGroup(candidates.map { it.sir }, candidates.filter { it.noThrow }.map { it.sir.name }.toSet(),
                 candidates.associate { it.sir.name to it.access?.noEscape.orEmpty() })
-            return candidates.map { member ->
+            val proofs = candidates.map { member ->
                 installEffectProgram(member.sir, member.definition, member.exported, member.noThrow, access = member.access,
                     postconditions = member.postconditions, supplied = member.supplied, loopWorkers = member.loopWorkers,
                     preparedGroup = group, terminating = member.terminating)
+            }
+            val pending = group.measuredPeers ?: return proofs
+            return try {
+                certifyMeasuredPeers(pending, candidates, proofs)
+            } catch (failure: CoreKernelException) {
+                throw CoreKernelException("group at '${candidates.first().sir.name}' could not establish #terminating: ${failure.message}")
+                    .also { it.initCause(failure) }
             }
         } catch (failure: Throwable) {
             open = false
@@ -3124,8 +3529,36 @@ class InstallationTransaction internal constructor(
                 pending.addAll(callers[name].orEmpty())
             }
         }
+        val joint = functions.first().measure != null && callers.any { (target, sources) -> sources.any { it != target } }
         return PreparedEffectGroup(CheckedEffectGroup(workers.keys.toList()), workers, escaping, normalClaims, protections,
-            workers.mapValues { (_, worker) -> checkedCallbackArguments(kernel, worker.arguments) })
+            workers.mapValues { (_, worker) -> checkedCallbackArguments(kernel, worker.arguments) },
+            if (joint) PendingMeasuredPeers() else null)
+    }
+
+    private fun certifyMeasuredPeers(
+        pending: PendingMeasuredPeers, candidates: List<RecursiveEffectWorker>, proofs: List<EffectProofs>,
+    ): List<EffectProofs> = submit {
+        check(pending.workers.map { it.sir.name } == candidates.map { it.sir.name })
+        val references = pending.references
+        val admissions = NominalCompletionAdmissions(kernel, ::findNominalClass, false, references::add, ::findRecordAccessor)
+        val group = MeasuredGroupCompletion(kernel, pending.workers, effectArgumentAccessor(references), admissions) { name ->
+            effectPrograms.getValue(name).sourceInterface.contract
+        }
+        fun install(name: LName, goal: EffectCompletionGoal, supplied: LymTerm? = null): LymTerm {
+            val certificate = installEffectCertificate(name, goal.context, goal.proposition, references, supplied, prove = goal.prove)
+            references.add(name)
+            return certificate.proof
+        }
+        val steps = group.members.mapIndexed { i, member ->
+            install(member.stepName, group.step(member), candidates[i].supplied?.termination)
+        }
+        install(group.inductionName, group.induction())
+        group.members.mapIndexed { i, member ->
+            install(member.name.child("\$termination"), group.completion(member))
+            val saved = proofs[i]
+            EffectProofs(saved.normalExits, saved.dataAccess, saved.postconditions, saved.purity, saved.publicObservation,
+                steps[i], saved.completionPoints, saved.literalWorkers)
+        }
     }
 
     private fun installEffectProgram(
@@ -3172,7 +3605,13 @@ class InstallationTransaction internal constructor(
         }.orEmpty()
         sir.measure?.let {
             if (!terminating) throw CoreKernelException("a recursive measure needs a #terminating declaration")
-            checkReferences(it)
+            when (it) {
+                is EffectMeasure.Natural -> checkReferences(it.term)
+                is EffectMeasure.Relational -> {
+                    checkReferences(it.relation)
+                    checkReferences(it.witness)
+                }
+            }
         }
         val boundedAccess = access?.takeIf { it.reads != null || it.modifies != null }
         for (path in boundedAccess?.reads.orEmpty() + boundedAccess?.modifies.orEmpty()) {
@@ -3516,6 +3955,10 @@ class InstallationTransaction internal constructor(
         val conjunctionRules = listOf(and, and.child("intro"), and.child("left"), and.child("right"))
         val eqTrans = preludeName("lym.core.eqTrans")
         val equalityTransport = listOf(LName("lym.core.subst"), preludeName("lym.core.eqSym"), eqTrans)
+        if (sir.measure != null && recursiveTargets.isNotEmpty()) {
+            allowControlProofReferences(listOf(EffectRecursionOrder.reflexive, EffectRecursionOrder.weakenStrict,
+                EffectLoopOperands.less, preludeName("lym.math.nat.order.natLe"), CorePrelude.EQ_REC))
+        }
         if (terminators.any { it is SirEffectTerminator.Match && it.observesSubject }) {
             allowControlProofReferences(listOf(eqTrans))
         }
@@ -4053,6 +4496,16 @@ class InstallationTransaction internal constructor(
         val jointValueClaims = if (terminating && observationName == null) postconditions.mapIndexedNotNull { index, claim ->
             (claim as? SirValuePost)?.let { IndexedValue(index, it) }
         } else emptyList()
+        val pending = group?.measuredPeers
+        if (pending != null) {
+            if (body.proofPoints.hasHeapProof || jointHeapClaims.isNotEmpty() || parameterAdmissions.completionAdmissions().isNotEmpty() ||
+                supplied?.completionPoints?.isNotEmpty() == true) {
+                throw CoreKernelException("measured member '${sir.name}' needs a group proof for its heap or virtual obligations")
+            }
+            pending.workers.add(linkedWorkers)
+            pending.references.addAll(certificateReferences)
+            pending.references.add(sir.name)
+        }
         // Validate the declared bounds even when this body only passes the callback through.
         for (path in source.callbackPaths()) path.recordProjections.forEach(::checkReference)
         val callbackPolicies = source.callbackAccessPolicies(::accessPolicyFor)
@@ -4063,7 +4516,7 @@ class InstallationTransaction internal constructor(
             }
             certifyDataAccess(kernel, linkedWorkers, it, certificateReferences, supplied?.dataAccess, callbackPolicies)
         }
-        val completion = if (!needsCompletion) null else try {
+        val completion = if (!needsCompletion || pending != null) null else try {
             certifyCompletion(kernel, linkedWorkers, certificateReferences, supplied, jointHeapClaims,
                 parameterAdmissions.completionAdmissions(), provesTermination, source.contract, jointValueClaims, callbackPolicies,
                 if (checkReturns) RunProof.Exit else RunProof.Completion)
@@ -4252,7 +4705,7 @@ class InstallationTransaction internal constructor(
             partialLoops = body.partialLoops.map { it.first }, hasPartialDeployment = hasPartialDeployment,
             recursiveGroup = group?.identity, hasRecursiveDeployment = hasRecursiveDeployment,
             virtualMethod = virtualMember?.second, publicObservation = observationName, typeSlots = body.typeSlots,
-            constructorOwner = constructorOwner, termination = termination?.name,
+            constructorOwner = constructorOwner, termination = if (pending == null) termination?.name else sir.name.child("\$termination"),
             valuePostTheorems = valuePosts.map { it.certificate.name }, heapPostTheorems = heapPosts,
             indexedCall = indexedCall, staticLeaf = staticLeaf, publicNominalAdmissions = publicAdmissions,
             returnedClosure = returned?.first, measuredFieldNormal = measuredField?.first,
@@ -5267,18 +5720,22 @@ class InstallationTransaction internal constructor(
     ): Unit = inductives(UncheckedInductiveBlock(listOf(inductive)),
         if (exported) setOf(inductive.name) else emptySet(), hiddenMembers, ghostParameters)
 
+    private fun checkInductiveFamilies(block: UncheckedInductiveBlock): List<LInductiveClass> {
+        for (inductive in block.inductives) {
+            checkReferences(inductive.type)
+            for (constructor in inductive.constructors) checkReferences(constructor.type)
+        }
+        kernel.checkInductiveBlock(block, checkpoint)
+        return block.inductives.map { checkNotNull(kernel.environment.lookupInductive(it.name)) }
+    }
+
     fun inductives(
         block: UncheckedInductiveBlock,
         exportedFamilies: Set<LName>,
         hiddenMembers: Set<LName>,
         ghostParameters: Map<LName, Set<Int>>,
     ): Unit = submit {
-        for (inductive in block.inductives) {
-            checkReferences(inductive.type)
-            for (constructor in inductive.constructors) checkReferences(constructor.type)
-        }
-        kernel.checkInductiveBlock(block, checkpoint)
-        val families = block.inductives.map { checkNotNull(kernel.environment.lookupInductive(it.name)) }
+        val families = checkInductiveFamilies(block)
         installGhostParameters(families.asSequence(), ghostParameters)
         val exportRecursors = hiddenMembers.isEmpty() && families.all { it.name in exportedFamilies }
         for (family in families) registerInductive(family, family.name in exportedFamilies, exportRecursors, hiddenMembers)
@@ -5296,7 +5753,9 @@ class InstallationTransaction internal constructor(
             }
         }
         recordName(family.recursor.recursorName, exportRecursor)
-        family.nestedRecursor?.let { recordName(it.recursorName, exportRecursor) }
+        family.nestedRecursor?.let { nested ->
+            recordName(nested.recursorName, exportRecursor && nested.traversalRecursors.all(::publicName))
+        }
     }
 
     /** A class owns a single source binding. The generated Core layout is part of that installation. */
@@ -5559,12 +6018,14 @@ class InstallationTransaction internal constructor(
             programs.putAll(child.programs)
             effectPrograms.putAll(child.effectPrograms)
             logicalSignatures.putAll(child.logicalSignatures)
+            ruleGroups.putAll(child.ruleGroups)
             recordAccessors.putAll(child.recordAccessors)
             nominalClasses.putAll(child.nominalClasses)
             nominalProjections.putAll(child.nominalProjections)
             decisions.putAll(child.decisions)
             ghostParameters.putAll(child.ghostParameters)
             localNames.addAll(child.localNames)
+            deploymentSupport.addAll(child.deploymentSupport)
             virtualWorkerNames.addAll(child.virtualWorkerNames)
             visibleNames.addAll(child.localNames)
             fileOpaque.addAll(child.opaque)
@@ -5595,6 +6056,7 @@ class InstallationTransaction internal constructor(
 
     internal fun seal() = submit {
         for (name in exports) {
+            if (name in ruleGroups) continue
             val source = effectPrograms[name]?.sourceInterface
             val accessor = recordAccessors[name]?.accessor
             if (source != null) checkPublicEffectInterface(name, source)

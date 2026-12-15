@@ -1,0 +1,26 @@
+package lym.math.nat.recursion
+
+import lym.logic.wellfounded.*
+import lym.math.nat.order.Lt
+
+universe u, v
+
+public fun measureAccessibility<A: Type u>(measure: A -> Nat, x: A):
+    AccessibilityTree<A, { y: A, at: A -> Lt<measure(y), measure(at)> }, x> #transparent =
+    accessibilityPullback<A, Nat, Lt, { y: A, at: A -> Lt<measure(y), measure(at)> }>(
+        measure, { y, at, smaller -> smaller }, x, natAccessibility(measure(x)))
+
+// The step runs on the actual input. Only the erased tree and proof types need the measure.
+public fun measureRec<A: Type u, B: A -> Sort v, measure: A -> Nat>(x: A,
+    step: (at: A, call: (y: A, edge: Lt<measure(y), measure(at)>) -> B(y)) -> B(at)
+): B(x) #transparent =
+    wellFoundedRec<A, { y: A, at: A -> Lt<measure(y), measure(at)> }, B>(
+        x, measureAccessibility<A>(measure, x), step)
+
+public theorem measureRecUnfold<A: Type u, B: A -> Sort v, measure: A -> Nat, x: A>(
+    step: (at: A, call: (y: A, edge: Lt<measure(y), measure(at)>) -> B(y)) -> B(at),
+    respects: RespectsCalls<A, { y: A, at: A -> Lt<measure(y), measure(at)> }, B, step>
+): measureRec<A, B, measure>(x, step) == step(x, { y, _ -> measureRec<A, B, measure>(y, step) }) by proof {
+    @exact(wellFoundedRecEquation<A, { y: A, at: A -> Lt<measure(y), measure(at)> }, B, x>(
+        { at: A -> measureAccessibility<A>(measure, at) }, step, respects))
+}

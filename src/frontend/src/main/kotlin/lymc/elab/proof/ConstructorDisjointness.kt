@@ -13,6 +13,33 @@ import lymc.core.instantiateArguments
 import lymc.core.level
 import lymc.core.prop
 import lymc.core.weaken
+import lymc.elab.familyApplication
+
+// A reflexive proposition whose witness is available in the core Prelude.
+private val unitConstructor = LymTerm.Const(CorePrelude.UNIT.child("unit"))
+private val inhabited = CorePrelude.eqType(CorePrelude.unitType(), unitConstructor, unitConstructor)
+private val inhabitant = CorePrelude.eqRefl(CorePrelude.unitType(), unitConstructor)
+
+internal data class IndexGuard(val type: LymTerm, val proof: LymTerm)
+
+/** Test the constructor in its own fiber. An equality transport from a
+ * different fiber need not reduce, even for disjoint constructor names. */
+internal fun constructorGuard(
+    queries: CoreTypeQueries, outer: CoreContext, original: LymTerm, context: CoreContext, index: LymTerm,
+    visible: (LName) -> Boolean,
+): IndexGuard? {
+    val carrier = queries.whnf(context, queries.infer(context, index))
+    val (head, arguments) = familyApplication(carrier)
+    val family = head?.let { queries.environment.lookupInductive(it.name) } ?: return null
+    val recursor = family.recursor
+    if (recursor.indexCount == 0 || recursor.constructorCases.size < 2 ||
+        queries.environment.lookup(unitConstructor.name) == null ||
+        queries.environment.lookupInductive(CorePrelude.FALSE_PROP) == null || !visible(CorePrelude.FALSE_PROP.child("rec"))) return null
+    val constructor = queries.constructorView(outer, recursor, original) ?: return null
+    val predicate = ConstructorDiscriminator(queries, context, visible)
+        .select(carrier, constructor.name, family, head.levels, arguments) ?: return null
+    return IndexGuard(LymTerm.App(predicate, index), inhabitant)
+}
 
 /** Derive False by transporting evidence between distinct constructor cases of a predicate. */
 internal fun proveConstructorDisjointness(
@@ -26,13 +53,9 @@ internal fun proveConstructorDisjointness(
     visible: (LName) -> Boolean,
 ): LymTerm? {
     val falseType = CorePrelude.falseType()
-    // Use a reflexive proposition whose witness is available in the core Prelude.
-    val unit = CorePrelude.unitType()
-    val unitValue = LymTerm.Const(CorePrelude.UNIT.child("unit"))
-    val inhabited = CorePrelude.eqType(unit, unitValue, unitValue)
-    val predicate = ConstructorDiscriminator(queries, context, inhabited, visible)
+    val predicate = ConstructorDiscriminator(queries, context, visible)
         .predicate(equality.carrier, equality.left, equality.right, family, familyLevels, familyArguments) ?: return null
-    val proof = LymTerm.App(equality.transport(evidence, predicate), CorePrelude.eqRefl(unit, unitValue))
+    val proof = LymTerm.App(equality.transport(evidence, predicate), inhabitant)
     queries.checkTerm(context, proof, falseType)
     return proof
 }
@@ -40,7 +63,6 @@ internal fun proveConstructorDisjointness(
 private class ConstructorDiscriminator(
     private val queries: CoreTypeQueries,
     private val context: CoreContext,
-    private val inhabited: LymTerm,
     private val visible: (LName) -> Boolean,
 ) {
     private val empty = CorePrelude.falseType()
@@ -51,13 +73,22 @@ private class ConstructorDiscriminator(
     ): LymTerm? {
         if (left == right) return null
         val recursor = family.recursor
-        val motiveLevel = recursor.motiveLevelParameter ?: return null
-        if (recursor.blockInductiveNames.size != 1 || !visible(recursor.recursorName)) return null
         val first = queries.constructorView(context, recursor, left) ?: return null
         val second = queries.constructorView(context, recursor, right) ?: return null
+        val candidates = if (first.name != second.name) sequenceOf(null) else differingFields(first.fields, second.fields)
+        return select(carrier, first.name, family, familyLevels, familyArguments, candidates)
+    }
+
+    fun select(
+        carrier: LymTerm, selected: LName, family: LInductiveClass,
+        familyLevels: List<CoreLevel>, familyArguments: List<LymTerm>,
+        candidates: Sequence<FieldPredicate?> = sequenceOf(null),
+    ): LymTerm? {
+        val recursor = family.recursor
+        val motiveLevel = recursor.motiveLevelParameter ?: return null
+        if (recursor.blockInductiveNames.size != 1 || !visible(recursor.recursorName)) return null
         val levels = family.universeParameters.zip(familyLevels).toMap()
         val recursorLevels = recursor.universeParameters.map { if (it == motiveLevel) level(1) else levels.getValue(it) }
-        val candidates = if (first.name != second.name) sequenceOf(null) else differingFields(first.fields, second.fields)
         for (field in candidates) {
             var term: LymTerm = LymTerm.Const(recursor.recursorName, recursorLevels)
             var type = queries.infer(context, term)
@@ -73,7 +104,7 @@ private class ConstructorDiscriminator(
                 val count = case.fieldCount + case.recursiveFields.size
                 val branch = argument(type, count) { local, depth ->
                     when {
-                        case.constructorName != first.name -> empty
+                        case.constructorName != selected -> empty
                         field == null -> inhabited
                         else -> {
                             val slot = field.offset + case.recursiveFields.count { it.fieldOffset < field.offset }
@@ -97,14 +128,14 @@ private class ConstructorDiscriminator(
         return null
     }
 
-    private data class FieldPredicate(val offset: Int, val type: LymTerm, val predicate: LymTerm)
+    data class FieldPredicate(val offset: Int, val type: LymTerm, val predicate: LymTerm)
 
     private fun differingFields(first: List<LymTerm>, second: List<LymTerm>): Sequence<FieldPredicate> = sequence {
         for ((offset, pair) in first.zip(second).withIndex()) {
             val (a, b) = pair
             if (a == b) continue
             val carrier = queries.whnf(context, queries.infer(context, a))
-            val (head, arguments) = application(carrier)
+            val (head, arguments) = familyApplication(carrier)
             val family = head?.let { queries.environment.lookupInductive(it.name) } ?: continue
             if (arguments.size != family.familyArity || !queries.isTypeDefEq(context, carrier, queries.infer(context, b))) continue
             val test = predicate(carrier, a, b, family, head.levels, arguments) ?: continue
@@ -125,16 +156,6 @@ private class ConstructorDiscriminator(
         return binders.foldRight(result(local, binderCount) ?: return null) { binder, body ->
             LymTerm.Lam(binder.nameHint, binder.type, body)
         }
-    }
-
-    private fun application(term: LymTerm): Pair<LymTerm.Const?, List<LymTerm>> {
-        val arguments = ArrayList<LymTerm>()
-        var head = term
-        while (head is LymTerm.App) {
-            arguments.add(head.argument)
-            head = head.function
-        }
-        return (head as? LymTerm.Const) to arguments.asReversed()
     }
 }
 

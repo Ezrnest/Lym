@@ -1,0 +1,46 @@
+package inspect
+
+import lym.core.*
+import lym.proof.plan.*
+
+private type Step = ProofStep<Unit, ProofPlan>
+
+private fun fail(message: String): Step = ProofStep.fail<Unit, ProofPlan>(message)
+
+private fun get(query: ProofTermQuery, resume: ProofRef -> Step): Step =
+    ProofStep.queryTerm<Unit, ProofPlan>(query, { result -> when (result) {
+        case Option.some(term) => resume(term)
+        case Option.none => fail("missing term")
+    } })
+
+// Take the declaration at its actual universe and apply it to the carrier and endpoints
+// of the customer's hypothesis. A sample's term arguments are deliberately discarded.
+private fun useLaw(law: ProofRef, required: ProofLevel, arguments: List<ProofRef>): Step =
+    ProofStep.inspectHead<Unit, ProofPlan>(law, { view -> when (view) {
+        case ProofHead.declaration(_, symbol, List.cons(level, List.nil()), _) =>
+            ProofStep.compareLevels<Unit, ProofPlan>(level, required, { order -> when (order) {
+                case ProofLevelOrder.equal =>
+                    ProofStep.perform<Unit, ProofPlan>(ProofAction.exactWith(symbol, arguments), unit)
+                case _ => fail("the law is at a different universe")
+            } })
+        case ProofHead.hidden => fail("the law is hidden")
+        case _ => fail("expected a law with one universe")
+    } })
+
+private fun useRelation(law: ProofRef, h: ProofRef, relation: ProofRef): Step =
+    ProofStep.inspectHead<Unit, ProofPlan>(relation, { view -> when (view) {
+        case ProofHead.declaration(_, _, List.cons(level, List.nil()),
+            List.cons(carrier, List.cons(x, List.cons(y, List.nil())))) => useLaw(law, level, [carrier, x, y, h])
+        case _ => fail("expected a binary relation with one carrier")
+    } })
+
+@tactic public fun reverseWith(law: ProofRef, h: ProofRef): ProofPlan =
+    proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+        get(ProofTermQuery.target, { target -> get(ProofTermQuery.typeOf(h), { relation ->
+            ProofStep.sameDeclaration<Unit, ProofPlan>(target, relation, { match -> when (match) {
+                case Option.some(true) => useRelation(law, h, relation)
+                case Option.some(false) => fail("different relation declarations")
+                case Option.none => fail("unavailable relation head")
+            } })
+        }) })
+    } })

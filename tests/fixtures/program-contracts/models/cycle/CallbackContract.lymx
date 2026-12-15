@@ -10,8 +10,8 @@ import lym.logic.And
 // leaves even a heap that stores a different callback unchanged.
 public ghost fun fallbackContract(): CallContract<Unit,Nat,Heap.{0}<Unit>,Nat,{ n: Nat -> Word<n> }> #transparent =
     CallContract<Unit,Nat,Heap.{0}<Unit>,Nat,{ n: Nat -> Word<n> }>(
-        { n,entry -> True },{ n,entry,at -> True },
-        { n,entry,exit,after -> And<exit == Exit.ok<Nat,Word<n>>(copies(n,0)),after == entry> },{ n,entry -> True })
+        { n,entry -> True },{ n,entry -> { at -> True } },
+        { n,entry -> { exit -> { after -> And<exit == Exit.ok<Nat,Word<n>>(copies(n,0)),after == entry> } } },{ n,entry -> True })
 
 public theorem checkedFallback():
     FnSatisfies<Unit,Bool,definition,Nat,Heap.{0}<Unit>,machine(),Nat,{ n: Nat -> Word<n> },callback(0),fallbackContract()> by proof {

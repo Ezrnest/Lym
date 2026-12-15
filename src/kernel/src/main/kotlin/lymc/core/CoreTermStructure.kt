@@ -278,7 +278,7 @@ private inline fun LymTerm.forEachUniverseLevel(visit: (CoreLevel) -> Unit) {
     }
 }
 
-internal fun LymTerm.universeParameterIds(): Set<Int> =
+fun LymTerm.universeParameterIds(): Set<Int> =
     if (maxUniverseParameterId < 0) emptySet()
     else buildSet { forEachUniverseLevel { it.collectParameterIdsTo(this) } }
 

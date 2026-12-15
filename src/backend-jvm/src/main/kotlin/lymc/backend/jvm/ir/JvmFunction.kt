@@ -59,7 +59,7 @@ internal fun JvmResultType.visitNominalSlots(use: (Int) -> Unit) {
         }
         is JvmValueType.Array -> element.visitNominalSlots(use)
         is JvmValueType.Product -> fields.forEach { it.visitNominalSlots(use) }
-        is JvmValueType.Variant -> constructors.forEach { constructor ->
+        is JvmValueType.Variant -> cases.allConstructors.forEach { constructor ->
             constructor.fields.forEach { field -> (field as? JvmVariantField.Stored)?.type?.visitNominalSlots(use) }
         }
         is JvmValueType.Scalar, JvmValueType.Erased, JvmValueType.Unit -> Unit
@@ -188,6 +188,7 @@ internal class JvmNominalLayout(
         this.constructorParameters.indices.filter { it != message && it !in stable }
     })
     val nativeException: String? = builtinExceptionOf(owner)?.let { "java.lang.${it.sourceName}" }
+    fun readsNativeMessage(slot: Int): Boolean = builtinExceptionOf(owner)?.messageFieldSlot == slot
     val constructorTakesExceptionMessage: Boolean get() = nativeException != null || exceptionMessage is JvmExceptionMessage.Argument
 
     fun argumentSlotForField(fieldSlot: Int): Int = mutableArguments[fieldSlot]
@@ -369,8 +370,12 @@ internal sealed interface JvmEffectTerminator {
 
     data class Branch(val guard: JvmValue, val whenTrue: Int, val whenFalse: Int, val join: Int?) : JvmEffectTerminator
 
-    class Match(val layout: JvmDataLayout, val subject: JvmValue, cases: List<JvmEffectCase>, val join: Int?) : JvmEffectTerminator {
+    class Match(
+        val layout: JvmDataLayout, val subject: JvmValue, cases: List<JvmEffectCase>, val join: Int?,
+        excluded: List<String> = emptyList(),
+    ) : JvmEffectTerminator {
         val cases: List<JvmEffectCase> = java.util.List.copyOf(cases)
+        val excluded: List<String> = java.util.List.copyOf(excluded)
     }
 
     data class Handle(val protected: Int, val handler: Int, val join: Int?, val exceptionLayout: Int) : JvmEffectTerminator

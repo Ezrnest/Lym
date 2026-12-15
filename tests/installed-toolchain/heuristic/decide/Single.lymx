@@ -1,0 +1,26 @@
+package decide
+
+import lym.core.*
+import lym.proof.plan.*
+import lym.math.nat.compare.natEqual
+
+private type Step = ProofStep<Bool, ProofPlan>
+
+// Require a single remaining proof obligation after the two witnesses have been inferred.
+private fun select(matches: List<ProofRuleMatch>): Step = when (matches) {
+    case List.cons(ProofRuleMatch.matched(group, member, rule,
+        ProofPreview.details(ProofApplication.matched(_, List.cons(ProofRequirement.premise(_, _), List.nil()),
+            Nat.Zero()), List.nil())), List.nil()) =>
+        if (natEqual(group, 1) && natEqual(member, 2))
+            ProofStep.runPlan<Bool, ProofPlan>(
+                ProofPlan.complete(ProofPlan.sequence([ProofAction.apply(rule), ProofAction.assumption])), true, true)
+        else ProofStep.fail<Bool, ProofPlan>("unexpected rule position")
+    case _ => ProofStep.fail<Bool, ProofPlan>("expected one rule with only a proof left")
+}
+
+@tactic
+public fun chooseOnly(group: ProofRuleGroup): ProofPlan =
+    proofStepping(false, { tried: Bool -> { _: ProofGoal ->
+        if (tried) ProofStep.fail<Bool, ProofPlan>("missing evidence for the inferred witnesses")
+        else ProofStep.matchRules<Bool, ProofPlan>([group], select)
+    } })

@@ -101,28 +101,39 @@ internal fun checkJvmResultEncoding(type: MirValueType, config: JvmTargetConfig,
                 require(result.list == type.listDisplay()) { "JVM result encoding changes the variant presentation" }
                 val variant = checkNotNull(type.variant)
                 require(!variant.opaque) { "JVM result encoding exposes an opaque value" }
-                val constructors = variant.constructors
-                require(result.cases.size == constructors.size) { "JVM result encoding changes the checked constructor count" }
-                for ((case, constructor) in result.cases.zip(constructors)) {
-                    require(case.constructor == constructor.name && case.displayName == type.displayConstructor(constructor.name)) {
-                        "JVM result encoding changes a constructor tag"
-                    }
-                    require(case.fields.size == constructor.fields.size) { "JVM result encoding changes the retained field count" }
-                    for ((index, field) in case.fields.withIndex()) {
-                        require(field.slot == index) { "JVM result encoding changes the retained field order" }
-                        when (val expected = constructor.fields[index]) {
-                            is MirVariantField.Stored -> check(expected.type, field.result)
-                            MirVariantField.Self -> require(field.result == JvmCommandResult.Self) {
-                                "JVM result encoding changes a recursive field"
+                require(result.block.companions.keys == variant.cases.companions.keys) {
+                    "JVM result encoding changes the mutual family set"
+                }
+                fun checkMember(member: MirDataType, cases: List<JvmCommandResult.Case>) {
+                    val constructors = checkNotNull(member.variant).constructors
+                    require(cases.size == constructors.size) { "JVM result encoding changes the checked constructor count" }
+                    for ((case, constructor) in cases.zip(constructors)) {
+                        require(case.constructor == constructor.name && case.displayName == member.displayConstructor(constructor.name)) {
+                            "JVM result encoding changes a constructor tag"
+                        }
+                        require(case.fields.size == constructor.fields.size) { "JVM result encoding changes the retained field count" }
+                        for ((index, field) in case.fields.withIndex()) {
+                            require(field.slot == index) { "JVM result encoding changes the retained field order" }
+                            when (val expected = constructor.fields[index]) {
+                                is MirVariantField.Stored -> check(expected.type, field.result)
+                                is MirVariantField.Peer -> require(field.result == JvmCommandResult.Peer(expected.classifier)) {
+                                    "JVM result encoding changes a mutual family"
+                                }
+                                MirVariantField.Self -> require(field.result == JvmCommandResult.Self) {
+                                    "JVM result encoding changes a recursive field"
+                                }
                             }
                         }
                     }
                 }
+                checkMember(type, result.cases)
+                for ((name, cases) in result.block.companions) checkMember(type.peer(name), cases)
             }
             JvmCommandResult.UnitResult -> require(type == MirBuiltinScalars.unitType && layout == JvmDataLayout.UnitData) {
                 "JVM result encoding changes the checked Unit result"
             }
-            JvmCommandResult.Self -> throw IllegalArgumentException("JVM result encoding changes a stored field to a recursive field")
+            JvmCommandResult.Self, is JvmCommandResult.Peer ->
+                throw IllegalArgumentException("JVM result encoding changes a stored field to a recursive field")
         }
     }
     check(type, encoding)

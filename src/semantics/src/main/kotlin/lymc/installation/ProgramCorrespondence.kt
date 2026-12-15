@@ -6,6 +6,7 @@ import lymc.core.CoreLevel
 import lymc.core.CoreRecursor
 import lymc.core.LDeclaration
 import lymc.core.LDeclarationKind
+import lymc.core.LInductiveClass
 import lymc.core.LName
 import lymc.core.LRecordClass
 import lymc.core.LymKernel
@@ -13,12 +14,14 @@ import lymc.core.LymTerm
 import lymc.core.UncheckedDeclaration
 import lymc.core.bound
 import lymc.core.instantiateArguments
+import lymc.core.instantiateLevels
 import lymc.core.isTypeBinding
-import lymc.core.usesOuterBinder
+import lymc.core.outerBinders
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.sir.EffectCallbackType
 import lymc.sir.ErasedIndexRecursion
+import lymc.sir.MatchCompanion
 import lymc.sir.ProgramLocalDefinition
 import lymc.sir.RecordFieldBinding
 import lymc.sir.SirCase
@@ -27,6 +30,7 @@ import lymc.sir.SirScope
 import lymc.sir.SirValue
 import lymc.sir.matchesLiteral
 import lymc.sir.erasedIndexRecursion
+import lymc.sir.matchCases
 import lymc.sir.purePostconditionName
 
 /** Actual motive terms from the checked application, scoped by its index and witness binders. */
@@ -144,12 +148,46 @@ internal class CheckedStructuralReturn(
     val subjectParameter: Int,
     otherParameters: List<Int>,
     calls: Set<RuntimeValueSite<SirValue.RecursiveCall>>,
+    varyingIndices: Set<Int>,
 ) {
     val otherParameters: List<Int> = java.util.List.copyOf(otherParameters)
     val calls: Set<RuntimeValueSite<SirValue.RecursiveCall>> = java.util.Set.copyOf(calls)
+    val varyingIndices: Set<Int> = if (calls.isEmpty()) emptySet() else java.util.Set.copyOf(varyingIndices)
     private val argumentByParameter = this.otherParameters.withIndex().associate { it.value to it.index }
 
     fun argumentIndex(parameter: Int): Int = argumentByParameter.getValue(parameter)
+}
+
+/**
+ * An induction hypothesis reuses the recursor prefix, not the original subject or its indices.
+ * Re-entering this declaration implements that hypothesis only if the prefix stays identical
+ * after replacing the index binders and ordinary arguments with the recursive inputs.
+ */
+private fun SirValue.Match.reentryIndices(
+    kernel: LymKernel, context: CoreContext, family: LInductiveClass, levels: Map<Int, CoreLevel>,
+    domains: List<LymTerm>, genericCount: Int, branches: List<LymTerm>,
+): Set<Int>? {
+    val varying = mutableSetOf<Int>()
+    // The entire index telescope changes together. Each declaration slot must
+    // accept the family's domain instantiated at all earlier indices.
+    val actuals = parameters.toMutableList()
+    for (index in indices) {
+        val slot = domains.lastIndex - ((index as? LymTerm.BVar)?.index ?: return null)
+        if (slot !in 0 until genericCount || !varying.add(slot)) return null
+        val domain = kernel.infer(context, index)
+        if (kernel.isTypeBinding(context, domain) || kernel.isProposition(context, domain)) return null
+        val formal = family.familyTelescope.parameters[actuals.size].type.instantiateLevels(levels)
+        if (!kernel.isTypeDefEq(context, domain, formal.instantiateArguments(actuals))) return null
+        actuals += index
+    }
+    // Keep every other generic argument in the same telescope when substituting new indices.
+    if (varying.isNotEmpty()) for (slot in 0 until genericCount) {
+        if (slot !in varying && domains[slot].outerBinders().any { slot - 1 - it in varying }) return null
+    }
+    for (term in parameters + motive + branches) {
+        if (term.outerBinders().any { domains.lastIndex - it >= genericCount || domains.lastIndex - it in varying }) return null
+    }
+    return varying
 }
 
 internal class CheckedProgramBody(
@@ -210,6 +248,48 @@ private fun checkApplication(
     }
     if (call != head) reject("checked body uses a different SIR target than '${head.name}'")
     return operands
+}
+
+/** Recover the selected cases and trailing indices from the checked recursor, in declaration order. */
+private fun CoreRecursor.matchOperands(
+    term: LymTerm, head: LymTerm.Const, parameters: List<LymTerm>, motive: LymTerm, kernel: LymKernel,
+    reject: (String) -> Nothing,
+): List<LymTerm> {
+    if (blockInductiveNames.size == 1) {
+        return checkApplication(term, head, parameters + motive, constructorCases.size + indexCount + 1, reject)
+    }
+    val operands = checkApplication(term, head, parameters, fixedArgumentCount - parameterCount, reject)
+    return checkedMatchArguments(operands, motive, kernel, reject)
+}
+
+/** From the operands after the uniform parameters, retain only the selected arms, indices and target. */
+internal fun CoreRecursor.checkedMatchArguments(
+    operands: List<LymTerm>, motive: LymTerm, kernel: LymKernel, reject: (String) -> Nothing,
+): List<LymTerm> {
+    if (blockInductiveNames.size == 1) {
+        if (operands.first() != motive) reject("match changes constructor parameters or the computation motive")
+        return operands.subList(1, operands.size)
+    }
+    for ((index, name) in blockInductiveNames.withIndex()) {
+        if (name == inductiveName) {
+            if (operands[index] != motive) reject("checked mutual match changes the selected motive")
+        } else {
+            val companion = kernel.environment.lookupInductive(name) ?: reject("missing match companion '$name'")
+            if (!MatchCompanion.isMotive(operands[index], companion.indexCount)) {
+                reject("checked mutual match changes the companion motive for '$name'")
+            }
+        }
+    }
+    return buildList {
+        for ((index, layout) in constructorCases.withIndex()) {
+            val branch = operands[caseArgumentOffset - parameterCount + index]
+            if (layout.inductiveName == inductiveName) add(branch)
+            else if (!MatchCompanion.isBranch(branch, layout)) {
+                reject("checked mutual match changes the companion case for '${layout.constructorName}'")
+            }
+        }
+        addAll(operands.subList(indexArgumentOffset - parameterCount, operands.size))
+    }
 }
 
 internal fun checkedRecordProjectionReceiver(
@@ -369,6 +449,7 @@ private fun checkProgramValueBody(
     val calls = mutableListOf<CheckedCallSite>()
     val indexUses = mutableListOf<SirValue.IndexUse>()
     val recursiveCalls = linkedSetOf<RuntimeValueSite<SirValue.RecursiveCall>>()
+    var varyingIndices = emptySet<Int>()
     val appliedReturn = returned as? SirValue.Apply
     val structuralReturn = ((appliedReturn?.function ?: returned) as? SirValue.Match)?.takeIf { it.structuralReturn }
     val subjectParameter = (structuralReturn?.subject as? SirValue.Local)?.index
@@ -397,32 +478,33 @@ private fun checkProgramValueBody(
         return body to scope
     }
 
+    // A named function is represented by a closure at runtime. Check its application to
+    // each fresh argument, without introducing an eta equation in the checked definition.
+    fun bindReference(term: LymTerm, value: SirValue.Lambda, outer: ValueScope): Pair<LymTerm, CoreContext> {
+        val arity = when (val call = value.body) {
+            is SirValue.Call -> call.arguments.size
+            is SirValue.Constructor -> call.fields.size
+            is SirValue.Projection -> 1
+            else -> reject("function reference requires a direct call, constructor or projection")
+        }
+        if (arity != value.binders.size) reject("function reference changes its argument count")
+        var local = outer.context
+        var type = kernel.infer(local, term)
+        for (authored in value.binders) {
+            val binder = kernel.whnf(local, type) as? LymTerm.Pi ?: reject("function reference is missing a binder")
+            if (binder.domain != outer.sourceTerm(authored, local.size)) reject("function reference changes a binder type")
+            local = local.extend(binder.nameHint, binder.domain)
+            type = binder.codomain
+        }
+        val application = (arity - 1 downTo 0).fold(term.weaken(arity)) { function, position ->
+            LymTerm.App(function, bound(position))
+        }
+        return application to local
+    }
+
     fun isDataOperand(context: CoreContext, term: LymTerm): Boolean {
         val type = kernel.infer(context, term)
         return !kernel.isProposition(context, type) && !kernel.isTypeBinding(context, type)
-    }
-
-    // The branch hypothesis computes with a child's indices. Re-entering the
-    // declaration is equivalent only if the original changing arguments
-    // cannot occur free in the reused part of the eliminator. An index may
-    // be generalized when it is a distinct, erased data parameter. Do not
-    // implicitly change a retained type or the type of another parameter.
-    fun canReenter(match: SirValue.Match, branches: List<LymTerm>): Boolean {
-        if (match !== structuralReturn) return false
-        val generalized = mutableSetOf<Int>()
-        for (index in match.indices) {
-            val position = parameters.lastIndex - ((index as? LymTerm.BVar)?.index ?: return false)
-            if (position !in 0 until genericCount || !generalized.add(position) || !isDataOperand(root.context, index)) return false
-        }
-        for (parameter in 0 until genericCount) {
-            if (parameter !in generalized && generalized.any { it < parameter && parameters[parameter].usesOuterBinder(parameter - 1 - it) }) {
-                return false
-            }
-        }
-        return (match.parameters + match.motive + branches).all { original ->
-            val fixed = original.withoutInnerBinders(parameters.size - genericCount) ?: return false
-            generalized.none { fixed.usesOuterBinder(genericCount - 1 - it) }
-        }
     }
 
     fun recordEmptyElimination(
@@ -728,7 +810,8 @@ private fun checkProgramValueBody(
                 }
             }
             is SirValue.Lambda -> {
-                val (body, local) = bindBody(term, value.binders, scope, "lambda")
+                val (body, local) = if (term is LymTerm.Lam) bindBody(term, value.binders, scope, "lambda")
+                    else bindReference(term, value, scope)
                 valueTypes[RuntimeValueSite(value, scope.runtimeBindings)] =
                     rootType?.takeIf { value === returned && scope === root } ?: kernel.infer(scope.context, term)
                 val slot = scope.sourceDepth
@@ -753,14 +836,14 @@ private fun checkProgramValueBody(
                 }
                 val family = kernel.environment.lookupInductive(value.family) ?: reject("unknown SIR match family '${value.family}'")
                 val recursor = family.recursor
-                val layouts = recursor.constructorCases
-                if (recursor.blockInductiveNames.size != 1 || value.parameters.size != recursor.parameterCount ||
+                val layouts = recursor.matchCases
+                if (value.parameters.size != recursor.parameterCount ||
                     value.indices.size != recursor.indexCount || value.cases.size != layouts.size) {
                     reject("SIR match does not match the checked recursor signature")
                 }
                 val actualParameters = value.parameters.map { scope.sourceTerm(it) }
-                val arguments = checkApplication(term, LymTerm.Const(recursor.recursorName, value.universes),
-                    actualParameters + scope.sourceTerm(value.motive), layouts.size + recursor.indexCount + 1, ::reject)
+                val arguments = recursor.matchOperands(term, LymTerm.Const(recursor.recursorName, value.universes),
+                    actualParameters, scope.sourceTerm(value.motive), kernel, ::reject)
                 if (arguments.subList(layouts.size, arguments.lastIndex) != value.indices.map { scope.sourceTerm(it) }) {
                     reject("checked match changes an index argument")
                 }
@@ -768,8 +851,12 @@ private fun checkProgramValueBody(
                 valueTypes[RuntimeValueSite(value, scope.runtimeBindings)] = kernel.infer(scope.context, term)
                 recordEmptyElimination(value, term, scope, recursor, arguments.last())
 
-                val canReenter = canReenter(value, arguments.take(layouts.size))
                 val recursorLevels = recursor.universeParameters.zip(value.universes).toMap()
+                val reentry = if (value === structuralReturn) {
+                    value.reentryIndices(kernel, scope.context, family, recursorLevels,
+                        parameters, genericCount, arguments.take(layouts.size))
+                } else null
+                if (reentry != null) varyingIndices = reentry
                 val familyLevels = family.universeParameters.map(recursorLevels::getValue)
                 for ((index, layout) in layouts.withIndex()) {
                     val branch = value.cases[index]
@@ -789,7 +876,7 @@ private fun checkProgramValueBody(
                         if (recursive != null) {
                             val position = outerDepth + field
                             hypotheses[position] = outerDepth + slot++
-                            if (canReenter && recursive.inductiveName == family.name && recursive.higherOrderBinders.isEmpty()) {
+                            if (reentry != null && recursive.inductiveName == family.name && recursive.higherOrderBinders.isEmpty()) {
                                 reentryFields.add(position)
                             }
                         }
@@ -824,7 +911,7 @@ private fun checkProgramValueBody(
     }
     checkValue(returned, term, root)
     val structural = structuralReturn?.let {
-        CheckedStructuralReturn(it, checkNotNull(subjectParameter), otherParameters, recursiveCalls)
+        CheckedStructuralReturn(it, checkNotNull(subjectParameter), otherParameters, recursiveCalls, varyingIndices)
     }
     return CheckedProgramBody(calls, valueTypes, stableFields, nominalUpcasts,
         emptyEliminationSubjects, erasedRecursions, loops, caseFields, indexUses, structural)

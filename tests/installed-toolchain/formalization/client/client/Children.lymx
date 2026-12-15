@@ -1,0 +1,13 @@
+package client
+
+import lym.core.*
+import trees.*
+import companions.simplifyInduction
+
+universe u, v
+
+public theorem byChildren<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
+    treeSize(treeMap(transform, tree)) == treeSize(tree) by proof {
+    @simplifyInduction(tree, { children: List<Tree<A>> ->
+        Eq<Nat>(sumSizes(mapChildren(transform, children)), sumSizes(children)) })
+}

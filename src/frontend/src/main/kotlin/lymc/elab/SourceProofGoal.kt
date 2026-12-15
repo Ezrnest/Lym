@@ -1,6 +1,7 @@
 package lymc.elab
 
 import java.math.BigInteger
+import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
 import lymc.core.CoreLiteral
@@ -8,35 +9,66 @@ import lymc.core.CorePrelude
 import lymc.core.CoreTypeQueries
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.level
+import lymc.core.outerBinders
 import lymc.core.payloadWords
+import lymc.core.termDependencies
 import lymc.core.weaken
 import lymc.elab.proof.LocalTypeCandidate
 import lymc.elab.proof.LocalTypeMatch
+import lymc.elab.proof.MatchedRule
 import lymc.elab.proof.ProofProgress
 import lymc.elab.proof.RulePreview
+import lymc.elab.proof.SourceProofPlan
+import lymc.elab.proof.SourceTermOperations
+import lymc.elab.proof.SourceTermQuery
 import lymc.elab.proof.proofApplicationName
+import lymc.elab.proof.proofBinderName
 import lymc.elab.proof.proofGoalName
+import lymc.elab.proof.proofHeadName
+import lymc.elab.proof.proofLevelName
+import lymc.elab.proof.proofLevelOrderName
+import lymc.elab.proof.proofLevelViewName
 import lymc.elab.proof.proofLocalMatchName
+import lymc.elab.proof.proofPreviewName
+import lymc.elab.proof.proofRuleMatchName
+import lymc.frontend.SourceSpan
 import lymc.signature.proofReferenceName
 
 private val termFamily = LName("lym.proof.plan.ProofTerm")
 private val localFamily = LName("lym.proof.plan.ProofLocal")
 private val originFamily = LName("lym.proof.plan.ProofLocalOrigin")
 private val requirementFamily = LName("lym.proof.plan.ProofRequirement")
+private val dependencyFamily = LName("lym.proof.plan.ProofDependency")
 private val listFamily = LName("lym.core.List")
 private val optionFamily = LName("lym.core.Option")
 
 /** Projects the checked telescope and syntax of one actual goal into ordinary Prelude data. */
 internal class SourceProofGoal(
     private val queries: CoreTypeQueries,
-    private val visibleNames: Set<LName>,
-    private val charge: (Int) -> Unit,
+    private val visibleName: (LName) -> LName?,
+    private val evaluator: SourceProofPlan,
+    private val span: SourceSpan,
+    private val recordField: (LymTerm, String) -> ResolvedProjection?,
 ) {
+    private fun charge(work: Int) = evaluator.chargeGeneration(work)
     private val constructors = mutableMapOf<Pair<LName, String>, LName>()
 
-    inner class Step(private val goal: ProofProgress.Open<LogicScope>, private val allocate: (LymTerm) -> LymTerm) {
+    private class Binder(
+        val context: CoreContext, val variable: Int, val name: String?, val domain: LymTerm, val expected: LymTerm,
+    )
+
+    inner class Step(
+        private val goal: ProofProgress.Open<LogicScope>, private val resolveAt: (Int, CoreContext) -> LymTerm,
+        private val allocate: (CoreContext, LymTerm) -> Pair<Int, LymTerm>,
+    ) : SourceTermOperations {
         private val scope = goal.scope
+        private val binders = ArrayDeque<Binder>()
+        private val firstLevel = evaluator.nextLevel
+        private val levels = ArrayList<Pair<CoreContext, CoreLevel>>()
+        private val termContext get() = binders.lastOrNull()?.context ?: scope.context
+        private fun resolve(index: Int) = resolveAt(index, termContext)
         private val positions = scope.proofBindingPositions().also { charge(scope.bindings.size) }
         private val candidates = positions.map(scope::valueAt)
         private val references = positions.zip(candidates.map(::newReference)).toMap()
@@ -45,6 +77,183 @@ internal class SourceProofGoal(
                 charge(1)
                 LocalTypeCandidate(term, scope.bindings[position].type.weaken(scope.bindings.size - position))
             }
+        }
+
+        // Queries run in the caller's ordinary logical environment, even if a published tactic
+        // is evaluating private helper equations in a separate implementation environment.
+        override fun openBinder(index: Int): LymTerm {
+            charge(1)
+            val parent = termContext
+            fun enter(kind: String, name: String?, domain: LymTerm, body: LymTerm, expected: LymTerm): LymTerm {
+                val context = parent.extend(name, domain)
+                val (slot, variable) = newSlot(context, bound(0, name))
+                val outer = referenceAt(parent, domain)
+                binders.addLast(Binder(context, slot, name, domain, expected))
+                return data(proofBinderName, kind, outer, variable, referenceAt(context, body))
+            }
+            val opened = when (val binder = queries.whnf(parent, resolve(index))) {
+                is LymTerm.Pi -> enter("pi", binder.nameHint, binder.domain, binder.codomain, binder)
+                is LymTerm.Lam -> enter("lambda", binder.nameHint, binder.domain, binder.body, queries.infer(parent, binder))
+                else -> null
+            }
+            return option(proofBinderName, opened)
+        }
+
+        override fun closeBinder(variable: Int, body: Int): LymTerm {
+            charge(1)
+            val binder = binders.lastOrNull()?.takeIf { it.variable == variable }
+                ?: throw InvalidTacticReference(span, "closeBinder requires the variable of the innermost open binder")
+            val result = LymTerm.Lam(binder.name, binder.domain, resolve(body))
+            binders.removeLast()
+            val parent = termContext
+            val checked = checkedConstruction(result) { queries.checkTerm(parent, result, binder.expected) }
+            return option(proofReferenceName, checked?.let { referenceAt(parent, it) })
+        }
+
+        override fun requireGoal() {
+            if (binders.isNotEmpty()) throw InvalidTacticReference(span, "close the open term binder before a proof action")
+        }
+
+        private inline fun checkedConstruction(term: LymTerm, check: () -> Unit): LymTerm? = try {
+            check()
+            term
+        } catch (error: CoreKernelException) {
+            if (error.missingDeclaration != null || evaluator.exhaustion != null) throw error
+            null
+        }
+
+        /** Subterms of an application may include hidden fields or shadowed locals from an inferred type. */
+        private fun visible(term: LymTerm): Boolean {
+            evaluator.chargeInspection(term)
+            if (termDependencies(term, null).any { visibleName(it) == null }) return false
+            for (slot in term.outerBinders()) {
+                val position = termContext.size - 1 - slot
+                if (position < scope.context.size && position !in references) return false
+            }
+            return true
+        }
+
+        private fun visibleApplication(index: Int) = (resolve(index) as? LymTerm.App)?.takeIf(::visible)
+
+        private fun levelHandle(level: CoreLevel): LymTerm {
+            charge(1)
+            levels.add(termContext to level)
+            return evaluator.allocateLevel()
+        }
+
+        private fun resolveLevel(index: Int): CoreLevel {
+            charge(1)
+            val saved = levels.getOrNull(index - firstLevel)
+            if (saved == null || !termContext.extends(saved.first)) {
+                throw InvalidTacticReference(span, "universe level reference is outside its tactic step or binder scope")
+            }
+            return saved.second
+        }
+
+        override fun inspectLevel(index: Int): LymTerm = when (val item = resolveLevel(index)) {
+            is CoreLevel.Fixed -> data(proofLevelViewName, "fixed", natural(item.value))
+            is CoreLevel.Param -> data(proofLevelViewName, "parameter")
+            is CoreLevel.Succ -> data(proofLevelViewName, "successor", levelHandle(item.level))
+            is CoreLevel.Max -> data(proofLevelViewName, "maximum", levelHandle(item.left), levelHandle(item.right))
+            is CoreLevel.IMax -> data(proofLevelViewName, "imax", levelHandle(item.left), levelHandle(item.right))
+        }
+
+        override fun compareLevels(left: Int, right: Int): LymTerm {
+            val a = resolveLevel(left)
+            val b = resolveLevel(right)
+            val forward = evaluator.levelLeq(a, b)
+            val reverse = evaluator.levelLeq(b, a)
+            return data(proofLevelOrderName, when {
+                forward && reverse -> "equal"
+                forward -> "atMost"
+                reverse -> "atLeast"
+                else -> "incomparable"
+            })
+        }
+
+        private fun head(term: LymTerm, arguments: MutableList<LymTerm>? = null): LymTerm {
+            var current = term
+            while (current is LymTerm.App) {
+                arguments?.add(current.argument)
+                current = current.function
+            }
+            arguments?.reverse()
+            return current
+        }
+
+        override fun inspectHead(index: Int): LymTerm {
+            val term = resolve(index)
+            if (!visible(term)) return data(proofHeadName, "hidden")
+            val arguments = ArrayList<LymTerm>()
+            return when (val symbol = head(term, arguments)) {
+                is LymTerm.Sort -> data(proofHeadName, "sort", levelHandle(symbol.level))
+                is LymTerm.Const -> {
+                    val display = displayName(symbol.name) ?: return data(proofHeadName, "hidden")
+                    data(proofHeadName, "declaration", text(display), referenceAt(termContext, symbol),
+                        list(proofLevelName, symbol.levels.map(::levelHandle)),
+                        list(proofReferenceName, arguments.map { referenceAt(termContext, it) }))
+                }
+                else -> data(proofHeadName, "other")
+            }
+        }
+
+        override fun sameDeclaration(left: Int, right: Int): LymTerm {
+            fun symbol(index: Int): LName? {
+                val term = resolve(index)
+                if (!visible(term)) return null
+                return (head(term) as? LymTerm.Const)?.name
+            }
+            val a = symbol(left)
+            val b = symbol(right)
+            return option(CorePrelude.BOOL, if (a == null || b == null) null else
+                LymTerm.Const(if (a == b) trueConstructor else falseConstructor))
+        }
+
+        override fun queryTerm(query: SourceTermQuery): LymTerm {
+            charge(1)
+            val context = termContext
+            val term = when (query) {
+                SourceTermQuery.Target -> return option(proofReferenceName, reference(goal.goal.proposition))
+                is SourceTermQuery.Natural -> query.value?.let(CorePrelude::natLiteral)
+                is SourceTermQuery.TypeOf -> queries.infer(context, resolve(query.term))
+                is SourceTermQuery.FunctionOf -> visibleApplication(query.application)?.function
+                is SourceTermQuery.ArgumentOf -> visibleApplication(query.application)?.argument
+                is SourceTermQuery.Project -> {
+                    val receiver = resolve(query.receiver)
+                    val owner = queries.whnf(context, queries.infer(context, receiver))
+                    recordField(owner, query.field)?.apply(receiver)?.also { queries.infer(context, it) }
+                }
+                is SourceTermQuery.Apply -> {
+                    val function = resolve(query.function)
+                    charge(query.arguments.size)
+                    // Resolve every handle before trying the application. An expired handle
+                    // is an error even if an earlier argument already has the wrong type.
+                    val application = query.arguments.fold(function) { head, slot -> LymTerm.App(head, resolve(slot)) }
+                    checkedConstruction(application) { queries.infer(context, application) }
+                }
+            }
+            return option(proofReferenceName, term?.let { referenceAt(context, it) })
+        }
+
+        override fun sameHeadForm(left: Int, right: Int): LymTerm {
+            charge(1)
+            val context = termContext
+            val a = queries.whnf(context, resolve(left))
+            val b = queries.whnf(context, resolve(right))
+            evaluator.chargeInspection(a)
+            evaluator.chargeInspection(b)
+            return LymTerm.Const(if (queries.hasSameStructure(a, b)) trueConstructor else falseConstructor)
+        }
+
+        override fun sameTerm(left: Int, right: Int): LymTerm {
+            charge(1)
+            val context = termContext
+            val a = resolve(left)
+            val b = resolve(right)
+            val type = queries.infer(context, a)
+            val same = queries.isTypeDefEq(context, type, queries.infer(context, b)) &&
+                queries.isDefEq(context, type, a, b)
+            return LymTerm.Const(if (same) trueConstructor else falseConstructor)
         }
 
         fun view(): LymTerm {
@@ -64,9 +273,25 @@ internal class SourceProofGoal(
                 option(termFamily, scope.proofBranch?.let(::declaration)))
         }
 
-        fun preview(application: RulePreview?): LymTerm = option(proofApplicationName, application?.let {
-            val inferred = it.inferred.map { term -> project(term, scope.bindings.size, references) }
-            val missing = it.missing.map { requirement ->
+        fun preview(application: RulePreview?, detailed: Boolean): LymTerm =
+            if (detailed) option(proofPreviewName, application?.let(::detailedView))
+            else option(proofApplicationName, application?.let(::applicationView))
+
+        fun ruleMatches(found: List<MatchedRule>): LymTerm = list(proofRuleMatchName, found.map { match ->
+            data(proofRuleMatchName, "matched", natural(match.groupPosition), natural(match.memberPosition),
+                reference(match.reference), detailedView(match.preview))
+        })
+
+        private fun detailedView(application: RulePreview): LymTerm {
+            val dependencies = application.dependencies.map { edge ->
+                data(dependencyFamily, "requires", natural(edge.position), natural(edge.prerequisite))
+            }
+            return data(proofPreviewName, "details", applicationView(application), list(dependencyFamily, dependencies))
+        }
+
+        private fun applicationView(application: RulePreview): LymTerm {
+            val inferred = application.inferred.map { term -> project(term, scope.bindings.size, references) }
+            val missing = application.missing.map { requirement ->
                 val member = when (requirement.kind) {
                     RulePreview.Kind.ARGUMENT -> "argument"
                     RulePreview.Kind.PREMISE -> "premise"
@@ -75,8 +300,9 @@ internal class SourceProofGoal(
                 val domain = project(requirement.domain, scope.bindings.size + requirement.extraBindings, references)
                 data(requirementFamily, member, bindingName(requirement.name), domain)
             }
-            data(proofApplicationName, "matched", list(termFamily, inferred), list(requirementFamily, missing), natural(it.unresolvedUniverses))
-        })
+            return data(proofApplicationName, "matched", list(termFamily, inferred),
+                list(requirementFamily, missing), natural(application.unresolvedUniverses))
+        }
 
         fun matches(found: List<LocalTypeMatch>): LymTerm = list(proofLocalMatchName, found.map { match ->
             data(proofLocalMatchName, "matched", reference(match.evidence), list(proofReferenceName, match.inferredArguments.map(::reference)))
@@ -85,9 +311,14 @@ internal class SourceProofGoal(
         private fun reference(term: LymTerm): LymTerm =
             scope.localPosition(term)?.let(references::get) ?: newReference(term)
 
-        private fun newReference(term: LymTerm): LymTerm {
+        private fun referenceAt(context: CoreContext, term: LymTerm): LymTerm =
+            if (context === scope.context) reference(term) else newSlot(context, term).second
+
+        private fun newReference(term: LymTerm): LymTerm = newSlot(scope.context, term).second
+
+        private fun newSlot(context: CoreContext, term: LymTerm): Pair<Int, LymTerm> {
             charge(1)
-            return allocate(term)
+            return allocate(context, term)
         }
     }
 
@@ -162,11 +393,14 @@ internal class SourceProofGoal(
         return Pending("application", arguments)
     }
 
-    private fun declaration(name: LName): LymTerm {
-        if (name !in visibleNames || queries.environment.lookup(name) == null) return data(termFamily, "opaque")
-        val display = name.value.split('.').filterNot { it.startsWith("\$private") }.joinToString(".")
-        return data(termFamily, "declaration", text(display))
+    private fun displayName(name: LName): String? {
+        val source = visibleName(name) ?: return null
+        if (queries.environment.lookup(name) == null) return null
+        return source.value.split('.').filterNot { it.startsWith("\$private") }.joinToString(".")
     }
+
+    private fun declaration(name: LName): LymTerm =
+        displayName(name)?.let { data(termFamily, "declaration", text(it)) } ?: data(termFamily, "opaque")
 
     private fun list(type: LName, elements: List<LymTerm>): LymTerm {
         val parameter = LymTerm.Const(type)

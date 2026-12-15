@@ -15,6 +15,7 @@ import lymc.mir.MirDataType
 import lymc.mir.MirResultType
 import lymc.mir.MirValueType
 import lymc.mir.MirVariantField
+import lymc.mir.VariantCases
 import lymc.translation.validation.CheckedExecutableMir
 
 internal fun lowerJvmCommandResult(input: CheckedExecutableMir, config: JvmTargetConfig): JvmCommandResult =
@@ -39,17 +40,19 @@ internal fun lowerJvmCommandResult(result: MirResultType, config: JvmTargetConfi
         if (type is MirDataType && layout is JvmDataLayout.Variant) {
             val variant = checkNotNull(type.variant)
             require(!variant.opaque) { "no host result adapter for opaque ${type.hostDescription()}" }
-            val constructors = variant.constructors
-            return JvmCommandResult.Variant(layout.type, type.listDisplay(), constructors.map { constructor ->
+            fun encode(member: MirDataType) = checkNotNull(member.variant).constructors.map { constructor ->
                 val fields = constructor.fields.mapIndexed { slot, field ->
                     val result = when (field) {
                         is MirVariantField.Stored -> lower(field.type)
                         MirVariantField.Self -> JvmCommandResult.Self
+                        is MirVariantField.Peer -> JvmCommandResult.Peer(field.classifier)
                     }
                     JvmCommandResult.Field(slot, result)
                 }
-                JvmCommandResult.Case(constructor.name, type.displayConstructor(constructor.name), fields)
-            })
+                JvmCommandResult.Case(constructor.name, member.displayConstructor(constructor.name), fields)
+            }
+            val cases = VariantCases(encode(type), variant.cases.companions.keys.associateWith { encode(type.peer(it)) })
+            return JvmCommandResult.Variant(layout.type, type.listDisplay(), cases)
         }
         require(layout is JvmDataLayout.Record && type is MirDataType) { "no host result adapter for ${type.hostDescription()}" }
         val record = checkNotNull(type.record)

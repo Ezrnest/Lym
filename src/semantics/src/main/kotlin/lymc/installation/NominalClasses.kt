@@ -138,6 +138,8 @@ class CheckedNominalClass internal constructor(
     val referenceProtocol: ReferenceProtocol? = null,
     observations: List<NominalObservation> = emptyList(),
     observationLayout: List<CheckedNominalField> = fields,
+    /** Checked inputs for committing private layouts and member owners to an implementation identity. */
+    internal val sourceRecipe: NominalClassRecipe? = null,
 ) {
     val observations: List<NominalObservation> = java.util.List.copyOf(observations)
     internal val invariants = observations.filter { it.invariant }.sortedBy { it.privateToOwner }
@@ -466,7 +468,7 @@ internal fun installNominalClass(
 ): CheckedNominalClass = installNominalLayout(name, recipe.parameters, recipe.open, recipe.typeParameters,
     recipe.universeParameters, parent, parentType, recipe.parent?.arguments, kernel, checkLayoutTheorem, declaresVirtualSlots = declaresVirtualSlots,
     opaqueConstructor = opaqueConstructor, indexed = indexed, bundledPrelude = bundledPrelude, referenceProtocol = recipe.referenceProtocol,
-    observations = recipe.observations, snapshots = snapshots)
+    observations = recipe.observations, snapshots = snapshots, sourceRecipe = recipe)
 
 internal fun restoreNominalClass(
     specification: PublishedNominalClass, parent: CheckedNominalClass?, kernel: LymKernel,
@@ -492,6 +494,7 @@ private fun installNominalLayout(
     bundledPrelude: Boolean = false,
     referenceProtocol: ReferenceProtocol? = null,
     observations: List<NominalObservation> = emptyList(),
+    sourceRecipe: NominalClassRecipe? = null,
 ): CheckedNominalClass {
     fun reject(detail: String): Nothing = throw CoreKernelException("class '$name': $detail")
     val generatedNames = mutableSetOf<LName>()
@@ -898,7 +901,7 @@ private fun installNominalLayout(
         heapRankParameter = heapRankParameter,
         opaqueConstructor = opaqueConstructor?.takeUnless { parameters.any { kernel.isTypeBinding(context, it.type) } },
         referenceNames = referenceNames, parentType = parentType, inheritedFields = inheritedFields, referenceProtocol = referenceProtocol,
-        observations = observations, observationLayout = ownerFields)
+        observations = observations, observationLayout = ownerFields, sourceRecipe = sourceRecipe)
 }
 
 private data class StableStorage(

@@ -1,0 +1,13 @@
+package zero
+
+import lym.logic.Exists
+
+universe u
+
+public theorem reflexive<A: Type u>(x: A): x == x by proof { @exact(refl) }
+
+public theorem atZero(P: Nat -> Prop, given: P(0)): Exists<Nat, P> by proof {
+    @exact(Exists(0, given))
+}
+
+public rulegroup initial { reflexive, atZero }

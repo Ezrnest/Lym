@@ -1602,9 +1602,9 @@ public theorem linkedFactoryBindConditionObservingAt<S: Type,E: Type,R: Type h,t
             valueExit.{h}<E,F>({ f: F -> accept(f,at) },{ e: E -> observed(Exit.failed<E,R>(e),at) },out) }
         val head: LinkedWorkerConditionAtObserving.{h}<S,E,F,table,P,first,headObservation,before> = { post,resume ->
             Or.inl({ outcome -> when (outcome) {
-                case Exit.ok(f) => { at,ran -> resume(Exit.ok.{h}<E,F>(f))(at,ran,True.intro) }
-                case Exit.failed(error) => { at,ran -> falseElimProp(post(Exit.failed.{h}<E,F>(error),at,ran),
-                    law(capture,before,Exit.failed.{h}<E,F>(error),at,ran).left) }
+                case Exit.ok(f) => { at -> { ran -> resume(Exit.ok.{h}<E,F>(f))(at,ran,True.intro) } }
+                case Exit.failed(error) => { at -> { ran -> falseElimProp(post(Exit.failed.{h}<E,F>(error),at,ran),
+                    law(capture,before,Exit.failed.{h}<E,F>(error),at,ran).left) } }
             } })
         }
         linkedConditionBindObservingAt.{h}<S,E,R,table,base,P,F>(first,next,accept,observed,before,grew,head,

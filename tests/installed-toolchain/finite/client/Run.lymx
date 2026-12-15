@@ -1,0 +1,36 @@
+package client
+
+import finite.*
+import fixture.quotient.*
+import lym.core.*
+
+public fun emptySet(): Finset<Nat> #transparent =
+    Subtype<Multiset<Nat>, nodup<Nat>>(ofList(List.nil<Nat>), True.intro)
+
+public fun two(a: Nat, b: Nat): Finset<Nat> #transparent =
+    insert(natDecidableEq, a, insert(natDecidableEq, b, emptySet()))
+
+public theorem firstOrder(): two(1, 2).value == ofList(List.cons<Nat>(1, List.cons<Nat>(2, List.nil<Nat>))) by proof {
+    @exact(refl)
+}
+
+public theorem secondOrder(): two(2, 1).value == ofList(List.cons<Nat>(2, List.cons<Nat>(1, List.nil<Nat>))) by proof {
+    @exact(refl)
+}
+
+public fun observe(s: Finset<Nat>): Pair<Nat, List<Bool>> #transparent =
+    (size(s), [has(natDecidableEq, 1, s.value), has(natDecidableEq, 2, s.value),
+        has(natDecidableEq, 3, s.value), has(natDecidableEq, 4, s.value)])
+
+public fun scenarios(s: Finset<Nat>): List<Pair<Nat, List<Bool>>> #transparent =
+    [observe(s), observe(insert(natDecidableEq, 3, s)), observe(insert(natDecidableEq, 2, s))]
+
+public fun results(): Pair<List<Pair<Nat, List<Bool>>>, List<Pair<Nat, List<Bool>>>> #transparent =
+    (scenarios(two(1, 2)), scenarios(two(2, 1)))
+
+public fun expected(): List<Pair<Nat, List<Bool>>> #transparent =
+    [(2, [true, true, false, false]), (3, [true, true, true, false]), (2, [true, true, false, false])]
+
+public theorem observed(): results() == (expected(), expected()) by proof {
+    @exact(refl)
+}

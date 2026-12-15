@@ -93,12 +93,14 @@ RETIRED_PACKAGES = (
 )
 
 
-def run(tool, arguments, directory, environment, rejection=None, *, timeout=30):
+def run(tool, arguments, directory, environment, rejection=None, *, timeout=30, metrics=None):
     start = time.monotonic()
-    result = subprocess.run(
-        [str(Path(tool).resolve()), *arguments], cwd=directory, env=environment,
-        text=True, capture_output=True, timeout=timeout,
-    )
+    command = [str(Path(tool).resolve()), *arguments]
+    if metrics is None:
+        result = subprocess.run(command, cwd=directory, env=environment, text=True, capture_output=True, timeout=timeout)
+    else:
+        from proof_resources import measure
+        result = measure(command, directory, environment, timeout, metrics)
     if rejection is not None:
         if result.returncode <= 0 or any(part not in result.stdout + result.stderr for part in rejection):
             raise RuntimeError(f"{Path(tool).name} did not reject {rejection} as expected\n"
@@ -108,6 +110,19 @@ def run(tool, arguments, directory, environment, rejection=None, *, timeout=30):
     if rejection is None and result.stderr:
         sys.stderr.write(result.stderr)
     return result.stdout.splitlines(), time.monotonic() - start
+
+
+def check_rejections(checker, inputs, issuer, environment, elapsed, changes):
+    client = Path(inputs[-1])
+    original = client.read_text()
+    try:
+        for label, good, bad, reasons in changes:
+            if good not in original:
+                raise RuntimeError(f"missing rejection case {label} in {client.name}")
+            client.write_text(original.replace(good, bad, 1))
+            _, elapsed[label] = run(checker, ["check", *inputs], issuer, environment, rejection=reasons)
+    finally:
+        client.write_text(original)
 
 
 def maintenance_tool(checker):
@@ -462,7 +477,51 @@ def replay_formalization_proof(maintenance, target, inputs, project, environment
     return lines, elapsed
 
 
-def check_published_fold_proof(checker, maintenance, directory, environment):
+def publish_fold_library(compiler, project, provider_inputs, environment, interface, name, entries):
+    jar, logic = project / f"{name}.jar", project / f"{name}.lymlib"
+    selections = [arg for entry in entries for arg in ("--main", f"algebra.{entry}")]
+    output, elapsed = run(compiler, [
+        "publish-jvm", "--interface", str(logic), "--jar", str(jar), *selections, *provider_inputs,
+    ], project, isolated_home(environment, project / f"{name}-state"))
+    digest = receipt(output, "sha256")
+    if (hashlib.sha256(jar.read_bytes()).hexdigest() != digest
+            or receipt(output, "interface-sha256") != interface or receipt(output, "publication") != interface
+            or hashlib.sha256(logic.read_bytes()).hexdigest() != interface):
+        raise RuntimeError(f"JVM library {name} differs from the checked fold publication")
+    logic.unlink()
+    with ZipFile(jar) as archive:
+        fields = properties(archive.read(JVM_LIBRARY_RECEIPT))
+    symbols = sorted(value for key, value in fields.items() if re.fullmatch(r"export\.\d+\.symbol", key))
+    if [symbol.split("$overload", 1)[0] for symbol in symbols] != sorted(f"algebra.{entry}" for entry in entries):
+        raise RuntimeError(f"unexpected JVM entries for {name}: {symbols}")
+    return {"sha256": digest, "entries": symbols}, elapsed
+
+
+def execute_fold(compiler, launcher, project, inputs, environment, libraries, seconds):
+    target = "customer.foldChoices"
+    links, seconds["compile"] = run(compiler, ["--main", target, "--link-input", "Fold.link", *inputs],
+                                    project, isolated_home(environment, project / "compile"))
+    digest = receipt(links, "sha256")
+    shutil.rmtree(project / "client")
+    (project / "Formalization.lymlib").unlink()
+    for name in ("AdditionOnly", "Both"):
+        missing = name == "AdditionOnly"
+        rejection = ["missing JVM implementation for 'algebra.NatMultiplication'"] if missing else None
+        jar = project / f"{name}.jar"
+        _, seconds["missingValue" if missing else "link"] = run(compiler, [
+            "link-jvm", "Fold.link", digest, "--jvm-library", str(jar), libraries[name]["sha256"], "--jar", "Fold.jar",
+        ], project, isolated_home(environment, project / f"link-{name}"), rejection=rejection)
+        if missing and (project / "Fold.jar").exists():
+            raise RuntimeError("linking with only one dictionary produced an executable")
+        jar.unlink()
+    output, seconds["launch"] = run(launcher, ["Fold.jar"], project, isolated_home(environment, project / "run"))
+    expected = "result: (5, 6)"
+    if [line for line in output if line.startswith("result: ")] != [expected]:
+        raise RuntimeError("unexpected fold result\n" + "\n".join(output))
+    return {"target": target, "libraries": libraries, "linkInputSha256": digest, "result": expected}
+
+
+def check_published_fold_proof(checker, maintenance, compiler, launcher, directory, environment):
     fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
     project = directory / "formalization"
     provider = project / "provider"
@@ -481,6 +540,11 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
         "publish", "--output", str(library), *provider_inputs,
     ], project, environment)
     digest = receipt(published, "sha256")
+    libraries, jvm_times = {}, {}
+    entries = ["monoidFold", "NatAddition"]
+    for name, selections in (("AdditionOnly", entries), ("Both", [*entries, "NatMultiplication"])):
+        libraries[name], jvm_times[f"publish{name}"] = publish_fold_library(
+            compiler, project, provider_inputs, environment, digest, name, selections)
     shutil.rmtree(provider)
 
     inputs = ["--source-root", str(consumer), "--library", str(library), digest, str(client)]
@@ -491,6 +555,13 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
     choices, choices_time = replay_formalization_proof(
         maintenance, "customer.selectedFoldResults", inputs, project, client_state)
 
+    dictionary, dictionary_time = replay_formalization_proof(
+        maintenance, "customer.abstractRightUnit", inputs, project, client_state)
+    abstraction, abstraction_time = replay_formalization_proof(
+        maintenance, "customer.everyRightUnit", inputs, project, client_state)
+    grouped, grouped_time = replay_formalization_proof(
+        maintenance, "customer.groupedAppend", inputs, project, client_state, "algebra.monoidFoldAppend")
+
     original = client.read_text(encoding="utf-8")
     explicit_tactic = "@applyTo.{0}<List<Nat>>(given, suffix)"
     rejection_times = {}
@@ -498,6 +569,13 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
         ("wrongUniverseArity", explicit_tactic,
          "@applyTo.{0, 0}<List<Nat>>(given, suffix)", "wrong number of universe arguments"),
         ("wrongProofArgument", explicit_tactic, "@applyTo.{0}<List<Nat>>(given, true)", "type mismatch"),
+        ("wrongDictionary", '@applyLaw(Nat, NatAddition, "rightUnit", x)',
+         '@applyLaw(Nat, NatMultiplication, "rightUnit", x)', "different conclusion"),
+        ("wrongCarrier", '@applyLaw(A, m, "rightUnit", x)', '@applyLaw(Nat, m, "rightUnit", x)', "different carrier"),
+        ("unknownField", '@applyLaw(A, m, "rightUnit", x)', '@applyLaw(A, m, "absent", x)', "no visible law"),
+        ("wrongBody", '@abstractLaw(m, "rightUnit")', '@abstractLaw(m, "leftUnit")', "does not establish this body"),
+        ("noBinder", '@applyLaw(A, m, "rightUnit", x)', '@abstractLaw(m, "rightUnit")', "expected a binder"),
+        ("noRules", "@fromGroup(foldRules)", "@solve()", "no local evidence or supplied rule"),
         ("ambiguousMonoid", "monoidFold(addition, values)", "monoidFold(values)", "ambiguous lexical context"),
         ("hiddenStrategyHelper", "import strategies.applyTo", "import strategies.planFor",
          "'planFor' is not exported by 'strategies'"),
@@ -508,12 +586,17 @@ def check_published_fold_proof(checker, maintenance, directory, environment):
         state = isolated_home(environment, project / f"{label}-state")
         _, rejection_times[label] = run(checker, ["check", *inputs], project, state,
                                         rejection=(f"{client.name}:{line}:", diagnostic))
+    client.write_text(original, encoding="utf-8")
+    jvm = execute_fold(compiler, launcher, project, inputs, environment, libraries, jvm_times)
     print(f"Installed checker verified published fold and generic tactics in "
-          f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay")
+          f"{publish_time:.2f}s publish, {check_time:.2f}s check, {replay_time:.2f}s replay, "
+          f"{sum(jvm_times.values()):.2f}s JVM checks")
     return {
-        "interfaceSha256": digest, "providerReplay": proof, "replay": replay, "selectedFoldResults": choices, **trust,
+        "interfaceSha256": digest, "providerReplay": proof, "replay": replay, "selectedFoldResults": choices,
+        "abstractRightUnit": dictionary, "everyRightUnit": abstraction, "groupedAppend": grouped, "jvm": jvm, **trust,
         "seconds": {"providerReplay": proof_time, "publish": publish_time, "check": check_time, "replay": replay_time,
-                    "selectedFoldResults": choices_time, **rejection_times},
+                    "selectedFoldResults": choices_time, "abstractRightUnit": dictionary_time,
+                    "everyRightUnit": abstraction_time, "groupedAppend": grouped_time, **rejection_times, **jvm_times},
     }
 
 
@@ -558,6 +641,74 @@ private theorem wrongChild<A: Type u, B: Type v>(transform: A -> B, other: Tree<
         "seconds": {"providerReplay": proof_time, "publish": publish_time, "wrongChild": rejection_time,
                     "check": check_time, "clientReplay": replay_time},
     }
+
+
+def check_finite_sets(checker, compiler, launcher, directory, environment):
+    tests = Path(__file__).resolve().parents[1] / "tests"
+    fixture = tests / "installed-toolchain/finite"
+    project = directory / "finite-sets"
+    base = project / "base/fixture/quotient"
+    base.mkdir(parents=True)
+    shutil.copy2(tests / "fixtures/language/packages/fixture/quotient/Multiset.lymx", base)
+    shutil.copytree(fixture / "finite", project / "provider/finite")
+    shutil.copytree(fixture / "client", project / "customer/client")
+    libraries, implementations = [], []
+    receipts, seconds = {}, {}
+
+    def publish(module, source_root, entries):
+        interface, jar = f"{module}.lymlib", f"{module}.jar"
+        sources = sorted((project / source_root).rglob("*.lymx"))
+        args = ["publish-jvm", "--module", module, "--source-root", source_root, "--interface", interface, "--jar", jar]
+        for entry in entries:
+            args.extend(["--main", f"{module}.{entry}"])
+        lines, seconds[module] = run(compiler, [*args, *libraries, *implementations, *map(str, sources)], project,
+                                     isolated_home(environment, project / f"{module}-state"))
+        logical, executable = receipt(lines, "interface-sha256"), receipt(lines, "sha256")
+        for artifact, digest in ((interface, logical), (jar, executable)):
+            if hashlib.sha256((project / artifact).read_bytes()).hexdigest() != digest:
+                raise RuntimeError(f"publication receipt does not match {artifact}")
+        if receipt(lines, "publication") != logical:
+            raise RuntimeError(f"unexpected publication identity for {module}")
+        receipts[module] = {"interfaceSha256": logical, "jvmSha256": executable}
+        libraries.extend(["--library", interface, logical])
+        implementations.extend(["--jvm-library", jar, executable])
+        shutil.rmtree(project / source_root)
+
+    publish("fixture.quotient", "base", ["ofList", "multisetAdd", "card"])
+    publish("finite", "provider", ["insert", "size", "has"])
+    shutil.copytree(fixture / "negative", project / "negative")
+    _, seconds["choiceRejected"] = run(checker, [
+        "check", *libraries, "--source-root", "negative", "negative/example/Choice.lymx",
+    ], project, isolated_home(environment, project / "choice"), rejection=[
+        "Choice.lymx:16:12:", "'typeChoice' is not a constructor, field access or checked total program call",
+    ])
+    shutil.rmtree(project / "negative")
+    inputs = [*libraries, "--source-root", "customer", *map(str, sorted((project / "customer/client").glob("*.lymx")))]
+    report, seconds["check"] = check_fresh_client(checker, inputs, project, isolated_home(environment, project / "check"))
+    trust, publications = report["trustSummary"], report["trustedInterfacePublications"]
+    expected_axioms = ["lym.logic.extensionality.propExt", "lym.quotient.quotSound"]
+    if (trust != {"entries": [{"kind": "axiom", "detail": name} for name in expected_axioms], "executionTargets": []}
+            or sorted((p["module"], p["sha256"]) for p in publications)
+            != sorted((name, data["interfaceSha256"]) for name, data in receipts.items())):
+        raise RuntimeError(f"unexpected finite set dependencies: {trust}, {publications}")
+    exported, seconds["compile"] = run(compiler, ["--main", "client.results", "--link-input", "Sets.link", *inputs],
+                                        project, isolated_home(environment, project / "compile"))
+    shutil.rmtree(project / "customer")
+    for module in receipts:
+        (project / f"{module}.lymlib").unlink()
+    link_digest = receipt(exported, "sha256")
+    _, seconds["link"] = run(compiler, ["link-jvm", "Sets.link", link_digest, *implementations, "--jar", "Sets.jar"],
+                             project, isolated_home(environment, project / "link"))
+    for module in receipts:
+        (project / f"{module}.jar").unlink()
+    output, seconds["launch"] = run(launcher, ["Sets.jar"], project, isolated_home(environment, project / "run"))
+    observations = "[(2, [true, true, false, false]), (3, [true, true, true, false]), (2, [true, true, false, false])]"
+    expected = f"result: ({observations}, {observations})"
+    if [line for line in output if line.startswith("result: ")] != [expected]:
+        raise RuntimeError("unexpected finite set observations\n" + "\n".join(output))
+    print(f"Installed finite set libraries verified membership and size in both orders in {sum(seconds.values()):.2f}s")
+    return {"libraries": receipts, "trustSummary": trust, "trustedInterfacePublications": publications,
+            "linkInputSha256": link_digest, "result": expected, "seconds": seconds}
 
 
 def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
@@ -648,8 +799,9 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         report["installedLymStdlib"] = extension
         report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected,
                                      "replayedIdentity": identity, "overloadedEntries": picks}
-        report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, directory, environment)
+        report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, compiler, launcher, directory, environment)
         report["nestedTree"] = check_nested_tree(checker, maintenance, directory, environment)
+        report["finiteSets"] = check_finite_sets(checker, compiler, launcher, directory, environment)
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
         destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
 

@@ -1,0 +1,26 @@
+package client
+
+import lym.core.*
+import lym.proof.plan.*
+import strategies.retry
+
+@tactic public fun enter(): ProofPlan = ProofPlan.sequence([ProofAction.intro])
+
+public theorem generated(): (p: True) -> True by proof {
+    @retry(1, 3000, 8000) { @enter() }
+    @assumption()
+}
+
+public theorem decoded(): (p: True) -> True by proof {
+    @retry(32000, 1, 8000) { @enter() }
+    @assumption()
+}
+
+public theorem restored(): (p: True) -> True by proof {
+    @retry(32000, 3000, 2) { @intro(p) @assumption() }
+}
+
+public theorem progressed(): (p: True) -> True by proof {
+    @retry(32000, 3000, 8000) { @intro(p) }
+    @assumption()
+}

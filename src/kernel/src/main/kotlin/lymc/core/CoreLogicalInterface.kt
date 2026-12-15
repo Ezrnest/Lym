@@ -22,11 +22,26 @@ data class CoreInterfaceRegeneration(val name: LName, val provides: Set<LName>, 
 
 class CoreInterfaceProjection internal constructor(val entries: List<CoreInterfaceEntry>, val externalReferences: Set<LName>)
 
+/** Direct requirements of a published entry, without inspecting any unpublished body. */
+fun LymEnvironment.interfaceReferences(entry: CoreInterfaceEntry): Set<LName> = when (entry) {
+    is CoreInterfaceEntry.Signature -> termDependencies(entry.type, null) + entry.axioms
+    is CoreInterfaceEntry.Definition -> termDependencies(entry.declaration.type, entry.declaration.value)
+    is CoreInterfaceEntry.Inductives -> buildSet {
+        for (member in entry.block.inductives) {
+            addAll(termDependencies(member.type, null))
+            for (constructor in member.constructors) addAll(termDependencies(constructor.type, null))
+            val family = checkNotNull(lookupInductive(member.name))
+            family.nestedRecursor?.let { addAll(it.traversalRecursors) }
+        }
+    }
+    is CoreInterfaceEntry.Regenerate -> error("regenerated declarations require their layout dependencies")
+}
+
 /** Checked executable equations bound to the opaque declarations they implement. */
 class CheckedCoreImplementation internal constructor(
     internal val delta: CheckedEnvironmentDelta, internal val signatures: Map<LName, LDeclaration>,
 ) {
-    val externalReferences: Set<LName> get() = delta.requiredDeclarations.mapTo(linkedSetOf()) { it.name }
+    val externalReferences: Set<LName> get() = delta.referencedNames.toSet()
     fun implements(name: LName): Boolean = delta.declarations[name]?.kind == LDeclarationKind.CHECKED_DEFINITION
 }
 
@@ -42,17 +57,23 @@ fun LymKernel.projectCoreInterface(
     return projectCore(ownedNames, roots, equations, regenerations)
 }
 
-/** Retain the checked computation reachable from an entry for a separate execution scope. */
+/** Retain checked computations and inductive blocks for a separate execution
+ * scope. This projection does not add equations to the logical publication. */
 fun LymKernel.projectCoreImplementation(
-    ownedNames: Set<LName>, root: LName, regenerations: List<CoreInterfaceRegeneration>,
+    ownedNames: Set<LName>, roots: Set<LName>, regenerations: List<CoreInterfaceRegeneration> = emptyList(),
 ): CoreInterfaceProjection {
+    if (roots.isEmpty() || !ownedNames.containsAll(roots) || ownedNames.any { environment.lookup(it) == null }) {
+        throw CoreKernelException("Core implementation roots must belong to the checked implementation")
+    }
     val equations = ownedNames.filterTo(linkedSetOf()) { name ->
         environment.lookup(name)?.let {
             it.kind == LDeclarationKind.CHECKED_DEFINITION && it.transparency == CoreTransparency.TRANSPARENT
         } == true
     }
-    if (root !in equations) throw CoreKernelException("'$root' has no checked executable equation")
-    return projectCore(ownedNames, setOf(root), equations, regenerations)
+    for (root in roots) if (root !in equations && environment.lookup(root)?.origin != LDeclarationOrigin.KERNEL_GENERATED) {
+        throw CoreKernelException("'$root' has no checked executable equation or inductive declaration")
+    }
+    return projectCore(ownedNames, roots, equations, regenerations)
 }
 
 private fun LymKernel.projectCore(
@@ -77,17 +98,11 @@ private fun LymKernel.projectCore(
     for (family in projected.inductives.values) {
         val group = family.recursor.blockInductiveNames
         val first = group.first()
-        owner[family.name] = first
-        family.recursors.forEach { owner[it.recursorName] = first }
-        family.constructors.forEach { owner[it.name] = first }
-        if (family is LRecordClass) family.projectionNames.forEach { owner[it] = first }
+        family.generatedMembers().forEach { owner[it] = first }
         if (family.name == first) {
             val block = UncheckedInductiveBlock(group.map { member -> projected.inductives.getValue(member).interfaceRecipe() })
-            val references = block.inductives.flatMapTo(mutableSetOf()) { member ->
-                termDependencies(member.type, null) + member.constructors.flatMap { termDependencies(it.type, null) }
-            }
-            family.nestedRecursor?.nestedSpines?.mapTo(references) { it.head.name.child("rec") }
-            items[first] = Item(CoreInterfaceEntry.Inductives(block), references)
+            val entry = CoreInterfaceEntry.Inductives(block)
+            items[first] = Item(entry, environment.interfaceReferences(entry))
         }
     }
     for ((name, declaration) in projected.declarations) {
@@ -102,7 +117,7 @@ private fun LymKernel.projectCore(
             else -> throw CoreKernelException("unsupported Core interface declaration '$name'")
         }
         owner[name] = name
-        items[name] = Item(entry, termDependencies(declaration.type, declaration.value) + declaration.proofDependencies)
+        items[name] = Item(entry, environment.interfaceReferences(entry))
     }
 
     val incoming = mutableMapOf<LName, Int>()
@@ -135,7 +150,8 @@ private fun LymKernel.projectCore(
     return CoreInterfaceProjection(entries, java.util.Set.copyOf(external))
 }
 
-private fun LInductiveClass.interfaceRecipe(): UncheckedInductive {
+/** Source types only. Rechecking this input regenerates all elimination and projection rules. */
+fun LInductiveClass.interfaceRecipe(): UncheckedInductive {
     val members = constructors.map { UncheckedConstructor(it.name, it.type) }
     return if (this is LRecordClass) UncheckedRecordClass(name, type, members, fieldNames, universeParameters, parameterCount)
     else UncheckedInductive(name, type, members, universeParameters, parameterCount)

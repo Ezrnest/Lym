@@ -1,0 +1,79 @@
+package algebra
+
+import lym.core.*
+
+universe u, v
+
+// Sorting products and sorting sums use the same insertion argument.
+public ghost fun foldValues<A: Type u, E: Type v>(m: Monoid<A>, value: E -> A, xs: List<E>): A #transparent =
+    when (xs) {
+        case List.nil => m.identity
+        case List.cons(x, rest) => m.op(value(x), foldValues(m, value, rest))
+    }
+
+public ghost fun insertAt<E: Type v>(takeFirst: Bool, x: E, first: E, rest: List<E>, later: List<E>):
+    List<E> #transparent =
+    if (takeFirst) List.cons<E>(x, List.cons<E>(first, rest)) else List.cons<E>(first, later)
+
+public ghost fun orderedInsert<E: Type v>(before: (E, E) -> Bool, x: E, xs: List<E>): List<E> #transparent =
+    when (xs) {
+        case List.nil => List.cons<E>(x, List.nil<E>)
+        case List.cons(first, rest) => insertAt(before(x, first), x, first, rest, orderedInsert(before, x, rest))
+    }
+
+public ghost fun orderedSum<E: Type v>(before: (E, E) -> Bool, xs: List<E>, ys: List<E>): List<E> #transparent =
+    when (xs) {
+        case List.nil => ys
+        case List.cons(x, rest) => orderedInsert(before, x, orderedSum(before, rest, ys))
+    }
+
+private theorem swapFirst<A: Type u>(m: Monoid<A>, comm: (x: A, y: A) -> m.op(x, y) == m.op(y, x),
+    x: A, y: A, z: A): m.op(y, m.op(x, z)) == m.op(x, m.op(y, z)) by proof {
+    @rewriteBack(m.assoc(y, x, z))
+    @rewrite(comm(y, x))
+    @exact(m.assoc(x, y, z))
+}
+
+private theorem insertAtSound<A: Type u, E: Type v>(
+    m: Monoid<A>, comm: (x: A, y: A) -> m.op(x, y) == m.op(y, x), value: E -> A,
+    takeFirst: Bool, x: E, first: E, rest: List<E>, later: List<E>,
+    ih: foldValues(m, value, later) == m.op(value(x), foldValues(m, value, rest))):
+    foldValues(m, value, insertAt(takeFirst, x, first, rest, later)) ==
+        m.op(value(x), m.op(value(first), foldValues(m, value, rest))) by proof {
+    when (takeFirst) {
+        case Bool.true => @exact(refl)
+        case Bool.false => {
+            @rewrite(ih)
+            @exact(swapFirst(m, comm, value(x), value(first), foldValues(m, value, rest)))
+        }
+    }
+}
+
+private theorem insertSound<A: Type u, E: Type v>(
+    m: Monoid<A>, comm: (x: A, y: A) -> m.op(x, y) == m.op(y, x), value: E -> A,
+    before: (E, E) -> Bool, x: E, xs: List<E>):
+    foldValues(m, value, orderedInsert(before, x, xs)) == m.op(value(x), foldValues(m, value, xs)) by proof {
+    @induct(xs) {
+        case List.nil => @exact(refl)
+        case List.cons(first, rest) with ih =>
+            @exact(insertAtSound(m, comm, value, before(x, first), x, first, rest, orderedInsert(before, x, rest), ih))
+    }
+}
+
+// Soundness holds for every comparison, even if ranks collide or the comparison is not transitive.
+public theorem orderedSumSound<A: Type u, E: Type v>(
+    m: Monoid<A>, comm: (x: A, y: A) -> m.op(x, y) == m.op(y, x), value: E -> A,
+    before: (E, E) -> Bool, xs: List<E>, ys: List<E>):
+    foldValues(m, value, orderedSum(before, xs, ys)) ==
+        m.op(foldValues(m, value, xs), foldValues(m, value, ys)) by proof {
+    @induct(xs) {
+        case List.nil => @exact(eqSym(m.op(m.identity, foldValues(m, value, ys)),
+            foldValues(m, value, ys), m.leftUnit(foldValues(m, value, ys))))
+        case List.cons(x, rest) with ih => {
+            @rewrite(insertSound(m, comm, value, before, x, orderedSum(before, rest, ys)))
+            @rewrite(ih)
+            @rewrite(m.assoc(value(x), foldValues(m, value, rest), foldValues(m, value, ys)))
+            @exact(refl)
+        }
+    }
+}

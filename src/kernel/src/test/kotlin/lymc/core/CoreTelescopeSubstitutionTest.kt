@@ -8,6 +8,42 @@ import kotlin.test.assertSame
 
 class CoreTelescopeSubstitutionTest {
     @Test
+    fun removingFieldsUnderAnIndexTelescopeCannotCaptureAnOuterOrLocalBinder() {
+        val source = LymTerm.Lam(bound(1), LymTerm.Pi(bound(0), LymTerm.App(bound(2), bound(8))))
+        for (under in 0..5) for (count in 0..5) {
+            val extended = source.weaken(count, under)
+            assertEquals(source, extended.withoutBinders(count, under))
+            for (slot in under until under + count) {
+                assertNull(LymTerm.Lam(extended, bound(slot + 1)).withoutBinders(count, under))
+            }
+        }
+        assertSame(source, source.withoutBinders(2, 8))
+        assertFailsWith<IllegalArgumentException> { source.withoutBinders(1, -1) }
+    }
+
+    @Test
+    fun closedConstantsUseEachOccurrencesUniverseArgumentsWithoutCapturingBinders() {
+        val name = LName("helpers.choose")
+        val retained = LName("helpers.other")
+        fun body(u: CoreLevel, v: CoreLevel) = LymTerm.Lam(LymTerm.Sort(u),
+            LymTerm.App(LymTerm.Const(retained, listOf(v)), bound(0)))
+        val original = body(CoreLevel.Param(7), CoreLevel.Param(2))
+        val helper = UncheckedDeclaration(name, prop(), original, universeParameters = listOf(7, 2))
+        val also = UncheckedDeclaration(retained, prop(), prop(), universeParameters = listOf(5))
+        val first = LymTerm.Const(name, listOf(level(0), level(3)))
+        val second = LymTerm.Const(name, listOf(CoreLevel.Param(2), level(0)))
+        val source = LymTerm.Lam(first, LymTerm.App(second, first))
+        val actual = source.substituteConstants(mapOf(name to helper, retained to also)) as LymTerm.Lam
+        assertEquals(body(level(0), level(3)), actual.domain)
+        assertEquals(body(CoreLevel.Param(2), level(0)), (actual.body as LymTerm.App).function)
+        assertSame(actual.domain, actual.body.argument)
+        for (invalid in listOf(helper.copy(value = null), helper.copy(value = bound(0)),
+            helper.copy(universeParameters = listOf(2)), helper.copy(name = retained))) {
+            assertFailsWith<IllegalArgumentException> { source.substituteConstants(mapOf(name to invalid)) }
+        }
+    }
+
+    @Test
     fun substitutesBelowRetainedBindersWithoutOpeningUnusedArguments() {
         val shared = LymTerm.App(bound(1), bound(4))
         val source = LymTerm.App(shared, LymTerm.Lam(shared, LymTerm.Pi(shared, shared)))
@@ -50,6 +86,20 @@ class CoreTelescopeSubstitutionTest {
         val closed = LymTerm.Lam(prop(), LymTerm.App(head, bound(0)))
         assertEquals(LymTerm.Lam(prop(), LymTerm.App(replacement.weaken(1), bound(0))),
             CoreOccurrenceSpecialization(head, replacement, 2)(closed))
+    }
+
+    @Test
+    fun simultaneousSpecializationPrefersTheEnclosingTermAndNeverRewritesReplacements() {
+        val head = LymTerm.Const(LName("P"))
+        val pattern = LymTerm.App(head, bound(0))
+        val source = LymTerm.Pi(bound(1), LymTerm.App(pattern.weaken(1), LymTerm.App(bound(1), pattern)))
+        val expected = LymTerm.Pi(bound(3), LymTerm.App(bound(1), LymTerm.App(bound(2), pattern)))
+        val occurrences = listOf(bound(0) to bound(1), pattern to bound(0))
+        assertEquals(expected, CoreOccurrenceSpecialization(occurrences, 2)(source))
+        assertEquals(expected, CoreOccurrenceSpecialization(occurrences.reversed(), 2)(source))
+        assertEquals(source.weaken(2), CoreOccurrenceSpecialization(emptyList(), 2)(source))
+        assertEquals(bound(1), CoreOccurrenceSpecialization(occurrences + (pattern to bound(3)), 2)(bound(0)))
+        assertEquals(bound(0), CoreOccurrenceSpecialization(occurrences + (pattern to bound(3)), 2)(pattern))
     }
 
     @Test

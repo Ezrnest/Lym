@@ -1,0 +1,37 @@
+package client
+
+import lym.core.*
+import frame.*
+import induction.byBranch
+
+universe u
+
+public fun received<A: Type u, left: Nat, right: Nat>(
+    p: Transfer<A, Stage.active, Header.pair(left, right), Direction.receive(left, right)>): Piece<A, right> #transparent =
+    when (p) { case Transfer.incoming(i, j, x, y) => y }
+
+public theorem readReceived<A: Type u, left: Nat, right: Nat>(x: Piece<A, left>, y: Piece<A, right>):
+    received<A, left, right>(Transfer.incoming<A, left, right>(x, y)) == y by proof { @exact(refl) }
+
+public theorem receivedIndex<A: Type u, left: Nat, right: Nat>(
+    p: Transfer<A, Stage.active, Header.pair(left, right), Direction.receive(left, right)>):
+    indexOf<A, right>(received<A, left, right>(p)) == right by proof {
+    @induct(p) {
+        case Transfer.incoming(i, j, x, y) => @exact(pieceIndex<A, j>(y))
+    }
+}
+
+public theorem retained<A: Type u, left: Nat, right: Nat>(P: (n: Nat, x: Piece<A, n>) -> Prop,
+    p: Transfer<A, Stage.active, Header.pair(left, right), Direction.receive(left, right)>,
+    h: P(right, received<A, left, right>(p))): P(right, received<A, left, right>(p)) by proof {
+    @byBranch(p)
+}
+
+public theorem eitherDirection<A: Type u, left: Nat, right: Nat, d: Direction<Stage.active, Header.pair(left, right)>>(
+    goal: Prop, ok: goal, p: Transfer<A, Stage.active, Header.pair(left, right), d>): goal by proof { @byBranch(p) }
+
+public theorem inProgress<A: Type u, h: Header<Stage.active>, d: Direction<Stage.active, h>>(
+    goal: Prop, ok: goal, p: Transfer<A, Stage.active, h, d>): goal by proof { @byBranch(p) }
+
+public theorem anyTransfer<A: Type u, s: Stage, h: Header<s>, d: Direction<s, h>>(
+    goal: Prop, ok: goal, p: Transfer<A, s, h, d>): goal by proof { @byBranch(p) }

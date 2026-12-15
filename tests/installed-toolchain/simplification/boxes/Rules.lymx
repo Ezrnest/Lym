@@ -1,0 +1,17 @@
+package boxes
+
+import lym.core.*
+
+universe u
+
+// An unknown flag prevents reduction, even with the published equation.
+public fun box<A: Type u>(flag: Bool): A -> A #transparent = { x -> if (flag) x else x }
+
+public theorem remove<A: Type u>(flag: Bool, x: A): box<A>(flag)(x) == x by proof {
+    @induct(flag) {
+        case Bool.false => @exact(refl)
+        case Bool.true => @exact(refl)
+    }
+}
+
+public rulegroup unpack { remove }

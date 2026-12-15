@@ -1,0 +1,20 @@
+package nested
+
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+public class Cell(var value: Nat)
+
+// Installing every public layout would pull in an unrelated user-defined family.
+public class Spare(var value: Nat)
+public inductive class Stamp(value: Nat): Type
+public class Unrelated(var stamp: Stamp)
+private class Unused(var value: Nat)
+
+private class Scratch<A: Type>(var stored: A, var previous: Nat)
+private class Outer(var slot: Scratch<Nat>)
+
+public fun leaf(c: Cell): Nat #nothrow = Outer(Scratch<Nat>(c.value, 0)).slot.stored
+public fun caller(a: Cell, b: Cell): Nat #nothrow = leaf(a)
+
+public ghost fun entry(a: Cell, b: Cell): LinkedComputation<Unit, Nothing, Nat> #transparent = caller(a, b)

@@ -19,8 +19,8 @@ private fun identifierPart(source: String): String = buildString {
     }
 }
 
-/** Use the private declaration's file stem (including its duplicate ordinal, if any).
- * The package is already represented by the surrounding JVM namespace. */
+/** The filename already includes a discriminator for duplicate package files.
+ * The ordinary .lym suffix can be implicit, but Foo.lymx must stay distinct. */
 internal fun jvmClassName(qualifiedName: String): String {
     val parts = qualifiedName.split('.')
     val owner = parts.dropLast(1)
@@ -28,7 +28,11 @@ internal fun jvmClassName(qualifiedName: String): String {
         HexFormat.of().parseHex(it.removePrefix("\$private")).decodeToString()
             .substringAfterLast('/').substringAfterLast('\\')
     }
-    val suffix = file?.let { "\$p" + identifierPart(it.substringBeforeLast('.').ifEmpty { it }) }.orEmpty()
+    val suffix = when {
+        file == null -> ""
+        file.endsWith(".lym") && file.length > 4 -> "\$p" + identifierPart(file.removeSuffix(".lym"))
+        else -> "\$p\$f" + identifierPart(file)
+    }
     val packages = if (file == null) owner else owner.dropLast(1)
     return (packages + parts.last()).joinToString(".", transform = ::identifierPart) + suffix
 }

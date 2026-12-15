@@ -10,9 +10,14 @@ public inductive class ProofRef: Type {
     private case slot(position: Nat): ProofRef
 }
 
-// A reference to a checked rule group resolved in the strategy's source scope.
+// The invocation supplies an ordered group of theorem identities bound at its declaration.
 public inductive class ProofRuleGroup: Type {
     private case checked(identity: Nat): ProofRuleGroup
+}
+
+// A single-use snapshot, local to the stepping plan which saved it.
+public inductive class ProofBranch: Type {
+    private case saved(identity: Nat): ProofBranch
 }
 
 public inductive class ProofTerm: Type {
@@ -25,6 +30,51 @@ public inductive class ProofTerm: Type {
     case natural(value: Nat): ProofTerm
     case text(value: String): ProofTerm
     case sort: ProofTerm
+}
+
+// Terms stay in the current proof context. The strategy receives only a step-local handle.
+public inductive class ProofTermQuery: Type {
+    case target: ProofTermQuery
+    case typeOf(term: ProofRef): ProofTermQuery
+    case functionOf(application: ProofRef): ProofTermQuery
+    case argumentOf(application: ProofRef): ProofTermQuery
+    case project(receiver: ProofRef, field: String): ProofTermQuery
+    case apply(function: ProofRef, arguments: List<ProofRef>): ProofTermQuery
+    case natural(value: Nat): ProofTermQuery
+}
+
+// Level handles belong to the same step and binder scope as the inspected term.
+public inductive class ProofLevel: Type {
+    private case slot(position: Nat): ProofLevel
+}
+
+public inductive class ProofLevelView: Type {
+    case fixed(value: Nat): ProofLevelView
+    case parameter: ProofLevelView
+    case successor(base: ProofLevel): ProofLevelView
+    case maximum(left: ProofLevel, right: ProofLevel): ProofLevelView
+    case imax(left: ProofLevel, right: ProofLevel): ProofLevelView
+}
+
+// Each inequality is decided for all assignments of the caller's level parameters.
+public inductive class ProofLevelOrder: Type {
+    case equal: ProofLevelOrder
+    case atMost: ProofLevelOrder
+    case atLeast: ProofLevelOrder
+    case incomparable: ProofLevelOrder
+}
+
+public inductive class ProofHead: Type {
+    case hidden: ProofHead
+    case other: ProofHead
+    case sort(level: ProofLevel): ProofHead
+    case declaration(displayName: String, symbol: ProofRef, levels: List<ProofLevel>, arguments: List<ProofRef>): ProofHead
+}
+
+// Opening a binder extends only the current term query, not the proof's actual goal.
+public inductive class ProofBinder: Type {
+    case pi(domain: ProofRef, variable: ProofRef, codomain: ProofRef): ProofBinder
+    case lambda(domain: ProofRef, variable: ProofRef, body: ProofRef): ProofBinder
 }
 
 public inductive class ProofLocalOrigin: Type {
@@ -74,6 +124,21 @@ public inductive class ProofApplication: Type {
         unresolvedUniverses: Nat): ProofApplication
 }
 
+// Positions in the missing requirements are one-based. No temporary binder is a ProofRef.
+public inductive class ProofDependency: Type {
+    case requires(position: Nat, prerequisite: Nat): ProofDependency
+}
+
+public inductive class ProofPreview: Type {
+    case details(application: ProofApplication, dependencies: List<ProofDependency>): ProofPreview
+}
+
+// Positions in the requested groups and their declarations are one-based.
+// The instantiated theorem reference is usable only during this step.
+public inductive class ProofRuleMatch: Type {
+    case matched(groupPosition: Nat, memberPosition: Nat, rule: ProofRef, preview: ProofPreview): ProofRuleMatch
+}
+
 public inductive class ProofAction: Type {
     case refl: ProofAction
     case assumption: ProofAction
@@ -88,14 +153,25 @@ public inductive class ProofAction: Type {
     case rewrite(reference: ProofRef): ProofAction
     case rewriteBack(reference: ProofRef): ProofAction
     case simpOnly(rules: List<ProofRef>): ProofAction
+    case simpGroups(groups: List<ProofRuleGroup>, extra: List<ProofRef>): ProofAction
     case cases(subject: ProofRef): ProofAction
     case induction(subject: ProofRef): ProofAction
+    case inductionWith(subject: ProofRef, companions: List<ProofRef>): ProofAction
     case solve(group: ProofRuleGroup): ProofAction
     case sequence(actions: List.{0}<ProofAction>): ProofAction
     case first(alternatives: List.{0}<List.{0}<ProofAction>>): ProofAction
     case onGoal(position: Nat, actions: List.{0}<ProofAction>): ProofAction
     case complete(actions: List.{0}<ProofAction>): ProofAction
     case repeat(limit: Nat, actions: List.{0}<ProofAction>): ProofAction
+}
+
+// A child which runs out of its own allowance can be retried under the parent's remaining budget.
+public inductive class ProofPlanResult: Type {
+    case succeeded: ProofPlanResult
+    case failed: ProofPlanResult
+    case generationExhausted: ProofPlanResult
+    case outputExhausted: ProofPlanResult
+    case executionExhausted: ProofPlanResult
 }
 
 public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
@@ -106,6 +182,20 @@ public inductive class ProofStep<State: Type, Plan: Type 1>: Type 1 {
     case runPlan(plan: Plan, onSuccess: State, onFailure: State): ProofStep<State, Plan>
     case matchLocals(pattern: ProofTypePattern, resume: List<ProofLocalMatch> -> ProofStep<State, Plan>): ProofStep<State, Plan>
     case preview(rule: ProofAction, resume: Option<ProofApplication> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case runPlanWithResult(plan: Plan, resume: ProofPlanResult -> State): ProofStep<State, Plan>
+    case queryTerm(query: ProofTermQuery, resume: Option<ProofRef> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case sameTerm(left: ProofRef, right: ProofRef, resume: Bool -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case sameHeadForm(left: ProofRef, right: ProofRef, resume: Bool -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case matchRules(groups: List<ProofRuleGroup>, resume: List<ProofRuleMatch> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case previewWithDependencies(rule: ProofAction, resume: Option<ProofPreview> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case save(resume: ProofBranch -> State): ProofStep<State, Plan>
+    case restore(branch: ProofBranch, next: State): ProofStep<State, Plan>
+    case openBinder(term: ProofRef, resume: Option<ProofBinder> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case closeBinder(variable: ProofRef, body: ProofRef, resume: Option<ProofRef> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case inspectHead(term: ProofRef, resume: ProofHead -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case sameDeclaration(left: ProofRef, right: ProofRef, resume: Option<Bool> -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case inspectLevel(level: ProofLevel, resume: ProofLevelView -> ProofStep<State, Plan>): ProofStep<State, Plan>
+    case compareLevels(left: ProofLevel, right: ProofLevel, resume: ProofLevelOrder -> ProofStep<State, Plan>): ProofStep<State, Plan>
 }
 
 public inductive class ProofPlan: Type 1 {

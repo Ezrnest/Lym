@@ -5,6 +5,9 @@ import lym.proof.plan.*
 
 universe u
 
+@tactic
+public fun fromGroup(rules: ProofRuleGroup): ProofPlan = ProofPlan.sequence([ProofAction.solve(rules)])
+
 private inductive class Application: Type {
     case arguments(evidence: ProofRef, argument: ProofRef): Application
 }
@@ -16,3 +19,72 @@ private fun planFor(application: Application): ProofPlan = when (application) {
 @tactic
 public fun applyTo<A: Type u>(evidence: ProofRef, argument: ProofRef): ProofPlan =
     planFor(Application.arguments(evidence, argument))
+
+private fun requireTerm(query: ProofTermQuery, message: String, next: ProofRef -> ProofStep<Unit, ProofPlan>):
+    ProofStep<Unit, ProofPlan> =
+    ProofStep.queryTerm<Unit, ProofPlan>(query, { result -> when (result) {
+        case Option.none => ProofStep.fail<Unit, ProofPlan>(message)
+        case Option.some(term) => next(term)
+    } })
+
+private fun useProof(proof: ProofRef): ProofStep<Unit, ProofPlan> =
+    requireTerm(ProofTermQuery.typeOf(proof), "missing conclusion", { conclusion ->
+        requireTerm(ProofTermQuery.target, "missing goal", { goal ->
+            ProofStep.sameTerm<Unit, ProofPlan>(conclusion, goal, { same ->
+                if (same) ProofStep.perform<Unit, ProofPlan>(ProofAction.exact(proof), unit)
+                else ProofStep.fail<Unit, ProofPlan>("the selected law proves a different conclusion")
+            })
+        })
+    })
+
+private fun instantiate(dictionary: ProofRef, field: String, value: ProofRef,
+    next: ProofRef -> ProofStep<Unit, ProofPlan>): ProofStep<Unit, ProofPlan> =
+    requireTerm(ProofTermQuery.project(dictionary, field), "no visible law on this dictionary", { law ->
+        requireTerm(ProofTermQuery.apply(law, [value]), "law does not accept this argument", next)
+    })
+
+// No algebra declarations are needed in the strategy's own scope.
+@tactic
+public fun applyLaw(carrier: ProofRef, dictionary: ProofRef, field: String, value: ProofRef): ProofPlan =
+    proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+        requireTerm(ProofTermQuery.typeOf(value), "missing argument type", { actual ->
+            ProofStep.sameTerm<Unit, ProofPlan>(actual, carrier, { same ->
+                if (same) instantiate(dictionary, field, value, useProof)
+                else ProofStep.fail<Unit, ProofPlan>("the argument belongs to a different carrier")
+            })
+        })
+    } })
+
+private fun abstractProof(variable: ProofRef, evidence: ProofRef): ProofStep<Unit, ProofPlan> =
+    ProofStep.closeBinder<Unit, ProofPlan>(variable, evidence, { result -> when (result) {
+        case Option.some(proof) => useProof(proof)
+        case Option.none => ProofStep.fail<Unit, ProofPlan>("proof has the wrong dependent conclusion")
+    } })
+
+private fun underBinder(dictionary: ProofRef, field: String, binder: ProofBinder): ProofStep<Unit, ProofPlan> =
+    when (binder) {
+        case ProofBinder.pi(domain, x, body) => requireTerm(ProofTermQuery.typeOf(x), "missing binder type", { actual ->
+            ProofStep.sameTerm<Unit, ProofPlan>(domain, actual, { typed -> if (typed)
+                instantiate(dictionary, field, x, { evidence ->
+                    requireTerm(ProofTermQuery.typeOf(evidence), "missing conclusion", { conclusion ->
+                        ProofStep.sameTerm<Unit, ProofPlan>(body, conclusion, { matches ->
+                            if (matches) abstractProof(x, evidence)
+                            else ProofStep.fail<Unit, ProofPlan>("the law does not establish this body")
+                        })
+                    })
+                })
+            else ProofStep.fail<Unit, ProofPlan>("unexpected variable type") })
+        })
+        case ProofBinder.lambda(_, _, _) => ProofStep.fail<Unit, ProofPlan>("expected a function type")
+    }
+
+@tactic
+public fun abstractLaw(dictionary: ProofRef, field: String): ProofPlan =
+    proofStepping(unit, { _: Unit -> { _: ProofGoal ->
+        requireTerm(ProofTermQuery.target, "missing goal", { goal ->
+            ProofStep.openBinder<Unit, ProofPlan>(goal, { result -> when (result) {
+                case Option.some(binder) => underBinder(dictionary, field, binder)
+                case Option.none => ProofStep.fail<Unit, ProofPlan>("expected a binder in the goal")
+            } })
+        })
+    } })

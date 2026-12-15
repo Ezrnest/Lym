@@ -1,0 +1,18 @@
+package laws
+
+import lym.core.*
+import lym.logic.*
+import lym.logic.extensionality.propExt
+
+public theorem exchange(P: Prop, Q: Prop): Or<P, Q> == Or<Q, P> by proof {
+    @exact(propExt(Or<P, Q>, Or<Q, P>, And(orComm(P, Q), orComm(Q, P))))
+}
+
+public type Message(h: Or<True, False> == Or<False, True>) = Nat
+
+public inductive class Ticket: Type {
+    case standard: Ticket
+    case custom(data: Message(exchange(True, False))): Ticket
+}
+
+public theorem unused(x: Nat): x == x by proof { @exact(refl) }

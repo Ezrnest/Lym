@@ -187,7 +187,7 @@ internal fun lowerJvmProgram(
                         }
                         JvmEffectCase(case.constructor, case.target, physical.selector, bindings)
                     }
-                    JvmEffectTerminator.Match(layout, value(terminator.subject), cases, terminator.join)
+                    JvmEffectTerminator.Match(layout, value(terminator.subject), cases, terminator.join, terminator.excluded)
                 }
                 is MirEffectTerminator.Jump -> JvmEffectTerminator.Jump(edge(terminator.edge))
                 is MirEffectTerminator.Loop -> JvmEffectTerminator.Loop(edge(terminator.enter), terminator.exit)

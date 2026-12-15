@@ -56,12 +56,38 @@ import lymc.sir.SirValue
 
 open class LogicDiagnostic(val span: SourceSpan, message: String) : IllegalArgumentException(message)
 
+/** A logical expression whose value has no executable source in this scope. */
+internal class StaticValueRequired(span: SourceSpan, message: String) : LogicDiagnostic(span, message)
+
 /** A visible default program and the proposition arguments it accepts in callable order. */
 data class DefaultDecisionCandidate(val program: LName, val parameterPositions: List<Int>)
 
 data class LexicalBindingRead(
     val binding: LogicNameBinding, val implicitParameters: Int, val primaryConstructor: Boolean,
+    val primaryShape: DeclarationShape.Function?,
 )
+
+/** Reads made while checking one declaration, including trials that did not win. A projection
+ * selected from a receiver and an ordered parent search have different invalidation rules. */
+interface DeclarationReads {
+    fun lookup(query: BindingQuery, choices: List<LName>)
+    fun family(name: LName)
+    fun visibility(name: LName)
+    fun projection(name: LName)
+    fun parents(family: LName)
+    fun unsupported()
+}
+
+/** A proof can require a declaration by identity without ever resolving its source spelling. */
+internal class LexicalVisibility(
+    private val names: Set<LName> = emptySet(), private val onRead: ((LName) -> Unit)? = null,
+) {
+    operator fun contains(name: LName?): Boolean {
+        if (name == null) return false
+        onRead?.invoke(name)
+        return name in names
+    }
+}
 
 fun parseLogic(source: SourceFile, allowNativeBindings: Boolean = false): Program {
     val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
@@ -86,6 +112,7 @@ sealed interface DeclarationCandidate {
         val callSignature: CallableSignature? = null,
     ) : DeclarationCandidate
     data class Theorem(val declaration: UncheckedDeclaration, override val exported: Boolean) : DeclarationCandidate
+    data class RuleGroup(val name: LName, val members: List<LName>, override val exported: Boolean) : DeclarationCandidate
     data class Quotient(val declaration: UncheckedDeclaration, override val exported: Boolean) : DeclarationCandidate
     data class Inductive(
         val inductive: UncheckedInductive,
@@ -201,8 +228,11 @@ class SourceElaborator(
     private val bundledPrelude: Boolean = false,
     packageNames: Map<String, List<LogicNameBinding>> = emptyMap(),
     private val pendingEffectTargets: Set<LName> = emptySet(),
-    declarationSymbols: List<List<LogicSymbol>> = logicSymbolsByDeclaration(listOf(program)).getValue(program),
+    declarationSymbols: List<List<LogicSymbol>> = standaloneSymbols(program, importedNames, packageNames),
     private val tacticLimits: TacticLimits = TacticLimits(),
+    private val onTactic: ((TacticTrace) -> Unit)? = null,
+    dictionaryOutputs: Map<LName, Set<Int>>? = null,
+    private val onContext: ((ContextTrace) -> Unit)? = null,
 ) {
     private val declarationSlots = program.declarations.zip(declarationSymbols).toMap()
     private val symbols = declarationSymbols.flatten()
@@ -215,17 +245,14 @@ class SourceElaborator(
         java.util.Set.copyOf(primaryConstructors)
     } else primaryConstructors + symbols.filter { it.primaryConstructor }.map { it.name }
     private val declarations = symbols.associate { it.spelling to it.name }
-    private val lexicalNames = buildMap<String, List<List<LogicNameBinding>>> {
-        val layers = listOf(importedNames,
-            bindLogicNames(program.packageName, symbols.filter { it.visibility != Visibility.PRIVATE }), packageNames,
-            bindLogicNames(program.packageName, symbols.filter { it.visibility == Visibility.PRIVATE }))
-        for (layer in layers) for ((spelling, candidates) in layer) {
-            // An entire bucket of provisional members can disappear when its families are checked.
-            val shadowed = if (candidates.isNotEmpty() && candidates.all { it.checkedFamilyMemberOf != null }) get(spelling).orEmpty()
-            else emptyList()
-            put(spelling, if (shadowed.isEmpty()) listOf(candidates) else listOf(candidates) + shadowed)
+    // A checked callable can require a dictionary whose type name was not imported by the caller.
+    private val outputs = dictionaryOutputs ?: buildMap {
+        for (symbol in symbols) (symbol.sourceShape as? DeclarationShape.Outputs)?.let { put(symbol.name, it.positions) }
+        for (bindings in importedNames.values) for (binding in bindings) {
+            (binding.sourceShape as? DeclarationShape.Outputs)?.let { put(binding.name, it.positions) }
         }
     }
+    private val lexicalNames = lexicalBindings(program, symbols, importedNames, packageNames)
     private val parameterGroups = applicationGroups(lexicalNames, generics)
     private val virtualMembers = hashSetOf<LName>()
     private val sourceBindings = buildMap {
@@ -240,6 +267,7 @@ class SourceElaborator(
     private fun visibleBindings(spelling: String) = lexicalNames[spelling]?.first().orEmpty()
 
     private val accessible = hashSetOf<LName>()
+    private val visibility = LexicalVisibility(accessible)
     private val operators = mutableMapOf<String, MutableList<LName>>()
     private val receiverNames: Map<String, List<LogicNameBinding>>
 
@@ -257,10 +285,34 @@ class SourceElaborator(
         receiverNames = receivers.mapValues { it.value.toList() }
     }
 
-    /** The ordered lexical bucket used to resolve a direct spelling in this file. */
-    fun lexicalBindings(spelling: String): List<LexicalBindingRead> = visibleBindings(spelling).map {
-        LexicalBindingRead(it, generics[it.name] ?: 0, it.name in primary)
+    /** Reissue a source lookup against this file's current imports and checked callable slots. */
+    fun bindings(
+        query: BindingQuery, environment: LymEnvironment, callable: (LName) -> CallableSignature?,
+    ): List<LexicalBindingRead> {
+        val selected = when (query) {
+            is BindingQuery.Direct -> visibleBindings(query.spelling)
+            is BindingQuery.Operator -> operators[query.spelling].orEmpty().map(sourceBindings::getValue)
+            is BindingQuery.Receiver -> query.candidates(receiverNames, environment, callable)
+        }
+        return selected.map { binding ->
+            val usesPrimary = binding.name in primary
+            // Box(f) resolves the family and obtains the field groups without
+            // doing a separate source lookup for the spelling Box.intro.
+            val constructor = if (usesPrimary) environment.lookupInductive(binding.name)?.constructors?.singleOrNull() else null
+            val shape = constructor?.let { sourceBindings[it.name]?.sourceShape as? DeclarationShape.Function }
+            LexicalBindingRead(binding, implicitParameterCount(binding.name), usesPrimary, shape)
+        }
     }
+
+    fun implicitParameterCount(name: LName): Int = generics[name] ?: 0
+
+    fun dictionaryOutputs(name: LName): Set<Int> = outputs[name].orEmpty()
+
+    fun visibleParents(record: LRecordClass): List<LName> = record.projectionNames.filter { name ->
+        name in accessible && sourceBindings[name]?.sourceShape == DeclarationShape.Parent
+    }
+
+    fun lexicallyVisible(name: LName): Boolean = name in accessible
 
     /** Resolve source spellings and exact tool queries against the same installed lexical view. */
     fun checkedLexicalNames(spelling: String, hasFamilyMember: (LName, LName) -> Boolean): List<LName> {
@@ -382,7 +434,7 @@ class SourceElaborator(
         }
 
         fun newTerms(observations: EffectBodyPass): LogicTerms = LogicTerms(
-            kernel.typeQueries(), program.universeParameters, lexicalNames, receiverNames, operators, accessible, generics, primary,
+            kernel.typeQueries(), program.universeParameters, lexicalNames, receiverNames, operators, visibility, generics, primary,
             observations.lookup, observations.goal,
             checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass, defaultDecisions,
             pureNominalMember = pureNominalMember, nominalStableField = nominalStableField, nominalUpcast = nominalUpcast,
@@ -392,9 +444,10 @@ class SourceElaborator(
             nominalField = nominalField, nominalObservation = nominalObservation, guardProjection = guardProjection,
             nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-            virtualMembers = virtualMembers,
+            virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents,
             exceptionClass = exceptionClass,
-            exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
+            exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,
+            onContext = observations.context,
         )
         fun <T> checkMember(declaration: FunDecl, check: () -> T): T = try {
             check()
@@ -404,7 +457,7 @@ class SourceElaborator(
 
         val members = declarations.map { declaration ->
             checkMember(declaration) {
-                val terms = newTerms(EffectBodyPass(onLookup, onGoal, tryCertifiedResult = false))
+                val terms = newTerms(EffectBodyPass(onLookup, onGoal, onTactic, onContext))
                 val parameters = terms.bind(LogicScope(), declaration.typeParams, declaration.params)
                 prepareEffectSource(declaration, qualified(declaration), terms, parameters,
                     terms.typeTerm(declaration.returnType, parameters), kernel, exceptionClass, nominalField) { clause, prefix ->
@@ -426,7 +479,9 @@ class SourceElaborator(
     private class EffectBodyPass(
         val lookup: (String, SourceSpan, List<LName>) -> Unit,
         val goal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
-        val tryCertifiedResult: Boolean,
+        val tactic: ((TacticTrace) -> Unit)?,
+        val context: ((ContextTrace) -> Unit)?,
+        val tryCertifiedResult: Boolean = false,
     )
 
     private fun elaborateEffectBodies(
@@ -441,6 +496,8 @@ class SourceElaborator(
             val observations = EffectBodyPass(
                 { spelling, span, options -> events += { onLookup(spelling, span, options) } },
                 onGoal?.let { observe -> { span, bindings, goal -> events += { observe(span, bindings, goal) } } },
+                onTactic?.let { observe -> { trace -> events += { observe(trace) } } },
+                onContext?.let { observe -> { trace -> events += { observe(trace) } } },
                 certify,
             )
             return try {
@@ -503,24 +560,28 @@ class SourceElaborator(
         linkedEntry: (LName, LymKernel) -> LName? = { _, _ -> null },
         nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
         tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
+        ruleGroup: (LName) -> List<LName>? = { null },
         canUseEliminator: (LName) -> Boolean = { true },
+        reads: DeclarationReads? = null,
     ): DeclarationCandidate {
+        val names = if (reads == null) visibility else LexicalVisibility(accessible, reads::visibility)
         fun termElaborator(
             queries: CoreTypeQueries,
             provisional: Map<LName, LymTerm.Const> = emptyMap(),
-            lookup: (String, SourceSpan, List<LName>) -> Unit = onLookup,
-            goal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)? = onGoal,
+            observations: EffectBodyPass = EffectBodyPass(onLookup, onGoal, onTactic, onContext),
         ) =
-            LogicTerms(queries, program.universeParameters, lexicalNames, receiverNames, operators, accessible, generics,
-                primary, lookup, goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass, defaultDecisions, provisional,
+            LogicTerms(queries, program.universeParameters, lexicalNames, receiverNames, operators, names, generics,
+                primary, observations.lookup, observations.goal, checkedCallable, checkedAccessor, ghostParametersOf, isNominalClass,
+                defaultDecisions, provisional,
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, nominalObservation = nominalObservation, guardProjection = guardProjection,
                 nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-                virtualMembers = virtualMembers,
+                virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, reads = reads,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
-                tacticImplementation = tacticImplementation, canUseEliminator = canUseEliminator)
+                onTactic = observations.tactic, onContext = observations.context,
+                tacticImplementation = tacticImplementation, ruleGroup = ruleGroup, canUseEliminator = canUseEliminator)
         val terms = termElaborator(kernel.typeQueries())
         val root = LogicScope()
         val exported = declaration.sourceVisibility() == Visibility.PUBLIC
@@ -579,6 +640,10 @@ class SourceElaborator(
         }
         try {
             return when (declaration) {
+                is RuleGroupDecl -> {
+                    val name = qualified(declaration.name)
+                    DeclarationCandidate.RuleGroup(name, terms.ruleGroupMembers(name, declaration), exported)
+                }
                 is ProofDecl -> {
                     val scope = terms.bind(root, declaration.typeParams, declaration.params)
                     val goal = terms.proposition(declaration.proposition, scope)
@@ -741,10 +806,16 @@ class SourceElaborator(
                 is TopValDecl -> {
                     val declared = declaration.type?.let { terms.typeTerm(it, root) }
                     terms.grouping.expect(declaration.value, terms.grouping.type(declaration.type))
-                    val value = terms.expr(declaration.value, root, declared)
+                    val runtime = terms.valueInitializer(declaration.value, root, declared)
+                    val value = runtime?.term ?: terms.expr(declaration.value, root, declared)
                     val type = declared ?: kernel.infer(root.context, value)
-                    DeclarationCandidate.Definition(candidate(declaration.name, root, type, value), exported,
-                        exportEquation = declaration.transparent)
+                    if (runtime != null && !kernel.isTypeBinding(root.context, type) && !terms.isProofType(root, type)) {
+                        programValueCandidate(qualified(declaration.name), type, runtime, terms, declaration.span,
+                            exported, declaration.transparent)
+                    } else {
+                        DeclarationCandidate.Definition(candidate(declaration.name, root, type, value), exported,
+                            exportEquation = declaration.transparent)
+                    }
                 }
                 is FunDecl -> {
                     if (!bundledPrelude) declaration.intrinsic?.let {
@@ -807,12 +878,12 @@ class SourceElaborator(
                             mapOf(workerName to prepared.signature)
                         } else emptyMap()
                         return elaborateEffectBodies(listOf(prepared)) { member, carrier, observations ->
-                            val bodyTerms = termElaborator(kernel.typeQueries(), lookup = observations.lookup, goal = observations.goal)
+                            val bodyTerms = termElaborator(kernel.typeQueries(), observations = observations)
                             elaborateEffectBody(member, bodyTerms, kernel, nominalField, nominalAllocation, nominalArraySlot,
                                 runtimeFailure, exceptionClass, exceptionView, exceptionUpcast, exceptionLineage,
                                 pendingEffectTargets, effectCall, nominalConstructorCall, peers, carrier, indexedObject, indexedOperation,
                                 literalTerms = if (nominalWorker == null) {
-                                    { termElaborator(kernel.typeQueries(), lookup = observations.lookup, goal = observations.goal) }
+                                    { termElaborator(kernel.typeQueries(), observations = observations) }
                                 } else null,
                                 tryCertifiedResult = observations.tryCertifiedResult && workerName == qualified(declaration) &&
                                     workerName !in virtualMembers)
@@ -913,9 +984,10 @@ internal data class LogicScope(
     private val evaluationObservations: PersistentMap<Int, EffectEvaluationObservation> = persistentHashMapOf(),
     private val hiddenBindings: Set<Int> = emptySet(),
     private val anonymousProofBindings: Set<Int> = emptySet(),
-    private val facts: PersistentList<LocalFact> = persistentListOf(),
+    private val facts: PersistentList<FactGroup> = persistentListOf(),
     private val contextBindings: PersistentMap<Int, Int> = persistentMapOf(),
     private val contextDepth: Int = 0,
+    val instanceRules: List<ScopedInstanceRule> = emptyList(),
     private val scopedCoercions: Map<CoercionRole, List<LName>> = emptyMap(),
     private val boundMethods: PersistentMap<Int, LocalBoundEffectMethod> = persistentHashMapOf(),
     private val ghostBindings: PersistentSet<Int> = persistentHashSetOf(),
@@ -943,7 +1015,21 @@ internal data class LogicScope(
         val ghostVariable: GhostVariable? = null,
         val deferred: SourceSpan? = null,
     )
-    internal data class LocalFact(val proof: LymTerm, val depth: Int, val constructorEquation: Boolean)
+    internal sealed interface FactGroup {
+        val depth: Int
+        val proofs: List<LymTerm>
+        data class Given(val proof: LymTerm, override val depth: Int, val constructorEquation: Boolean) : FactGroup {
+            override val proofs = listOf(proof)
+        }
+        class Derived(override val depth: Int, derive: () -> List<LymTerm>) : FactGroup {
+            override val proofs by lazy(LazyThreadSafetyMode.NONE, derive)
+        }
+
+        fun rebase(newDepth: Int, transform: (LymTerm) -> LymTerm?): FactGroup? = when (this) {
+            is Given -> transform(proof)?.let { copy(proof = it, depth = newDepth) }
+            is Derived -> Derived(newDepth) { proofs.mapNotNull(transform) }
+        }
+    }
     internal data class ProofInductionOrigin(val constructor: LName, val fieldOffset: Int, val fieldPosition: Int)
 
     fun entryField(receiver: LymTerm, field: NominalFieldName): LymTerm? =
@@ -996,6 +1082,11 @@ internal data class LogicScope(
     fun contextDepthOf(position: Int): Int? = contextBindings[position]
 
     fun hasContextBindings(): Boolean = contextBindings.isNotEmpty() || contextDepth > 0
+
+    fun activateInstance(rule: InstanceRule): LogicScope {
+        if (instanceRules.any { it.depth == contextDepth && it.rule.name == rule.name }) return this
+        return copy(instanceRules = instanceRules + ScopedInstanceRule(rule, contextDepth))
+    }
 
     fun activatedCoercions(role: CoercionRole): List<LName> = scopedCoercions[role].orEmpty()
 
@@ -1060,7 +1151,9 @@ internal data class LogicScope(
     }
 
     fun newGhostFacts(previous: LogicScope): List<LymTerm> =
-        facts.drop(previous.facts.size).map { it.proof.weaken(bindings.size - it.depth) }
+        facts.drop(previous.facts.size).flatMap { group ->
+            group.proofs.map { it.weaken(bindings.size - group.depth) }
+        }
 
     /** An alias may present a grouped type without introducing a new runtime slot. */
     fun withLocalGroups(name: String, slot: Int, groups: ApplicationGroups?): LogicScope {
@@ -1082,7 +1175,7 @@ internal data class LogicScope(
 
     fun aliasGroups(name: String): ApplicationGroups? = visibleAlias(name)?.parameterGroups
 
-    fun withLambdaInput(name: String, groups: ApplicationGroups?): LogicScope =
+    fun withGroupBinding(name: String, groups: ApplicationGroups?): LogicScope =
         copy(aliases = aliases.put(name, ScopedValue(null, bindings.size, bindings.size, match = null, parameterGroups = groups)))
 
     fun withEffectGroup(name: String, prefix: EffectGroupPrefix): LogicScope =
@@ -1166,10 +1259,15 @@ internal data class LogicScope(
     }
 
     fun withFact(proof: LymTerm, constructorEquation: Boolean = false) =
-        copy(facts = facts.add(LocalFact(proof, bindings.size, constructorEquation)))
+        copy(facts = facts.add(FactGroup.Given(proof, bindings.size, constructorEquation)))
 
-    fun constructorEquations(): Sequence<LymTerm> = facts.asReversed().asSequence().filter { it.constructorEquation }
-        .map { it.proof.weaken(bindings.size - it.depth) }
+    /** Derived evidence is scoped to the original branch. Do not compare unrelated
+     * conditions unless the branch actually asks for its consequences. */
+    fun withDerivedFacts(derive: () -> List<LymTerm>) =
+        copy(facts = facts.add(FactGroup.Derived(bindings.size, derive)))
+
+    fun constructorEquations(): Sequence<LymTerm> = facts.asReversed().asSequence()
+        .filterIsInstance<FactGroup.Given>().filter { it.constructorEquation }.map { it.proof.weaken(bindings.size - it.depth) }
 
     fun withEvaluationObservation(position: Int, observation: EffectEvaluationObservation) =
         copy(evaluationObservations = evaluationObservations.put(position, observation))
@@ -1188,6 +1286,7 @@ internal data class LogicScope(
         heapFacts = outer.heapFacts,
         contextBindings = outer.contextBindings,
         contextDepth = outer.contextDepth,
+        instanceRules = outer.instanceRules,
         scopedCoercions = outer.scopedCoercions,
         unavailableProofNames = outer.unavailableProofNames,
     )
@@ -1236,7 +1335,7 @@ internal data class LogicScope(
             if (lost) unavailable.putIfAbsent(name, span)
         }
         val capturedFacts = captured.facts.mapNotNull { fact ->
-            fact.proof.inSharedScope(fact.depth)?.let { fact.copy(proof = it, depth = minOf(fact.depth, shared)) }
+            if (fact.depth <= shared) fact else fact.rebase(shared) { it.inSharedScope(fact.depth) }
         }
         val suppressedNames = hiddenNames + unavailable.keys
         val suppressedBindings = proofBindingPositions().filter {
@@ -1251,13 +1350,17 @@ internal data class LogicScope(
             heapFacts = (capturedHeapFacts - suppressedNames).toPersistentMap(),
             contextBindings = captured.contextBindings.filterKeys { it < shared }.toPersistentMap(),
             contextDepth = captured.contextDepth,
+            instanceRules = captured.instanceRules,
             scopedCoercions = captured.scopedCoercions,
             unavailableProofNames = unavailable,
         )
     }
 
-    fun localFacts(): Sequence<LymTerm> =
-        facts.asReversed().asSequence().map { it.proof.weaken(bindings.size - it.depth) }
+    fun localFacts(): Sequence<LymTerm> = sequence {
+        for (fact in facts.asReversed()) {
+            for (proof in fact.proofs.asReversed()) yield(proof.weaken(bindings.size - fact.depth))
+        }
+    }
 
     fun localEvidence(includeGhostValues: () -> Boolean = { false }): Sequence<LymTerm> = sequence {
         yieldAll(localFacts())
@@ -1292,9 +1395,11 @@ internal data class LogicScope(
         return copy(facts = facts.map { fact ->
             // The motive generalizes a whole evaluated local, including its initializer.
             // Replacing only the slot in its let would leave the old value in the proof.
-            val proof = fact.proof.weaken(outerDepth - fact.depth)
-            val abstracted = abstractProgramLocals(proof, outerDepth, replacements.keys)
-            fact.copy(proof = abstracted.instantiateArguments(arguments), depth = bindings.size)
+            checkNotNull(fact.rebase(bindings.size) { proof ->
+                val lifted = proof.weaken(outerDepth - fact.depth)
+                val abstracted = abstractProgramLocals(lifted, outerDepth, replacements.keys)
+                abstracted.instantiateArguments(arguments)
+            })
         }.toPersistentList())
     }
 
@@ -1303,9 +1408,12 @@ internal data class LogicScope(
     fun hideBindings(positions: List<Int>) = if (positions.isEmpty()) this else copy(hiddenBindings = hiddenBindings + positions)
 
     fun usesBinding(position: Int, target: LymTerm?): Boolean {
-        if (recursion != null || target?.usesOuterBinder(bindings.lastIndex - position) == true) return true
+        // Recursive calls use the checked field-to-hypothesis mapping. The presence
+        // of a recursion scope does not turn its unnamed hypotheses into data.
+        if (recursion != null && inductionOrigin(position) == null) return true
+        if (target?.usesOuterBinder(bindings.lastIndex - position) == true) return true
         if (aliases.values.any { it.depth > position && it.term?.usesOuterBinder(it.depth - 1 - position) != false }) return true
-        if (facts.any { it.depth > position && it.proof.usesOuterBinder(it.depth - 1 - position) }) return true
+        if (facts.any { fact -> fact.depth > position && fact.proofs.any { it.usesOuterBinder(fact.depth - 1 - position) } }) return true
         return (position + 1 until bindings.size).any { bindings[it].type.usesOuterBinder(it - 1 - position) }
     }
 
@@ -1321,7 +1429,7 @@ internal data class LogicScope(
             throw LogicDiagnostic(span, "ghost heap binding '$name' cannot be used as a runtime value")
         }
         return lookupLocal(name) {
-            throw LogicDiagnostic(span, "ghost binding '$name' cannot be used as a runtime value")
+            throw StaticValueRequired(span, "ghost binding '$name' cannot be used as a runtime value")
         }
     }
 

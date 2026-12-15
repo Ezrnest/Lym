@@ -1,0 +1,73 @@
+package client
+
+import lym.core.*
+import paths.*
+import companions.paired
+import companions.commonGoal
+import companions.selectCases
+
+public theorem fromLeft<n: Nat>(
+    L: (i: Nat, Left<i>) -> Prop, R: (b: Bool, Right<b>) -> Prop,
+    zero: L(Nat.Zero, Left.zero),
+    next: (flag: Bool, tail: Right<flag>, R(flag, tail)) -> L(Nat.Succ(Nat.Zero), Left.next<flag>(tail)),
+    back: (k: Nat, tail: Left<k>, L(k, tail)) -> R(true, Right.back<k>(tail)),
+    start: Left<n>): L(n, start) by proof {
+    @paired(start, R, next, back)
+}
+
+public theorem fromRight<marked: Bool>(
+    L: (i: Nat, Left<i>) -> Prop, R: (b: Bool, Right<b>) -> Prop,
+    zero: L(Nat.Zero, Left.zero),
+    next: (flag: Bool, tail: Right<flag>, R(flag, tail)) -> L(Nat.Succ(Nat.Zero), Left.next<flag>(tail)),
+    back: (k: Nat, tail: Left<k>, L(k, tail)) -> R(true, Right.back<k>(tail)),
+    start: Right<marked>): R(marked, start) by proof {
+    @paired(start, L, next, back)
+}
+
+public theorem atZero(value: Left<Nat.Zero>, P: Prop, ok: P): P by proof {
+    @induct(value) {
+        case Left.zero => @exact(ok)
+        case Right.back(k, tail) with ih => @exact(ok)
+    }
+}
+
+// The companion sees only the implication for recursive calls back to the selected index.
+public theorem atOne(
+    L: (i: Nat, Left<i>) -> Prop, R: (b: Bool, Right<b>) -> Prop,
+    next: (flag: Bool, tail: Right<flag>, R(flag, tail)) -> L(1, Left.next<flag>(tail)),
+    back: (k: Nat, tail: Left<k>, Eq<Nat, k, 1> -> L(k, tail)) -> R(true, Right.back<k>(tail)),
+    start: Left<1>): L(1, start) by proof {
+    @induct(start) {
+        case Left.next(flag, tail) with ih: R(flag, tail) => @exact(next(flag, tail, ih))
+        case Right.back(k, tail) with ih => @exact(back(k, tail, ih))
+    }
+}
+
+public theorem zeroByPlan(value: Left<0>, P: Prop, ok: P): P by proof { @commonGoal(value) }
+
+public theorem unmarkedByPlan(value: Right<false>, P: Prop, ok: P): P by proof { @commonGoal(value) }
+
+// Neither test asks for induction on the other family.
+public fun atEnd<n: Nat>(x: Left<n>): Bool #transparent = when (x) {
+    case Left.zero => true
+    case Left.next(_, _) => false
+}
+
+public fun returnsToEnd<flag: Bool>(x: Right<flag>): Bool #transparent = when (x) {
+    case Right.back(k, Left.zero()) => true
+    case Right.back(k, Left.next(_, _)) => false
+}
+
+public theorem reversed<k: Nat>(x: Left<k>): returnsToEnd<true>(Right.back<k>(x)) == atEnd<k>(x) by proof {
+    @selectCases(x)
+}
+
+public theorem onlyZero(x: Left<0>): x == Left.zero by proof {
+    when (x) { case Left.zero => @exact(refl) }
+}
+
+public theorem noReturn(x: Right<false>): False by proof {
+    when (x) {}
+}
+
+public theorem onlyZeroByPlan(x: Left<0>): x == Left.zero by proof { @selectCases(x) }

@@ -153,6 +153,8 @@ v0.1.0 的统一安装链接收没有类型形参或成员体的普通类。主�
 
 对有 `Nat` 度量的登记组，`measuredGroupCompletion` 在实际选中的句柄及输入上使用较小秩的完成定理。调用方从该次调用接回真实后堆和登记表增长证据。在普通源码样例中，两成员分别接受三个和四个参数，更新同一对象，返回依赖实参的向量。交换两个字段位置、调用前提为假、回边未下降或返回索引错误，各自在相应检查处失败。普通有状态单成员也能使用这条规则。对 `Nat` 的直接模式匹配可由前端取得结构度量，递归调用仍须建立严格下降；显式 `#decreases` 也在同一调用点检查。当前登记组的自动生成覆盖 `#nothrow`、静态 `#requires` 和自然数度量。递归成员的显式读写范围、`#noescape` 和动态前提需要另外的成员证明。[递归组完成规则](../../prelude/lym/program/semantics/MeasuredGroup.lymx)
 
+对单个已选工作体，[完成定理](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx)和[访问定理](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx)都能在任意给定的下降关系上归纳。`linkedWellFoundedWorkerCompletion` 从入口的可达性见证出发，每次调用都在到达的登记表中重新取得已选实现。子调用用自己的准备证据取得出口及后堆。`linkedWellFoundedWorkerAccess` 另证所有有限前缀的访问范围。两个定理的自然数版本都用严格小于关系和 `natAccessibility` 实例化。库定理的适用范围与[源码子句支持范围](../language-reference/08-effects-purity-termination.md#良基关系)分别记录。
+
 ## 阶段 A 的三个核心原型
 
 这三个原型用 Lym 源码表达计算、执行推导及证书的规格。现行工具链的定向验收入口见 [D4 验收对照](../../examples/README.md)。

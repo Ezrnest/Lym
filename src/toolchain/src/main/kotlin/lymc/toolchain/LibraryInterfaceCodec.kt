@@ -2,6 +2,7 @@ package lymc.toolchain
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import lymc.artifact.ArtifactIdentity
 import lymc.artifact.BoundedBytes
 import lymc.artifact.CoreInterfaceCodec
 import lymc.artifact.CoreTermCodec
@@ -33,6 +34,8 @@ import lymc.sir.RecordFieldBinding
 /** Source interface metadata and separately encoded compile-time Core support. */
 internal object LibraryInterfaceCodec {
     private const val tacticImplementationVersion = 1
+    private const val ruleGroupVersion = 2
+    private const val workerVersion = 3
 
     fun encode(surface: PublishedModuleInterface, includeTactics: Boolean = true): ByteArray {
         val implementations = if (includeTactics) surface.tacticImplementations else emptyMap()
@@ -137,20 +140,34 @@ internal object LibraryInterfaceCodec {
                 name(theorem)
             }
             val admitted = surface.effects.filter { it.callbackFieldAdmissions.isNotEmpty() }.sortedBy { it.name }
-            if (admitted.isNotEmpty() || implementations.isNotEmpty()) values(admitted) { effect ->
+            val hasWorkers = surface.workerIdentities.isNotEmpty()
+            val hasGroups = surface.ruleGroups.isNotEmpty() || hasWorkers
+            if (admitted.isNotEmpty() || implementations.isNotEmpty() || hasGroups) values(admitted) { effect ->
                 name(effect.name)
                 values(effect.callbackFieldAdmissions) { field ->
                     writeInt(field.parameter)
                     nominalField(field.field)
                 }
             }
-            if (implementations.isNotEmpty()) {
-                writeInt(tacticImplementationVersion)
+            if (implementations.isNotEmpty() || hasGroups) {
+                writeInt(when {
+                    hasWorkers -> workerVersion
+                    hasGroups -> ruleGroupVersion
+                    else -> tacticImplementationVersion
+                })
                 values(implementations.toSortedMap().entries) { (entry, implementation) ->
                     name(entry)
                     val bytes = CoreInterfaceCodec().encode(implementation)
                     writeInt(bytes.size)
                     write(bytes)
+                }
+                if (hasGroups) values(surface.ruleGroups.toSortedMap().entries) { (group, members) ->
+                    name(group)
+                    values(members, ::name)
+                }
+                if (hasWorkers) values(surface.workerIdentities.toSortedMap().entries) { (worker, identity) ->
+                    name(worker)
+                    writeString(identity)
                 }
             }
         }
@@ -242,15 +259,33 @@ internal object LibraryInterfaceCodec {
             })
             format(effects.mapTo(hashSetOf()) { it.name }.containsAll(callbackFields.keys) &&
                 callbackFields.values.all { it.isNotEmpty() && it.toSet().size == it.size }, "invalid public callback field admissions")
-            val tacticImplementations = if (available() == 0) emptyMap() else {
-                format(readInt() == tacticImplementationVersion, "unsupported source tactic implementation format")
+            val extension = if (available() == 0) null else readInt()
+            val tacticImplementations = if (extension == null) emptyMap() else {
+                format(extension in tacticImplementationVersion..workerVersion, "unsupported interface extension")
                 unique(values {
                     val entry = name()
                     val implementation = CoreInterfaceCodec().decode(readNBytes(readCount(available())))
                     format(implementation.isNotEmpty(), "empty implementation for source tactic '$entry'")
                     entry to implementation
-                }).also { format(it.isNotEmpty(), "empty source tactic implementation section") }
+                }).also { format(extension != tacticImplementationVersion || it.isNotEmpty(), "empty source tactic implementation section") }
             }
+            val groups = if (extension == null || extension < ruleGroupVersion) emptyMap() else {
+                unique(values { name() to values(::name) }).also {
+                    format(extension != ruleGroupVersion || it.isNotEmpty(), "empty rule group section")
+                }
+            }
+            val workers = if (extension != workerVersion) emptyMap() else {
+                unique(values { name() to ArtifactIdentity.parse(readRequiredString()).hex })
+                    .also { format(it.isNotEmpty(), "empty worker identity section") }
+            }
+            val linked = core.mapNotNullTo(hashSetOf()) { entry -> when (entry) {
+                is CoreInterfaceEntry.Definition -> entry.declaration.name
+                is CoreInterfaceEntry.Signature -> entry.name.takeUnless { entry.theorem }
+                else -> null
+            } }
+            format(workers.keys == effects.mapNotNullTo(hashSetOf()) {
+                it.name.takeIf { name -> name.child("\$linkedEntry") in linked }
+            }, "invalid linked worker identities; republish with this toolchain")
             // The public source table already carries each constructor's authored generic prefix.
             val constructorParameters = buildMap {
                 for (entry in core.filterIsInstance<CoreInterfaceEntry.Inductives>()) for (family in entry.block.inductives) {
@@ -266,7 +301,7 @@ internal object LibraryInterfaceCodec {
                 callbackFields[effect.name]?.let { effect.copy(callbackFieldAdmissions = it) } ?: effect
             }
             PublishedModuleInterface(core, admittedEffects, signatures, accessors, ghosts, nominalClasses, pureNominalOwners,
-                purePostconditions, constructorParameters, tacticImplementations)
+                purePostconditions, constructorParameters, tacticImplementations, groups, workers)
         }
     }
 

@@ -15,7 +15,7 @@ public ghost fun pureSpec<A: Type h,B: A -> Type h>(key: Unit): CodeSpec.{h} #tr
 private ghost fun pureImage<A: Type h,B: A -> Type h>(owner: String,callee: (x: A) -> B(x),key: Unit):
     PublishedCode.{h}<Unit,Unit> #transparent =
     PublishedCode.{h}<Unit,Unit>(owner,0,pureSpec<A,B>(key),
-        { env,x -> Computation.done.{h}<Unit,Unit,B(x)>(callee(x)) })
+        { env -> { x -> Computation.done.{h}<Unit,Unit,B(x)>(callee(x)) } })
 
 private ghost fun emptyPureRegistry<A: Type h,B: A -> Type h>(): Registry<Unit,Unit,pureSpec<A,B>> #transparent =
     Registry<Unit,Unit,pureSpec<A,B>>([])
@@ -52,8 +52,8 @@ public ghost fun pureCallContract<sig: Signature.{h}>(c: ValueContract<sig>):
     CallContract.{h,0}<Unit,Unit,Unit,sig.Arg,sig.Ret> #transparent =
     CallContract.{h,0}<Unit,Unit,Unit,sig.Arg,sig.Ret>(
         { x,_ -> c.accepts(x) },
-        { x,_,cursor -> requestPermitted.{h,0}<Unit,Unit,Unit,sig.Ret(x)>({ _,_,_ -> False },cursor) },
-        { x,_,out,_ -> valueExit<Unit,sig.Ret(x)>({ y -> c.guarantees(x,y) },{ _ -> False },out) },
+        { x,_ -> { cursor -> requestPermitted.{h,0}<Unit,Unit,Unit,sig.Ret(x)>({ _,_,_ -> False },cursor) } },
+        { x,_ -> { out -> { _ -> valueExit<Unit,sig.Ret(x)>({ y -> c.guarantees(x,y) },{ _ -> False },out) } } },
         { _,_ -> True })
 
 public theorem pureCallSatisfies<sig: Signature.{h}>(

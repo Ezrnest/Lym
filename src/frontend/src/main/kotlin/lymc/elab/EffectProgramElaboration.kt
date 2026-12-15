@@ -20,6 +20,7 @@ import lymc.core.LymTerm
 import lymc.core.UncheckedDeclaration
 import lymc.core.abstractOccurrences
 import lymc.core.bound
+import lymc.core.dataUniverse
 import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
 import lymc.core.leq
@@ -35,9 +36,6 @@ import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.core.withoutUnusedLets
-import lymc.elab.proof.Equality
-import lymc.elab.proof.RewriteDirection
-import lymc.elab.proof.rewriteEqualityGoal
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.AssignStmt
 import lymc.frontend.ast.BreakStmt
@@ -85,6 +83,7 @@ import lymc.sir.EffectCleanupOperands
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.EffectIterationResult
 import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectMeasure
 import lymc.sir.EffectLoopBack
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.EffectValueRefinement
@@ -538,7 +537,7 @@ private class EnteredCall(
 private data class WrittenEffectCall(
     val invocation: EffectInvocation, val error: LymTerm.Const?, val parameters: List<LymTerm>,
     val operands: List<PureValue?>, val receiver: PureValue?, val expected: LymTerm?,
-    val inputGroups: FunctionGrouping.Inputs?,
+    val inputGroups: FunctionGrouping.Inputs?, val lookups: Map<Int, ContextLookup>,
 )
 
 private data class EffectCallContexts(
@@ -757,9 +756,35 @@ internal fun prepareEffectSource(
     }
     val workerArguments = if (checkAtEntry) telescope(emptyList()) else authored
     val workerScope = if (checkAtEntry) parameters else contractParameters
-    val measure = declaration.decreases?.takeIf { declaration.requiresTermination }?.let {
-        val nat = LymTerm.Const(CorePrelude.NAT)
-        terms.expr(it.expr, workerScope, nat).also { term -> kernel.checkTerm(workerScope.context, term, nat) }
+    val measure = when {
+        !declaration.hasDecreaseClause -> null
+        !declaration.requiresTermination -> throw LogicDiagnostic(declaration.span, "an effect #decreases needs #terminating")
+        declaration.wellFoundedDecrease != null -> {
+            val clause = declaration.wellFoundedDecrease
+            if (virtual || typeParameters.isNotEmpty() || declaration.extensionMemberName != null || declaration.mutualGroup != null) {
+                throw LogicDiagnostic(clause.span, "an effect relation needs a single monomorphic top-level function")
+            }
+            val parameter = parameters.lastNamedPosition(clause.parameter)
+            if (parameter !in valueParameters.indices) {
+                throw LogicDiagnostic(clause.span, "#decreases needs the name of a value parameter")
+            }
+            val carrier = valueParameters[parameter].type.withoutInnerBinders(parameter)
+                ?: throw LogicDiagnostic(clause.span, "the decreasing parameter type must be fixed across recursive calls")
+            val universe = parameterSorts[parameter].dataUniverse()
+            if (universe == null || kernel.typeQueries().isTypeBinding(workerScope.context, carrier)) {
+                throw LogicDiagnostic(clause.span, "the decreasing parameter must have a data type")
+            }
+            val witness = recursionWitness(terms, kernel.typeQueries(), workerScope, 0, clause, carrier, universe,
+                workerScope.valueAt(parameter))
+            EffectMeasure.Relational(parameter, witness.relation, witness.tree)
+        }
+        else -> {
+            val clause = checkNotNull(declaration.decreases)
+            val nat = LymTerm.Const(CorePrelude.NAT)
+            val term = terms.expr(clause.expr, workerScope, nat)
+            kernel.checkTerm(workerScope.context, term, nat)
+            EffectMeasure.Natural(term)
+        }
     }
     return PreparedEffectSource(declaration, parameters, workerScope, EffectPeerSignature(name, workerArguments, result, measure),
         (inheritedUniverses + terms.usedUniverses()).distinct().sorted(), declaredExceptions, requirements.takeIf { checkAtEntry }.orEmpty())
@@ -801,8 +826,6 @@ internal fun elaborateEffectBody(
     }
     if ((declaration.modifiers - setOf(FunModifier.PURE, FunModifier.TERMINATING, FunModifier.EXTENSION)).isNotEmpty() ||
         declaration.params.any { it.isGhost && it.isContext || it.coercionRoles.isNotEmpty() } ||
-        declaration.wellFoundedDecrease != null ||
-        declaration.decreases != null && prepared.signature.measure == null ||
         declaration.transparent ||
         (declaration.intrinsic != null && indexedOperation == null) ||
         declaration.decisionFor != null || declaration.tacticAnnotation != null ||
@@ -1089,9 +1112,10 @@ internal fun elaborateEffectBody(
     val typePrefix = bindTypeParameters(ambient)
     val parameters = bindWorkerValues(typePrefix).let { bindGroup?.invoke(it, typePrefixDepth) ?: it }
     fun resultAt(depth: Int): LymTerm = workerResult.weaken(depth - parameters.bindings.size)
-    fun usesMeasuredParameter(position: Int): Boolean =
-        position in typePrefixDepth until parameters.bindings.size &&
-            prepared.signature.measure?.usesOuterBinder(parameters.bindings.lastIndex - position) == true
+    val descent = prepared.signature.measure?.let {
+        EffectDescent(terms, kernel.typeQueries(), it, name, peers.keys.toList(),
+            typePrefixDepth until parameters.bindings.size, parameters.bindings.size)
+    }
 
     fun elaborateRegion(
         regionBody: EffectRegionBody,
@@ -1556,9 +1580,8 @@ internal fun elaborateEffectBody(
             return inValueScope {
                 scope = scope.enterContextFrame()
                 for (entry in expression.entries) {
-                    val role = entry.coercionRole()
-                    if (role != null) {
-                        scope = terms.activateCoercion(scope, entry, role)
+                    if (entry.rule != null) {
+                        scope = terms.activateContextRule(scope, entry)
                         continue
                     }
                     val value = valueOperand(entry.value, null)
@@ -2504,7 +2527,7 @@ internal fun elaborateEffectBody(
 
         fun TelescopeInference.constrainEffectType(
             formal: LymTerm, actual: LymTerm, arity: Int, callback: EffectCallbackType.Shape? = null,
-            sort: LevelRelation = LevelRelation.AT_LEAST,
+            sort: LevelRelation = LevelRelation.AT_LEAST, source: Int = arity,
         ) {
             if (callback != null) {
                 val type = kernel.whnf(scope.context, actual.withoutUnusedLets())
@@ -2513,23 +2536,25 @@ internal fun elaborateEffectBody(
                     callback.errorType != LymTerm.Const(CorePrelude.NOTHING) && callback.errorType != supplied.errorType) return
                 // Encoded packet ranks do not constrain the universe of an authored type argument.
                 for ((index, domain) in callback.parameterTypes.withIndex()) {
-                    match(domain, supplied.parameterTypes[index], arity, depth = index)
+                    match(domain, supplied.parameterTypes[index], arity, depth = index, source = source)
                 }
                 val count = callback.parameterTypes.size
                 if (callback.requirements.size == supplied.requirements.size) {
                     for ((index, requirement) in callback.requirements.withIndex()) {
-                        match(requirement.proposition, supplied.requirements[index].proposition, arity, depth = count + index)
+                        match(requirement.proposition, supplied.requirements[index].proposition, arity,
+                            depth = count + index, source = source)
                     }
                 }
                 val arguments = (count - 1 downTo 0).map(::bound)
-                match(callback.weaken(count).resultFor(arguments), supplied.weaken(count).resultFor(arguments), arity, depth = count)
+                match(callback.weaken(count).resultFor(arguments), supplied.weaken(count).resultFor(arguments), arity,
+                    depth = count, source = source)
                 return
             }
-            if (match(formal, actual, arity, sort = sort)) return
+            if (match(formal, actual, arity, sort = sort, source = source)) return
             val withoutLets = actual.withoutUnusedLets()
-            if (withoutLets !== actual && match(formal, withoutLets, arity, sort = sort)) return
+            if (withoutLets !== actual && match(formal, withoutLets, arity, sort = sort, source = source)) return
             val reduced = kernel.whnf(scope.context, withoutLets)
-            if (reduced != withoutLets && reduced != actual) match(formal, reduced, arity, sort = sort)
+            if (reduced != withoutLets && reduced != actual) match(formal, reduced, arity, sort = sort, source = source)
         }
 
         fun effectDomain(target: EffectCallSignature, solver: TelescopeInference, domain: LymTerm, arity: Int): LymTerm? {
@@ -2543,7 +2568,7 @@ internal fun elaborateEffectBody(
                 val actual = solver.arguments[index] ?: continue
                 if (parameter.type is LymTerm.Sort) {
                     solver.match(parameter.type, kernel.whnf(scope.context, kernel.infer(scope.context, actual)), 0,
-                        sort = LevelRelation.AT_LEAST)
+                        sort = LevelRelation.AT_LEAST, source = index)
                 }
             }
         }
@@ -2562,7 +2587,7 @@ internal fun elaborateEffectBody(
                 val actual = terms.typeTerm(syntax, written, writtenHint).weaken(added)
                 if (hinted == null) {
                     solver.match(parameter.type, kernel.whnf(scope.context, kernel.infer(scope.context, actual)), 0,
-                        sort = LevelRelation.AT_LEAST)
+                        sort = LevelRelation.AT_LEAST, source = index)
                 }
                 val domain = effectDomain(target, solver, parameter.type, index)
                 if (domain == null) {
@@ -2600,18 +2625,20 @@ internal fun elaborateEffectBody(
             resolveWrittenEffectArguments(target, inference)
             val solver = inference.at(scope)
             if (solver.inferArgumentSorts()) resolveWrittenEffectArguments(target, inference)
+            fun unresolved() = LogicUnsolved(span, solver.unresolvedUniverse(target.name.sourceDeclarationSpelling(),
+                { id -> terms.universeParams.getOrNull(id)?.name ?: "u$id" }))
             val arguments = target.arguments.typeParameters.mapIndexed { index, parameter ->
                 val actual = solver.arguments[index] ?: throw LogicUnsolved(span,
                     "unresolved erased argument ${index + 1} of '${target.name}'")
                 if (!inference.checkedWritten.getOrElse(index) { false }) {
                     val domain = effectDomain(target, solver, parameter.type, index)
-                        ?: throw LogicUnsolved(span, solver.unresolvedUniverse(target.name.value))
+                        ?: throw unresolved()
                     kernel.checkTerm(scope.context, actual, domain)
                 }
                 actual
             }
             val universes = target.universeParameters.map {
-                solver.levels[it] ?: throw LogicUnsolved(span, solver.unresolvedUniverse(target.name.value))
+                solver.levels[it] ?: throw unresolved()
             }
             return arguments to universes
         }
@@ -2744,17 +2771,9 @@ internal fun elaborateEffectBody(
                         val callerMeasure = checkNotNull(prepared.signature.measure)
                         val callerArguments = callerTypesAt(scope) +
                             prepared.signature.arguments.workerDomains.indices.map { scope.valueAt(typePrefixDepth + it) }
-                        val current = callerMeasure.instantiateArguments(callerArguments)
-                        val child = measure.instantiateArguments(packetArguments)
-                        val goal = LymTerm.App(LymTerm.App(LymTerm.Const(EffectLoopOperands.less), child), current)
-                        terms.assumption(scope, goal) ?: scope.localEvidence().firstNotNullOfOrNull { evidence ->
-                            val equality = Equality.read(kernel.infer(scope.context, evidence)) ?: return@firstNotNullOfOrNull null
-                            val position = scope.localPosition(equality.left) ?: return@firstNotNullOfOrNull null
-                            if (!usesMeasuredParameter(position)) return@firstNotNullOfOrNull null
-                            val rewritten = rewriteEqualityGoal(kernel.typeQueries(), scope.context, goal, equality, evidence,
-                                RewriteDirection.FORWARD) ?: return@firstNotNullOfOrNull null
-                            terms.assumption(scope, rewritten.goal)?.let { proof -> LymTerm.App(rewritten.transport, proof) }
-                        } ?: throw LogicDiagnostic(span, "recursive call to '${invocation.name}' needs evidence that its actual measure decreases")
+                        val current = callerMeasure.at(callerArguments)
+                        val child = measure.at(packetArguments)
+                        checkNotNull(descent).proof(scope, invocation.name, child, current, span)
                     }
                     val linked = bodyEmission.peers[invocation.name] ?: EncodedPeerCall(bodyEmission.slots, invocation.target.resultFamily(::accessor)).also {
                         bodyEmission = bodyEmission.copy(peers = bodyEmission.peers.put(invocation.name, it), slots = bodyEmission.slots + 1)
@@ -2883,6 +2902,18 @@ internal fun elaborateEffectBody(
                 }
             val inference = if (typeCount == 0 && universeParameters.isEmpty()) null else
                 effectTypeInference(checkNotNull(named).target, explicitTypes, explicitLevels, call.span)
+            val lookups = if (slots == null || prefix != null) emptyMap() else
+                parameterTypes.indices.filterNot { it in slots }.associateWith { terms.contextLookup(call.span) }
+            val contextPatterns by lazy(LazyThreadSafetyMode.NONE) {
+                val prefixScopes = (telescope.typeParameters.map { it.type } + parameterTypes)
+                    .runningFold(CoreContext.empty) { prior, type -> prior.extend(null, type) }
+                lookups.keys.associateWith { kernel.whnf(prefixScopes[typeCount + it], parameterTypes[it]) }
+            }
+            val inferOutputs = inference != null && lookups.values.any { it.hasOutputs }
+            fun inferContexts(final: Boolean) {
+                if (inferOutputs) checkNotNull(inference).at(scope)
+                    .collectContextOutputs(lookups, contextPatterns, scope, typeCount, final)
+            }
             val callback = invocation as? EffectInvocation.Callback
             fun ordinaryDomain(slot: Int, prior: (Int) -> PureValue?): LymTerm? {
                 val type = callback?.shapeAt(scope)?.parameterTypes?.get(slot)
@@ -2929,6 +2960,10 @@ internal fun elaborateEffectBody(
                     return@writtenArgumentOperands value
                 }
                 argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
+                if (inferOutputs) {
+                    inferContexts(final = false)
+                    argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
+                }
                 val callInference = checkNotNull(inference)
                 val template = telescope.callbackParameter(slot)
                 if (template != null) {
@@ -2947,6 +2982,10 @@ internal fun elaborateEffectBody(
                         callInference.at(scope).constrainEffectType(parameterTypes[laterSlot], hint, typeCount + laterSlot, telescope.callbackParameter(laterSlot))
                         argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
                     }
+                    if (inferOutputs) {
+                        inferContexts(final = false)
+                        argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
+                    }
                     // A callback literal may need the sort of a written type argument.
                     // Give later family instances priority over this principal sort.
                     if (callInference.at(scope).inferArgumentSorts()) {
@@ -2960,6 +2999,7 @@ internal fun elaborateEffectBody(
                 value
             }
             val selected = if (inference == null) invocation else {
+                inferContexts(final = true)
                 instantiateNamedCall(checkNotNull(named), inference, call.span)
             }
             val specialized = (selected as? EffectInvocation.Named)?.takeIf { selected !== invocation }?.signatureAt(scope)
@@ -2989,39 +3029,27 @@ internal fun elaborateEffectBody(
                 value.weakenCore(scope.bindings.size - binders)
             }
             return WrittenEffectCall(selected, concreteError, selectedParameters, selectedOperands, receiver,
-                expected?.weaken(scope.bindings.size - depth), inputGroups)
+                expected?.weaken(scope.bindings.size - depth), inputGroups, lookups)
         }
 
         fun invocationContexts(written: WrittenEffectCall, span: SourceSpan): EffectCallContexts {
             var rank = ContextOverloadRank()
-            val queries = kernel.typeQueries()
             val contexts = buildMap {
                 for ((slot, actual) in written.operands.withIndex()) {
                     if (actual != null) continue
                     val type = written.parameters[slot]
-                    val context = resolveLexicalContext(scope, type, queries,
-                        { source, target -> terms.contextProjection(scope.context, source, target) })
-                    val selected = when (context) {
-                        is LexicalContextResolution.Selected -> context
-                        is LexicalContextResolution.Ambiguous -> context.representative
-                        LexicalContextResolution.Missing -> throw LogicDiagnostic(span, "missing lexical context for ${type.render()}")
-                    }
+                    val context = written.lookups.getValue(slot).resolve(scope, type)
+                    val selected = context.requireCandidate(type, span)
                     val receiver = written.invocation is EffectInvocation.Bound || written.invocation is EffectInvocation.Virtual
-                    written.inputGroups?.context(if (receiver) slot + 1 else slot, selected.position, scope, span)
-                    val ambiguity = (context as? LexicalContextResolution.Ambiguous)?.let {
-                        LogicDiagnostic(span, "ambiguous lexical context for ${type.render()} from ${it.names.joinToString()}")
-                    }
-                    rank = rank.withContext(selected.depth, selected.projected, ambiguity)
+                    written.inputGroups?.context(if (receiver) slot + 1 else slot, selected.evidence.shape, span)
+                    rank = rank.withContext(selected, context.ambiguity(type, span))
                     put(slot, selected)
                 }
             }
             val coercion = written.expected?.let { expected ->
                 val invocation = written.invocation
                 fun actuals() = written.operands.mapIndexed { slot, actual ->
-                    actual?.term ?: contexts.getValue(slot).let { selected ->
-                        val context = scope.valueAt(selected.position)
-                        selected.upcast?.apply(context) ?: context
-                    }
+                    actual?.term ?: contexts.getValue(slot).evidence.term
                 }
                 val result = when (invocation) {
                     is EffectInvocation.Named -> invocation.signatureAt(scope).let { signature ->
@@ -3081,14 +3109,11 @@ internal fun elaborateEffectBody(
             val trialDepth = scope.bindings.size
             val supplied = written.operands.mapIndexed { slot, actual ->
                 if (actual != null) return@mapIndexed actual to trialDepth
-                val selection = contexts.arguments.getValue(slot)
-                val value = PureValue(SirValue.Local(selection.position), scope.valueAt(selection.position))
-                val projection = selection.upcast ?: return@mapIndexed value to scope.bindings.size
-                val type = written.parameters[slot].weaken(scope.bindings.size - trialDepth)
-                val actualType = kernel.whnf(scope.context, kernel.infer(scope.context, value.term))
-                val projected = recordEvaluation(PureValue(SirValue.NominalUpcast(value.sir, actualType, type),
-                    projection.apply(value.term)), type, call.span)
-                val argument = if (invocation.usesLogicalArgument(slot)) projected.pureArgument() else projected.value()
+                val evidence = contexts.arguments.getValue(slot).evidence
+                val argument = evidence.materialize({ scope.bindings.size - trialDepth }) { value ->
+                    val evaluated = recordEvaluation(value, kernel.infer(scope.context, value.term), call.span)
+                    if (invocation.usesLogicalArgument(slot)) evaluated.pureArgument() else evaluated.value()
+                }
                 argument to scope.bindings.size
             }
             val operands = supplied.map { (value, depth) -> value.weakenOperand(scope.bindings.size - depth) }
@@ -3247,6 +3272,7 @@ internal fun elaborateEffectBody(
                     } catch (pending: LogicPendingDeclaration) {
                         throw pending
                     } catch (problem: LogicDiagnostic) {
+                        if (problem is IncompleteInstanceSearch) throw problem
                         if (failure == null) failure = problem
                     } catch (problem: CoreKernelException) {
                         if (failure == null) failure = LogicDiagnostic(call.span, problem.message.orEmpty())
@@ -3417,7 +3443,8 @@ internal fun elaborateEffectBody(
                 if (solver.arguments.take(typeCount).any { it == null } ||
                     target.universeParameters.any { it !in solver.levels }) {
                     val template = RegisteredEffectCallback.signatureTemplate(target, kernel.typeQueries(), ::accessor)
-                    solver.constrainEffectType(template, expected, typeCount, EffectCallbackType.shape(template))
+                    solver.constrainEffectType(template, expected, typeCount, EffectCallbackType.shape(template),
+                        source = solver.arguments.size)
                 }
                 val (arguments, universes) = effectArguments(target, inference, reference.span)
                 target.instantiate(arguments.map { registrationArgument(target.name, it, reference.span) }, universes)
@@ -3954,7 +3981,8 @@ internal fun elaborateEffectBody(
             val (subject, subjectType, before) = checked
             val depth = scope.bindings.size
             val hint = expected?.weaken(depth - before)
-            val dependent = if (terminal && !loopTail && !plan.observesSubject && enterCase == null) {
+            val telescope = plan.telescope
+            val dependent = if (terminal && !loopTail && enterCase == null && telescope.indexCount == 0) {
                 hint?.abstractOccurrences(subject.term)
             } else null
             fun resultFor(case: EffectMatchCase): LymTerm? {
@@ -3996,16 +4024,14 @@ internal fun elaborateEffectBody(
                     dependentResult = dependent != null)
                 return CheckedSelectionBody(end) { resultType, cleanupGuard ->
                     val computation = coreCall(EffectCore.computation, ambientTypes + resultType.type)
-                    val result = when {
-                        plan.observesSubject -> {
-                            val equality = CorePrelude.eqType(plan.domain.weaken(1), subject.term.weaken(1), bound(0), subjectSort)
-                            LymTerm.Pi(equality, computation.weaken(2))
-                        }
-                        dependent != null -> computation.abstractOccurrences(subject.term)
+                    val atSubject = if (dependent == null) computation.weaken(telescope.indexCount + 1) else
+                        computation.abstractOccurrences(subject.term)
                             ?: throw LogicDiagnostic(span, "dependent match needs the selected result at its terminal exit")
-                        else -> computation.weaken(1)
-                    }
-                    val motive = LymTerm.Lam(plan.domain, result)
+                    val result = if (plan.observesSubject) {
+                        val equality = CorePrelude.eqType(telescope.domain.weaken(1), subject.term.weaken(1), bound(0), subjectSort)
+                        LymTerm.Pi(equality, atSubject.weaken(1))
+                    } else atSubject
+                    val motive = telescope.motive(result)
                     val proofs = plan.cases.zip(arms).map { (case, region) ->
                         val added = case.scope.bindings.size - depth
                         val output = if (dependent == null) resultType.weaken(added) else {
@@ -4017,7 +4043,7 @@ internal fun elaborateEffectBody(
                         case.scope.lambda(region.core(output, cleanupGuard?.weaken(added)), depth)
                     }
                     val selected = plan.emit(motive, proofs, encodingUniverse.succ().succ())
-                    if (plan.observesSubject) LymTerm.App(selected, CorePrelude.eqRefl(plan.domain, subject.term, subjectSort)) else selected
+                    if (plan.observesSubject) LymTerm.App(selected, CorePrelude.eqRefl(telescope.domain, subject.term, subjectSort)) else selected
                 }
             }
             val selected = selection(regions.map { it.withState(state, replyType = reply) }, next)
@@ -4036,7 +4062,7 @@ internal fun elaborateEffectBody(
             checked: CheckedMatchSubject = checkedMatchSubject(expression),
             enterCase: ((EffectMatchCase, CheckedMatchSubject) -> RegionMatchArm)? = null,
             naturalCase: LName? = null, terminal: Boolean = false,
-            observesSubject: Boolean = expression.observesSubject() || usesMeasuredParameter(checked.value.operand.index) ||
+            observesSubject: Boolean = expression.observesSubject() || descent?.observes(scope, checked.value.operand.index) == true ||
                 (expression.subject as? Expr.Name)?.value in mutable && expression.cases.any { it.body.hasBranchCheck() } ||
                 steps.any { it.end is SirEffectTerminator.ReadField && it.observedField?.at(scope.bindings.size) == checked.value.term },
         ): CheckedControl {
@@ -4079,8 +4105,8 @@ internal fun elaborateEffectBody(
             val evaluated = conditionValue(conditional.condition, booleanOnly)
             val (guard, isDecision, local) = evaluated
             val naturalExit = onFalse == LoopTransfer.NATURAL_EXIT
-            val observesGuard = !isDecision && !booleanOnly && local != null &&
-                (observesGuardContinuation || conditional.thenBranch.hasBranchCheck() || conditional.elseBranch.hasBranchCheck())
+            val observesGuard = !isDecision && local != null && (descent?.observes(scope, local.operand.index) == true ||
+                !booleanOnly && (observesGuardContinuation || conditional.thenBranch.hasBranchCheck() || conditional.elseBranch.hasBranchCheck()))
             if (!isDecision && (naturalExit || observesGuard)) {
                 return selectObservedBoolean(evaluated, conditional.condition.span, before, expected, loopTail, allowsReturn,
                     EffectRegionBody.Source(conditional.thenBranch), EffectRegionBody.Source(conditional.elseBranch), naturalExit,
@@ -5238,7 +5264,7 @@ internal fun elaborateEffectBody(
             val frame = scope.ghostLoop
             if (frame != null) {
                 val opened = frame.open(scope)
-                val goal = terms.checkGoal(statement, opened, annotation?.let { terms.typeAnnotation(it, opened) })
+                val goal = terms.checkGoal(statement, opened, annotation?.let { terms.localTypeAnnotation(it, opened) })
                 val proof = terms.checkLocalProof(statement, opened, goal)
                 val (claim, evidence) = frame.checkedFact(opened, goal, proof)
                 noteProofDirective(SirEffectProofDirective.StaticFact(claim, evidence))
@@ -5249,7 +5275,7 @@ internal fun elaborateEffectBody(
                 return
             }
             val (planned, dependencies) = heapProof.planAssertion(statement, annotation, scope)
-            val proposition = terms.checkGoal(statement, planned.scope, annotation?.let { terms.typeAnnotation(it, planned.scope) })
+            val proposition = terms.checkGoal(statement, planned.scope, annotation?.let { terms.localTypeAnnotation(it, planned.scope) })
             val script = statement.proof?.statements?.singleOrNull() as? ProofStmt.Action
             val byAssumption = script?.name == "assumption" && script.args.isEmpty() && script.body == null && script.caseBlock == null
             if (!planned.usesHeap(proposition) && !(planned.hasHeap && statement.proof != null) && dependencies.isEmpty()) {
@@ -5328,7 +5354,7 @@ internal fun elaborateEffectBody(
                 is VarStmt -> {
                     checkShadow(statement.name, statement.span)
                     val before = scope
-                    val declared = statement.type?.let { terms.typeAnnotation(it, before) }
+                    val declared = statement.type?.let { terms.localTypeAnnotation(it, before) }
                     val initializer = localInitializer(statement.value, declared)
                     val depth = before.bindings.size
                     val added = scope.bindings.size - depth
@@ -5387,7 +5413,7 @@ internal fun elaborateEffectBody(
                         establishCheck(statement.value, statement.name, statement.type)
                     } else if (statement.isGhost) {
                         val planned = heapProof.planBinding(statement, scope)
-                        val annotation = statement.type?.let { terms.typeAnnotation(it, planned.scope) }
+                        val annotation = statement.type?.let { terms.localTypeAnnotation(it, planned.scope) }
                         val (value, type) = terms.checkedGhostInitializer(statement.value, planned.scope, annotation)
                         val closed = planned.closeValue(value, type)
                         scope = if (closed.observations.isEmpty()) {
@@ -5398,7 +5424,7 @@ internal fun elaborateEffectBody(
                             else terms.bindGhostAlias(scope, statement.name, actual.first, actual.second)
                         }
                     } else if (!bindEffectGroup(statement)) {
-                        val declared = statement.type?.let { terms.typeAnnotation(it, scope) }
+                        val declared = statement.type?.let { terms.localTypeAnnotation(it, scope) }
                         val declaredGroups = terms.initializerGroups(statement.value, scope, statement.type)
                         val actual = localInitializer(statement.value, declared, statement.name)
                         rememberInitializer(statement.name, actual)
@@ -5716,10 +5742,12 @@ internal fun elaborateEffectBody(
     }
     val hasObservedExits = observedCalls || authoredPosts.any { it is SirHeapPost &&
         (it.exit == SirPostExit.RAISED || it.observations.isNotEmpty()) }
-    val needsHeapProof = observesField && observedCalls || authoredPosts.isNotEmpty() && effectTerminators(region.blocks).any {
-        it is SirEffectTerminator.Loop && it.control is SirLoopControl.Measured ||
-            it is SirEffectTerminator.InvokeCallback && observesField
-    }
+    // Induction and observed calls prove field equalities over the same reached heap as the other clauses.
+    val needsHeapProof = observesField && observedCalls || authoredPosts.isNotEmpty() &&
+        (descent != null && bodyEmission.peers.isNotEmpty() || effectTerminators(region.blocks).any {
+            it is SirEffectTerminator.Loop && it.control is SirLoopControl.Measured ||
+                it is SirEffectTerminator.InvokeCallback && observesField
+        })
     val postconditions: List<SirEffectPost> = when {
         needsHeapProof -> authoredPosts.mapIndexed { index, post ->
             if (post is SirFieldPost) heapPost(authoredClauses[index].expr, normalScope, SirPostExit.RETURNED) else post

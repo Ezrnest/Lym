@@ -1,0 +1,55 @@
+package shapes
+
+import lym.core.*
+
+universe u
+
+// Constructor order is the reverse of List's.
+public inductive class Chain<A: Type u>: Type u {
+    case link(head: A, tail: Chain<A>): Chain<A>
+    case stop: Chain<A>
+}
+
+public inductive class Row<A: Type u, n: Nat>: Type u {
+    case empty: Row<A, Nat.Zero>
+    case more<k: Nat>(first: A, rest: Row<A, k>): Row<A, Nat.Succ(k)>
+}
+
+public inductive class Tree<A: Type u>: Type u {
+    case leaf(label: A): Tree<A>
+    case optional(child: Option<Tree<A>>): Tree<A>
+    case pair(children: Pair<Tree<A>, Tree<A>>): Tree<A>
+    case layers(groups: List<List<Tree<A>>>): Tree<A>
+    case indexed<n: Nat>(row: Row<Tree<A>, n>): Tree<A>
+    case join(first: List<Tree<A>>, last: Chain<Tree<A>>): Tree<A>
+}
+
+// Rebuild the two traversed collections. Other nodes retain the original fields.
+public ghost fun rebuild<A: Type u>(t: Tree<A>): Tree<A> #transparent =
+    Tree.nestedRec.{u, u + 1}<A>(
+        { _: Tree<A> -> Tree<A> },
+        { _: List<Tree<A>> -> List<Tree<A>> },
+        { _: Chain<Tree<A>> -> Chain<Tree<A>> },
+        { x -> Tree.leaf<A>(x) },
+        { child -> Tree.optional<A>(child) },
+        { children -> Tree.pair<A>(children) },
+        { groups -> Tree.layers<A>(groups) },
+        { n, row -> Tree.indexed<A, n>(row) },
+        { first, rebuiltFirst, last, rebuiltLast -> Tree.join<A>(rebuiltFirst, rebuiltLast) },
+        List.nil<Tree<A>>,
+        { x, y, xs, ys -> List.cons<Tree<A>>(y, ys) },
+        Chain.stop<Tree<A>>,
+        { x, y, xs, ys -> Chain.link<Tree<A>>(y, ys) }, t)
+
+public ghost fun rebuildList<A: Type u>(xs: List<Tree<A>>): List<Tree<A>> #transparent =
+    List.rec.{u, u + 1}(Tree<A>, { _: List<Tree<A>> -> List<Tree<A>> },
+        List.nil<Tree<A>>, { x, rest, ys -> List.cons<Tree<A>>(rebuild(x), ys) }, xs)
+
+public ghost fun rebuildChain<A: Type u>(xs: Chain<Tree<A>>): Chain<Tree<A>> #transparent =
+    Chain.rec.{u, u + 1}(Tree<A>, { _: Chain<Tree<A>> -> Chain<Tree<A>> },
+        { x, rest, ys -> Chain.link<Tree<A>>(rebuild(x), ys) }, Chain.stop<Tree<A>>, xs)
+
+public theorem joinEquation<A: Type u>(first: List<Tree<A>>, last: Chain<Tree<A>>):
+    rebuild(Tree.join<A>(first, last)) == Tree.join<A>(rebuildList(first), rebuildChain(last)) by proof {
+    @exact(refl)
+}

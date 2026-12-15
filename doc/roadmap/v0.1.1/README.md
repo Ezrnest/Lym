@@ -8,10 +8,10 @@ v0.1.1 的目标是让第三方库用 Lym 定义数学结构、证明定理、�
 
 | 方向 | 已有证据 | 尚缺的关键证据 |
 | --- | --- | --- |
-| [依赖类型与内核](dependent-types.md) | 已有符号层级比较、全实例消去权限和传递严格正性检查。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)覆盖可取零的族。[互归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)和[列表形嵌套归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt)已有源码入口。[四层级函子回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt)覆盖同族符号最大值和带条件的层级传播 | 更一般的条件约束、复合索引和更一般的递归方程。明确哪些嵌套形状可提供内部假设 |
-| [数学结构与实例](math-library.md) | 单个父记录、`context val` 和显式字典已有实现。[最小菱形回归](math-library.md#共享父接口)核对两条加法父路径。安装版记录覆盖[幺半群折叠与同载体双实例](acceptance.md#首个跨包用例) | 完整环结构的共享投影和冲突诊断、带前提的实例合成、依赖于实际子群的实例，以及泛型半环的完整规律 |
-| [证明语言与策略](proof-automation.md) | [跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)覆盖私有策略实现和生成动作。安装版已记录显式泛型调用 | 在开放上下文中用真实类型和字典构造项，生成多动机消去，发布并查询规则组，在预算内恢复分支 |
-| [独立证明复核](proof-audit.md) | [独立复核回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)和[安装版记录](acceptance.md#从现有记录到独立复核)覆盖移走源码和库后的 Fold、Tree 和多重集。依赖路径区分商归约、签发方申报和实际公理 | 补齐私有计算定义和工作体的证明材料，核对工作体绑定 |
+| [依赖类型与内核](dependent-types.md) | 已有符号层级比较、全实例消去权限和传递严格正性检查。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt)覆盖可取零的族。[互归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)和[列表形嵌套归纳](../../../src/toolchain/src/test/kotlin/lymc/toolchain/NestedEliminationInterfaceTest.kt)已有源码入口。[四层级函子回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt)覆盖同族符号最大值和带条件的层级传播。[函子范畴](dependent-types.md#函子复合与函子范畴)已有跨包证明和独立复核记录 | 继续扩充复合索引与递归方程。[混合容器](acceptance.md#同一棵树中的不同容器)已区分两种遍历和四种普通字段，后者没有内部假设 |
+| [数学结构与实例](math-library.md) | 支持多个具名父记录、[自动父投影](math-library.md#自动父投影)、`context val`、[输出参数](math-library.md#由输入选择字典)和[带前提的实例构造](math-library.md#从词法上下文构造实例)。[跨包回归](math-library.md#共享父接口)核对完整环的两条加法父路径、泛型交换半环的平方展开和自然数实例。[子群与同态](math-library.md#子群同态与转换)验证对实际群字典的依赖、三种转换和[安装版多库附件组合](acceptance.md#代数层级子群与多项式策略)。安装版记录覆盖[幺半群折叠与同载体双实例](acceptance.md#首个跨包用例) | LymStdlib 迁移 |
+| [证明语言与策略](proof-automation.md) | [泛型策略](proof-automation.md#2-提供受检的项操作和泛型策略)在开放上下文中使用实际字典。[跨库搜索](acceptance.md#用户自定义启发式求解器)按目标查询所选组、预览前提依赖、给新前提评分，保存与恢复未完成分支并[按子额度重试](proof-automation.md#预算与搜索结果)。[绑定器查询](../../language-reference/11-proof-language.md#在绑定器内构造项)已覆盖两层依赖和跨包字典，[条件简化](acceptance.md#局部规则组与条件简化)已覆盖两份独立规则包和局部证据。[索引归纳](acceptance.md#索引归纳与多条递归假设)覆盖向量与等高树。[多动机归纳](acceptance.md#多动机归纳)覆盖互归纳和列表嵌套。[多项式策略](acceptance.md#代数层级子群与多项式策略)已在任意层级的交换半环和自然数上生成可独立复核的证明。[两层存在量词](acceptance.md#依赖的两层见证)已能从目标推断依赖类型和条件，在首次尝试失败后替换整对见证。[重复条件](acceptance.md#从重复条件取回见证)可由函数体取回两个依赖实参。[复合条件](acceptance.md#从复合条件逐层推断函数)可逐层推断多个函数 | [调用候选与策略替换](acceptance.md#多项式策略的替换)已可按实际查询复用部分证明。[归纳、备选与尾随证明块](acceptance.md#嵌套证明块的声明依赖)已有换库对照。[局部证据和策略配置](acceptance.md#局部证据与策略配置)已核对显式和隐式选择。缺少独立实现段的本地策略仍重查 |
+| [独立证明复核](proof-audit.md) | [独立复核回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)和[安装版记录](acceptance.md#从现有记录到独立复核)覆盖移走源码和库后的 Fold、Tree、多重集和[有限集](acceptance.md#有限集的独立复核)。独立作用域可交错检查[私有计算定义](proof-audit.md#私有计算定义)、[归纳声明组](proof-audit.md#私有归纳类型)和引理。依赖路径区分商归约、签发方申报和实际公理。[工作体补证](proof-audit.md#工作体与使用条件)覆盖[安装版三方证明](acceptance.md#第三方证明与实现附件)、字段更新、闭包捕获、读写契约、本地全函数、[私有类布局](acceptance.md#实现所需的私有类)、[非虚成员方法](acceptance.md#成员方法的实现证据)、[递归组](acceptance.md#互递归登记与终止证据)、[跨发布直接调用](acceptance.md#分别发布的直接调用)及[私有归纳类型](acceptance.md#跨发布调用中的私有归纳类型)。证明接口已可[按模块](acceptance.md#按模块裁剪证明材料)和[按声明](acceptance.md#按声明裁剪目标模块)选取，复核时按模块列出[实际引用](proof-audit.md#核心声明的实际引用) | [用到工作体或对象布局](acceptance.md#混合模块的声明选取)的模块与外部依赖仍保留完整逻辑接口 |
 
 ## 实施顺序
 
@@ -22,6 +22,13 @@ v0.1.1 的目标是让第三方库用 Lym 定义数学结构、证明定理、�
 | M3 可编程证明 | 项与依赖目标的工作可从 M1 开始。用 M2 的字典核验泛型策略，接通规则查询、分支恢复和预算结果 | 库作者能用 Lym 编写索引归纳、简化、多项式正规化和启发式搜索。客户端生成的证明可沿 M1 的路径独立复核 |
 | M4 独立发布与发行验收 | 把前三阶段的用例放入独立项目，替换依赖、删减复核材料并对照干净重建 | [三组数学项目和一个纯 Lym 启发式求解器](acceptance.md)均有正反例、安装版记录、独立审计和资源数据 |
 
-**下一批工作**在现有普通定理复核的基础上，明确未公开计算定义与工作体所需的证据。四层级跨包用例已覆盖符号最大值和部分条件约束，下一步验证函子复合与范畴律。最小菱形用显式字典验证了共享投影，下一步用完整代数规律验证构造冲突、父路径与带前提的实例查找。
+## 近期验收与待办
+
+**下一批工作**集中在复合索引消去和递归方程。[跨发布的直接调用](acceptance.md#分别发布的直接调用)和[工作体使用的外部证明](acceptance.md#跨发布调用中的私有泛型函数和证明)已能分别补证。[父角色和子群前提](acceptance.md#父角色和子群前提的替换)、[透明方程与重载](acceptance.md#透明方程和普通函数重载)和[规则库与策略](acceptance.md#规则库和策略替换)已比较冷查、同会话换库和独立进程恢复，逐条记录[定型和回放](../../implementation/compiler-sessions.md)。三组数学项目和搜索策略已有[安装版资源记录](acceptance.md#安装版复核的资源记录)。
+
+- **类型与递归。** [层级推断](dependent-types.md#层级比较与源码推断)能[联合多个上界](acceptance.md#联合层级约束)，区分条件最大值的唯一解、多解和部分矛盾，并列出实参与预期结果提供的条件。[多个索引与后续参数](acceptance.md#多索引与重复变量)、[带阶段的帧](acceptance.md#阶段帧头与返回字段)和[传输方向与共享长度](acceptance.md#传输方向与共享长度)均有跨包复核和带状态的 JVM 执行。[三索引历史](acceptance.md#三个相依索引上的递归)已核对分支重写、递归映射和独立发布后的 JVM 执行。[对话与消息](acceptance.md#对话与消息的互归纳)还核对互归纳中的复合索引、两条递归方程和独立策略。[良基递归方程](acceptance.md#良基递归的展开方程)、[自定义关系上的直接递归](acceptance.md#自定义关系与直接递归)和[按距离递归的游标](acceptance.md#按距离递归的游标)均有独立复核和 JVM 回归。
+- **数学结构。** [实例查找](acceptance.md#导入范围与实例查找)已比较六种导入范围的候选数和检查成本。[有限集](math-library.md#有限集与判定)已证明外延性、插入的成员和基数定理，并通过两层库的 JVM 验收。外延性、插入次序、基数和具体观察均可独立补证。
+- **证明策略。** [符号层级与声明身份](acceptance.md#符号层级与声明身份)已覆盖四种跨包应用和独立补证。策略取得带实际层级的声明，生成普通证明。换库时可按[实际调用的策略](acceptance.md#按实际调用的策略回放)和展开过的公开方程决定哪些客户定理需重新检查。
+- **实现证据。** [实现引用的外部证明](acceptance.md#实现引用的外部证明)能逐步追踪跨发布定理和实际公理。[定理与实现共用的证据](acceptance.md#定理与实现共用的证据)覆盖本地逻辑定义、引理和静态调用前提。[归纳族](acceptance.md#实现附件中的归纳族)覆盖私有记录、含逻辑字段的公开记录、索引向量和互归纳组。[跨成员终止归纳](acceptance.md#互递归登记与终止证据)已有双向严格下降和同度量阶段下降的独立复核。带度量的依赖返回与共享对象已有[重放和执行回归](acceptance.md#带度量分支的依赖返回)。[带索引消息](acceptance.md#带索引消息的有状态匹配)覆盖有状态的完整匹配和分支合并。[队列](acceptance.md#带索引队列的分支覆盖)按两个索引核对省略的分支。[有状态游标](acceptance.md#有状态游标的关系递归)按自定义关系检查直接递归，同时复核终止、读写范围和退出后件。
 
 每项新增能力须列出可接受项、必须拒绝的相近项、可观察输出和对既有定义的影响。策略与实例搜索产生普通证据，由通用内核核验。实现落地时同步生产入口、语言参考、回归和发布证据。 [工程原则](../../../AGENTS.md) · [验证工具](../../../tools/README.md)

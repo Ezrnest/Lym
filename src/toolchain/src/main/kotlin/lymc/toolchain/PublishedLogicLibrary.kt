@@ -152,9 +152,18 @@ internal class PublishedLogicLibrary private constructor(
     }
 }
 
+internal enum class PublicationKind { ARCHIVE, INTERFACE, PROOF, WORKER }
+
 internal class LogicLibraryCapture(
-    private val inputs: List<Path>, val publicOnly: Boolean = false, val project: ProjectPublication? = null,
+    private val inputs: List<Path>, private val kind: PublicationKind, val project: ProjectPublication? = null,
 ) {
+    val publicOnly get() = kind != PublicationKind.ARCHIVE
+    val collectWorkers get() = kind == PublicationKind.WORKER
+    val checksEvidence get() = kind == PublicationKind.PROOF || collectWorkers
+    val requiresSteps get() = !publicOnly || collectWorkers
+    var verifiedPrelude: CheckedModuleSnapshot? = null
+    val workers = mutableMapOf<String, List<ModuleReplayStep>>()
+
     // Only public interfaces use dependency sets. Preserve the order of local
     // snapshots and never reinterpret a dependency's already signed bytes.
     private val packageOrder = compareBy<String>({ it != "lym.core" }, { it })

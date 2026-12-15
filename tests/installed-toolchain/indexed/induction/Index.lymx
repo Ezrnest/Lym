@@ -1,0 +1,60 @@
+package induction
+
+import lym.core.*
+import lym.core.Nat.Succ
+import lym.core.Nat.Zero
+import lym.collections.listDrop
+import lym.collections.listSize
+import lym.math.nat.compare.natEqual
+import lym.proof.plan.*
+
+// Each recursive field travels with its own induction hypothesis, in constructor order.
+private fun arguments(locals: List<ProofLocal>): List<ProofRef> = when (locals) {
+    case List.nil => []
+    case List.cons(local, rest) => when (local.origin()) {
+        case ProofLocalOrigin.inductionHypothesis(_, _, Option.some(field)) =>
+            List.cons(field, List.cons(local.reference(), arguments(rest)))
+        case _ => arguments(rest)
+    }
+}
+
+private inductive class Stage: Type {
+    case start: Stage
+    case branches(inherited: Nat, others: Nat): Stage
+    case baseFailed: Stage
+}
+
+// Inspect the counts before retaining the state. Reacquire fields and hypotheses inside each branch.
+private fun begin(subject: ProofRef, inherited: Nat, initial: Nat): ProofStep<Stage, ProofPlan> = when (initial) {
+    case Zero => ProofStep.fail<Stage, ProofPlan>("expected an open goal")
+    case Succ(others) => when (inherited) {
+        case Zero => ProofStep.perform<Stage, ProofPlan>(ProofAction.induction(subject), Stage.branches(Zero, others))
+        case Succ(prev) => ProofStep.perform<Stage, ProofPlan>(ProofAction.induction(subject), Stage.branches(Succ(prev), others))
+    }
+}
+
+private fun need(query: ProofTermQuery, next: ProofRef -> ProofStep<Stage, ProofPlan>): ProofStep<Stage, ProofPlan> =
+    ProofStep.queryTerm<Stage, ProofPlan>(query, { result -> when (result) {
+        case Option.some(term) => next(term)
+        case Option.none => ProofStep.fail<Stage, ProofPlan>("expected a visible indexed recursive field")
+    } })
+
+private fun advance(state: Stage, base: ProofPlan, step: ProofRef, args: List<ProofRef>): ProofStep<Stage, ProofPlan> = when (args) {
+    case List.nil => ProofStep.runPlan<Stage, ProofPlan>(ProofPlan.complete(base), state, Stage.baseFailed)
+    case List.cons(field, _) => need(ProofTermQuery.typeOf(field), { familyAtIndex ->
+        need(ProofTermQuery.argumentOf(familyAtIndex), { index ->
+            ProofStep.perform<Stage, ProofPlan>(ProofAction.exactWith(step, List.cons(index, args)), state)
+        })
+    })
+}
+
+// The step takes the common final index, then the field and the hypothesis for each child.
+@tactic
+public fun byIndex(subject: ProofRef, step: ProofRef, base: ProofPlan): ProofPlan =
+    proofStepping(Stage.start, { state: Stage -> { goal: ProofGoal -> when (state) {
+        case Stage.start => begin(subject, listSize(arguments(goal.locals())), goal.goalCount())
+        case Stage.branches(inherited, others) =>
+            if (natEqual(others, goal.goalCount())) ProofStep.finish<Stage, ProofPlan>
+            else advance(state, base, step, listDrop(arguments(goal.locals()), inherited))
+        case Stage.baseFailed => ProofStep.fail<Stage, ProofPlan>("base plan did not close the nonrecursive case")
+    } } })

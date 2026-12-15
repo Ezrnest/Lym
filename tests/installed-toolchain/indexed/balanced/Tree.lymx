@@ -1,0 +1,26 @@
+package balanced
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+
+universe u
+
+public inductive class Tree<A: Type u, height: Nat>: Type u {
+    case leaf(value: A): Tree<A, Zero>
+    case fork<k: Nat>(left: Tree<A, k>, right: Tree<A, k>): Tree<A, Succ(k)>
+}
+
+public fun mirror<A: Type u, n: Nat>(tree: Tree<A, n>): Tree<A, n> #transparent = when (tree) {
+    case Tree.leaf(x) => Tree.leaf<A>(x)
+    case Tree.fork(k, left, right) => Tree.fork<A, k>(mirror(right), mirror(left))
+}
+
+public theorem join<A: Type u>(k: Nat,
+    left: Tree<A, k>, first: mirror(mirror(left)) == left,
+    right: Tree<A, k>, second: mirror(mirror(right)) == right):
+    mirror(mirror(Tree.fork<A, k>(left, right))) == Tree.fork<A, k>(left, right) by proof {
+    @rewrite(first)
+    @rewrite(second)
+    @exact(refl)
+}

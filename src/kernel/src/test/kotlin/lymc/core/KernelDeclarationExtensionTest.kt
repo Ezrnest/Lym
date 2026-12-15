@@ -13,6 +13,13 @@ class KernelDeclarationExtensionTest {
         assertContains(preview, "…")
         val hugeText = LymTerm.Literal(CoreLiteral.TextValue("x".repeat(10_000)))
         assertContains(hugeText.renderDiagnostic(), "…")
+        val mixed = universeParam(0).succ().imax(universeParam(1))
+        assertEquals("imax((w + 1), z)", mixed.renderDiagnostic { listOf("w", "z")[it] })
+        var shared = mixed
+        repeat(100) { shared = CoreLevel.Max(shared, shared) }
+        val levels = shared.renderDiagnostic { "?$it" }
+        assertContains(levels, "…")
+        assertTrue(levels.length <= 1024)
         val kernel = LymKernel.create()
         kernel.checkTerm(CoreContext.empty, prop(), type(0))
         val rejected = assertFailsWith<CoreKernelException> { kernel.checkTerm(CoreContext.empty, prop(), prop()) }
@@ -150,6 +157,69 @@ class KernelDeclarationExtensionTest {
         }
         kernel.finishModule(listOf(name), emptyList(), emptySequence())
         assertFailsWith<CoreKernelException> { kernel.infer(empty, application) }
+    }
+
+    @Test fun aCompileTimeImplementationReportsOnlyEquationsFromTheCallingEnvironment() {
+        val kernel = LymKernel.create()
+        val setting = LName("Options.setting")
+        val helper = LName("Strategy.helper")
+        val entry = LName("Strategy.pick")
+        kernel.checkDeclaration(UncheckedDeclaration(setting, type(0), prop()))
+        kernel.finishModule(emptyList(), listOf(setting), emptySequence())
+        kernel.installImportedSignature(CoreInterfaceEntry.Signature(entry, type(0), emptyList(), false, emptySet()))
+        val implementation = kernel.checkCoreImplementation(listOf(
+            CoreInterfaceEntry.Definition(UncheckedDeclaration(helper, type(0), LymTerm.Const(setting))),
+            CoreInterfaceEntry.Definition(UncheckedDeclaration(entry, type(0), LymTerm.Const(helper))),
+        ), setOf(entry))
+        val reads = mutableSetOf<LName>()
+        val outside = mutableSetOf<LName>()
+        kernel.observeSourceEquations(outside::add, includeLocal = false) {
+            kernel.observeSourceEquations(reads::add, includeLocal = true) {
+                val queries = kernel.typeQueries().implementationQueries(implementation)
+                assertEquals(prop(), queries.whnf(empty, LymTerm.Const(entry)))
+                assertEquals(setOf(setting), reads)
+            }
+            assertEquals(setOf(setting), outside)
+        }
+        assertNull(kernel.environment.lookup(helper))
+        assertFalse(kernel.hasVisibleEquation(entry))
+        assertEquals(LymTerm.Const(entry), kernel.whnf(empty, LymTerm.Const(entry)))
+    }
+
+    @Test fun implementationOrdersPrivateAliasesBetweenFamiliesWithoutExportingThem() {
+        val kernel = LymKernel.create()
+        val leaf = LName("Impl.Leaf")
+        val wrapper = LName("Impl.Wrapper")
+        val payload = LName("Impl.payload")
+        kernel.checkInductive(lccInductive(leaf.value, type(0)) {
+            constructor(leaf.child("nil").value, LymTerm.Const(leaf))
+        })
+        kernel.checkDeclaration(UncheckedDeclaration(payload, type(0), LymTerm.Const(leaf)))
+        kernel.checkInductive(lccInductive(wrapper.value, type(0)) {
+            constructor(wrapper.child("pack").value, LymTerm.Pi(LymTerm.Const(payload), LymTerm.Const(wrapper)))
+        })
+        val unrelated = LName("Impl.unrelated")
+        kernel.checkDeclaration(UncheckedDeclaration(unrelated, type(0), prop()))
+        val assumption = LName("Impl.assumption")
+        kernel.checkDeclaration(UncheckedDeclaration(assumption, statement, transparency = CoreTransparency.OPAQUE, trusted = true))
+        val names = kernel.environment.allDeclarations().mapTo(hashSetOf()) { it.name }
+        val roots = setOf(wrapper.child("rec"), wrapper.child("pack"))
+        kernel.finishModule(listOf(payload), emptyList(), emptySequence())
+        val projection = kernel.projectCoreImplementation(names, roots)
+        assertTrue(projection.externalReferences.isEmpty())
+        assertEquals(listOf(leaf, payload, wrapper), projection.entries.map { item ->
+            when (item) {
+                is CoreInterfaceEntry.Inductives -> item.block.inductives.single().name
+                is CoreInterfaceEntry.Definition -> item.declaration.name
+                else -> fail("unexpected entry $item")
+            }
+        })
+        assertTrue(kernel.selectedInterfaceEquations(names).isEmpty())
+        assertEquals(LymTerm.Const(payload), kernel.whnfChecked(LymTerm.Const(payload)))
+        for (invalid in listOf(emptySet(), roots + assumption, roots + LName("Impl.absent"))) {
+            assertFailsWith<CoreKernelException> { kernel.projectCoreImplementation(names, invalid) }
+        }
+        assertFailsWith<CoreKernelException> { kernel.projectCoreImplementation(names - wrapper.child("pack"), roots) }
     }
 
     @Test fun repeatedInterfaceProjectionKeepsEquationsAndTrustInTheirOwnScope() {

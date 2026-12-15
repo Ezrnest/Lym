@@ -1,0 +1,51 @@
+package client
+
+import finite.*
+import fixture.quotient.*
+import lym.core.*
+import lym.logic.*
+
+universe u
+
+public theorem equalByMembers<A: Type u>(s: Finset<A>, t: Finset<A>,
+    toRight: (x: A, contains(x, s)) -> contains(x, t),
+    toLeft: (x: A, contains(x, t)) -> contains(x, s)): s == t by proof {
+    @apply(finsetExt(s, t))
+    @intro(x)
+    @exact(And({ h: contains(x, s) -> toRight(x, h) }, { h: contains(x, t) -> toLeft(x, h) }))
+}
+
+public theorem setsOfTypes(s: Finset<Type u>, t: Finset<Type u>,
+    same: (T: Type u) -> Iff<contains(T, s), contains(T, t)>): s == t by proof {
+    @exact(finsetExt(s, t, same))
+}
+
+private theorem uniquePair<A: Type u>(a: A, b: A, different: Not<a == b>):
+    distinct(List.cons<A>(a, List.cons<A>(b, List.nil<A>))) by proof {
+    @have(fresh, Not<Or<a == b, False>>) {
+        @intro(found)
+        when (found) {
+            case Or.inl(same) => @exact(different(same))
+            case Or.inr(impossible) => @exact(impossible)
+        }
+    }
+    @exact(And(fresh, And({ absurd: False -> absurd }, True.intro)))
+}
+
+public fun pairSet<A: Type u>(a: A, b: A, different: Not<a == b>): Finset<A> #transparent =
+    Subtype<Multiset<A>, nodup.{u}<A>>(ofList(List.cons<A>(a, List.cons<A>(b, List.nil<A>))),
+        uniquePair(a, b, different))
+
+private theorem sameProp(P: Prop, Q: Prop, same: P == Q): Iff<P, Q> by proof {
+    @rewrite(same) @exact(iffRefl(Q))
+}
+
+public theorem pairUnordered<A: Type u>(a: A, b: A, different: Not<a == b>):
+    pairSet(a, b, different) == pairSet(b, a, { h: b == a -> different(eqSym(b, a, h)) }) by proof {
+    @apply(finsetExt)
+    @intro(x)
+    @exact(sameProp(inList(x, List.cons<A>(a, List.cons<A>(b, List.nil<A>))),
+        inList(x, List.cons<A>(b, List.cons<A>(a, List.nil<A>))),
+        inListStable(x, List.cons<A>(a, List.cons<A>(b, List.nil<A>)),
+            List.cons<A>(b, List.cons<A>(a, List.nil<A>)), ListSwap.swap<A>(a, b, List.nil<A>))))
+}

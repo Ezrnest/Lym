@@ -79,7 +79,7 @@ internal class GhostAssignments(private val terms: LogicTerms, carried: List<Gho
                     if (current.hasLocalName(statement.name)) {
                         throw LogicDiagnostic(statement.span, "ghost variable '${statement.name}' shadows an existing binding")
                     }
-                    val type = statement.type?.let { terms.typeAnnotation(it, current) }
+                    val type = statement.type?.let { terms.localTypeAnnotation(it, current) }
                     val (value, actual) = terms.checkedGhostInitializer(statement.value, current, type)
                     val variable = GhostVariable(statement.name, actual, current.bindings.size, witnessWidth)
                     owned += variable
@@ -95,7 +95,7 @@ internal class GhostAssignments(private val terms: LogicTerms, carried: List<Gho
                     assign(variable, value)
                 }
                 is ValStmt -> {
-                    val annotation = statement.type?.let { terms.typeAnnotation(it, current) }
+                    val annotation = statement.type?.let { terms.localTypeAnnotation(it, current) }
                     val (value, type) = terms.checkedGhostInitializer(statement.value, current, annotation)
                     current = terms.bindGhostAlias(current, statement.name, value, type)
                 }

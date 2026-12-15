@@ -137,6 +137,9 @@ internal class CheckedEffectCalls private constructor(
     }
 }
 
+/** The listed cases have no runtime arm because their contradiction has been checked. */
+internal class CheckedMatchOccurrence(val subject: CheckedEffectValueType, val excluded: List<LName>)
+
 /** Checked value occurrences retained by the installed worker, without its proof construction state. */
 internal class CheckedEffectValues(
     val pureCalls: Map<SirEffectTerminator, CheckedCallSite>,
@@ -146,7 +149,7 @@ internal class CheckedEffectValues(
     val openReplies: Map<SirEffectTerminator, List<CheckedEffectValueType>>,
     val openFinalizerReplies: Map<SirEffectTerminator.Cleanup, List<CheckedEffectValueType>>,
     val openStates: Map<SirEffectTerminator, List<List<CheckedEffectValueType>>>,
-    val matches: Map<SirEffectTerminator.Match, List<CheckedEffectValueType>>,
+    val matches: Map<SirEffectTerminator.Match, List<CheckedMatchOccurrence>>,
     val constructions: Map<EffectConstructionSite, List<CheckedEffectValueType>>,
     val projections: Map<SirEffectTerminator.Evaluate, List<CheckedEffectValueType>>,
     val stableFields: Map<SirEffectTerminator.Evaluate, CheckedEffectStableFieldRead>,

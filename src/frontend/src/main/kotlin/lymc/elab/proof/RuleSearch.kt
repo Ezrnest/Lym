@@ -3,7 +3,6 @@ package lymc.elab.proof
 import lymc.core.CoreContext
 import lymc.core.CoreTypeQueries
 import lymc.core.LymTerm
-import lymc.core.universeParam
 
 internal class RuleSearchFailure(message: String) : RuntimeException(message)
 
@@ -17,21 +16,26 @@ internal class RuleSearch(
 ) {
     private val applications = RuleApplicationMatcher(queries, context, execution::spend)
     private val rules by lazy {
-        sourceRules.distinctBy { it.reference(it.universeParameters.map(::universeParam)) }.map(applications::open)
+        sourceRules.distinctBy(RewriteRule::identity).map(applications::open)
     }
     private var remainingGoal: LymTerm? = null
     private var remainingDepth = 0
     private var reachedDepthLimit = false
     private var activeSearches = 0
 
-    fun solve(target: LymTerm): LymTerm = queries.withRuleNormalizationBudget {
+    fun solve(target: LymTerm): LymTerm = find(target) ?: throw failure(target)
+
+    fun find(target: LymTerm): LymTerm? = queries.withRuleNormalizationBudget {
+        remainingGoal = null
+        remainingDepth = 0
+        reachedDepthLimit = false
         val goal = ProofGoal(context, target)
         execution.solve(queries, goal, {
             search(target, emptyList()) { evidence ->
                 exact(evidence)
                 true
             }
-        }) ?: throw failure(target)
+        })
     }
 
     private fun failure(target: LymTerm): RuleSearchFailure {

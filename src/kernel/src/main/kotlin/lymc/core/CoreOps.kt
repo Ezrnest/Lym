@@ -74,11 +74,15 @@ internal fun LymTerm.substitute(index: Int, replacement: LymTerm, depth: Int = 0
 }
 
 /** Strengthen a term to the enclosing scope if it does not depend on any removed binder. */
-fun LymTerm.withoutInnerBinders(count: Int): LymTerm? {
-    require(count >= 0)
-    if (count == 0 || maxLooseBVarIndex < 0) return this
-    if ((0 until minOf(count, maxLooseBVarIndex + 1)).any { usesOuterBinder(it) }) return null
-    return shift(-count, count)
+fun LymTerm.withoutInnerBinders(count: Int): LymTerm? = withoutBinders(count, under = 0)
+
+/** Undo weakening beneath retained binders, only if no removed variable occurs. */
+fun LymTerm.withoutBinders(count: Int, under: Int): LymTerm? {
+    require(count >= 0 && under >= 0 && count <= Int.MAX_VALUE - under)
+    if (count == 0 || maxLooseBVarIndex < under) return this
+    val end = under + count
+    if ((under..minOf(end - 1, maxLooseBVarIndex)).any { usesOuterBinder(it) }) return null
+    return shift(-count, end)
 }
 
 /** Drop unused let binders while keeping shared subterms and original nodes wherever possible. */
@@ -150,29 +154,34 @@ fun LymTerm.outerBinders(): Set<Int> = buildSet {
 internal fun LymTerm.rewriteScoped(replace: (LymTerm, Int) -> LymTerm?): LymTerm =
     transformScoped(0) { term, depth -> replace(term, depth) ?: term.takeIf { it.childCount == 0 } }
 
-/** Replace an occurrence from the source scope with a term in the extended target scope.
- * Both the pattern and the replacement are lifted under local binders. */
+/** Simultaneously replace outermost occurrences from the source scope in an extended
+ * target scope. A replacement is never itself traversed. First match wins on ties. */
 class CoreOccurrenceSpecialization(
-    private val occurrence: LymTerm, private val replacement: LymTerm, private val addedBinders: Int,
+    occurrences: List<Pair<LymTerm, LymTerm>>, private val addedBinders: Int,
 ) : (LymTerm) -> LymTerm {
     init { require(addedBinders >= 0) }
 
-    private val patterns = TelescopeArgumentShifts()
+    constructor(occurrence: LymTerm, replacement: LymTerm, addedBinders: Int) :
+        this(listOf(occurrence to replacement), addedBinders)
+
+    private val patterns = occurrences.toTypedArray()
+    private val openOnly = patterns.all { it.first.maxLooseBVarIndex >= 0 }
     private val replacements = TelescopeArgumentShifts()
 
     override fun invoke(term: LymTerm): LymTerm = applyTo(term) {}
 
-    private val highest = occurrence.maxLooseBVarIndex
-
     internal fun applyTo(term: LymTerm, onMatch: () -> Unit): LymTerm = term.transformScoped(0) { part, depth ->
-        when {
-            highest >= 0 && part.maxLooseBVarIndex < depth -> part
-            part.javaClass == occurrence.javaClass &&
+        if (openOnly && part.maxLooseBVarIndex < depth) return@transformScoped part
+        for ((occurrence, replacement) in patterns) {
+            val highest = occurrence.maxLooseBVarIndex
+            if (part.javaClass == occurrence.javaClass &&
                 part.maxLooseBVarIndex == (if (highest < 0) -1 else highest + depth) &&
-                part.sameStructure(patterns.shift(occurrence, depth) { occurrence.weaken(depth) }) -> {
+                occurrence.sameStructureAfterWeakening(part, depth)) {
                 onMatch()
-                replacements.shift(replacement, depth) { replacement.weaken(depth) }
+                return@transformScoped replacements.shift(replacement, depth) { replacement.weaken(depth) }
             }
+        }
+        when {
             part is LymTerm.BVar && part.index >= depth && addedBinders != 0 -> LymTerm.BVar(part.index + addedBinders, part.nameHint)
             part.childCount == 0 -> part
             else -> null
@@ -189,6 +198,26 @@ fun LymTerm.abstractOccurrences(occurrence: LymTerm): LymTerm? {
 
 /** Instantiate a declaration's numbered universe parameters in an untrusted candidate term. */
 fun LymTerm.instantiateLevels(levels: Map<Int, CoreLevel>): LymTerm = substituteLevelParams(levels)
+
+/** Simultaneous syntactic substitution on a candidate. Instantiate each closed
+ * body at the occurrence's own universe arguments. No equation is registered. */
+fun LymTerm.substituteConstants(replacements: Map<LName, DeclarationShape>): LymTerm {
+    if (replacements.isEmpty()) return this
+    val instances = hashMapOf<LymTerm.Const, LymTerm>()
+    return transformScoped(0) { part, _ ->
+        if (part !is LymTerm.Const) return@transformScoped if (part.childCount == 0) part else null
+        val declaration = replacements[part.name] ?: return@transformScoped part
+        instances.getOrPut(part) {
+            val parameters = declaration.universeParameters
+            val body = declaration.value
+            require(part.name == declaration.name && part.levels.size == parameters.size) {
+                "mismatched constant substitution for '${part.name}'"
+            }
+            require(body != null && body.maxLooseBVarIndex < 0) { "expected a closed body for '${part.name}'" }
+            body.substituteLevelParams(parameters, part.levels)
+        }
+    }
+}
 
 internal fun LymTerm.substituteLevelParams(replacements: Map<Int, CoreLevel>): LymTerm {
     if (replacements.isEmpty() || maxUniverseParameterId < 0) return this

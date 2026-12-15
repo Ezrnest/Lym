@@ -98,7 +98,7 @@ fun MirResultType.nominalReferences(): Sequence<MirNominalType> = when (this) {
         is MirArray -> layout.element.nominalReferences()
         is MirRecord -> (layout.fields.asSequence() + layout.storageTypes.orEmpty().asSequence())
             .distinct().flatMap(MirResultType::nominalReferences)
-        is MirVariant -> layout.constructors.asSequence().flatMap { it.fields.asSequence() }
+        is MirVariant -> layout.cases.allConstructors.flatMap { it.fields.asSequence() }
             .filterIsInstance<MirVariantField.Stored>().flatMap { it.type.nominalReferences() }
         null -> emptySequence()
     }
@@ -125,6 +125,9 @@ data class MirDataType(val classifier: String, val shape: MirDataShape? = null) 
 
     init {
         require(classifier.isNotBlank()) { "empty MIR data classifier" }
+        variant?.cases?.takeIf { it.companions.isNotEmpty() }?.validate(classifier, MirVariantConstructor::name) { constructor ->
+            constructor.fields.mapNotNull { (it as? MirVariantField.Peer)?.classifier }
+        }
     }
 
     fun variantConstructors(): List<MirConstructor>? = variant?.constructors?.map { constructor ->
@@ -132,9 +135,13 @@ data class MirDataType(val classifier: String, val shape: MirDataShape? = null) 
             when (field) {
                 is MirVariantField.Stored -> field.type
                 MirVariantField.Self -> this
+                is MirVariantField.Peer -> peer(field.classifier)
             }
         })
     }
+
+    fun peer(target: String): MirDataType =
+        MirDataType(target, MirVariant(checkNotNull(variant).cases.peer(classifier, target)))
 }
 
 sealed interface MirDataShape
@@ -260,6 +267,7 @@ sealed interface MirVariantField {
         }
     }
     data object Self : MirVariantField
+    data class Peer(val classifier: String) : MirVariantField
 }
 
 class MirVariantConstructor(val name: String, fields: List<MirVariantField>) {
@@ -272,17 +280,19 @@ class MirVariantConstructor(val name: String, fields: List<MirVariantField>) {
 }
 
 class MirVariant(
-    constructors: List<MirVariantConstructor>, val opaque: Boolean = false, val specialized: Boolean = false,
+    val cases: VariantCases<MirVariantConstructor>, val opaque: Boolean = false, val specialized: Boolean = false,
 ) : MirDataShape {
-    val constructors: List<MirVariantConstructor> = java.util.List.copyOf(constructors)
+    constructor(constructors: List<MirVariantConstructor>, opaque: Boolean = false, specialized: Boolean = false) :
+        this(VariantCases(constructors), opaque, specialized)
+    val constructors: List<MirVariantConstructor> get() = cases.selected
     val hasOpenField: Boolean get() = typeParameterIndices().any()
 
-    internal fun typeParameterIndices(): Sequence<Int> = constructors.asSequence().flatMap { it.fields.asSequence() }
+    internal fun typeParameterIndices(): Sequence<Int> = cases.allConstructors.flatMap { it.fields.asSequence() }
         .filterIsInstance<MirVariantField.Stored>().flatMap { it.type.typeParameterIndices() }
 
     internal fun instantiate(
         arguments: Map<Int, MirResultType>, nominals: Map<MirNominalType, MirNominalType>,
-    ): MirVariant = MirVariant(constructors.map { constructor ->
+    ): MirVariant = MirVariant(cases.map { constructor ->
         val fields = constructor.fields.map { field ->
             if (field !is MirVariantField.Stored) field else {
                 val type = field.type.instantiateTypeParameters(arguments, nominals)
@@ -293,15 +303,20 @@ class MirVariant(
     }, opaque, specialized)
 
     init {
-        require(this.constructors.isNotEmpty() && this.constructors.distinctBy { it.name }.size == this.constructors.size) {
-            "a MIR variant needs distinct constructors"
+        if (cases.companions.isEmpty()) {
+            require(constructors.isNotEmpty() && constructors.distinctBy { it.name }.size == constructors.size) {
+                "a MIR variant needs distinct constructors"
+            }
+            require(constructors.none { c -> c.fields.any { it is MirVariantField.Peer } }) { "missing MIR variant peer" }
+        } else {
+            require(!specialized && !opaque) { "mutual MIR variants need uniform public layouts" }
         }
     }
 
     override fun equals(other: Any?): Boolean =
-        other is MirVariant && constructors == other.constructors && opaque == other.opaque && specialized == other.specialized
+        other is MirVariant && cases == other.cases && opaque == other.opaque && specialized == other.specialized
 
-    override fun hashCode(): Int = 31 * (31 * constructors.hashCode() + opaque.hashCode()) + specialized.hashCode()
+    override fun hashCode(): Int = 31 * (31 * cases.hashCode() + opaque.hashCode()) + specialized.hashCode()
 }
 
 class MirCase(val constructor: MirConstructor, val body: MirValue)

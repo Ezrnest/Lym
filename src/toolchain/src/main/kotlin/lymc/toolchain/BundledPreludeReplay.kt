@@ -11,6 +11,7 @@ import lymc.artifact.BoundedBytes
 import lymc.artifact.format
 import lymc.artifact.readRequiredString
 import lymc.artifact.writeString
+import lymc.elab.LogicDiagnostic
 import lymc.installation.PreludeOrigin
 
 /** The defining checker archive pins the publication. Its digest binds inputs and evidence together. */
@@ -103,7 +104,11 @@ internal class BundledPreludeReplay(
                 Files.createDirectories(destination.parent)
                 DataOutputStream(Files.newOutputStream(destination).buffered()).use(publication::write)
             })
-            checker.checkRequested(sources.preludeModule.packages)
+            try {
+                checker.checkRequested(sources.preludeModule.packages)
+            } catch (failure: LogicDiagnostic) {
+                throw IllegalStateException("${failure.span}: ${failure.message}", failure)
+            }
         }
     }
 }

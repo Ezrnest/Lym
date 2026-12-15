@@ -1,8 +1,6 @@
 package lymc.frontend
 
-import lymc.frontend.ast.FunDecl
-import lymc.frontend.ast.Param
-import lymc.frontend.ast.TypeAst
+import lymc.frontend.ast.*
 
 /**
  * Part of a source type lost when a group of arguments becomes successive Pi binders.
@@ -56,7 +54,7 @@ internal fun FunDecl.functionShape(alias: (String) -> SourceShape?): SourceShape
     return ShapeReader(alias).function(params, tail, !isTotal)
 }
 
-private class ShapeReader(private val lookup: (String) -> SourceShape?) {
+internal class ShapeReader(private val lookup: (String) -> SourceShape?) {
     private val bound = mutableSetOf<String>()
 
     private inline fun <T> scope(block: (MutableList<String>) -> T): T {
@@ -75,6 +73,26 @@ private class ShapeReader(private val lookup: (String) -> SourceShape?) {
     ): SourceShape.Function = scope { added ->
         val domains = params.map { parameter -> read(parameter.type).also { bind(parameter.name, added) } }
         SourceShape.Function(domains, read(result), program, contract)
+    }
+
+    /** A dictionary constructor has one field for each parent, method and law.
+     * The method's own generic parameters are local to the field. */
+    fun dictionary(declaration: FormalInterfaceDecl): SourceShape.Function = scope { added ->
+        val domains = declaration.recordMembers().map { member ->
+            val shape = when (member) {
+                is FormalContextValMember -> read(member.type)
+                is FormalFunMember -> {
+                    val method = member.declaration
+                    if (method.typeParams.isNotEmpty()) null
+                    else if (method.params.isEmpty()) read(method.returnType)
+                    else function(method.params, method.returnType, program = false)
+                }
+                is FormalProofMember, is UnsupportedFormalMember -> null
+            }
+            bind(member.declaredName(), added)
+            shape
+        }
+        SourceShape.Function(domains, applied(declaration.typeParams.indices.map(SourceShape::Parameter)))
     }
 
     fun read(ast: TypeAst): SourceShape? = when (ast) {

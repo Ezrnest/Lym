@@ -16,13 +16,13 @@ internal fun MirDataType.isEffectData(): Boolean {
             is MirTypeParameter, is MirNominalType -> true
             is MirCallable, MirErasedType -> false
         }
-        is MirVariant -> layout.constructors.all { constructor ->
+        is MirVariant -> layout.cases.allConstructors.all { constructor ->
             constructor.fields.all { field ->
                 when (field) {
                     is MirVariantField.Stored -> if (field.familyParameter == null) {
                         field.type is MirDataType && field.type.isEffectData()
                     } else field.type.effectOperandType() != null
-                    MirVariantField.Self -> true
+                    MirVariantField.Self, is MirVariantField.Peer -> true
                 }
             }
         }
@@ -122,7 +122,7 @@ internal fun MirValue.ReadStableField.fieldType(
     require(layouts.hasAncestor(nominal, owner)) {
         "MIR stable projection needs a receiver of the declaring class"
     }
-    return requireNotNull(layouts[owner]?.stableFields?.getOrNull(slot)) { "MIR stable projection has no declared field slot" }.type
+    return requireNotNull(layouts[owner]?.stableFieldType(slot)) { "MIR stable projection has no declared field slot" }
 }
 
 internal fun MirValue.NominalUpcast.resultType(
@@ -204,6 +204,12 @@ class MirNominalLayout(
     })
     val constructorParameters: List<MirEffectType>
     val mutableArguments: List<Int>
+
+    /** Inherited reads use the original declaring class and its local slot.
+     * The native message has no extra field in the generated subclass. */
+    internal fun stableFieldType(slot: Int): MirEffectType? =
+        if (builtinExceptionOf(nominal.owner)?.messageFieldSlot == slot) MirEffectType.Data(MirBuiltinScalars.textType)
+        else stableFields.getOrNull(slot)?.type
 
     init {
         builtinExceptionOf(nominal.owner)?.let { builtin ->
@@ -351,6 +357,7 @@ enum class MirBuiltinException(
     ARRAY_INDEX_OUT_OF_BOUNDS_EXCEPTION("ArrayIndexOutOfBoundsException", INDEX_OUT_OF_BOUNDS_EXCEPTION);
 
     val owner: String = "lym.core.$sourceName"
+    val messageFieldSlot: Int? = if (parent == null) 0 else null
 }
 
 fun builtinExceptionOf(owner: String): MirBuiltinException? = MirBuiltinException.entries.firstOrNull { it.owner == owner }
@@ -482,8 +489,10 @@ sealed interface MirEffectTerminator {
     data class Branch(val guard: MirValue, val whenTrue: Int, val whenFalse: Int, val join: Int?) : MirEffectTerminator
     class Match(
         val subjectType: MirDataType, val subject: MirValue.BlockLocal, cases: List<MirEffectCase>, val join: Int?,
+        excluded: List<String> = emptyList(),
     ) : MirEffectTerminator {
         val cases: List<MirEffectCase> = java.util.List.copyOf(cases)
+        val excluded: List<String> = java.util.List.copyOf(excluded)
     }
     data class Handle(val protected: Int, val handler: Int, val join: Int?, val exceptionType: MirNominalType) : MirEffectTerminator
 
@@ -1133,7 +1142,9 @@ internal class MirEffectFunctionTypes(
                             ?: end.subjectType.record?.let { listOf(it.constructor) }
                             ?: MirBuiltinScalars.constructors[end.subjectType]) { "effect MIR match needs a constructor layout" }
                             .associateBy(MirConstructor::name)
-                        require(end.cases.size == constructors.size && end.cases.map { it.constructor }.toSet() == constructors.keys &&
+                        val coverage = end.cases.map { it.constructor } + end.excluded
+                        require(end.cases.isNotEmpty() && (end.excluded.isEmpty() || end.subjectType.variant != null) &&
+                            coverage.size == constructors.size && coverage.toSet() == constructors.keys &&
                             end.cases.map { it.target }.toSet().size == end.cases.size && end.cases.none { it.target == end.join }) {
                             "effect MIR match changes the constructor cases or shares an arm destination"
                         }

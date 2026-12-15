@@ -1,0 +1,58 @@
+package stride
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.math.nat.order.*
+import lym.math.nat.recursion.*
+
+public inductive class Chain<n: Nat>: Type {
+    case empty: Chain<Zero>
+    case push<k: Nat>(item: Nat, tail: Chain<k>): Chain<Succ(k)>
+}
+
+public fun pair(k: Nat, tail: Chain<k>): Chain<Succ(Succ(k))> #transparent =
+    Chain.push<Succ(k)>(Succ(k), Chain.push<k>(k, tail))
+
+private theorem decrease(k: Nat): Lt<k, Succ(Succ(k))> by proof {
+    @exact(ltTrans(k, Succ(k), Succ(Succ(k)), ltSucc(k), ltSucc(Succ(k))))
+}
+
+public fun advance(n: Nat, call: (k: Nat, Lt<k, n>) -> Chain<k>): Chain<n> #transparent = when (n) {
+    case Zero => Chain.empty
+    case Succ(previous) => when (previous) {
+        case Zero => Chain.push<Zero>(Zero, Chain.empty)
+        case Succ(k) => pair(k, call(k, decrease(k)))
+    }
+}
+
+private theorem respects(n: Nat, left: (k: Nat, Lt<k, n>) -> Chain<k>,
+    right: (k: Nat, Lt<k, n>) -> Chain<k>,
+    agree: (k: Nat, edge: Lt<k, n>) -> left(k, edge) == right(k, edge)):
+    advance(n, left) == advance(n, right) by proof {
+    when (n) {
+        case Zero => { @intro(l) @intro(r) @intro(h) @exact(refl) }
+        case Succ(previous) => {
+            @intro(l)
+            @intro(r)
+            @intro(h)
+            when (previous) {
+                case Zero => { @intro(f) @intro(g) @intro(same) @exact(refl) }
+                case Succ(k) => {
+                    @intro(f)
+                    @intro(g)
+                    @intro(same)
+                    @exact(congrArg({ tail: Chain<k> -> pair(k, tail) },
+                        f(k, decrease(k)), g(k, decrease(k)), same(k, decrease(k))))
+                }
+            }
+        }
+    }
+}
+
+public fun countdown(n: Nat): Chain<n> #transparent = natStrongRec<Chain>(advance, n)
+
+public theorem unfold(n: Nat):
+    countdown(n) == advance(n, { smaller, _ -> countdown(smaller) }) by proof {
+    @exact(natStrongRecUnfold<Chain, n>(advance, respects))
+}

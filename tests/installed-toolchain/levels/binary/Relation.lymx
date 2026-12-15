@@ -1,0 +1,12 @@
+package binary
+
+import lym.core.*
+
+universe u
+
+public ghost fun related<A: Sort u>(x: A, y: A): Prop #transparent = x == y
+public ghost fun similar<A: Sort u>(x: A, y: A): Prop #transparent = x == y
+
+public theorem swap<A: Sort u>(x: A, y: A, path: related(x, y)): related(y, x) by proof {
+    @exact(eqSym(x, y, path))
+}

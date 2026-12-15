@@ -1,0 +1,19 @@
+package edges
+
+import lym.core.*
+import lym.logic.wellfounded.*
+
+universe u, v
+
+public ghost fun descend<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
+    tree: AccessibilityTree<A, r, x>, step: (at: A, call: (y: A, r(y, at)) -> B(y)) -> B(at)): B(x) #transparent =
+    when (tree) {
+        case AccessibilityTree.step(at, below) =>
+            step(at, { y, edge -> descend<A, r, B, y>(below(y, edge), step) })
+    }
+
+public theorem descendStep<A: Type u, r: (A, A) -> Prop, B: A -> Sort v, x: A>(
+    below: (y: A, r(y, x)) -> AccessibilityTree<A, r, y>,
+    step: (at: A, call: (y: A, r(y, at)) -> B(y)) -> B(at)):
+    descend<A, r, B, x>(AccessibilityTree.step<A, r, x>(below), step) ==
+    step(x, { y, edge -> descend<A, r, B, y>(below(y, edge), step) }) by proof { @exact(refl) }

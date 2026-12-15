@@ -1,0 +1,66 @@
+package branching
+
+import lym.core.*
+import shapes.*
+import companions.simplifyBoth
+
+universe u
+
+public theorem rebuilt<A: Type u>(t: Tree<A>): rebuild(t) == t by proof {
+    @induct(t) {
+        case Tree.leaf(x) => @exact(refl)
+        case Tree.optional(c) => @exact(refl)
+        case Tree.pair(p) => @exact(refl)
+        case Tree.layers(rows) => @exact(refl)
+        case Tree.indexed(n, row) => @exact(refl)
+        case Tree.join(xs, ys) with left: rebuildList(xs) == xs, right: rebuildChain(ys) == ys => {
+            @rewrite(joinEquation)
+            @rewrite(left)
+            @rewrite(right)
+            @exact(refl)
+        }
+        case List.nil => @exact(refl)
+        case List.cons(x, xs) with first, rest => {
+            @rewrite(first)
+            @rewrite(rest)
+            @exact(refl)
+        }
+        case Chain.link(y, ys) with first, rest => {
+            @rewrite(first)
+            @rewrite(rest)
+            @exact(refl)
+        }
+        case Chain.stop => @exact(refl)
+    }
+}
+
+public theorem planned<A: Type u>(t: Tree<A>): rebuild(t) == t by proof {
+    @simplifyBoth(t,
+        { xs: List<Tree<A>> -> Eq<List<Tree<A>>>(rebuildList(xs), xs) },
+        { ys: Chain<Tree<A>> -> Eq<Chain<Tree<A>>>(rebuildChain(ys), ys) })
+}
+
+// The other shapes can be inspected with their ordinary eliminators.
+public ghost fun pick<A: Type u>(t: Tree<A>, fallback: Tree<A>): Tree<A> #transparent = when (t) {
+    case Tree.optional(Option.some(child)) => child
+    case Tree.pair(children) => children.second
+    case Tree.layers(List.cons(List.cons(child, _), _)) => child
+    case Tree.indexed(n, Row.more(k, child, rest)) => child
+    case _ => fallback
+}
+
+public theorem children<A: Type u, n: Nat>(x: Tree<A>, y: Tree<A>, rest: Row<Tree<A>, n>):
+    ((pick(rebuild(Tree.optional<A>(Option.some<Tree<A>>(x))), y),
+      pick(rebuild(Tree.pair<A>((x, y))), x)),
+     (pick(rebuild(Tree.layers<A>([[y, x], [x]])), x),
+      pick(rebuild(Tree.indexed<A, Nat.Succ(n)>(Row.more<Tree<A>, n>(x, rest))), y))) == ((x, y), (y, x)) by proof {
+    @exact(refl)
+}
+
+public theorem higher():
+    rebuild(Tree.join<Type>([Tree.leaf<Type>(Nat)],
+        Chain.link<Tree<Type>>(Tree.leaf<Type>(Bool), Chain.stop<Tree<Type>>))) ==
+        Tree.join<Type>([Tree.leaf<Type>(Nat)],
+            Chain.link<Tree<Type>>(Tree.leaf<Type>(Bool), Chain.stop<Tree<Type>>)) by proof {
+    @exact(refl)
+}

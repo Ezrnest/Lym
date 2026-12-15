@@ -1,0 +1,16 @@
+package nested
+
+import laws.exchange
+import lym.core.*
+import lym.program.linking.LinkedComputation
+
+private theorem reorder(n: Nat): Or<n == 0, n == 1> == Or<n == 1, n == 0> by proof {
+    @exact(exchange(n == 0, n == 1))
+}
+
+private fun bump(n: Nat): Nat #nothrow
+    #requires static { same: Or<n == 0, n == 1> == Or<n == 1, n == 0> } = Nat.Succ(n)
+
+public fun caller(n: Nat): Nat #nothrow = bump(n) using (same = reorder(n))
+
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = caller(n)

@@ -989,8 +989,7 @@ class SirEffectFunction(
     typeParameters: List<CoreBinding> = emptyList(),
     universeParameters: List<Int> = emptyList(),
     parameterSorts: List<CoreLevel> = List(parameterTypes.size) { level(1) },
-    /** Natural measure open over the authored telescope, including its preconditions. */
-    val measure: LymTerm? = null,
+    val measure: EffectMeasure? = null,
     /** Nominal roots named in #throws, in addition to the ordinary implicit bound. */
     declaredExceptions: List<LName> = emptyList(),
     entryObservations: List<EffectEntryObservation> = emptyList(),

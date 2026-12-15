@@ -1,0 +1,20 @@
+package nested
+
+import lym.core.*
+import lym.core.Nat.Zero
+import lym.core.Nat.Succ
+import lym.math.nat.order.*
+import lym.program.linking.LinkedComputation
+
+mutual {
+    public fun caller(n: Nat): Nat #terminating #nothrow #decreases { n } = when (n) {
+        case Zero => 0
+        case Succ(k) => {
+            check { Lt<k, Succ(k)> } by proof { @exact(ltSucc(k)) }
+            caller(k)
+            Succ(caller(k))
+        }
+    }
+}
+
+public ghost fun entry(n: Nat): LinkedComputation<Unit, Nothing, Nat> #transparent = caller(n)

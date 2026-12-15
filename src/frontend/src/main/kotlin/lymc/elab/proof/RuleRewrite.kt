@@ -1,16 +1,17 @@
 package lymc.elab.proof
 
 import java.util.IdentityHashMap
-import lymc.core.CoreBinding
 import lymc.core.CoreContext
 import lymc.core.CoreLevel
 import lymc.core.CoreTypeQueries
-import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
+import lymc.core.prop
+import lymc.core.renderDiagnostic
+import lymc.core.universeParam
 import lymc.core.withoutInnerBinders
-import lymc.elab.TelescopeInference
+import lymc.elab.LexicalVisibility
 import lymc.elab.bindersInChild
 
 internal class RewriteRule(
@@ -18,11 +19,15 @@ internal class RewriteRule(
     val universeParameters: List<Int>,
     val sourceName: String? = null,
     val reference: (List<CoreLevel>) -> LymTerm,
-)
+) {
+    fun identity(): LymTerm = reference(universeParameters.map(::universeParam))
+}
 
 internal open class RewriteRuleFailure(message: String) : RuntimeException(message)
 
 internal class RewriteRuleMismatch(message: String) : RewriteRuleFailure(message)
+
+internal class MissingRewritePremise(message: String) : RewriteRuleFailure(message)
 
 internal sealed interface RewriteRelation {
     val carrier: LymTerm
@@ -39,19 +44,15 @@ internal fun rewriteByRule(
     goal: LymTerm,
     rule: RewriteRule,
     direction: RewriteDirection,
-    visibleNames: Set<LName>,
+    visibleNames: LexicalVisibility,
     execution: ProofExecution,
+    prove: ((LymTerm) -> LymTerm?)? = null,
 ): RewrittenGoal {
-    execution.spend()
-    val parameters = mutableListOf<CoreBinding>()
-    var local = context
-    var result = rule.type
-    while (true) {
-        val head = result as? LymTerm.Pi ?: queries.whnf(local, result) as? LymTerm.Pi ?: break
-        parameters.add(CoreBinding(head.nameHint, head.domain))
-        local = local.extend(head.nameHint, head.domain)
-        result = head.codomain
-    }
+    val matcher = RuleApplicationMatcher(queries, context, execution::spend)
+    val opened = matcher.open(rule)
+    val parameters = opened.parameters
+    val local = opened.prefixes.last().context
+    val result = opened.prefixes.last().conclusion
     val relation = relationIn(result) ?: relationIn(queries.whnf(local, result))
         ?: throw RewriteRuleFailure("requires an equality or Iff proof or a rule that concludes one")
     fun rewrite(view: RewriteRelation, evidence: LymTerm): RewrittenGoal? = when (view) {
@@ -67,13 +68,27 @@ internal fun rewriteByRule(
     }
 
     val arity = parameters.size
-    var unresolved: String? = null
+    var unresolved: RewriteRuleFailure? = null
+    fun premise(index: Int, domain: LymTerm): LymTerm? {
+        val name = parameters[index].nameHint ?: "#${index + 1}"
+        val message = "left parameter '$name' unsolved"
+        // The chosen side must determine all data. Only genuine proof premises may be searched.
+        if (prove == null || queries.whnf(context, queries.infer(context, domain)) != prop()) {
+            unresolved = RewriteRuleFailure("$message; provide the argument explicitly")
+            return null
+        }
+        val evidence = prove(domain)
+        if (evidence == null) {
+            unresolved = unresolved ?: MissingRewritePremise("$message: no evidence for ${domain.renderDiagnostic()}")
+        }
+        return evidence
+    }
+
     fun attempt(view: RewriteRelation, target: LymTerm): RewrittenGoal? {
         val pattern = if (direction == RewriteDirection.FORWARD) view.left else view.right
         for (occurrence in target.outerOccurrences()) {
             execution.spend()
-            val inference = TelescopeInference(arity, rule.universeParameters)
-            if (!inference.match(pattern, occurrence, arity)) continue
+            val inference = matcher.matchOccurrence(arity, rule, pattern, occurrence) ?: continue
             val type = queries.infer(context, occurrence)
             inference.match(view.carrier, type, arity)
             inference.match(view.carrier, queries.whnf(context, type), arity)
@@ -81,27 +96,17 @@ internal fun rewriteByRule(
                 val sort = queries.whnf(context, queries.infer(context, type)) as LymTerm.Sort
                 inference.matchLevel(view.level, sort.level)
             }
-            for (i in parameters.indices.reversed()) {
-                val value = inference.arguments[i] ?: continue
-                val actual = queries.infer(context, value)
-                inference.match(parameters[i].type, actual, i)
-                inference.match(parameters[i].type, queries.whnf(context, actual), i)
-            }
-            val missing = inference.arguments.indexOfFirst { it == null }
-            if (missing >= 0) {
-                val name = parameters[missing].nameHint ?: "#${missing + 1}"
-                unresolved = unresolved ?: "left parameter '$name' unsolved; provide the argument explicitly"
+            matcher.constrainKnownArguments(parameters, arity, inference)
+            val candidate = RuleApplication(rule, parameters, result, inference.arguments.asList(), inference.levels)
+            val head = candidate.reference()
+            if (head == null) {
+                unresolved = unresolved ?: RewriteRuleFailure("left a universe argument unsolved")
                 continue
             }
-            val universes = rule.universeParameters.mapNotNull(inference.levels::get)
-            if (universes.size != rule.universeParameters.size) {
-                unresolved = unresolved ?: "left a universe argument unsolved"
-                continue
-            }
-            val arguments = inference.arguments.filterNotNull()
+            val arguments = candidate.completeArguments(queries, context, execution::spend, ::premise) ?: continue
             val carrier = view.carrier.instantiateLevels(inference.levels).instantiateArguments(arguments)
             if (!queries.isTypeDefEq(context, carrier, type)) continue
-            val evidence = arguments.fold(rule.reference(universes), LymTerm::App)
+            val evidence = arguments.fold(head, LymTerm::App)
             val checkedType = queries.infer(context, evidence)
             val checked = relationIn(checkedType) ?: checkNotNull(relationIn(queries.whnf(context, checkedType)))
             rewrite(checked, evidence)?.let { return it }
@@ -109,15 +114,16 @@ internal fun rewriteByRule(
         return null
     }
 
-    attempt(relation, goal)?.let { return it }
+    val instantiated = instantiateCaseMotive(goal)
+    attempt(relation, instantiated)?.let { return it }
     val normalGoal = queries.normalizeType(context, goal)
-    if (normalGoal != goal) attempt(relation, normalGoal)?.let { return it }
+    if (normalGoal != instantiated) attempt(relation, normalGoal)?.let { return it }
     val normalRule = relationIn(queries.normalizeType(local, result))
     if (normalRule != null && normalRule != relation) {
-        attempt(normalRule, goal)?.let { return it }
-        if (normalGoal != goal) attempt(normalRule, normalGoal)?.let { return it }
+        attempt(normalRule, instantiated)?.let { return it }
+        if (normalGoal != instantiated) attempt(normalRule, normalGoal)?.let { return it }
     }
-    unresolved?.let { throw RewriteRuleFailure(it) }
+    unresolved?.let { throw it }
     noMatch()
 }
 

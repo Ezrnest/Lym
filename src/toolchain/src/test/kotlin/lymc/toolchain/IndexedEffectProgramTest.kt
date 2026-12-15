@@ -21,6 +21,7 @@ import lymc.sir.SirAccessBound
 import lymc.sir.SirAccessPath
 import lymc.sir.SirAccessSelector
 import lymc.sir.SirDeclaredAccess
+import lymc.sir.SirEffectCase
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirValue
@@ -294,6 +295,146 @@ class IndexedEffectProgramTest {
                 val failure = assertFailsWith<LogicDiagnostic>(bad) { check(bad) }
                 assertContains(failure.message.orEmpty(), "#ensures")
             }
+        }
+    }
+
+    @Test fun indexedResultsAndObservedMeasuresSurvivePeerReplayTogether() {
+        val fixture = Path.of("../../tests/fixtures/program-contracts/surface/MeasuredPeerReturns.lym")
+        val source = Files.copy(fixture, root.resolve("twophase").createDirectories().resolve(fixture.fileName))
+        val original = Files.readString(source)
+        val library = root.resolve("dependent.lymlib")
+        val digest = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), library) }
+        fun reject(change: String, diagnostic: String) {
+            Files.writeString(source, change)
+            val error = assertFailsWith<IllegalArgumentException> {
+                CompilationSession().use { it.check(listOf(source), listOf(root)) }
+            }
+            assertContains(error.message.orEmpty(), diagnostic)
+        }
+        reject(original.replace("Vec.cons<k>(seed,left(k, allowed))", "left(k, allowed)"), "type mismatch")
+        reject(original.replace("left(k, allowed)", "left(k, false)"), "missing static evidence for precondition")
+        Files.delete(source)
+        val input = LogicLibraryInput.localSnapshot(library, digest)
+        val image = PublishedLogicLibrary.read(input).contents
+        val publication = image.modules.getValue("twophase")
+        val name = publication.functionName("twophase.right")
+        CompilationSession(listOf(input)).use { session ->
+            val owner = session.checkLibraryFor("twophase.run").selectExport("twophase.run").owner
+            for (method in listOf("left", "right", "run", "observe")) {
+                val worker = publication.functionName("twophase.$method")
+                assertTrue(assertNotNull(owner.effectInterfaceOf(worker)).terminating)
+                assertTrue(assertNotNull(owner.localDeclarationEvidence(worker.child("\$termination"))).trustedAxioms.isEmpty())
+                owner.replay(worker)
+            }
+        }
+        fun mismatch(observes: Boolean, dependent: Boolean) {
+            val steps = publication.steps.map { step ->
+                val candidate = step.candidate
+                if (candidate !is DeclarationCandidate.EffectProgram || candidate.sir.name != name) return@map step
+                val sir = candidate.sir
+                val blocks = sir.blocks.map blocks@ { block ->
+                    val match = block.end as? SirEffectTerminator.Match ?: return@blocks block
+                    assertTrue(match.observesSubject && match.dependentResult)
+                    block.copy(end = SirEffectTerminator.Match(match.subject, match.subjectType, match.cases, match.join,
+                        observesSubject = observes, dependentResult = dependent))
+                }
+                val altered = SirEffectFunction(name, sir.parameterTypes, sir.returnType, blocks, requirements = sir.arguments.requirements,
+                    coreErrorType = sir.coreErrorType, measure = sir.measure)
+                step.copy(candidate = candidate.copy(sir = altered))
+            }
+            val changed = LogicLibraryCodec.encode(image.copy(modules = mapOf("twophase" to publication.copy(steps = steps))))
+            val corrupt = Files.write(root.resolve("wrong-$observes-$dependent.lymlib"), changed)
+            val wrong = LogicLibraryInput.localSnapshot(corrupt, ArtifactIdentity.content(changed).hex)
+            val failure = assertFailsWith<LogicInputError> {
+                CompilationSession(listOf(wrong)).use { it.checkLibraryFor("twophase.run") }
+            }
+            assertContains(failure.message.orEmpty(), "program correspondence")
+            assertContains(failure.message.orEmpty(), if (observes) "computation motive" else "at the SIR operation")
+        }
+        mismatch(observes = false, dependent = true)
+        mismatch(observes = true, dependent = false)
+    }
+
+    @Test fun anOmittedEmptyArmNeedsTheFirstIndexToBeDisjoint() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym")
+        val source = root.resolve("nested").createDirectories().resolve(fixture.fileName)
+        val complete = Files.readString(fixture)
+        val omitted = complete.replace("case Message.empty => 0", "")
+        assertNotEquals(complete, omitted)
+        Files.writeString(source, omitted)
+        CompilationSession().use { session ->
+            val selected = session.check(listOf(source), listOf(root)).selectExport("nested.caller")
+            selected.owner.replay(selected.name)
+            Files.writeString(source, omitted.replace("case empty: Message<A, false, Label.absent>",
+                "case empty: Message<A, true, Label.at(0)>"))
+            val error = assertFailsWith<LogicDiagnostic> { session.check(listOf(source), listOf(root)) }
+            assertContains(error.message.orEmpty(), "missing constructor case 'nested.Message.empty'")
+        }
+    }
+
+    @Test fun aRehashedWorkerCannotMoveAnotherConstructorIntoTheExcludedCases() {
+        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym")
+        val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
+        val archive = root.resolve("queue.lymlib")
+        val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), archive) }
+        Files.delete(source)
+        val input = LogicLibraryInput.localSnapshot(archive, identity)
+        val image = PublishedLogicLibrary.read(input).contents
+        val publication = image.modules.getValue("nested")
+        val name = publication.functionName("nested.take")
+        CompilationSession(listOf(input)).use { compiler ->
+            val selected = compiler.checkLibraryFor("nested.take").selectExport("nested.take")
+            selected.owner.replay(name)
+            assertEquals(emptySet(), selected.owner.axiomsOf(name))
+        }
+        fun corrupt(reason: String, edit: (List<SirEffectCase>) -> List<SirEffectCase>) {
+            val steps = publication.steps.map { step ->
+                val candidate = step.candidate
+                if (candidate !is DeclarationCandidate.EffectProgram || candidate.sir.name != name) return@map step
+                val sir = candidate.sir
+                val blocks = sir.blocks.map blocks@ { block ->
+                    val match = block.end as? SirEffectTerminator.Match ?: return@blocks block
+                    assertEquals(listOf("nested.Queue.next", "nested.Queue.retry"), match.cases.map { it.constructor.value })
+                    block.copy(end = SirEffectTerminator.Match(match.subject, match.subjectType, edit(match.cases), match.join))
+                }
+                val altered = SirEffectFunction(name, sir.parameterTypes, sir.returnType, blocks,
+                    coreErrorType = sir.coreErrorType, staticCalls = sir.staticCalls)
+                step.copy(candidate = candidate.copy(sir = altered))
+            }
+            val bytes = LogicLibraryCodec.encode(image.copy(modules = mapOf("nested" to publication.copy(steps = steps))))
+            val forged = LogicLibraryInput.localSnapshot(Files.write(root.resolve("wrong.lymlib"), bytes), ArtifactIdentity.content(bytes).hex)
+            val error = assertFailsWith<LogicInputError> {
+                CompilationSession(listOf(forged)).use { it.checkLibraryFor("nested.take") }
+            }
+            assertContains(error.message.orEmpty(), "program correspondence")
+            assertContains(error.message.orEmpty(), reason)
+        }
+        corrupt("excluded case must eliminate False") { it.dropLast(1) }
+        corrupt("constructor cases") { it.reversed() }
+    }
+
+    @Test fun namedEffectArgumentsKeepTheirDeclaredUniverseConstraintPositions() {
+        val file = root.resolve("Calls.lym")
+        val prefix = """
+            import lym.core.*
+            universe u, v, w
+            public inductive class Marker: Type u { case fresh: Marker }
+            public fun pick(wide: Marker.{max(u, v)}, left: Marker.{u}): Nat #nothrow = 1
+            public fun choose(a: Marker.{w}, b: Marker.{w + 1}): Nat #nothrow =
+        """.trimIndent()
+        CompilationSession().use { session ->
+            fun check(call: String) {
+                Files.writeString(file, "$prefix\n    $call\n")
+                session.check(listOf(file))
+            }
+            check("pick(left = a, wide = b)")
+            val bad = assertFailsWith<LogicDiagnostic> { check("pick(left = b, wide = a)") }
+            assertContains(bad.message.orEmpty(), "incompatible universe arguments for 'pick'")
+            assertContains(bad.message.orEmpty(), "argument 1 (Marker level 1) requires max(?1, ?2) = w")
+            assertContains(bad.message.orEmpty(), "argument 2 (Marker level 1) requires ?1 = (w + 1)")
+            val ambiguous = assertFailsWith<LogicDiagnostic> { check("pick(left = a, wide = a)") }
+            assertContains(ambiguous.message.orEmpty(), "missing positions 2")
+            check("pick.{w, 0}(left = a, wide = a)")
         }
     }
 

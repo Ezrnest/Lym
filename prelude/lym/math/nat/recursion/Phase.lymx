@@ -1,0 +1,33 @@
+package lym.math.nat.recursion
+
+import lym.core.Nat.Succ
+import lym.core.Nat.Zero
+import lym.math.nat.plus
+import lym.math.nat.times
+import lym.math.nat.order.*
+
+// An earlier member of the group has a larger phase. A whole block of phases
+// fits between consecutive measures. Only the child phase needs an upper bound.
+public fun phaseRank(measure: Nat, width: Nat, phase: Nat): Nat #transparent =
+    plus(phase, times(measure, width))
+
+public theorem phaseRankOfSmaller(child: Nat, parent: Nat, width: Nat, target: Nat, source: Nat,
+    inside: Lt<target, width>, smaller: Lt<child, parent>):
+    Lt<phaseRank(child, width, target), phaseRank(parent, width, source)> by proof {
+    @exact(natLeTransitive(Succ(phaseRank(child, width, target)), times(Succ(child), width),
+        phaseRank(parent, width, source),
+        natLeAddRight(Succ(target), width, times(child, width), inside),
+        natLeTransitive(times(Succ(child), width), times(parent, width), phaseRank(parent, width, source),
+            natLeMulRight(width, Succ(child), parent, smaller),
+            natLeAddRight(Zero, source, times(parent, width), leZero(source)))))
+}
+
+public theorem phaseRankOfLater(child: Nat, parent: Nat, width: Nat, target: Nat, source: Nat,
+    later: Lt<target, source>, bounded: natLe(child, parent)):
+    Lt<phaseRank(child, width, target), phaseRank(parent, width, source)> by proof {
+    @exact(natLeTransitive(Succ(phaseRank(child, width, target)), phaseRank(child, width, source),
+        phaseRank(parent, width, source),
+        natLeAddRight(Succ(target), source, times(child, width), later),
+        natLeAddLeft(source, times(child, width), times(parent, width),
+            natLeMulRight(width, child, parent, bounded))))
+}

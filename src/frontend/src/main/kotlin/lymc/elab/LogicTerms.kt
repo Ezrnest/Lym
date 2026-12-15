@@ -6,11 +6,14 @@ import lymc.core.*
 import lymc.elab.proof.Equality
 import lymc.elab.proof.RewriteDirection
 import lymc.elab.proof.RewriteRule
+import lymc.elab.proof.SelectedRuleGroup
 import lymc.elab.proof.SourceProofPlan
 import lymc.elab.proof.rewriteEqualityGoal
+import lymc.frontend.ContextTrace
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceSpan
 import lymc.frontend.TacticLimits
+import lymc.frontend.TacticTrace
 import lymc.frontend.defaultLogicConnectiveSpellings
 import lymc.frontend.ast.*
 import lymc.frontend.permitsLanguageExceptions
@@ -38,6 +41,8 @@ import lymc.sir.SirHeapReceiver
 import lymc.sir.SirHeapProjection
 import lymc.sir.ExceptionAncestry
 import lymc.sir.EffectCore
+import lymc.sir.EffectLoopOperands
+import lymc.sir.EffectRecursionOrder
 import lymc.sir.EffectRequirement
 import lymc.sir.EffectValueRefinement
 import lymc.sir.NominalAllocationOperand
@@ -87,6 +92,7 @@ internal fun weakenStaticOperand(input: SirValue, added: Int): SirValue {
 internal data class PureProgramBody(val value: PureValue, val postconditionProof: LymTerm? = null)
 internal data class TotalDefinition(
     val name: LName, val requirements: List<CallRequirement>, val finalRequirementNames: List<String?> = emptyList(),
+    val wellFounded: WellFoundedCall? = null,
 )
 internal class BoundCallRequirements(val scope: LogicScope, val clauses: List<ScopedCallRequirement>) {
     val signatures: List<CallRequirement> get() = clauses.map { it.declaration }
@@ -286,6 +292,7 @@ val implicitCoreReferences: Set<LName> = java.util.Set.of(
     fixedWidthWrappingFunctions.getValue(FixedWidthInteger.INT64),
     decisionFamily, decisionFamily.child("rec"), decisionFamily.child("isTrue"), decisionFamily.child("isFalse"),
     pullResultFamily, pullResultFamily.child("rec"), pullResultFamily.child("item"), pullResultFamily.child("end"),
+    wellFoundedRecursor, measureRecursor, EffectLoopOperands.less, EffectRecursionOrder.reflexive,
     negationFamily, decisionNegation, boolTrueProof, boolFalseRefutation,
     boolNot, reflectNegation, decisionOfBool, decidableOfNotNot,
 ) + defaultLogicConnectiveSpellings.map { LName("lym.logic.$it") }
@@ -320,17 +327,17 @@ private class LexicalCallHead(val spelling: String, val shadowed: Boolean, val c
 
 internal class LogicTerms(
     private val kernel: CoreTypeQueries,
-    universeParams: List<UniverseParam>,
+    val universeParams: List<UniverseParam>,
     private val lexicalNames: Map<String, List<List<LogicNameBinding>>>,
     private val receiverNames: Map<String, List<LogicNameBinding>>,
     private val operators: Map<String, List<LName>>,
-    private val visibleNames: Set<LName>,
+    private val visibleNames: LexicalVisibility,
     private val implicitParameters: Map<LName, Int>,
     private val primaryConstructors: Set<LName>,
-    private val onLookup: (String, SourceSpan, List<LName>) -> Unit,
+    private val observeLookup: (String, SourceSpan, List<LName>) -> Unit,
     private val onGoal: ((SourceSpan, List<CoreBinding>, LymTerm) -> Unit)?,
     private val checkedCallable: (LName) -> CallableSignature?,
-    private val checkedAccessor: (LName) -> RecordFieldBinding?,
+    private val recordBinding: (LName) -> RecordFieldBinding?,
     private val ghostParametersOf: (LName) -> Set<Int>,
     private val isNominalClass: (LName) -> Boolean,
     private val defaultDecisions: (LName, Map<Int, LName>, SourceSpan) -> List<DefaultDecisionCandidate>,
@@ -354,13 +361,36 @@ internal class LogicTerms(
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     private val parameterGroups: Map<LName, ApplicationGroups>,
     private val sourceBindings: Map<LName, LogicNameBinding>,
+    private val dictionaryOutputs: Map<LName, Set<Int>> = emptyMap(),
+    private val visibleParents: (LRecordClass) -> List<LName>,
+    private val reads: DeclarationReads? = null,
     private val virtualMembers: Set<LName>,
     tacticLimits: TacticLimits,
+    onTactic: ((TacticTrace) -> Unit)? = null,
+    private val onContext: ((ContextTrace) -> Unit)? = null,
     private val tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
+    private val ruleGroup: (LName) -> List<LName>? = { null },
     canUseEliminator: (LName) -> Boolean = { true },
     private val exceptionClass: (LName) -> ExceptionAncestry? = { null },
     private val exceptionLineage: (LName) -> List<LName> = { emptyList() },
 ) {
+    private val permitsElimination: (LName) -> Boolean = if (reads == null) canUseEliminator else { name ->
+        val recursor = kernel.environment.lookupRecursorByName(name)
+        if (recursor == null) reads.unsupported() else reads.family(recursor.inductiveName)
+        canUseEliminator(name)
+    }
+
+    private val onLookup: (String, SourceSpan, List<LName>) -> Unit = if (reads == null) observeLookup
+        else { spelling, span, options ->
+            reads.lookup(BindingQuery.Direct(spelling), options)
+            observeLookup(spelling, span, options)
+        }
+
+    private fun observeProjection(field: String, span: SourceSpan, projection: ResolvedProjection?) {
+        if (projection != null) reads?.projection(projection.field.projection) else reads?.unsupported()
+        observeLookup(field, span, listOfNotNull(projection?.field?.projection))
+    }
+
     private data class RecursiveUniverses(val levels: List<CoreLevel>, val span: SourceSpan)
     private data class ElaborationUsage(val parameters: Set<Int>, val recursiveCalls: Set<RecursiveUniverses>, val implicitConversions: Int)
     private data class OverloadMatch<T>(val finish: () -> T, val usage: ElaborationUsage, val commit: (() -> Unit)?)
@@ -396,12 +426,14 @@ internal class LogicTerms(
     private val used = sortedSetOf<Int>()
     private val recursiveUniverses = linkedSetOf<RecursiveUniverses>()
     private var implicitConversions = 0
-    /** The receiver and omitted context slots have been placed by the checked call convention. */
+    /** A receiver, omitted contexts or the shorthand name of a primary constructor can
+     * hide the actual signature until the call convention has been resolved. */
     fun resolvedInputs(
-        target: LName, contexts: List<Int>, types: List<TypeAst?>, scope: LogicScope, operands: () -> List<Expr?>,
+        target: LName, contexts: List<Int>, types: List<TypeAst?>, scope: LogicScope,
+        primary: Boolean = false, operands: () -> List<Expr?>,
     ): FunctionGrouping.Inputs? {
         val binding = sourceBindings[target] ?: return null
-        if (binding.member == null && contexts.isEmpty()) return null
+        if (binding.member == null && contexts.isEmpty() && !primary) return null
         val signature = binding.functionShape ?: return null
         if (signature.parameters.all { it == null }) return null
         val inputs = grouping.Inputs(signature, types)
@@ -543,18 +575,23 @@ internal class LogicTerms(
             else -> return
         }
     }
-    val grouping = FunctionGrouping(lexicalNames)
+    val grouping = FunctionGrouping(lexicalNames, reads)
+    val fieldConflict = RecordFieldConflict(kernel, visibleNames, recordBinding)
 
     var totalDefinition: TotalDefinition? = null
     private var conditionApplications: IdentityHashMap<LymTerm, List<LogicArgument>>? = null
 
     private val elimination =
-        LogicElimination(kernel, ::resolveConstructor, ::canAccessConstructor, visibleNames::contains, canUseEliminator, ghostParametersOf,
+        LogicElimination(kernel, ::resolveConstructor, ::canAccessConstructor, visibleNames::contains, permitsElimination, ghostParametersOf,
             isNominalClass, ::expr) { ast, scope ->
             typeTerm(ast, scope)
         }
-    private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, visibleNames, onGoal,
-        ::proofAlternative, ::sourceTacticPlan, tacticLimits)
+    private val proofs = LogicProofScripts(kernel, elimination, ::expr, ::rewriteRule, ::namedRuleGroup, visibleNames, onGoal,
+        ::proofCheckpoint, ::sourceTacticPlan, tacticLimits, onTactic, ::visibleProofName) { type, field, span ->
+            val projection = findProjection(type, field, span)
+            observeProjection(field, span, projection)
+            projection
+        }
 
     fun effectMatch(
         ast: Expr.When, scope: LogicScope, subject: LymTerm, subjectType: LymTerm, subjectSort: CoreLevel, observesSubject: Boolean,
@@ -587,19 +624,15 @@ internal class LogicTerms(
         implicitConversions = usage.implicitConversions
     }
 
-    private fun <T : Any> proofAlternative(build: () -> T?): T? {
+    /** Restore the elaboration decisions belonging to this proof tree, never its work counters or read observations. */
+    private fun proofCheckpoint(): () -> Unit {
         val before = elaborationUsage()
         val trial = callTrial
         val contextRank = trial?.context
-        var accepted = false
-        return try {
-            build().also { accepted = it != null }
-        } finally {
-            if (!accepted) {
-                restoreUsage(before)
-                callTrial = trial
-                if (trial != null) trial.context = checkNotNull(contextRank)
-            }
+        return {
+            restoreUsage(before)
+            callTrial = trial
+            if (trial != null) trial.context = checkNotNull(contextRank)
         }
     }
 
@@ -671,6 +704,7 @@ internal class LogicTerms(
         }
         var callScope = scope
         val references = linkedMapOf<Int, LymTerm>()
+        val groups = linkedMapOf<Int, SelectedRuleGroup>()
         val deferred = body?.let { evaluator.defer() }
         val written = call.args.iterator()
         val arguments = parameterSlots.map { slot ->
@@ -680,11 +714,18 @@ internal class LogicTerms(
                 Expr.Name(slotName, checkNotNull(body).span)
             } else {
                 val argument = written.next()
-                if (slot !in referenceParameters) argument else {
+                if (slot in referenceParameters) {
                     val (identity, reference) = evaluator.allocateReference()
                     val slotName = "\$proofReference$identity"
                     callScope = callScope.withAlias(slotName, reference)
                     references[identity] = expr(argument, scope)
+                    Expr.Name(slotName, argument.span)
+                } else {
+                    val group = namedRuleGroup(argument, scope) ?: return@map argument
+                    val (identity, handle) = evaluator.allocateGroup()
+                    val slotName = "\$proofGroup$identity"
+                    callScope = callScope.withAlias(slotName, handle)
+                    groups[identity] = group
                     Expr.Name(slotName, argument.span)
                 }
             }
@@ -694,7 +735,7 @@ internal class LogicTerms(
         if (program.maxLooseBVarIndex >= 0 || program.maxUniverseParameterId >= 0) {
             throw LogicDiagnostic(call.span, "source tactic configuration must be closed; pass symbolic terms through ProofRef")
         }
-        return SourceTacticCall(evaluator.start(program, implementation), references, deferred?.first, implementation)
+        return SourceTacticCall(evaluator.start(program, implementation), references, deferred?.first, implementation, groups)
     }
 
     /** A lexical context can supply a value whose checked initializer is available at the call site. */
@@ -708,11 +749,37 @@ internal class LogicTerms(
         return configuration.instantiateArguments(bindings)
     }
 
+    fun ruleGroupMembers(name: LName, group: RuleGroupDecl): List<LName> {
+        val seen = hashSetOf<LName>()
+        return group.members.map { member ->
+            val target = resolve(member.name, member.span)
+            if (target == name || ruleGroup(target) != null) {
+                throw LogicDiagnostic(member.span, "rule group '$name' expects a checked theorem, found rule group '${member.name}'")
+            }
+            val declaration = kernel.environment.lookup(target) ?: throw LogicPendingDeclaration(target, member.span)
+            if (!declaration.kind.theorem) {
+                throw LogicDiagnostic(member.span, "rule group '$name' expects a checked theorem, found '${member.name}'")
+            }
+            if (!seen.add(target)) throw LogicDiagnostic(member.span, "duplicate theorem '${member.name}' in rule group '$name'")
+            target
+        }
+    }
+
+    private fun namedRuleGroup(argument: Expr, scope: LogicScope): SelectedRuleGroup? {
+        val spelling = logicName(argument) ?: return null
+        if (scope.local(spelling.substringBefore('.')) != null) return null
+        val target = lexicalCandidates(spelling, argument.span).singleOrNull()?.name ?: return null
+        val members = ruleGroup(target) ?: return null
+        onLookup(spelling, argument.span, listOf(target))
+        return SelectedRuleGroup(target, members)
+    }
+
     private fun rewriteRule(argument: Expr, scope: LogicScope): RewriteRule {
         val spelling = logicName(argument)
         if (spelling != null && scope.local(spelling.substringBefore('.')) == null &&
             (argument is Expr.Name || qualifiedField(spelling, scope, argument.span))) {
             val target = resolve(spelling, argument.span)
+            if (ruleGroup(target) != null) throw LogicDiagnostic(argument.span, "rule group '$spelling' requires @solve or @simpOnly")
             val global = checkedAccessor(target)?.accessor ?: target
             if (global != totalDefinition?.name && global !in provisional) {
                 val declaration = kernel.environment.lookup(global) ?: throw LogicPendingDeclaration(global, argument.span)
@@ -770,10 +837,11 @@ internal class LogicTerms(
         }
     }
 
-    fun bind(start: LogicScope, typeParams: List<TypeParam>, params: List<Param>, recordFields: Boolean = false): LogicScope {
+    fun bind(start: LogicScope, typeParams: List<TypeParam>, params: List<Param>, recordFields: Boolean = false,
+             interfaceParameters: Boolean = false): LogicScope {
         var scope = start
         for (p in typeParams) {
-            if (p.isOutput) throw LogicDiagnostic(p.span, "output parameters require instance elaboration")
+            if (p.isOutput && !interfaceParameters) throw LogicDiagnostic(p.span, "only an interface can declare output parameters")
             val bound = typeAnnotation(p.bound, scope)
             scope = scope.extend(p.name, bound, parameterGroups = totalParameterGroups(p.bound, bound))
         }
@@ -803,7 +871,8 @@ internal class LogicTerms(
     private fun lexicalCandidates(spelling: String, where: SourceSpan): List<LogicNameBinding> =
         checkedLexicalCandidates(lexicalNames[spelling].orEmpty()) { owner, member ->
             val family = kernel.environment.lookupInductive(owner) ?: throw LogicPendingDeclaration(owner, where)
-            family.nestedRecursor?.recursorName == member || family is LRecordClass && member in family.projectionNames
+            if (family.nestedRecursor?.recursorName == member) permitsElimination(member)
+            else family is LRecordClass && member in family.projectionNames
         }
 
     private fun lexicalCallHead(spelling: String, scope: LogicScope, where: SourceSpan): LexicalCallHead {
@@ -811,20 +880,12 @@ internal class LogicTerms(
         return LexicalCallHead(spelling, shadowed, if (shadowed) emptyList() else lexicalCandidates(spelling, where))
     }
 
-    private fun acceptsMemberArity(binding: LogicNameBinding, arity: Int, property: Boolean): Boolean {
-        val member = binding.member ?: return false
-        if (member.property != property) return false
-        if (member.arity == arity) return true
-        if (property || arity !in 0 until member.arity) return false
-        val signature = checkedCallable(binding.name)
-            ?: return kernel.environment.lookup(binding.name) == null
-        return arity == member.arity - signature.contextParameters.size
+    private fun receiverCandidates(member: String, arity: Int, property: Boolean): List<LName> {
+        val query = BindingQuery.Receiver(member, arity, property)
+        val names = query.candidates(receiverNames, kernel.environment, checkedCallable).map { it.name }.distinct()
+        reads?.lookup(query, names)
+        return names
     }
-
-    private fun receiverCandidates(member: String, arity: Int, property: Boolean): List<LName> =
-        receiverNames[member].orEmpty().filter {
-            it.member?.nominalKind?.virtual != true && acceptsMemberArity(it, arity, property)
-        }.map { it.name }.distinct()
 
     private fun rejectVirtualCall(name: LName, span: SourceSpan): Nothing =
         throw LogicDiagnostic(span, "virtual member '$name' needs checked receiver dispatch")
@@ -846,13 +907,20 @@ internal class LogicTerms(
         if (visible.size <= 1 || !ordinaryFamily && visible.any { it.member == null }) {
             return withinCall { elaborate(resolveLogicName(spelling, span, visible, onLookup)) }
         }
-        val candidates = visible.filter { ordinaryFamily || acceptsMemberArity(it, arity - 1, property = false) }.map { it.name }
+        val candidates = visible.filter {
+            ordinaryFamily || it.acceptsMemberArity(arity - 1, false, kernel.environment, checkedCallable)
+        }.map { it.name }
         onLookup(spelling, span, candidates)
         return overload(spelling, span, candidates, evaluation = evaluation, elaborate = elaborate)
     }
 
-    private fun qualifiedField(spelling: String?, scope: LogicScope, where: SourceSpan): Boolean =
-        spelling != null && scope.local(spelling.substringBefore('.')) == null && lexicalCandidates(spelling, where).isNotEmpty()
+    private fun qualifiedField(spelling: String?, scope: LogicScope, where: SourceSpan): Boolean {
+        if (spelling == null || scope.local(spelling.substringBefore('.')) != null) return false
+        val qualified = lexicalCandidates(spelling, where)
+        // A later import can turn a projection of a global into a qualified name.
+        if (qualified.isEmpty()) reads?.lookup(BindingQuery.Direct(spelling), emptyList())
+        return qualified.isNotEmpty()
+    }
 
     fun isQualifiedValue(field: Expr.Field, scope: LogicScope): Boolean = qualifiedField(logicName(field), scope, field.span)
 
@@ -880,6 +948,7 @@ internal class LogicTerms(
         val matches = mutableListOf<ContextOverload<OverloadMatch<T>>>()
         var pending: LogicPendingDeclaration? = null
         var failure: LogicDiagnostic? = null
+        var missing: Pair<LName, MissingLexicalContext>? = null
         for (candidate in candidates) {
             val previousTrial = callTrial
             val trial = CallTrial(candidate)
@@ -902,6 +971,10 @@ internal class LogicTerms(
             } catch (problem: LogicPendingDeclaration) {
                 if (pending == null) pending = problem
             } catch (problem: LogicDiagnostic) {
+                if (problem is IncompleteInstanceSearch) throw problem
+                if (problem is MissingLexicalContext && problem.span == span && missing == null) {
+                    missing = candidate to problem
+                }
                 if (failure == null || preserveLiteralRange && problem is FixedWidthLiteralOutOfRange) failure = problem
             } catch (problem: CoreKernelException) {
                 if (failure == null) failure = LogicDiagnostic(span, problem.message.orEmpty())
@@ -917,7 +990,8 @@ internal class LogicTerms(
             return finish()
         }
         val problem = failure?.takeIf { candidates.size == 1 || preserveLiteralRange && it is FixedWidthLiteralOutOfRange }
-            ?: LogicDiagnostic(span, "no applicable declaration for '$spelling'")
+            ?: LogicDiagnostic(span, "no applicable declaration for '$spelling'" +
+                missing?.let { (name, reason) -> " (${name.sourceDeclarationSpelling()}: ${reason.message})" }.orEmpty())
         if (fallback != null) return withinCall { fallback(problem) }
         throw problem
     }
@@ -977,39 +1051,56 @@ internal class LogicTerms(
     private fun decisionType(proposition: LymTerm) = LymTerm.App(LymTerm.Const(decisionFamily), proposition)
 
     private fun lexicalDecision(expected: LymTerm, scope: LogicScope, span: SourceSpan): Int? =
-        findLexicalContext(scope, expected, kernel, span, "Decidable for proposition condition")
+        when (val result = LexicalContextSearch(scope, kernel, span, grouping, { _, _ -> null }, false, emptyList(),
+            onContext = onContext, kind = "decision").resolve(expected)) {
+            is LexicalContextResolution.Selected -> (result.evidence as ContextEvidence.Local).position
+            is LexicalContextResolution.Ambiguous -> throw LogicDiagnostic(span,
+                "ambiguous lexical Decidable for proposition condition from ${result.names.joinToString()}")
+            is LexicalContextResolution.Missing -> null
+        }
+
+    fun contextLookup(span: SourceSpan, ghost: Boolean = false) = ContextLookup(kernel, dictionaryOutputs, span) { scope ->
+        LexicalContextSearch(scope, kernel, span, grouping, { source, target -> nominalUpcast(scope.context, source, target) },
+            ghost, scope.instanceRules, dictionaryOutputs, onContext) { record ->
+            reads?.parents(record.name)
+            val parents = visibleParents(record).map { name ->
+                checkedAccessor(name)?.takeUnless { it.isGhost }
+                    ?: throw LogicDiagnostic(span, "parent '$name' has no checked value accessor")
+            }
+            // Both the empty and non-empty lookup depend on this record's visible parent roles.
+            observeLookup("parents of ${record.name}", span, listOf(record.name) + parents.map { it.projection })
+            parents
+        }
+    }
+
+    private fun contextArgument(
+        scope: () -> LogicScope, span: SourceSpan, trial: CallTrial?, ghost: Boolean,
+        inputs: () -> FunctionGrouping.Inputs?, slot: Int, evaluation: ProgramCallEvaluation? = null,
+        save: (PureValue) -> Unit = {},
+    ): LogicArgument {
+        val lookup = contextLookup(span, ghost)
+        return LogicArgument(span, null, { type ->
+            contextValue(scope(), type, span, trial, ghost, inputs(), slot, evaluation, lookup).also(save).term
+        }, if (!lookup.hasOutputs) null else { formal, solver, arity -> lookup.infer(scope(), formal, solver, arity) })
+    }
 
     private fun contextValue(
         scope: LogicScope, expected: LymTerm?, span: SourceSpan, trial: CallTrial?, ghost: Boolean,
-        inputs: FunctionGrouping.Inputs?, slot: Int,
+        inputs: FunctionGrouping.Inputs?, slot: Int, evaluation: ProgramCallEvaluation?, lookup: ContextLookup,
     ): PureValue {
         val type = expected ?: throw LogicUnsolved(span, "cannot infer the type of the lexical context argument")
-        val resolved = resolveLexicalContext(scope, type, kernel,
-            { source, target -> contextProjection(scope.context, source, target) }, includeGhostValues = ghost)
-        var ambiguity: LogicDiagnostic? = null
-        val selected = when (resolved) {
-            is LexicalContextResolution.Selected -> resolved
-            is LexicalContextResolution.Ambiguous -> {
-                val diagnostic = LogicDiagnostic(span, "ambiguous lexical context for ${type.render()} from ${resolved.names.joinToString()}")
-                if (trial == null) throw diagnostic
-                ambiguity = diagnostic
-                resolved.representative
-            }
-            LexicalContextResolution.Missing -> throw LogicDiagnostic(span, "missing lexical context for ${type.render()}")
+        val resolved = lookup.resolve(scope, type)
+        val selected = resolved.requireCandidate(type, span)
+        val ambiguity = resolved.ambiguity(type, span)
+        if (trial != null) trial.context = trial.context.withContext(selected, ambiguity)
+        else if (ambiguity != null) throw ambiguity
+        val evidence = selected.evidence
+        inputs?.context(slot, evidence.shape, span)
+        if (ghost) return PureValue(SirValue.Ghost(evidence.term), evidence.term)
+        if (evaluation == null) return evidence.materialize()
+        return evidence.materialize({ evaluation.scope().bindings.size - scope.bindings.size }) {
+            evaluation.retain(it, span)
         }
-        if (trial != null) trial.context = trial.context.withContext(selected.depth, selected.projected, ambiguity)
-        val position = selected.position
-        inputs?.context(slot, position, scope, span)
-        val term = scope.valueAt(position)
-        val view = selected.upcast
-        if (ghost) {
-            val value = view?.apply(term) ?: term
-            return PureValue(SirValue.Ghost(value), value)
-        }
-        val operand = SirValue.Local(position)
-        if (view == null) return PureValue(operand, term)
-        val actual = kernel.whnf(scope.context, kernel.infer(scope.context, term))
-        return PureValue(SirValue.NominalUpcast(operand, actual, type), view.apply(term))
     }
 
     private fun findDefaultDecision(proposition: LymTerm, expected: LymTerm, scope: LogicScope, span: SourceSpan): DefaultDecision? {
@@ -1029,7 +1120,7 @@ internal class LogicTerms(
                     LogicArgument(span) { actual }
                 }
                 try {
-                    val call = LogicApplication(kernel, scope.context, program, null, inputs, span).solveSaturated(expected)
+                    val call = LogicApplication(kernel, universeParams, scope.context, program, null, inputs, span).solveSaturated(expected)
                     val term = call.term()
                     val (_, decided) = familyApplication(kernel.whnf(scope.context, kernel.infer(scope.context, term)))
                     val checkedProposition = decided.singleOrNull() ?: return@mapNotNull null
@@ -1101,7 +1192,7 @@ internal class LogicTerms(
     }
 
     private fun appliedLiteralFamily(family: LName, types: List<LymTerm>, scope: LogicScope, span: SourceSpan): LymTerm =
-        LogicApplication(kernel, scope.context, literalFamily(family, span).declaration, null,
+        LogicApplication(kernel, universeParams, scope.context, literalFamily(family, span).declaration, null,
             types.map { type -> LogicArgument(span) { type } }, span).solveSaturated(null).term()
 
     private fun <T> listLiteral(
@@ -1140,7 +1231,7 @@ internal class LogicTerms(
         val constructor = data.constructors.singleOrNull { it.name == name }
             ?: throw LogicDiagnostic(span, "literal requires the checked constructor '$name'")
         val arguments = List(data.parameterCount) { LogicArgument(span, null) } + fields
-        return LogicApplication(kernel, scope.context, constructor.declaration, null, arguments, span)
+        return LogicApplication(kernel, universeParams, scope.context, constructor.declaration, null, arguments, span)
             .solveSaturated(expected).term()
     }
 
@@ -1194,7 +1285,8 @@ internal class LogicTerms(
         }
         val canonical = SourceOperators.canonicalNameForToken(token, operands.size)
         val candidates = canonical?.let(operators::get).orEmpty()
-        onLookup(token, span, candidates)
+        if (canonical != null) reads?.lookup(BindingQuery.Operator(canonical), candidates) else reads?.unsupported()
+        observeLookup(token, span, candidates)
         val literalType = literalOperandType(token, operands, scope, expected, evaluation)
         // The result may supply a numeric literal's context, but cannot select a declaration.
         val result = overload(token, span, candidates, evaluation = evaluation, preserveLiteralRange = literalType != null) {
@@ -1245,6 +1337,14 @@ internal class LogicTerms(
         var cursor = term
         while (cursor is LymTerm.App) cursor = cursor.function
         return cursor as? LymTerm.Const
+    }
+
+    private fun checkedAccessor(projection: LName): RecordFieldBinding? =
+        recordBinding(projection)?.takeIf { it.projection == projection }
+
+    private fun visibleProofName(name: LName): LName? {
+        val source = recordBinding(name)?.projection ?: name
+        return source.takeIf { it in visibleNames }
     }
 
     private fun findProjection(receiverType: LymTerm, field: String, span: SourceSpan): ResolvedProjection? {
@@ -1327,16 +1427,28 @@ internal class LogicTerms(
             PureValue(SirValue.NominalUpcast(value.sir, view.sourceType, view.targetType), view.term)
         }
 
-    fun activateCoercion(scope: LogicScope, entry: ContextEntry, role: CoercionRole): LogicScope {
-        fun invalid(): Nothing = throw LogicDiagnostic(entry.span,
-            "${checkNotNull(entry.rule).keyword} requires a visible checked total function with one ordinary value parameter")
+    fun activateContextRule(scope: LogicScope, entry: ContextEntry): LogicScope {
+        val rule = checkNotNull(entry.rule)
+        fun invalid(): Nothing = throw LogicDiagnostic(entry.span, if (rule == ScopedContextRule.INSTANCE)
+            "instance requires a visible, unambiguous total function with only context parameters"
+            else "${rule.keyword} requires a visible checked total function with one ordinary value parameter")
         val (spelling, name) = directCallee(entry.value, scope) ?: invalid()
         val declaration = kernel.environment.lookup(name) ?: throw LogicPendingDeclaration(name, entry.span)
         val signature = checkedCallable(name) ?: invalid()
+        onLookup(spelling, entry.span, listOf(name))
+        val role = when (rule) {
+            ScopedContextRule.INSTANCE -> {
+                if (hasParameterGroups(name)) invalid()
+                return scope.activateInstance(InstanceRule(declaration, signature, sourceBindings[name]?.functionShape,
+                    kernel, entry.span, dictionaryOutputs))
+            }
+            ScopedContextRule.VALUE_COERCION -> CoercionRole.VALUE
+            ScopedContextRule.TYPE_COERCION -> CoercionRole.TYPE
+            ScopedContextRule.FUNCTION_COERCION -> CoercionRole.CALL
+        }
         if (!declaration.kind.definition ||
             signature.phase == CallPhase.EFFECTFUL || signature.explicitParameterCount - signature.genericParameterCount != 1 ||
             signature.contextParameters.isNotEmpty() || signature.ghostParameters.isNotEmpty()) invalid()
-        onLookup(spelling, entry.span, listOf(name))
         return scope.activateCoercion(role, name)
     }
 
@@ -1352,8 +1464,8 @@ internal class LogicTerms(
         val domains = List(signature.genericParameterCount) { LogicArgument(span, null) }
         val arguments = domains + LogicArgument(span) { operand ?: bound(0) }
         val resolved = try {
-            LogicApplication(kernel, context, declaration, null, arguments, span)
-                .resolvePrefix(expected?.weaken(added), deferredProofs = signature.requirements.size)
+            LogicApplication(kernel, universeParams, context, declaration, null, arguments, span)
+                .resolvePrefix(expected?.weaken(added), deferredBinders = signature.requirements.size)
         } catch (_: LogicDiagnostic) {
             return null // This activated declaration does not match the operand at this use.
         }
@@ -1551,7 +1663,7 @@ internal class LogicTerms(
             }
             val projection = findProjection(receiverType, field, span)
             if (projection != null) {
-                onLookup(field, span, listOf(projection.field.projection))
+                observeProjection(field, span, projection)
                 if (!levels.isNullOrEmpty()) throw LogicDiagnostic(span, "record field '$field' has no explicit universe parameters")
                 return applyChecked(kernel, scope.context, projection.apply(value), generics)
             }
@@ -1563,7 +1675,7 @@ internal class LogicTerms(
             nominalTypeHead(receiverType)?.let { checkNominalCall(it.name, field, span) }
         }
         val candidates = receiverCandidates(field, 0, property = true)
-        onLookup(field, span, candidates)
+        observeLookup(field, span, candidates)
         return overload(field, span, candidates) {
             val argument = if (value == null) receiver else receiver.copy(build = { type ->
                 parentView(scope, value, type)?.term ?: value
@@ -1591,7 +1703,7 @@ internal class LogicTerms(
             }
         }
         val candidates = receiverCandidates(member, args.size, property = false)
-        onLookup(member, span, candidates)
+        observeLookup(member, span, candidates)
         val typedReceiver = if (candidates.size > 1) synthesize { receiver.build?.invoke(null) } else null
         val receiverOperand = if (typedReceiver == null) receiver else receiver.copy(build = { type ->
             parentView(scope, typedReceiver, type)?.term ?: typedReceiver
@@ -1645,7 +1757,8 @@ internal class LogicTerms(
         val constructor = family.constructors.singleOrNull()?.name
             ?: throw LogicDiagnostic(where, "'$spelling' has no unique checked primary constructor")
         val visible = constructor in visibleNames
-        onLookup(spelling, where, if (visible) listOf(constructor) else emptyList())
+        reads?.family(family.name)
+        observeLookup(spelling, where, if (visible) listOf(constructor) else emptyList())
         if (!visible) throw LogicDiagnostic(where, "inaccessible constructor '$constructor'")
         return constructor
     }
@@ -1653,6 +1766,9 @@ internal class LogicTerms(
     private fun canAccessConstructor(name: LName): Boolean = name in visibleNames || name in implicitCoreReferences
 
     private fun resolveConstructor(family: LInductiveClass, spelling: String, where: SourceSpan): LName {
+        // A short case name is resolved against the selected family before
+        // ordinary lexical lookup. The family can change even after a failed try.
+        reads?.family(family.name)
         val contextual = when (spelling) {
             "unit" -> unitConstructor
             "true" -> trueConstructor
@@ -1661,26 +1777,19 @@ internal class LogicTerms(
                 ?.name?.takeIf(::canAccessConstructor)
         }
         if (contextual == null) return valueCallee(resolve(spelling, where), spelling, where)
-        onLookup(spelling, where, listOf(contextual))
+        observeLookup(spelling, where, listOf(contextual))
         return contextual
     }
 
-    private fun structuralCall(
-        scope: LogicScope, target: LName, arity: Int, generics: List<LogicArgument>, levels: List<LevelAst>?, where: SourceSpan,
-    ): StructuralCall {
-        val recursion = scope.recursion?.takeIf { it.target == target }
-            ?: throw LogicDiagnostic(where, "total function '$target' requires a termination proof for its recursive reference")
+    private fun recursiveCall(
+        scope: LogicScope, self: TotalDefinition, arity: Int, generics: List<LogicArgument>, levels: List<LevelAst>?, where: SourceSpan,
+    ): RecursiveTarget {
+        val recursion = self.wellFounded ?: scope.recursion?.takeIf { it.target == self.name }
+            ?: throw LogicDiagnostic(where, "total function '${self.name}' requires a termination proof for its recursive reference")
         if (generics.size > recursion.genericParameterCount || arity != recursion.arity) {
-            throw LogicDiagnostic(where, "structural recursive call requires the same type arguments and all value arguments")
+            throw LogicDiagnostic(where, "${recursion.kind} recursive call requires the same type arguments and all value arguments")
         }
-        for ((position, supplied) in generics.withIndex()) {
-            val build = supplied.build ?: continue
-            val fixed = bound(scope.bindings.lastIndex - position)
-            val type = kernel.infer(scope.context, fixed)
-            if (!kernel.isDefEq(scope.context, type, fixed, build(type))) {
-                throw LogicDiagnostic(supplied.span, "structural recursive call must keep its type arguments")
-            }
-        }
+        if (recursion is WellFoundedCall && generics.isNotEmpty()) recursion.staticArguments(kernel, scope, generics, where)
         // The body and postcondition may still contribute declaration universes.
         if (levels != null) recursiveUniverses.add(RecursiveUniverses(levels.map { levelTerm(it, recordUse = false) }, where))
         return recursion
@@ -1737,14 +1846,20 @@ internal class LogicTerms(
         if (!postcondition && global == self?.name) {
             rejectNamedArguments(labels, where)
             val requirements = requirementArguments(name, self.requirements, using, scope, where)
-            val recursion = structuralCall(scope, global, operands.size + requirements.size, generics, levels, where)
+            val recursion = recursiveCall(scope, self, operands.size + requirements.size, generics, levels, where)
+            if (recursion is WellFoundedCall) {
+                val call = recursion.reference(scope, kernel, where, ::caseOperand)
+                val edge = recursion.edge(this, scope, where) { operands[it].span }
+                return applyChecked(kernel, scope.context, call.term, operands + requirements + edge)
+            }
+            check(recursion is StructuralCall)
             if (recursion.subjectOperand !in operands.indices) {
                 throw LogicDiagnostic(where, "structural recursion requires a smaller value argument")
             }
             val smaller = operands[recursion.subjectOperand]
-            val field = recursion.smallerField(scope, smaller.build?.invoke(null), smaller.span)
+            val descent = recursion.descent(kernel, scope, smaller.build?.invoke(null), generics, smaller.span)
             val others = operands.filterIndexed { index, _ -> index != recursion.subjectOperand }
-            return applyChecked(kernel, scope.context, recursion.hypothesis(scope, field), others + requirements)
+            return applyChecked(kernel, scope.context, descent.result(), others + requirements)
         }
         val family = provisional[global]
         if (!postcondition && family != null) {
@@ -1761,12 +1876,17 @@ internal class LogicTerms(
                 rejectUsing(using)
                 val symbol = linkedEntry(global)
                     ?: throw LogicDiagnostic(where, "no checked linked computation is published for '$name'")
-                return LogicApplication(kernel, scope.context, checkNotNull(kernel.environment.lookup(symbol)),
+                return LogicApplication(kernel, universeParams, scope.context, checkNotNull(kernel.environment.lookup(symbol)),
                     levels?.map(::levelTerm), generics + operands, where).solve(expected)
             }
             throw LogicDiagnostic(where, "effectful function '$name' needs a checked computation call")
         }
-        val source = kernel.environment.lookup(global) ?: throw LogicPendingDeclaration(global, where)
+        val source = kernel.environment.lookup(global) ?: run {
+            if (ruleGroup(global) != null) {
+                throw LogicDiagnostic(where, "rule group '$name' is not a term; use @solve or pass it to a tactic")
+            }
+            throw LogicPendingDeclaration(global, where)
+        }
         val decl = if (postcondition) {
             val certificate = purePostcondition(global)
                 ?: throw LogicDiagnostic(where, "'$global' has no checked success postcondition")
@@ -1779,20 +1899,20 @@ internal class LogicTerms(
         }
         val count = signature?.genericParameterCount ?: implicitParameters[global] ?: implicitParameters[resolved] ?: 0
         var inputGroups: FunctionGrouping.Inputs? = null
-        fun context(slot: Int) = LogicArgument(where) { type ->
-            contextValue(scope, type, where, trial, slot in signature?.ghostParameters.orEmpty(), inputGroups, slot - count).term
-        }
+        fun context(slot: Int) = contextArgument({ scope }, where, trial, slot in signature?.ghostParameters.orEmpty(),
+            { inputGroups }, slot - count)
         fun solve(prefix: List<LogicArgument>, remaining: List<LogicArgument> = emptyList()): LymTerm {
             if (valueCall && !postcondition) {
                 inputGroups = resolvedInputs(global, signature?.contextParameters.orEmpty(),
-                    generics.map { (it.source as? Expr.TypeOperand)?.type }, scope) { prefix.drop(count).map { it.source } }
+                    generics.map { (it.source as? Expr.TypeOperand)?.type }, scope,
+                    primary = resolved in primaryConstructors) { prefix.drop(count).map { it.source } }
             }
             val requirements = signature?.requirements.orEmpty()
             fun premises() = requirementArguments(name, requirements, using, scope, where)
             val universeArguments = levels?.map(::levelTerm)
             if (signature != null && signature.observedFields.isNotEmpty()) {
-                val checked = LogicApplication(kernel, scope.context, decl, universeArguments, prefix, where)
-                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredProofs = signature.observedFields.size + requirements.size)
+                val checked = LogicApplication(kernel, universeParams, scope.context, decl, universeArguments, prefix, where)
+                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredBinders = signature.observedFields.size + requirements.size)
                 fun finish(): LymTerm {
                     val observations = signature.observedFields.map { path ->
                         val field = path.field
@@ -1808,8 +1928,8 @@ internal class LogicTerms(
                 return finish()
             }
             if (trial != null && (requirements.isNotEmpty() || using.isNotEmpty())) {
-                val checked = LogicApplication(kernel, scope.context, decl, universeArguments, prefix, where)
-                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredProofs = requirements.size)
+                val checked = LogicApplication(kernel, universeParams, scope.context, decl, universeArguments, prefix, where)
+                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredBinders = requirements.size)
                 throw SelectedCallContinuation {
                     val actual = premises() + remaining
                     applyChecked(kernel, scope.context, checked.term(), actual).also {
@@ -1818,7 +1938,7 @@ internal class LogicTerms(
                 }
             }
             val arguments = prefix + premises() + remaining
-            return LogicApplication(kernel, scope.context, decl, universeArguments, arguments, where).solve(expected).also {
+            return LogicApplication(kernel, universeParams, scope.context, decl, universeArguments, arguments, where, fieldConflict).solve(expected).also {
                 conditionApplications?.put(it, arguments)
             }
         }
@@ -2187,6 +2307,19 @@ internal class LogicTerms(
 
     fun implicitEvidence(scope: LogicScope, goal: LymTerm): LymTerm? = proofs.assumption(scope, goal) ?: canonicalEvidence(scope, goal)
 
+    fun decreaseEvidence(scope: LogicScope, goal: LymTerm): LymTerm? {
+        implicitEvidence(scope, goal)?.let { return it }
+        val (head, arguments) = familyApplication(goal)
+        if (head?.name != EffectLoopOperands.less || arguments.size != 2) return null
+        return naturalReflexivity(scope, goal, arguments.first())
+    }
+
+    fun naturalReflexivity(scope: LogicScope, goal: LymTerm, value: LymTerm): LymTerm? {
+        val reflexive = EffectRecursionOrder.Relation.AT_MOST.goal(value, value)
+        if (!kernel.isDefEq(scope.context, prop(), goal, reflexive)) return null
+        return LymTerm.App(LymTerm.Const(EffectRecursionOrder.reflexive), value)
+    }
+
     private fun CallRequirement.displayName(position: Int): String = name?.let { "'$it'" } ?: "#${position + 1}"
 
     private fun missingRequirement(
@@ -2301,6 +2434,16 @@ internal class LogicTerms(
     }
 
     fun typeAnnotation(ast: TypeAst, scope: LogicScope): LymTerm = coerceType(rawTypeTerm(ast, scope, null), scope, ast.span)
+
+    /** Initializers use an annotation as an expected type before the let binding is checked. */
+    fun localTypeAnnotation(ast: TypeAst, scope: LogicScope): LymTerm {
+        val type = typeAnnotation(ast, scope)
+        val actual = kernel.infer(scope.context, type)
+        if (kernel.whnf(scope.context, actual) !is LymTerm.Sort) {
+            throw LogicDiagnostic(ast.span, "local annotation must be a type, found a value of ${actual.renderDiagnostic()}")
+        }
+        return type
+    }
 
     fun typeTerm(ast: TypeAst, scope: LogicScope, expected: LymTerm? = null): LymTerm {
         val term = rawTypeTerm(ast, scope, expected)
@@ -2617,6 +2760,9 @@ internal class LogicTerms(
 
     private fun directCallee(callee: Expr, scope: LogicScope): Pair<String, LName>? {
         val head = logicName(callee)?.let { lexicalCallHead(it, scope, callee.span) } ?: return null
+        // A failed attempt can become usable when a missing or ambiguous
+        // instance is resolved. Record the choices before requiring uniqueness.
+        if (!head.shadowed) reads?.lookup(BindingQuery.Direct(head.spelling), head.candidates.map { it.name })
         val target = head.directTarget() ?: return null
         return head.spelling to target
     }
@@ -2793,6 +2939,19 @@ internal class LogicTerms(
         }
     }
 
+    /** A top-level val can also denote a purely logical term. Only a phase boundary permits
+     * rechecking its initializer as such. Pending declarations and typing errors propagate. */
+    fun valueInitializer(ast: Expr, scope: LogicScope, expected: LymTerm?): PureValue? {
+        if (ast is Expr.Sort || ast is Expr.Pi || ast is Expr.TypeOperand || ast is Expr.Binary && ast.op == "->") return null
+        val before = elaborationUsage()
+        return try {
+            programValue(ast, scope, expected, genericCount = 0)
+        } catch (_: StaticValueRequired) {
+            restoreUsage(before)
+            null
+        }
+    }
+
     fun programValue(
         ast: Expr,
         scope: LogicScope,
@@ -2939,7 +3098,7 @@ internal class LogicTerms(
     ): PureValue {
         val guard = pureCondition(ast.condition, scope, genericCount)
         if (negation && !guard.isDecision) guard.subject.negatedComparison(scope, kernel)?.let { return it }
-        return selectPureCondition(guard, ast.condition.span, ast.span, expected, genericCount) { positive, local, result ->
+        return selectPureCondition(guard, ast.condition.span, ast.span, expected, genericCount, ast) { positive, local, result ->
             programValue(if (positive) ast.thenBranch else ast.elseBranch, local, result, genericCount, tailPosition)
         }
     }
@@ -2952,10 +3111,11 @@ internal class LogicTerms(
 
     internal fun selectPureCondition(
         condition: PureCondition, conditionSpan: SourceSpan, span: SourceSpan, expected: LymTerm?, genericCount: Int,
+        expression: Expr.If? = null,
         branch: (Boolean, LogicScope, LymTerm) -> PureValue,
     ): PureValue {
         val local = condition.subject.postconditionProof?.let { condition.scope.withFact(it) } ?: condition.scope
-        val selected = elimination.programGuarded(conditionSpan, span, local, expected?.weaken(condition.initializers.size),
+        val selected = elimination.programGuarded(conditionSpan, span, expression, local, expected?.weaken(condition.initializers.size),
             condition.subject, condition.isDecision, { position -> caseOperand(local, position, span, genericCount) }, branch)
         return condition.initializers.foldRight(selected, ::programLet)
     }
@@ -3075,13 +3235,13 @@ internal class LogicTerms(
     }
 
     private fun localValue(scope: LogicScope, position: Int, name: String, span: SourceSpan, genericCount: Int): SirValue {
-        if (scope.isGhostBinding(position)) throw LogicDiagnostic(span, "ghost binding '$name' cannot be used as a runtime value")
+        if (scope.isGhostBinding(position)) throw StaticValueRequired(span, "ghost binding '$name' cannot be used as a runtime value")
         if (position >= genericCount) return SirValue.Local(position)
         val point = span.start
         return SirValue.IndexUse(position, name, SirSourcePoint(point.sourcePath, point.line, point.column))
     }
 
-    private fun caseOperand(scope: LogicScope, position: Int, span: SourceSpan, genericCount: Int): SirValue {
+    internal fun caseOperand(scope: LogicScope, position: Int, span: SourceSpan, genericCount: Int): SirValue {
         val name = scope.bindings[position].nameHint
         val term = bound(scope.bindings.lastIndex - position, name)
         val type = kernel.infer(scope.context, term)
@@ -3209,9 +3369,8 @@ internal class LogicTerms(
         var local = scope.enterContextFrame()
         val bindings = mutableListOf<BlockBinding<T>>()
         for (entry in ast.entries) {
-            val role = entry.coercionRole()
-            if (role != null) {
-                local = activateCoercion(local, entry, role)
+            if (entry.rule != null) {
+                local = activateContextRule(local, entry)
                 continue
             }
             val name = contextEntryName(entry)
@@ -3276,7 +3435,7 @@ internal class LogicTerms(
             when (statement) {
                 is ValStmt -> {
                     name = statement.name
-                    annotation = statement.type?.let { typeAnnotation(it, local) }
+                    annotation = statement.type?.let { localTypeAnnotation(it, local) }
                     value = statement.value
                     ghost = statement.isGhost
                 }
@@ -3718,7 +3877,7 @@ internal class LogicTerms(
             val currentBinder = binder.weaken(added) as LymTerm.Pi
             term = term.weaken(added)
             context = extended
-            kernel.checkTerm(context, argument.term, currentBinder.domain)
+            kernel.checkArgument(context, argument.term, currentBinder.domain, operand.span)
             evidence?.accept(argument, added, context.size)
             term = LymTerm.App(term, argument.term)
             signature = currentBinder.codomain.instantiateArguments(listOf(argument.term))
@@ -3775,6 +3934,10 @@ internal class LogicTerms(
             }
             return overload(base.name, span, candidates, evaluation = callEvaluation, fallback = { failure ->
                 if (applied != null || operands.isEmpty() || using.isNotEmpty() || labels.isNotEmpty()) throw failure
+                // A function-valued field must be evaluated before the written operands, like a local closure.
+                if (callEvaluation != null) {
+                    return@overload programApply(Expr.Call(base, arguments, span), scope, genericCount, callEvaluation)
+                }
                 val callable = try {
                     programRead(base, null, scope, null, genericCount)
                 } catch (pending: LogicPendingDeclaration) {
@@ -3873,7 +4036,7 @@ internal class LogicTerms(
             }
         }
         val remaining = arguments.drop(fixed - types.size)
-        val resolved = LogicApplication(kernel, scope.context, recursor.declaration, applied?.universeArgs?.map(::levelTerm),
+        val resolved = LogicApplication(kernel, universeParams, scope.context, recursor.declaration, applied?.universeArgs?.map(::levelTerm),
             operands, span).solveSaturated(expected.takeIf { remaining.isEmpty() })
         val initial = values.map(::checkNotNull)
         val rest = remaining.map { programOperand(it, scope, genericCount) }
@@ -3935,20 +4098,33 @@ internal class LogicTerms(
                 }
             }
             val generics = applied?.args.orEmpty().map { sourceType(it, scope) }
-            val recursion = structuralCall(scope, target, arguments.size + requirements.size, generics, applied?.universeArgs, span)
+            val recursion = recursiveCall(scope, self, arguments.size + requirements.size, generics, applied?.universeArgs, span)
+            if (recursion is WellFoundedCall) {
+                val call = recursion.reference(scope, kernel, span, ::caseOperand)
+                val edge = recursion.edge(this, scope, span) { arguments[it].span }
+                val proof = ProgramOperand(edge.span) { type ->
+                    val term = checkNotNull(edge.build)(type)
+                    PureValue(SirValue.Proof(term), term)
+                }
+                return applyProgram(call.term, arguments + requirements + proof, scope) { SirValue.Apply(call.sir, it) }
+            }
+            check(recursion is StructuralCall)
             if (recursion.subjectOperand !in arguments.indices) {
                 throw LogicDiagnostic(span, "structural recursion requires a smaller value argument")
             }
             val smaller = arguments[recursion.subjectOperand]
-            val field = recursion.smallerField(scope, smaller.build(null).term, smaller.span)
+            val descent = recursion.descent(kernel, scope, smaller.build(null).term, generics, smaller.span)
+            if (descent.arguments.isNotEmpty()) {
+                throw LogicDiagnostic(smaller.span, "recursion through a function field requires a logical position")
+            }
             val others = arguments.filterIndexed { index, _ -> index != recursion.subjectOperand }
-            return applyProgram(recursion.hypothesis(scope, field), others + requirements, scope) { appliedArguments ->
-                SirValue.RecursiveCall(recursion.match, field, appliedArguments)
+            return applyProgram(descent.hypothesis, others + requirements, scope) { appliedArguments ->
+                SirValue.RecursiveCall(recursion.match, descent.field, appliedArguments)
             }
         }
         val callable = if (field == null) checkedCallable(target) else null
         if (callable?.phase == CallPhase.EFFECTFUL) {
-            throw LogicDiagnostic(span, "effectful function '$spelling' needs a checked computation call")
+            throw StaticValueRequired(span, "effectful function '$spelling' needs a checked computation call")
         }
         val declaration = kernel.environment.lookup(target) ?: throw LogicPendingDeclaration(target, span)
         val projectionParameters = field?.let {
@@ -3991,8 +4167,11 @@ internal class LogicTerms(
             logicalCall -> (signature?.authoredParameterCount ?: telescopeSize) to
                 (signature?.genericParameterCount ?: implicitParameters[target] ?: 0)
             else -> {
-                if (signature == null || !explicitCall && !signature.isValue) {
-                    throw LogicDiagnostic(span, "'$spelling' is not a constructor, field access or checked total program call")
+                if (signature == null) {
+                    if (declaration.kind.definition) {
+                        throw StaticValueRequired(span, "compile-time value '$spelling' cannot be used as a runtime value")
+                    }
+                    throw StaticValueRequired(span, "'$spelling' is not a constructor, field access or checked total program call")
                 }
                 signature.authoredParameterCount to signature.genericParameterCount
             }
@@ -4010,6 +4189,14 @@ internal class LogicTerms(
             }
         }
         val directCount = guarded?.sizes?.first() ?: (arity - staticCount)
+        val ghosts = if (family == null) signature?.ghostParameters.orEmpty().toSet() else ghostParametersOf(target)
+        if (family != null && !explicitCall && directCount > 0) {
+            if (ghosts.isNotEmpty()) {
+                throw StaticValueRequired(span, "constructor '$spelling' needs a direct call to bind its ghost fields")
+            }
+            return programReference(declaration, staticCount, directCount, applied, scope, expected, span,
+                constructorFamily = family.name)
+        }
         val partial = allowPartial && labels.isEmpty() && signature?.phase == CallPhase.PROGRAM &&
             signature.requirements.isEmpty() && signature.contextParameters.isEmpty() && signature.ghostParameters.isEmpty() &&
             arguments.size in 1 until directCount
@@ -4032,13 +4219,16 @@ internal class LogicTerms(
         val callOperands = contextPlan?.map { position -> position?.let(arguments::get) } ?: arguments
         if (explicitCall) parameterGroups[target]?.let { checkGroup(spelling, it, callOperands.size, span) }
         val mayApplyResult = field != null || signature?.phase == CallPhase.PROGRAM
+        if (family != null && callOperands.size < directCount) {
+            // Partially applied constructors can denote logical functions.
+            throw StaticValueRequired(span, "wrong number of arguments for '$spelling'")
+        }
         val wrongValueArity = (callOperands.size < directCount && !partial) ||
             (!mayApplyResult && callOperands.size > directCount)
         if (explicit.size + inferredOwnerArguments > staticCount || (labels.isEmpty() && !theorem && wrongValueArity)) {
             throw LogicDiagnostic(span, "wrong number of arguments for '$spelling'")
         }
         val levels = applied?.universeArgs?.map(::levelTerm)
-        val ghosts = if (family == null) signature?.ghostParameters.orEmpty().toSet() else ghostParametersOf(target)
         // Ghost field builders still close over the initial scope, so retain
         // their static path until those fields can use the live telescope.
         val supportsOrdered = signature?.phase == CallPhase.PROGRAM || (family != null && ghosts.isEmpty())
@@ -4078,12 +4268,11 @@ internal class LogicTerms(
         var inputGroups: FunctionGrouping.Inputs? = null
         fun resolveGroups(operands: () -> List<Expr?>) {
             inputGroups = resolvedInputs(target, signature?.contextParameters.orEmpty(),
-                List(inferredOwnerArguments) { null } + explicit, scope, operands)
+                List(inferredOwnerArguments) { null } + explicit, scope, resolved in primaryConstructors, operands)
         }
         if (logicalCall) {
-            fun context(slot: Int) = LogicArgument(span) { type ->
-                contextValue(scope, type, span, trial, slot in ghosts, inputGroups, slot - staticCount).term
-            }
+            fun context(slot: Int) = contextArgument({ scope }, span, trial, slot in ghosts,
+                { inputGroups }, slot - staticCount)
             val inputs = if (labels.isEmpty()) {
                 generics + callOperands.mapIndexed { index, input ->
                     input?.let { LogicArgument(it.span, it.source, it::logicalTerm) } ?: context(staticCount + index)
@@ -4094,15 +4283,15 @@ internal class LogicTerms(
                     signature?.contextParameters.orEmpty().toSet(), ::context)
             }
             resolveGroups { inputs.drop(staticCount).map { it.source } }
-            val application = LogicApplication(kernel, scope.context, declaration, levels, inputs + requirements, span)
+            val application = LogicApplication(kernel, universeParams, scope.context, declaration, levels, inputs + requirements, span)
             fun proofValue(term: LymTerm): PureValue {
                 if (!isProofType(scope, kernel.infer(scope.context, term))) {
-                    throw LogicDiagnostic(span, "compile-time function '$spelling' cannot be used as a runtime value")
+                    throw StaticValueRequired(span, "compile-time function '$spelling' cannot be used as a runtime value")
                 }
                 return PureValue(SirValue.Proof(term), term)
             }
             if (deferContracts) {
-                val prefix = application.resolvePrefix(expected, deferredProofs = declaredRequirements.size)
+                val prefix = application.resolvePrefix(expected, deferredBinders = declaredRequirements.size)
                 throw SelectedCallContinuation {
                     proofValue(applyChecked(kernel, scope.context, prefix.term(),
                         requirementArguments(spelling, declaredRequirements, using, scope, span)))
@@ -4117,15 +4306,15 @@ internal class LogicTerms(
         }
         val operands = callOperands.mapIndexed { i, input ->
             val binder = staticCount + i + if (i < directCount) 0 else declaredRequirements.size
-            LogicArgument(input?.span ?: span) { type ->
+            fun save(value: PureValue) {
+                values[i] = value
+                valueDepths?.set(i, currentScope().bindings.size)
+            }
+            if (input == null) return@mapIndexed contextArgument(::currentScope, span, trial, binder in ghosts,
+                { inputGroups }, i, orderedCall?.evaluation, ::save)
+            LogicArgument(input.span) { type ->
                 val authoredIndex = if (contextPlan == null) i else contextPlan[i]
                 val value = when {
-                    input == null -> {
-                        val contextual = contextValue(currentScope(), type, span, trial, binder in ghosts, inputGroups, i)
-                        if (orderedCall != null && contextual.sir is SirValue.NominalUpcast) {
-                            orderedCall.evaluation.retain(contextual, span)
-                        } else contextual
-                    }
                     binder in ghosts -> {
                         val authored = orderedCall?.arguments?.get(checkNotNull(authoredIndex))
                         val logical = if (authored == null) input else programOperand(authored, currentScope(), 0)
@@ -4144,20 +4333,19 @@ internal class LogicTerms(
                     type == null && typeBindings[binder] -> input.typeValue(null)
                     else -> input.build(type)
                 }
-                values[i] = value
-                valueDepths?.set(i, currentScope().bindings.size)
+                save(value)
                 value.term
             }
         }
         // The entire explicit telescope can constrain inference. The declared call
         // still executes before the operands applied to its returned function.
         val prefix = generics + operands.take(directCount)
-        val application = LogicApplication(kernel, scope.context, declaration, levels, if (deferContracts || observedFields.isNotEmpty()) prefix
-            else prefix + requirements + operands.drop(directCount), span)
+        val application = LogicApplication(kernel, universeParams, scope.context, declaration, levels, if (deferContracts || observedFields.isNotEmpty()) prefix
+            else prefix + requirements + operands.drop(directCount), span, fieldConflict)
         val deferred = if (runtimeProofs != null || deferContracts || observedFields.isNotEmpty())
             declaredRequirements.size + observedFields.size else 0
         val expectedResult = expected.takeIf { !deferContracts || callOperands.size == directCount }
-        val checked = if (orderedCall == null) application.resolvePrefix(expectedResult, deferredProofs = deferred) else {
+        val checked = if (orderedCall == null) application.resolvePrefix(expectedResult, deferredBinders = deferred) else {
             val constraints = buildMap {
                 for (slot in callOperands.indices) {
                     val i = if (contextPlan == null) slot else contextPlan[slot] ?: continue
@@ -4170,7 +4358,7 @@ internal class LogicTerms(
                 }
             }
             val order = writtenSlots?.let { slots -> (0 until staticCount).toList() + slots.map { staticCount + it } }
-            application.resolvePrefix(expectedResult, { currentScope().context }, constraints, deferredProofs = deferred,
+            application.resolvePrefix(expectedResult, { currentScope().context }, constraints, deferredBinders = deferred,
                 evaluationOrder = order)
         }
         val finalScope = currentScope()
@@ -4222,12 +4410,9 @@ internal class LogicTerms(
         }
         check(checked.arguments.size >= callArgumentCount) { "a direct program call must consume the resolved signature" }
         val static = checked.arguments.take(staticCount)
-        val value = when {
-            field != null -> SirValue.Projection(field, checked.callee.levels, static, inputs.single())
-            family != null -> SirValue.Constructor(family.name, target, checked.callee.levels, static, inputs)
-            else -> SirValue.Call(target, checked.callee.levels, static,
-                inputs + checked.arguments.subList(arity, callArgumentCount).map { SirValue.Proof(it) })
-        }
+        val actuals = if (callArgumentCount == arity) inputs else
+            inputs + checked.arguments.subList(arity, callArgumentCount).map { SirValue.Proof(it) }
+        val value = checked.directValue(static, actuals, field, family?.name)
         val checkedResultCount = checked.arguments.size - callArgumentCount
         val checkedResultArguments = values.slice(directCount until directCount + checkedResultCount).map { checkNotNull(it).sir }
         val remaining = arguments.drop(directCount + checkedResultCount)
@@ -4327,6 +4512,14 @@ internal class LogicTerms(
         }
     }
 
+    private fun ResolvedApplication.directValue(
+        static: List<LymTerm>, inputs: List<SirValue>, field: RecordFieldBinding?, constructorFamily: LName?,
+    ): SirValue = when {
+        field != null -> SirValue.Projection(field, callee.levels, static, inputs.single())
+        constructorFamily != null -> SirValue.Constructor(constructorFamily, callee.name, callee.levels, static, inputs)
+        else -> SirValue.Call(callee.name, callee.levels, static, inputs)
+    }
+
     private fun programReference(
         declaration: LDeclaration,
         genericCount: Int,
@@ -4336,6 +4529,7 @@ internal class LogicTerms(
         expected: LymTerm?,
         span: SourceSpan,
         field: RecordFieldBinding? = null,
+        constructorFamily: LName? = null,
     ): PureValue {
         if (valueCount == 0) throw LogicDiagnostic(span, "nullary program function values are outside this fragment")
         val explicit = applied?.args.orEmpty()
@@ -4344,9 +4538,9 @@ internal class LogicTerms(
         }
         val generics = explicit.map { sourceType(it, scope) } +
             List(genericCount - explicit.size) { LogicArgument(span, null) }
-        val resolved = LogicApplication(kernel, scope.context, declaration, applied?.universeArgs?.map(::levelTerm),
+        val resolved = LogicApplication(kernel, universeParams, scope.context, declaration, applied?.universeArgs?.map(::levelTerm),
             generics, span).resolvePrefix(expected)
-        val reference = programFunctionValue(declaration, resolved, valueCount, scope, span, field)
+        val reference = programFunctionValue(declaration, resolved, valueCount, scope, span, field, constructorFamily)
         if (expected != null) try {
             kernel.checkTerm(scope.context, reference.term, expected)
         } catch (failure: CoreKernelException) {
@@ -4357,7 +4551,7 @@ internal class LogicTerms(
 
     private fun programFunctionValue(
         declaration: LDeclaration, resolved: ResolvedApplication, valueCount: Int, scope: LogicScope, span: SourceSpan,
-        field: RecordFieldBinding? = null, captured: List<SirValue> = emptyList(),
+        field: RecordFieldBinding? = null, constructorFamily: LName? = null, captured: List<SirValue> = emptyList(),
     ): PureValue {
         val head = resolved.term()
         var local = scope
@@ -4372,17 +4566,20 @@ internal class LogicTerms(
         val arguments = resolved.arguments.dropLast(captured.size).map { it.weaken(valueCount) }
         val operands = captured.map { weakenStaticOperand(it, valueCount) } +
             positions.map { caseOperand(local, it, span, scope.bindings.size) }
-        val body = if (field == null) SirValue.Call(resolved.callee.name, resolved.callee.levels, arguments, operands)
-        else SirValue.Projection(field, resolved.callee.levels, arguments, operands.single())
-        val application = positions.fold(head.weaken(valueCount)) { term, position ->
-            LymTerm.App(term, bound(local.bindings.lastIndex - position))
+        val body = resolved.directValue(arguments, operands, field, constructorFamily)
+        // A named reference retains its authored head in logic. Only a group carrying
+        // already evaluated operands needs the explicit closure over that prefix.
+        val term = if (captured.isEmpty()) head else {
+            val application = positions.fold(head.weaken(valueCount)) { term, position ->
+                LymTerm.App(term, bound(local.bindings.lastIndex - position))
+            }
+            local.lambda(application, scope.bindings.size)
         }
-        val term = local.lambda(application, scope.bindings.size)
         return PureValue(SirValue.Lambda(positions.map { local.bindings[it].type }, body), term)
     }
 
     private fun checkRuntimeField(field: RecordFieldBinding, span: SourceSpan) {
-        if (field.isGhost) throw LogicDiagnostic(span, "ghost field '${field.projection}' cannot be used as a runtime value")
+        if (field.isGhost) throw StaticValueRequired(span, "ghost field '${field.projection}' cannot be used as a runtime value")
     }
 
     private fun boolean(ast: Expr.BoolLiteral): LymTerm.Const =

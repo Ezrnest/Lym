@@ -1,0 +1,39 @@
+package client
+
+import lym.core.*
+import lym.logic.Exists
+import dependent.*
+import decide.tryPairs
+
+universe u
+
+public inductive class Box<A: Type u, n: Nat>: Type u {
+    case at(i: Nat, value: A): Box<A, i>
+}
+
+public theorem pick<A: Type u>(a: Nat, b: Box<A, a>, lookup: (i: Nat, Box<A, i>) -> A, value: A,
+    h: lookup(a, b) == value):
+    Exists<Nat, { i: Nat -> Exists<Box<A, i>, { item: Box<A, i> -> lookup(i, item) == value }> }> by proof {
+    @apply(choose)
+    @exact(a)
+    @exact(b)
+    @exact(h)
+}
+
+public theorem selected<A: Type u>(a: Nat, b: Box<A, Nat.Succ(a)>, c: Nat, d: Box<A, Nat.Succ(c)>,
+    lookup: (i: Nat, Box<A, Nat.Succ(i)>) -> A, value: A, h: lookup(c, d) == value):
+    Exists<Nat, { i: Nat -> Exists<Box<A, Nat.Succ(i)>, { item: Box<A, Nat.Succ(i)> ->
+        lookup(i, item) == value }> }> by proof {
+    @tryPairs(selections, a, b, c, d)
+}
+
+public theorem automatic<A: Type u>(a: Nat, b: Box<A, a>, c: Nat, d: Box<A, c>,
+    lookup: (i: Nat, Box<A, i>) -> A, value: A, h: lookup(c, d) == value):
+    Exists<Nat, { i: Nat -> Exists<Box<A, i>, { item: Box<A, i> -> lookup(i, item) == value }> }> by proof {
+    @solve(selections)
+}
+
+public theorem higher(a: Nat, b: Box<Type, a>, lookup: (i: Nat, Box<Type, i>) -> Type, h: lookup(a, b) == Nat):
+    Exists<Nat, { i: Nat -> Exists<Box<Type, i>, { item: Box<Type, i> -> lookup(i, item) == Nat }> }> by proof {
+    @tryPairs(selections, a, b, a, b)
+}
