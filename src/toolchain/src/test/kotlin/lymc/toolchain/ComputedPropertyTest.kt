@@ -90,6 +90,27 @@ class ComputedPropertyTest {
         }
     }
 
+    @Test fun aGetterCanUseAnUnrelatedExtensionOfTheSameNameInItsContractAndBody() {
+        val source = Files.createDirectories(root.resolve("api")).resolve("Counts.lym")
+        source.writeText("""
+            package api
+            import lym.core.*
+            import lym.program.iteration.*
+            public class Counts(private var count: Size) {
+                public ghost val length: Size = this.count
+                public val indices: RankedTraversal<AscendingIndices> get() #nothrow #terminating #reads {this}
+                    #ensures { result == old(this.length).indices } = this.count.indices
+            }
+            public fun range(c: Counts): RankedTraversal<AscendingIndices> #nothrow = c.indices
+        """.trimIndent())
+        CompilationSession().use { compiler ->
+            val range = compiler.check(listOf(source), listOf(root)).selectExport("api.range")
+            val program = assertNotNull(range.owner.effectProgramOf(range.name))
+            assertEquals(listOf(LName("api.Counts.indices")),
+                program.blocks.mapNotNull { (it.end as? SirEffectTerminator.Invoke)?.target })
+        }
+    }
+
     @Test fun boundedGettersCannotWriteOrAdvertiseWrites() {
         for (getter in listOf("var value: Nat get()", "val value: Nat get(x: Nat)", "ghost val value: Nat get()",
             "val value: Nat get() #modifies *", "val value: Nat get() #modifies {this}", "val n: Nat get()")) {

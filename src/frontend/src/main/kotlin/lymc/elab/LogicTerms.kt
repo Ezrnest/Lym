@@ -912,7 +912,9 @@ internal class LogicTerms(
         val query = BindingQuery.Receiver(member, arity, property)
         val names = query.candidates(receiverNames, kernel.environment, checkedCallable).map { it.name }.distinct()
         reads?.lookup(query, names)
-        return names
+        // The declared getter was considered on the actual receiver before extension lookup.
+        // Another class's getter (even the one currently being checked) is never an extension.
+        return if (!property) names else names.filterNot { sourceBindings[it]?.member?.kind == ReceiverMemberKind.NOMINAL_PROPERTY }
     }
 
     /** Receiver syntax is a source contract, independent of the worker's zero-argument ABI. */
