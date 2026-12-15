@@ -8,7 +8,28 @@
 
 优化前，[实现文件](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym)包含辅助函数和视图，共 2,246 行。25 处循环中有 16 处 `while (true)`，其中 10 处同时维护下标和剩余次数。27 个可变局部量显式标为 `Nat`。269 条后件中有 109 条单独声明某个观察等于入口值。统计用于定位重复工作，验收仍以语义和生成物为准。
 
-已有发布物中，长度字段和长度查询使用 JVM `int`。`forEach` 仍在每轮用 `BigInteger` 递增下标和递减剩余次数。`forEachGuarded` 的游标已用 `Size`，但其比较和加法内部仍会转回大整数。两条路径还会为 `get` 判定逻辑下标。须分别检查源码、证明和实际字节码。
+优化前的发布物中，长度字段和长度查询使用 JVM `int`。`forEach` 仍在每轮用 `BigInteger` 递增下标和递减剩余次数。`forEachGuarded` 的游标已用 `Size`，但其比较和加法内部仍会转回大整数。两条路径还会为 `get` 判定逻辑下标。须分别检查源码、证明和实际字节码。
+
+## 首轮进展
+
+| 项目 | 本轮已核验 | 尚未解决 |
+| --- | --- | --- |
+| [区间遍历](../../stdlib/checked-for.md#sizerange-的下标与精确终点) | `SizeRange` 每次交付给出上下界、当前位置和后继。自然耗尽配合位置不变式可证明精确终点，起点大于终点时停在起点 | 有限 `for` 的终止证据尚不能直接用于带堆不变式、读写范围和公开后件的整段程序证明 |
+| [只读接口](../../../examples/verified-collections/README.md#现场遍历) | `gather`、`size`、`capacity`、`snapshot`、`forEach`、`foldTotal` 保留写范围与结果保证，删去 16 条保持后件。独立客户在正常和异常出口重新证明长度、容量与内容保持 | 前一次写入产生的复合观察经过 `get` 后，以及视图经 `owner` 观察原列表时，仍需显式保持后件 |
+| [整数运算](../../implementation/native-execution.md) | 已物化的 `Size` 投影和可表示常数之间的比较、构造 `Size` 的后继、加法和截断减法使用整数。最大值比较与物化越界分别测试 | 一般自然数仍走精确运算。`get` 的逻辑前提判定仍需要大整数 |
+| [列表循环](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym) | `forEach` 和 `foldTotal` 均用 `while (i < count)` 和单个 `Size` 游标，剩余量只出现在证明中。`foldTotal` 复用 `sizeRangeEnd`，保留前缀折叠与入口序列折叠两条结果保证 | 两处仍显式维护堆不变式和下降证明。`copyPrefix` 与 `mapInPlaceWith` 的实际循环待迁移 |
+
+当前实现文件共 2,214 行，25 处循环中剩下 14 处 `while (true)`。显式 `Nat` 可变局部量降到 23 个。253 条后件中有 93 条单独保持入口观察。
+
+下一步先让调用方在循环头使用已经核验的当前字段观察。只有当它对应同一接收者、同一字段和本次实际入口堆时，才能把 `i < count` 的证明交给 `get`。还要让有限遍历的回边、出口和访问范围共用同一组堆证据。优先复用已有的度量循环证明，保留没有自然数度量的有限遍历。
+
+### 首轮复核
+
+在 JDK 28 预览版上用本轮安装版运行 `python3 tools/check_collections.py array-list`，整组用时 122.59 秒。原实现、兼容实现和弱契约变体分别用时 48.88、48.86 和 48.29 秒并行冷发布。以下记录只覆盖这轮定向验收，不能由此推断整体提速或版本发布状态。
+
+- 独立客户编译 18.85 秒，28 组运行用例用时 0.15 秒。兼容替换重新链接 0.20 秒，126 个客户类字节不变，重跑用时 0.14 秒。弱契约保持 JVM 描述符，链接和原缓存客户的检查均拒绝，恢复兼容版本后通过。两个库端错误变体及 33 个客户反例按预期失败。
+- [运行探针](../../../tests/installed-toolchain/collections/array-list/Costs.java)编译 0.52 秒，变换 0.08 秒，运行 0.16 秒。长度为 0、1、257、4097 时，`forEach` 和 `foldTotal` 各读数组恰好 `n` 次、写入 0 次。两者各调用 `BigInteger` 方法 `4n` 次。核对发布物字节码，游标用 `if_icmpge` 和 `iadd`，剩余调用来自 `get` 的逻辑前提判定。这些回调由宿主探针提供，只有发布物中的指令计入统计。
+- [独立回调发布](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/ArrayListCallbackJvmTest.kt)用时 73.46 秒，核对列表、更新回调和客户分开发布时，只提交异常发生前成功更新的前缀。[整数后端回归](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NativeSizeJvmTest.kt)另查截断减法的 `isub`、有界算术、精确大数、容量错误及参数求值顺序。
 
 ## 第一批通用能力
 

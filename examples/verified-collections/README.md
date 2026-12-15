@@ -80,6 +80,10 @@ python3 tools/check_collections.py array-list
 
 ### 现场遍历
 
+`forEach` 和 `foldTotal` 进入循环时保存逻辑长度，使用一个 `Size` 游标。下降量 `minus(count.toNat,i.toNat)` 只供证明使用。两者不写入可变状态。[独立客户](array-list-client/src/app/Main.lym)的 `readThrough` 通过别名取得快照，再执行可能抛错的遍历，仅凭公开写范围即可证明两种出口都保持列表。先通过别名改写列表再调用只读方法，不能把调用时的内容当作更早的入口内容。见[正常返回反例](../../tests/installed-toolchain/collections/array-list/RejectedFrameAlias.lym)和[异常反例](../../tests/installed-toolchain/collections/array-list/RejectedFrameFailure.lym)。
+
+[探针](../../tests/installed-toolchain/collections/array-list/Costs.java)分别统计这两种遍历执行的数组读取和 `BigInteger` 方法调用。游标比较与递增使用整数。每次 `get` 仍动态判定逻辑下标，调用两次 `valueOf`、一次 `add` 和一次 `compareTo`。每项最多四次调用是当前回归上限，允许后续消除判定。
+
 `forEach` 允许回调抛出异常，要求它不访问可变状态。正常和异常出口都保持原长度和内容。[通过别名清空正在遍历的列表](../../tests/installed-toolchain/collections/array-list/RejectedReentry.lym)在绑定回调时失败。需要更宽权限时，`forEachGuarded` 显式选择运行时重入检查，清理路径会释放标记。
 
 `forEachWith<S,step>(state,visit)` 允许闭包读写指定的 `VisitState<S>.value`，要求它终止、无异常并且每次把入口值 `s` 改为 `step(s,item)`。遍历从实际数组顺序读取。成功时每项都有值，出口状态等于[从入口值开始逐项计算](array-list/stdlib/lym/collections/arraylist/Traversal.lymx)的结果。证明中的 `step` 和槽位历史均不传给 JVM。[探针](../../tests/installed-toolchain/collections/array-list/Costs.java)对 0、1、257、4097 项核对每项恰好读取一次、依序调用一次，遍历过程中不构造新数组和列表。
