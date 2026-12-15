@@ -38,11 +38,45 @@ fun LymEnvironment.interfaceReferences(entry: CoreInterfaceEntry): Set<LName> = 
 }
 
 /** Checked executable equations bound to the opaque declarations they implement. */
-class CheckedCoreImplementation internal constructor(
-    internal val delta: CheckedEnvironmentDelta, internal val signatures: Map<LName, LDeclaration>,
-) {
-    val externalReferences: Set<LName> get() = delta.referencedNames.toSet()
-    fun implements(name: LName): Boolean = delta.declarations[name]?.kind == LDeclarationKind.CHECKED_DEFINITION
+sealed class CheckedCoreImplementation {
+    internal abstract val declarations: Map<LName, LDeclaration>
+    abstract val externalReferences: Set<LName>
+    fun implements(name: LName): Boolean = declarations[name]?.kind == LDeclarationKind.CHECKED_DEFINITION
+
+    internal class Published(
+        val delta: CheckedEnvironmentDelta, val signatures: Map<LName, LDeclaration>,
+    ) : CheckedCoreImplementation() {
+        override val declarations get() = delta.declarations
+        override val externalReferences get() = delta.referencedNames.toSet()
+    }
+
+    internal class Source(
+        override val declarations: Map<LName, LDeclaration>, override val externalReferences: Set<LName>,
+    ) : CheckedCoreImplementation()
+}
+
+/** Source dependencies already inhabit the installation. Keep their exact checked
+ * declarations, without exporting more equations or reopening any imported body. */
+fun LymKernel.sourceCoreImplementation(root: LName, owns: (LName) -> Boolean): CheckedCoreImplementation {
+    val definitions = linkedMapOf<LName, LDeclaration>()
+    val external = linkedSetOf<LName>()
+    val pending = ArrayDeque(listOf(root))
+    val seen = hashSetOf<LName>()
+    while (pending.isNotEmpty()) {
+        val name = pending.removeLast()
+        if (!seen.add(name)) continue
+        if (!owns(name)) {
+            external.add(name)
+            continue
+        }
+        val declaration = environment.lookup(name) ?: throw CoreKernelException("unknown implementation member '$name'")
+        if (declaration.kind != LDeclarationKind.CHECKED_DEFINITION ||
+            declaration.transparency != CoreTransparency.TRANSPARENT) continue
+        definitions[name] = declaration
+        pending.addAll(termDependencies(declaration.type, declaration.value))
+    }
+    if (root !in definitions) throw CoreKernelException("'$root' has no checked source implementation")
+    return CheckedCoreImplementation.Source(java.util.Map.copyOf(definitions), java.util.Set.copyOf(external))
 }
 
 /** Project only the typed support needed by the requested declarations and approved equations. */

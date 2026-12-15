@@ -170,7 +170,7 @@ public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
 
 泛型策略按层级、类型、值实参的顺序调用。例如，[折叠定理的证明](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)中，`@applyTo<List<Nat>>(given, suffix)` 从类型实参推断层级，也可写成 `@applyTo.{0}<List<Nat>>(given, suffix)`。
 
-同文件策略可以组合私有辅助函数。直接从其他源码文件调用时，策略需要 `#transparent`，求值所需的辅助方程也须可见。公开透明方程只能引用公开声明。
+同文件策略可以组合私有辅助函数。从其他源码文件调用公开的 `@tactic` 入口时，可以省略 `#transparent`。检查器在独立的编译期求值作用域中，按本次检查的声明身份启用该入口和它依赖的本模块定义。外部依赖仍遵守各自的接口。策略不能借此展开无关的不透明定义，客户也不能引用私有名字或以该入口的实现作等式证明。若主动公开透明方程，方程只能引用公开声明。[跨文件调用与私有实现变化](../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)及[求值作用域隔离](../../src/kernel/src/test/kotlin/lymc/core/LymKernelCheckedDeltaTest.kt)分别覆盖两层边界。
 
 从 `.lymlib` 导入时，公开 `@tactic` 入口可以使用提供方随发布物附带的受检实现。策略在独立的编译期求值作用域中执行，可以使用本实现所需的私有辅助函数和数据类型。调用方的名字解析、配置实参检查和逻辑归约继续按普通公开接口处理。公开透明方程仍由 `#transparent` 声明。提交的证书须在普通逻辑作用域中通过核验，证书引用的定理和计算方程必须在那里可用。 [发布物与核验](../implementation/logical-bootstrap.md#独立发布与无源码导入)
 

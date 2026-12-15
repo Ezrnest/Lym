@@ -31,6 +31,7 @@ import lymc.core.level
 import lymc.core.max
 import lymc.core.normalize
 import lymc.core.projectCoreImplementation
+import lymc.core.sourceCoreImplementation
 import lymc.core.projectCoreInterface
 import lymc.core.replayTheoremClosure
 import lymc.core.sameStructure
@@ -1907,7 +1908,9 @@ class InstallationTransaction internal constructor(
 
     fun queryTacticImplementation(name: LName): CheckedCoreImplementation? {
         ensureOpen()
-        return findTacticImplementation(name)
+        val implementation = findTacticImplementation(name) ?: return null
+        // An entry currently being used in its own file has its ordinary equations.
+        return implementation.takeUnless { it.implements(name) && kernel.hasVisibleEquation(name) }
     }
 
     fun queryRuleGroup(name: LName): List<LName>? {
@@ -2951,8 +2954,14 @@ class InstallationTransaction internal constructor(
         installDefinition(declaration, exported, exportEquation, typeAlias)
         if (signature != null) {
             checkLogicalSignature(declaration, signature)
-            if (exported && exportEquation && signature.tacticReferenceParameters != null) {
-                checkPublicReferences(declaration.name, checkNotNull(declaration.value), component = "tactic equation")
+            if (exported && signature.tacticReferenceParameters != null) {
+                if (exportEquation) {
+                    checkPublicReferences(declaration.name, checkNotNull(declaration.value), component = "tactic equation")
+                } else {
+                    tacticImplementations[declaration.name] = kernel.sourceCoreImplementation(declaration.name) {
+                        it in localNames || it in outer?.localNames.orEmpty()
+                    }
+                }
             }
             logicalSignatures[declaration.name] = signature
         }
@@ -5682,6 +5691,7 @@ class InstallationTransaction internal constructor(
             programs.putAll(child.programs)
             effectPrograms.putAll(child.effectPrograms)
             logicalSignatures.putAll(child.logicalSignatures)
+            tacticImplementations.putAll(child.tacticImplementations)
             ruleGroups.putAll(child.ruleGroups)
             recordAccessors.putAll(child.recordAccessors)
             nominalClasses.putAll(child.nominalClasses)
