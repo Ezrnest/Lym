@@ -16,9 +16,10 @@ import lym.collections.listSize
 import lym.collections.sorting.*
 
 // Only the owner can build or replace a backing store. The array length
-// is indexed by the capacity in this same immutable record.
+// is indexed by the logical capacity. At runtime the array itself carries
+// its length, so replacing the backing store needs only one reference.
 public inductive class Storage<A: Type>: Type {
-    private case store(capacity: Size, slots: MutableArray<Option<A>,capacity>): Storage<A>
+    private case store(ghost capacity: Size, slots: MutableArray<Option<A>,capacity>): Storage<A>
 }
 
 public ghost fun capacityOf<A: Type>(storage: Storage<A>): Size = storage.capacity
@@ -29,8 +30,10 @@ public ghost fun separateStorage<A: Type,B: Type>(a: Storage<A>,b: Storage<B>): 
     sameRef(storageData<A>(a),storageData<B>(b)) == false
 
 private fun allocate<A: Type>(capacity: Size): Storage<A> #nothrow #terminating #modifies {}
-    #ensures { capacityOf(result) == capacity } =
-    Storage.store<A>(capacity,makeMutableArray<Option<A>>(capacity,Option.none<A>))
+    #ensures { capacityOf(result) == capacity } {
+    val slots = makeMutableArray<Option<A>>(capacity,Option.none<A>)
+    return Storage.store<A>(capacity,slots)
+}
 
 private fun checkWritable(busy: Bool): Unit #terminating #modifies {} {
     if (busy) { throw RuntimeException("cannot modify a list during traversal") }
@@ -934,7 +937,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.length == old(this.length) } = this.count
     public fun capacity(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
         #ensures { result == old(this.limit) }
-        #ensures { this.limit == old(this.limit) } = this.backing.capacity
+        #ensures { this.limit == old(this.limit) } = mutableArraySize(this.backing.slots)
 
     public fun get(i: Size): A #terminating
         #requires { valid: Lt(i.toNat,this.length.toNat) } else throw RuntimeException("index out of range")
@@ -951,7 +954,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val store = this.backing
         val slots = store.slots
         ghost val before = slots.snapshot()
-        if (i < store.capacity) {
+        if (i < mutableArraySize(store.slots)) {
             val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
             val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
                 @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
@@ -1001,7 +1004,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             ∧ (this.allocation == old(this.allocation)) } {
         if (this.busy) { throw RuntimeException("cannot modify a list during traversal") }
         val oldStore = this.backing
-        if (minimum <= oldStore.capacity) {
+        if (minimum <= mutableArraySize(oldStore.slots)) {
             val fit = check { sizeLessEqual(minimum,oldStore.capacity) == true } by proof { @assumption() }
             check { Reserved<oldStore.capacity,minimum,oldStore.capacity> } by proof {
                 @exact(keepCapacity(oldStore.capacity,minimum,fit))
@@ -1020,7 +1023,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         } else { other.backing }
         check { other.allocation == watched } by proof { @assumption() }
         val full = check { sizeLessEqual(minimum,oldStore.capacity) == false } by proof { @assumption() }
-        val capacity = expandedCapacity(oldStore.capacity,minimum)
+        val capacity = expandedCapacity(mutableArraySize(oldStore.slots),minimum)
         check { Reserved<oldStore.capacity,minimum,capacity> } by proof {
             @exact(reserveMore(oldStore.capacity,minimum,full))
         }
@@ -1036,7 +1039,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val apart = check { sameRef(oldStore.slots,slots) == false } by proof { @assumption() }
         if (sameRef(watched.slots,slots)) { throw RuntimeException("aliased backing") }
         val safe = check { sameRef(watched.slots,slots) == false } by proof { @assumption() }
-        if (count <= oldStore.capacity) {
+        if (count <= mutableArraySize(oldStore.slots)) {
             val fit = check { sizeLessEqual(count,oldStore.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(count.toNat,oldStore.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(count.toNat,oldStore.capacity.toNat,fit))
@@ -1086,7 +1089,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         if (this.busy) { throw RuntimeException("cannot modify a list during traversal") }
         val store = this.backing
         val slots = store.slots
-        if (i < store.capacity) {
+        if (i < mutableArraySize(store.slots)) {
             val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
             val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
                 @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
@@ -1128,7 +1131,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         this.reserve(next)
         val store = this.backing
         val slots = store.slots
-        if (i < store.capacity) {
+        if (i < mutableArraySize(store.slots)) {
             val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
             val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
                 @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
@@ -1174,7 +1177,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         this.reserve(next)
         val store = this.backing
         val slots = store.slots
-        if (n < store.capacity) {
+        if (n < mutableArraySize(store.slots)) {
             val fit = check { sizeLess(n,store.capacity) == true } by proof { @assumption() }
             val room = check { Lt<n.toNat,store.capacity.toNat> } by proof {
                 @exact(natLeBoolTrue(Nat.Succ(n.toNat),store.capacity.toNat,fit))
@@ -1228,7 +1231,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val last = count - 1
         val store = this.backing
         val slots = store.slots
-        if (i < store.capacity) {
+        if (i < mutableArraySize(store.slots)) {
             val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
             val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
                 @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
@@ -1247,7 +1250,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
                     check { liveElement(before,count,i) == Option.some<A>(removed) } by proof {
                         @exact(readCell(before,count,i,removed)(inside)(live)(seen))
                     }
-                    if (last < store.capacity) {
+                    if (last < mutableArraySize(store.slots)) {
                         val enough = check { sizeLess(last,store.capacity) == true } by proof { @assumption() }
                         val room = check { Lt<last.toNat,store.capacity.toNat> } by proof {
                             @exact(natLeBoolTrue(Nat.Succ(last.toNat),store.capacity.toNat,enough))
@@ -1293,7 +1296,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val store = this.backing
         val slots = store.slots
         val n = this.count
-        if (n <= store.capacity) {
+        if (n <= mutableArraySize(store.slots)) {
             val fit = check { sizeLessEqual(n,store.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(n.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(n.toNat,store.capacity.toNat,fit))
@@ -1327,7 +1330,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             this.reserve(total)
             val store = this.backing
             val data = store.slots
-            if (start + start <= store.capacity) {
+            if (start + start <= mutableArraySize(store.slots)) {
                 val fit = check { sizeLessEqual(start + start,store.capacity) == true } by proof { @assumption() }
                 val room = check { natLe(plus(start.toNat,start.toNat),store.capacity.toNat) } by proof {
                     @exact(natLeBoolTrue(plus(start.toNat,start.toNat),store.capacity.toNat,fit))
@@ -1361,12 +1364,12 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             val data = store.slots
             if (sameRef(src,data)) { throw RuntimeException("shared backing") }
             val apart = check { sameRef(src,data) == false } by proof { @assumption() }
-            if (n <= watched.capacity) {
+            if (n <= mutableArraySize(watched.slots)) {
                 val fit = check { sizeLessEqual(n,watched.capacity) == true } by proof { @assumption() }
                 val fits = check { natLe(n.toNat,watched.capacity.toNat) } by proof {
                     @exact(natLeBoolTrue(n.toNat,watched.capacity.toNat,fit))
                 }
-                if (total <= store.capacity) {
+                if (total <= mutableArraySize(store.slots)) {
                     val enough = check { sizeLessEqual(total,store.capacity) == true } by proof { @assumption() }
                     val room = check { natLe(plus(start.toNat,n.toNat),store.capacity.toNat) } by proof {
                         @exact(natLeBoolTrue(plus(start.toNat,n.toNat),store.capacity.toNat,enough))
@@ -1402,7 +1405,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val store = this.backing
         val slots = store.slots
         val n = this.count
-        if (n <= store.capacity) {
+        if (n <= mutableArraySize(store.slots)) {
             val fit = check { sizeLessEqual(n,store.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(n.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(n.toNat,store.capacity.toNat,fit))
@@ -1445,7 +1448,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             @destruct(prefixCriterion(saved,count),And(forward,_))
             @exact(forward)
         }
-        if (count <= store.capacity) {
+        if (count <= mutableArraySize(store.slots)) {
             val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
@@ -1525,7 +1528,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val count = this.count
         val store = this.backing
         val slots = store.slots
-        if (count <= store.capacity) {
+        if (count <= mutableArraySize(store.slots)) {
             val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
@@ -1634,7 +1637,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val count = this.count
         val store = this.backing
         val slots = store.slots
-        if (count <= store.capacity) {
+        if (count <= mutableArraySize(store.slots)) {
             val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
@@ -1751,7 +1754,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val count = this.count
         val store = this.backing
         val slots = store.slots
-        if (count <= store.capacity) {
+        if (count <= mutableArraySize(store.slots)) {
             val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
@@ -1930,7 +1933,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val n = this.count
         val store = this.backing
         val src = store.slots
-        if (n <= store.capacity) {
+        if (n <= mutableArraySize(store.slots)) {
             val fit = check { sizeLessEqual(n,store.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(n.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(n.toNat,store.capacity.toNat,fit))
@@ -2007,7 +2010,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         val count = this.count
         val store = this.backing
         val slots = store.slots
-        if (count <= store.capacity) {
+        if (count <= mutableArraySize(store.slots)) {
             val fit = check { sizeLessEqual(count,store.capacity) == true } by proof { @assumption() }
             val fits = check { natLe(count.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(count.toNat,store.capacity.toNat,fit))
