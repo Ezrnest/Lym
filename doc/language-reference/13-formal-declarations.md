@@ -170,6 +170,8 @@ fun resolveConfig(value: Result<Option<Nat>, Bool>, fallback: Nat): Result<Nat, 
 theorem same<A: Type>(x: A): x == x by proof { @exact(refl) }
 ```
 
+顶层定理、接口规律和对象中的证明都可以省略空形参列表。`theorem same: true == true` 与 `theorem same(): true == true` 声明相同的命题。两种写法都可以直接用 `same` 引用证明。函数仍须写形参列表。
+
 证明块用 `when` 分情况，用 `@` 开头的动作变换目标、引入局部事实或提交证明项。每个分支都要完成相应的子目标。动作及其适用条件见[证明语言](11-proof-language.md)，各类目标的来源见[证明义务](17-proof-obligations.md)。
 
 ## 13.8 Context 参数与 Lexical Context
@@ -197,7 +199,9 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 接口可用显式声明的符号层级，例如 `universe u` 与 `interface KeyOrder<K: Type u>`。对象指定诸如 `KeyOrder.{0}<Nat>` 的实际接口类型。编译器按实例化后的字段与规律检查对象及成员。
 
-接口方法须为无默认体的纯全函数签名。`context val` 字段声明普通值的类型，不带默认值。后续字段和规律可通过字段名引用该值，也可在需要同类型的 `context` 实参时按词法规则选用它。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
+接口方法须为无默认体的纯全函数签名。`val` 与 `context val` 都声明普通值的类型，不带默认值。后续成员的类型和命题可以按名字引用它们。例如，`val zero: Nat` 后面可以声明 `val indexed: Tag<zero>`。对于记录 `p`，投影 `p.indexed` 的类型是 `Tag<p.zero>`。子记录也可以按继承规则直接访问这两个字段。
+
+只有加上 `context` 的值字段才为后续成员提供词法候选。例如，`val zero: Nat`、`val one: Nat` 和 `context val chosen: Nat` 同时在作用域中，省略的 `context` 实参若需要 `Nat`，这三个字段里只有 `chosen` 参与选择。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
 
 #### 继承成员与父记录
 
@@ -224,7 +228,7 @@ public interface Monoid<A: Type u>: Semigroup<A> {
 
 多个父记录逐个用 `as` 指定角色名。单个父记录也可命名。具名父记录只用角色名读取，角色名与其他字段名不得重复。父记录按声明顺序占据构造器开头的字段，后面的类型和规律可以引用前面的角色。两个角色的类型相同也可以取不同的值。
 
-成员查找沿可见的父角色递归进行。每条路径在当前记录找到该成员后即停止向上查找。路径长度不影响选择。只有候选指向同一字段声明且该字段的接收者定义相等时，才合并为一个成员。否则诊断列出冲突路径。例如，`addition` 和 `multiplication` 都是幺半群父角色时，若两个接收者定义不等，就要写 `s.addition.op` 或 `s.multiplication.op`。普通值字段不参与继承查找。
+成员查找沿可见的父角色递归进行。每条路径在当前记录找到该成员后即停止向上查找。路径长度不影响选择。只有候选指向同一字段声明且该字段的接收者定义相等时，才合并为一个成员。否则诊断列出冲突路径。例如，`addition` 和 `multiplication` 都是幺半群父角色时，若两个接收者定义不等，就要写 `s.addition.op` 或 `s.multiplication.op`。查找只沿父角色进行。若普通字段的值也是记录，访问它的成员须显式写出该字段。
 
 #### 共享父记录
 
@@ -258,7 +262,9 @@ public theorem inheritedParent<A: Type u>(r: Ring<A>, x: A):
 
 #### 对象构造
 
-`object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明，已经初始化的 `context val` 也为后续成员提供词法候选。`.mk` 按同一字段顺序构造字典。
+`object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明。`.mk` 按同一字段顺序构造字典。没有类型形参和值形参的 `fun zero(): Nat` 与 `val zero: Nat` 对应同一个值字段。对象可以用其中任一种写法实现它，按名字和实例化后的受检类型匹配。
+
+对象体中的词法候选由该对象自己的 `context val` 声明提供。普通 `val` 和无参 `fun` 都不会自动成为候选，即便接口同名字段写了 `context`。读取记录的字段也不会把它加入调用处的词法候选。[值字段、词法选择与跨包证明回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceValueTest.kt)
 
 ### 13.8.3 withContext scope
 

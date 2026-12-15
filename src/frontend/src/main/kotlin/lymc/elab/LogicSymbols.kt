@@ -348,7 +348,7 @@ private fun logicSymbols(
                 when (member) {
                     is FormalFunMember -> member.declaration.name to member.declaration.visibility
                     is FormalProofMember -> member.name to member.visibility
-                    is FormalContextValMember -> member.name to member.visibility
+                    is FormalValMember -> member.name to member.visibility
                     is UnsupportedFormalMember -> null
                 }
             }

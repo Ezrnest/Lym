@@ -799,11 +799,13 @@ class Parser private constructor(
         )
     }
 
+    private fun parseTheoremParameters(): List<Param> = if (checkSymbol(":")) emptyList() else parseParamList()
+
     private fun parseProofDecl(start: SourceLocation, visibility: Visibility): ProofDecl {
         expectKeyword("theorem")
         val name = parseQualifiedName()
         val typeParams = parseTypeParams()
-        val params = parseParamList()
+        val params = parseTheoremParameters()
         expectSymbol(":")
         val proposition = parseExpression()
         expectKeyword("by")
@@ -909,7 +911,7 @@ class Parser private constructor(
                 rejectModifiersOnNonFun(parsedModifiers, current().text)
             }
             members += when {
-                checkKeyword("context") -> parseFormalContextValMember(start, ownerKind, visibility)
+                checkKeyword("context") || checkKeyword("val") -> parseFormalValMember(start, ownerKind, visibility)
                 checkKeyword("fun") -> FormalFunMember(
                     parseFunDecl(
                         modifiers = modifiers,
@@ -940,10 +942,10 @@ class Parser private constructor(
         return members
     }
 
-    private fun parseFormalContextValMember(start: SourceLocation, ownerKind: String, visibility: Visibility): FormalContextValMember {
-        expectKeyword("context")
+    private fun parseFormalValMember(start: SourceLocation, ownerKind: String, visibility: Visibility): FormalValMember {
+        val isContext = matchKeyword("context")
         expectKeyword("val")
-        val name = expectIdentifier("context value name")
+        val name = expectIdentifier(if (isContext) "context value name" else "value name")
         expectSymbol(":")
         val type = parseTypeAstUntil(
             stopSymbols = setOf("=", "}", ";"),
@@ -953,18 +955,19 @@ class Parser private constructor(
             parseExpression()
         } else {
             if (ownerKind == "object") {
-                diagnostics.error("object context val '$name' requires a body", previousOrCurrent().span)
+                val kind = if (isContext) "context val" else "val"
+                diagnostics.error("object $kind '$name' requires a body", previousOrCurrent().span)
             }
             null
         }
-        return FormalContextValMember(name, type, value, SourceSpan(start, previousOrCurrent().span.end), visibility)
+        return FormalValMember(name, type, value, SourceSpan(start, previousOrCurrent().span.end), isContext, visibility)
     }
 
     private fun parseFormalProofMember(start: SourceLocation, visibility: Visibility, keyword: String = "theorem"): FormalProofMember {
         expectKeyword(keyword)
         val name = expectIdentifier("theorem member name")
         val typeParams = parseTypeParams()
-        val params = parseParamList()
+        val params = parseTheoremParameters()
         expectSymbol(":")
         val proposition = parseExpression()
         val proof = if (matchKeyword("by")) parseProofBlock() else null

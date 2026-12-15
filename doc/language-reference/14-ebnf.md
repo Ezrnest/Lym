@@ -23,7 +23,7 @@ Visibility    ::= "public" | "internal" | "private"
 TypeAlias     ::= "type" Ident TypeParams? Params? "=" Type ";"?
 TopVal        ::= "val" Ident (":" Type)? Transparent? "=" Expression | ExtensionVal
 ExtensionVal  ::= "val" Ident TypeParams? "(" Receiver ")" ":" Type Transparent? "=" Expression
-ProofDecl     ::= "theorem" QualifiedName TypeParams? Params ":" Expression ProofBody
+ProofDecl     ::= "theorem" QualifiedName TypeParams? Params? ":" Expression ProofBody
 RuleGroup     ::= "rulegroup" Ident "{" QualifiedName ("," QualifiedName)* ","? "}"
 AxiomDecl     ::= "axiom" QualifiedName TypeParams? Params ":" Expression
 NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
@@ -76,12 +76,12 @@ InterfaceParam  ::= "out"? TypeParam
 Parents       ::= Type | NamedParent ("," NamedParent)*
 NamedParent   ::= Type "as" Ident
 InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type
-                    | ContextField | "theorem" Ident TypeParams? Params ":" Expression)
-ContextField  ::= "context" "val" Ident ":" Type
-ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ContextField "=" Expression | ProofDecl))* "}"
+                    | ValueField | "theorem" Ident TypeParams? Params? ":" Expression)
+ValueField    ::= "context"? "val" Ident ":" Type
+ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ValueField "=" Expression | ProofDecl))* "}"
 ```
 
-类名后的构造参数只有写出 `val` 或 `var` 才形成字段。冒号后带实参列表的是父类构造调用，只接受位置实参。普通接口有多个父记录时，每个父记录都须用 `as` 命名。引用协议不接受父记录、`context val`、泛型方法或定理成员。 [类与父视图](09-state-heap-snapshots.md#普通类的父视图) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
+类名后的构造参数只有写出 `val` 或 `var` 才形成字段。冒号后带实参列表的是父类构造调用，只接受位置实参。普通接口有多个父记录时，每个父记录都须用 `as` 命名。引用协议不接受父记录、值字段、泛型方法或定理成员。 [类与父视图](09-state-heap-snapshots.md#普通类的父视图) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
 
 ## 函数与规格
 
@@ -164,7 +164,8 @@ UniverseArgs  ::= "." "{" Level ("," Level)* "}"
 TypeArgs      ::= "<" Type ("," Type)* ">"
 Arguments     ::= Expression ("," Expression)*
 CallArguments ::= Arguments ("," NamedArguments)? | NamedArguments
-NamedArguments ::= Ident "=" Expression ("," Ident "=" Expression)*
+NamedArguments ::= ArgumentLabel "=" Expression ("," ArgumentLabel "=" Expression)*
+ArgumentLabel ::= Ident | "super"
 Lambda        ::= "{" (LambdaParams? | "(" LambdaParams? ")") "->" BlockContents "}"
 LambdaParams  ::= LambdaParam ("," LambdaParam)*
 LambdaParam   ::= "ghost"? Ident (":" Type)?
@@ -176,7 +177,7 @@ ContextEntry  ::= (Ident "=")? Expression
                 | ("instance" | "coercion" | "typeCoercion" | "functionCoercion") QualifiedName
 ```
 
-显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。连续应用从左到右结合，`f(x)(y, z)` 的第二组作用于 `f(x)` 的返回值。位置实参在具名实参之前，每个标签至多出现一次。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [分组调用](07-expressions-statements.md#分组调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
+显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。连续应用从左到右结合，`f(x)(y, z)` 的第二组作用于 `f(x)` 的返回值。位置实参在具名实参之前，每个标签至多出现一次。构造接口记录时可用 `super = base` 指定未命名的父记录。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [分组调用](07-expressions-statements.md#分组调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
 
 带前提或正常后置条件的分组程序函数只接受位置实参，`using` 只能跟在最后一组之后，暂不支持 `gives`。部分应用可在完整的一组后结束。作为回调传递或返回时，剩余各组须符合[目标回调类型](10-contracts.md#部分应用作为程序回调)。
 

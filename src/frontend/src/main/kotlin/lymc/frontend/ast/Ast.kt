@@ -188,7 +188,7 @@ data class FormalInterfaceDecl(
 ) : Decl
 
 internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> =
-    parents.map { FormalContextValMember(it.role ?: "super", it.type, null, it.span) } + members
+    parents.map { FormalValMember(it.role ?: "super", it.type, null, it.span, isContext = true) } + members
 
 data class FormalObjectDecl(
     val name: String,
@@ -205,7 +205,7 @@ sealed interface FormalMember {
 
 internal fun FormalMember.declaredName(): String? = when (this) {
     is FormalFunMember -> declaration.name
-    is FormalContextValMember -> name
+    is FormalValMember -> name
     is FormalProofMember -> name
     is UnsupportedFormalMember -> null
 }
@@ -217,11 +217,12 @@ data class FormalFunMember(
         get() = declaration.span
 }
 
-data class FormalContextValMember(
+data class FormalValMember(
     val name: String,
     val type: TypeAst,
     val value: Expr?,
     override val span: SourceSpan,
+    val isContext: Boolean,
     val visibility: Visibility = Visibility.PUBLIC,
 ) : FormalMember
 

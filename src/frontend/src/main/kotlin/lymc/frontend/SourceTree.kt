@@ -71,7 +71,7 @@ private fun FunDecl.freeze(): FunDecl = copy(
 
 private fun FormalMember.freeze(): FormalMember = when (this) {
     is FormalFunMember -> copy(declaration = declaration.freeze())
-    is FormalContextValMember -> copy(type = type.freeze(), value = value?.freeze())
+    is FormalValMember -> copy(type = type.freeze(), value = value?.freeze())
     is FormalProofMember -> freeze()
     is UnsupportedFormalMember -> this
 }

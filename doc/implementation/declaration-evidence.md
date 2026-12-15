@@ -41,7 +41,7 @@ constant/function/axiom 条目不会变成成功证据，同名旧声明也不�
 `FAILED`，尚未进入处理的声明为 `NOT_BRIDGED`。
 对象 law 只有在实际证书和接口要求都检查后才记为 `VERIFIED_THEOREM`；未实现或错误的
 proof member 记为 `FAILED`。
-formal function/context value 子记录展示该成员对应的真实产物；父记录也保留完整产物，
+方法与值字段的子记录展示该成员对应的真实产物；父记录也保留完整产物，
 汇总 core 数量时须按本次检查的 core 名去重，不能把父子引用算两次。
 
 `introducedTrustEntries` 只表示本声明新引入的显式公理，不表示某 theorem 的最小公理依赖集。

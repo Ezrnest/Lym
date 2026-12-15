@@ -15,7 +15,7 @@
 | [商类型](06-types-and-propositions.md#610-通用商类型) | 可按关系取商，按相容性证明提升函数，并将商的归纳结果限制在命题中。商等式的公理依赖通过显式导入记录。 |
 | [保存判定结果](07-expressions-statements.md#保存判定结果) | 全函数的布尔分支可使用 `Iff<result == true, P>` 后件取得 `P` 或 `Not<P>`。支持直接分支和局部 `val`，包括 `decide(d)`、`==`、`!=` 和带有[反射证明](13-formal-declarations.md#比较运算符的反射证明)的顺序比较。 |
 | [证明语言](11-proof-language.md) | 支持量词、显式判定、`@rewrite` 和 `@simp`。[泛型策略](11-proof-language.md#115-自定义-tactic)可跨库执行私有实现，根据目标和局部证据生成分步计划，并在[当前目标中](11-proof-language.md#当前目标中的项)投影字段、构造应用和比较定义相等。生成的分情况和归纳使用单族普通消去器。`@solve` 可混合列出定理和[规则组](13-formal-declarations.md#规则组)，策略也能使用显式传入的组。 |
-| [上下文与接口](13-formal-declarations.md#138-context-参数与-lexical-context) | 普通接口可声明全函数签名、`context val` 字段、规律和多个具名父记录，实例为相应的依赖记录。可按名字访问[继承成员](13-formal-declarations.md#继承成员与父记录)，用 `super` 读取单个未命名的父记录。调用可显式传入 `context` 实参，或由词法候选补齐。`withContext(instance f)` 可在块内启用以记录为前提和结果的纯全函数。 |
+| [上下文与接口](13-formal-declarations.md#138-context-参数与-lexical-context) | 普通接口可声明全函数签名、`val` 和 `context val` 字段、规律和多个具名父记录，实例为相应的依赖记录。可按名字访问[继承成员](13-formal-declarations.md#继承成员与父记录)，用 `super` 读取单个未命名的父记录。调用可显式传入 `context` 实参，或由词法候选补齐。`withContext(instance f)` 可在块内启用以记录为前提和结果的纯全函数。 |
 | [受控转换](16-elaboration.md#1621-隐式参数与受控转换) | 源类型的公开接口可提供单步的值实参、类型或调用头投影。额外的值转换可用 `withContext` 启用。候选按源类型与所需角色解析。 |
 
 ## 函数、状态与契约

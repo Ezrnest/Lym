@@ -37,7 +37,7 @@ internal fun Decl.usesExceptionSupport(): Boolean = when (this) {
 
 private fun FormalMember.usesSupport(): Boolean = when (this) {
     is FormalFunMember -> declaration.usesExceptionSupport()
-    is FormalContextValMember -> type.usesSupport() || value?.usesSupport() == true
+    is FormalValMember -> type.usesSupport() || value?.usesSupport() == true
     is FormalProofMember -> typeParams.useSupport() || params.useSupport() ||
         proposition.usesSupport() || proof?.usesSupport() == true
     is UnsupportedFormalMember -> false

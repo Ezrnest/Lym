@@ -192,11 +192,11 @@ inductive class Tree<A: Type>: Type {
 theorem identity<A: Type>(x: A): x == x by proof { @exact(refl) }
 ```
 
-`theorem` 的结论须为命题，证明须通过内核核验。`axiom` 只能在显式的 `trusted package` 中声明，跨模块使用须显式导入。公理会计入[信任摘要](19-diagnostics-trust-build.md#192-trust-summary)，不提供计算实现。
+`theorem` 的结论须为命题，证明须通过内核核验。没有值形参时，顶层、接口及对象的定理都可以省略形参列表的 `()`。`axiom` 只能在显式的 `trusted package` 中声明，跨模块使用须显式导入。公理会计入[信任摘要](19-diagnostics-trust-build.md#192-trust-summary)，不提供计算实现。
 
 ## 5.5 接口、对象与 context
 
-普通 `interface` 声明方法签名、`context val` 值字段与定理字段，也可声明一个或多个父记录。多个父记录逐个用 `as` 命名，后者可以依赖前者。方法按全函数签名检查，不带默认函数体，不声明前提、后置条件、效果或特殊形参。定理字段声明命题，不带默认证明或 `context` 参数。接口可带类型参数，也可在成员类型或命题中引用前序字段。
+普通 `interface` 声明方法签名、`val` 值字段与定理字段，也可声明一个或多个父记录。写成 `context val` 的值字段还为后续成员提供词法候选。多个父记录逐个用 `as` 命名，后者可以依赖前者。方法按全函数签名检查，不带默认函数体，不声明前提、后置条件、效果或特殊形参。定理字段声明命题，不带默认证明或 `context` 参数。接口可带类型参数，也可在成员类型或命题中引用前序字段。
 
 继承的成员可以直接按名字使用。例如，`Monoid` 继承 `Semigroup` 后，接口内可直接写 `op(x, y)`，接口外可写 `m.op(x, y)`。需要整个父记录时，单个未命名的父记录用 `super` 或 `m.super`，具名父记录用角色名。 [继承成员与父记录](13-formal-declarations.md#继承成员与父记录)
 

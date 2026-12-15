@@ -16,7 +16,7 @@ import lymc.core.prop
 import lymc.core.sort
 import lymc.core.universeParam
 import lymc.core.weaken
-import lymc.frontend.ast.FormalContextValMember
+import lymc.frontend.ast.FormalValMember
 import lymc.frontend.ast.FormalFunMember
 import lymc.frontend.ast.FormalInterfaceDecl
 import lymc.frontend.ast.FormalMember
@@ -101,12 +101,13 @@ internal fun elaborateInterfaceRecord(
                 kernel.checkTerm(local.context, proposition, prop())
                 member.name to local.pi(proposition, scope.bindings.size)
             }
-            is FormalContextValMember -> {
+            is FormalValMember -> {
+                val kind = if (member.isContext) "interface context field" else "interface value field"
                 if (member.value != null) {
-                    throw LogicDiagnostic(member.span, "interface context fields require a type without a default value")
+                    throw LogicDiagnostic(member.span, "${kind}s require a type without a default value")
                 }
                 val type = terms.typeAnnotation(member.type, scope)
-                checkContextEntryType(scope, type, queries, member.span, "interface context field")
+                checkContextEntryType(scope, type, queries, member.span, kind)
                 if (slot < declaration.parents.size) {
                     val (owner, arguments) = familyApplication(kernel.whnf(scope.context, type))
                     val record = owner?.let { kernel.environment.lookupInductive(it.name) as? LRecordClass }
@@ -127,7 +128,7 @@ internal fun elaborateInterfaceRecord(
         val sort = kernel.whnf(scope.context, kernel.infer(scope.context, fieldType)) as? LymTerm.Sort
             ?: throw LogicDiagnostic(member.span, "interface member '$field' requires a checked type")
         universe = CoreLevel.Max(universe, sort.level).normalize()
-        scope = scope.extend(field, fieldType, isContext = member is FormalContextValMember)
+        scope = scope.extend(field, fieldType, isContext = member is FormalValMember && member.isContext)
         if (slot < declaration.parents.size) {
             scope = scope.copy(interfaceParents = parameters.bindings.size until scope.bindings.size)
         }
@@ -183,7 +184,7 @@ internal fun elaborateInterfaceObject(
         val proof = terms.isProofType(before, expected.domain)
         if (proof) erased.add(slot)
         frame.append(field, expected.domain, value)
-        if (member is FormalContextValMember && !proof && !kernel.isTypeBinding(before.context, expected.domain)) {
+        if (member is FormalValMember && member.isContext) {
             frame.scope = frame.scope.withContextAlias(field, slot)
         }
         val actual = frame.scope.valueAt(slot)
@@ -229,9 +230,11 @@ private fun elaborateObjectMember(
         val proof = local.lambda(terms.prove(script, local, proposition), scope.bindings.size)
         local.pi(proposition, scope.bindings.size) to PureValue(SirValue.Proof(proof), proof)
     }
-    is FormalContextValMember -> {
+    is FormalValMember -> {
         val body = member.value ?: throw LogicDiagnostic(member.span, "object field '${member.name}' needs an initializer")
-        val type = terms.typeTerm(member.type, scope)
+        val type = terms.typeAnnotation(member.type, scope)
+        val kind = if (member.isContext) "object context field" else "object value field"
+        checkContextEntryType(scope, type, kernel.typeQueries(), member.span, kind)
         type to terms.programValue(body, scope, type, genericCount = 0)
     }
     is UnsupportedFormalMember -> throw LogicDiagnostic(member.span, "unsupported object member")
