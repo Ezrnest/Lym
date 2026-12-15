@@ -10,6 +10,7 @@
 | 分清随附 Prelude、可选 LymStdlib 及公理依赖 | [标准库指南](stdlib/README.md) |
 | 查语法、类型、契约与支持范围 | [语言参考](language-reference/README.md) · [支持范围](language-reference/capabilities.md) |
 | 核对核心规则、编译阶段、工件或 JVM 布局 | [kernel 规范](kernel-rule-spec.md) · [实现说明](implementation/README.md) |
+| 设计新功能时查阅其他语言的做法和对照用例 | [Lean 4 设计参考](design-references/lean.md) |
 | 查命令、贡献与测试约定 | [命令参考](implementation/project-cli.md) · [验证工具](../tools/README.md) · [工程原则](../AGENTS.md) |
 
 语言导论、快速上手、示例入口和标准库指南提供中英文版本。语言参考与实现细节主要使用中文，代码、命令及标识符沿用源码拼写。
