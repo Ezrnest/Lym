@@ -2081,6 +2081,12 @@ private class EffectCompletionProof(
             // use one position. Independent existentials do not give
             // definitionally equal reads, even when the addresses agree.
             val direct = places[slot]
+            val frame = current.projectionChanges.lastOrNull() as? CompletedProjectionChange.Framed
+            if (direct == null && frame != null) {
+                binders.alignSelection(rank, statement, fact, frame)?.let { aligned ->
+                    return take(inner, current, slot, aligned, aligned.type)
+                }
+            }
             val place = direct?.map { it.weaken(extra) } ?: binders.selectedPlace(world, rank, heap)
             val known = knownPosition(inner, current, place)
             if (known != null) {
@@ -3519,11 +3525,12 @@ private class EffectCompletionProof(
         val factoryCompletion: ReturnedClosureCompletionAt? = null,
         val returnedRun: ReturnedRun? = null,
         val valueClosure: ReturnedClosureContract? = null,
+        val entryReads: List<ObservedHeapEquality> = emptyList(),
     ) {
         fun map(transform: (LymTerm) -> LymTerm): ObservedCallExit = ObservedCallExit(transform(predicate),
             observations, returned?.let { it.copy(shape = it.shape.map(transform)) },
             arguments.mapValues { it.value.map(transform) }, measuredReentry, factoryCompletion?.map(transform), returnedRun?.map(transform),
-            valueClosure?.map(transform))
+            valueClosure?.map(transform), entryReads.map { it.map(transform) })
     }
 
     private class RetainedCallExit(
@@ -3647,7 +3654,8 @@ private class EffectCompletionProof(
                     projectionChanges = history,
                     issuedCallbacks = captured.issuedCallbacks.map { it.copy(readiness = null) } + listOfNotNull(issued))
             val carried = carryRegisteredReceipts(atReach, captured, observedAfter, bound(0), delta?.let { bound(depth - 1) })
-            val observed = call.observation?.map { it.weaken(scopedDepth) }
+            val entryFrame = captured.projectionChanges.lastOrNull() as? CompletedProjectionChange.Framed
+            val observed = call.observation?.map { it.weaken(scopedDepth) }?.copy(entryReads = entryFrame?.reads.orEmpty())
             val chain = observed?.valueClosure?.takeUnless { raised }
             val state = when {
                 run != null -> carried.copy(returnedRuns = carried.returnedRuns + run)
@@ -3724,7 +3732,16 @@ private class EffectCompletionProof(
             val (places, proof, claim) = claims[index]
             return openHeapObservations(at, machine.map { it.weaken(depth) }, reached, places.map { it?.map { term -> term.weaken(depth) } },
                 proof.weaken(depth), claim.weaken(depth), goal.weaken(depth)) { inner, _, current, fact ->
-                resumeWithClaims(inner, current.copy(facts = current.facts + fact), index + 1)
+                // A compound property may use the selected image together with
+                // other fields, such as a logical length. Preserve the original
+                // fact and also express all its reads at their checked values.
+                val exitReads = (current.projectionChanges.lastOrNull() as? CompletedProjectionChange.Framed)?.reads.orEmpty()
+                val atEntry = observation.entryReads.map { it.map { term -> term.weaken(inner.size - scope.size) } }
+                val aligned = (exitReads + atEntry).fold(fact) { prior, read ->
+                    read.transportProof(machine.levels.first(), kernel.observationFactType(inner, prior), prior) ?: prior
+                }
+                val facts = if (aligned === fact) current.facts + fact else current.facts + fact + aligned
+                resumeWithClaims(inner, current.copy(facts = facts), index + 1)
             }
         }
         if (returned == null) return resumeWithClaims(scope, state)

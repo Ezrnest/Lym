@@ -7,6 +7,7 @@ import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
+import lymc.core.abstractOccurrences
 import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.level
@@ -153,6 +154,15 @@ internal data class ObservedHeapEquality(
 ) {
     fun map(transform: (LymTerm) -> LymTerm): ObservedHeapEquality =
         ObservedHeapEquality(transform(type), transform(actual), transform(value), transform(proof), readBack?.let(transform))
+
+    /** Move the whole dependent observation, including its position and declaration,
+     * to the value established for this read. Keep its type available for the next binder. */
+    fun transportProof(rank: CoreLevel, statement: LymTerm, evidence: LymTerm): LymTerm.Let? {
+        val body = statement.abstractOccurrences(actual) ?: return null
+        val moved = applyConstant(transport, listOf(rank.succ(), level(0)),
+            listOf(type, LymTerm.Lam(type, body), actual, value, proof, evidence))
+        return LymTerm.Let(body.instantiateArguments(listOf(value)), moved, bound(0))
+    }
 }
 
 /** Prove the predicate at the checked values once, then transport to the actual observations. */
@@ -412,6 +422,16 @@ internal class HeapObservationBinders private constructor(
     fun open(world: LymTerm, universe: CoreLevel, heap: LymTerm, actual: CompletionObject, evidence: LymTerm): LymTerm =
         applyConstant(observedAtNominalPosition, listOf(universe), listOf(world, heap, actual.address,
             actual.descriptor, actual.position, actual.declaration, observation, evidence))
+
+    /** Match only the field that selects this allocation. Its frame permits
+     * opening the exit fact at the saved address, even when the array itself
+     * was written. Its contents are still read in the reached heap. */
+    fun alignSelection(
+        rank: CoreLevel, statement: LymTerm, evidence: LymTerm, frame: CompletedProjectionChange.Framed,
+    ): LymTerm.Let? {
+        val selector = frame.reads.firstOrNull { position.domain.abstractOccurrences(it.actual) != null } ?: return null
+        return selector.transportProof(rank, statement, evidence)
+    }
 
     fun selectedPlace(world: LymTerm, rank: CoreLevel, heap: LymTerm): CompletionObjectPlace {
         val fields = position.domain.constantApplication()?.second?.takeIf { it.size == 4 }

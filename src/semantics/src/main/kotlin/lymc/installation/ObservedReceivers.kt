@@ -6,13 +6,8 @@ import lymc.core.CoreLevel
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
-import lymc.core.abstractOccurrences
 import lymc.core.bound
 import lymc.core.instantiateArguments
-import lymc.core.level
-import lymc.core.succ
-import lymc.core.weaken
-import lymc.signature.preludeName
 import lymc.sir.CallableContract
 import lymc.sir.SirDeclaredAccess
 import lymc.sir.SirHeapObservation
@@ -72,20 +67,19 @@ internal class EntrySelections(
             available: List<CompletionObject>, changes: List<CompletedProjectionChange>, facts: () -> ExitObservationProofs,
             law: LymTerm, fields: List<SirHeapProjection>,
         ): LymTerm? {
-            fun rewrite(proof: LymTerm, update: ObservedHeapEquality): LymTerm {
-                val statement = kernel.infer(scope, proof)
-                val body = statement.abstractOccurrences(update.actual) ?: return proof
-                val moved = applyConstant(preludeName("lym.core.transport"), listOf(rank.succ(), level(0)),
-                    listOf(update.type, LymTerm.Lam(update.type, body), update.actual, update.value, update.proof, proof))
-                return LymTerm.Let(body.instantiateArguments(listOf(update.value)), moved, bound(0))
-            }
+            fun rewrite(proof: LymTerm, update: ObservedHeapEquality): LymTerm =
+                update.transportProof(rank, kernel.infer(scope, proof), proof) ?: proof
             val direct = findCompletionObject(kernel, scope, place, available)
             val update = if (direct == null) reader.afterWrites(kernel, scope, rank, heap, owner, changes, facts) else null
             val known = direct ?: update?.let { findCompletionObject(kernel, scope, at(it.value), available) }
                 ?: return null
             val established = if (update == null) law else rewrite(law, update)
             var applied: LymTerm = LymTerm.App(LymTerm.App(established, known.position), known.declaration)
-            if (changes.isEmpty() || fields.isEmpty()) return applied
+            // A call frame can describe the selected array and its sibling
+            // fields together. Keep the actual entry image for local proofs.
+            // The exit continuation transports the entire claim along that
+            // frame, so it can also use the consistently rewritten version.
+            if (changes.isEmpty() || fields.isEmpty() || changes.last() is CompletedProjectionChange.Framed) return applied
             val selected = layouts.select(kernel, scope, path, update?.value ?: actual)
             for (field in fields) {
                 val input = heapObservationReader(kernel, scope, world, rank, selected, known.place, field, layouts)

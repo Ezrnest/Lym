@@ -380,6 +380,62 @@ class NominalObservationTest {
         }
     }
 
+    @Test fun aReadOnlyViewKeepsTheImageEstablishedByAPreviousWriteOnBothExits() {
+        val file = root.resolve("views").createDirectories().resolve("Window.lym")
+        val program = """
+            package views
+            import lym.core.*
+            import lym.collections.array.*
+            public inductive class Buffer(xs: MutableArray<Nat,3>)
+            public class Packet(var store: Buffer) {
+                public ghost val image: Array<Nat,3> = this.store.xs.snapshot()
+                public fun put(i: Index<3>,v: Nat): Unit #nothrow #terminating
+                    #reads {this.image} #modifies {this.store.xs}
+                    #ensures { this.image == old(this.image).updatedIndexed(i,v) } {
+                    this.store.xs.setIndexed(i,v)
+                }
+            }
+            public class Window(val owner: Packet) {
+                public fun read(i: Index<3>,fail: Bool): Nat #terminating
+                    #reads {this.owner.image} #modifies {}
+                    #ensures { this.owner.image.getIndexed(i) == result } {
+                    if (fail) { throw RuntimeException("stop") }
+                    return this.owner.store.xs.getIndexed(i)
+                }
+            }
+            public fun round(w: Window,i: Index<3>,v: Nat,fail: Bool): Nat #terminating
+                #ensures { w.owner.image == old(w.owner.image).updatedIndexed(i,v) }
+                #ensures throws { w.owner.image == old(w.owner.image).updatedIndexed(i,v) } {
+                val p = w.owner
+                p.put(i,v)
+                ghost val written = p.image
+                val actual = w.read(i,fail)
+                check { written == p.image } by proof { @assumption() }
+                return actual
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("window.snapshot")
+        val input = CompilationSession().use { compiler ->
+            file.writeText(program)
+            val digest = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for (bad in listOf(
+                program.replace("#modifies {}", "#modifies {this.owner.store.xs}"),
+                program.replace("throws { w.owner.image == old(w.owner.image).updatedIndexed(i,v)", "throws { w.owner.image == old(w.owner.image)"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), listOf(root)) }
+                assertTrue(failure.message.orEmpty().let { "#ensures" in it || "heap assertion" in it }, failure.message)
+            }
+            LogicLibraryInput.localSnapshot(snapshot, digest)
+        }
+        Files.delete(file)
+        CompilationSession(listOf(input)).use { compiler ->
+            val entry = compiler.checkLibraryFor("views.round").selectExport("views.round")
+            entry.owner.replay(entry.name)
+            assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+        }
+    }
+
     @Test fun anAccessFramePreservesTheCurrentProjectionOnBothExits() {
         val file = root.resolve("kept").createDirectories().resolve("Box.lym")
         val program = """
