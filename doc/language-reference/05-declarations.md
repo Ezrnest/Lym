@@ -149,7 +149,7 @@ fun choose(this: Bool, yes: Nat, no: Nat): Nat = if (this) yes else no
 
 ### 运算符声明
 
-`operator` 可以标在顶层函数或[普通接口的方法签名](13-formal-declarations.md#运算符的上下文参数)上。声明后仍可按函数名或成员名调用。前缀运算符 `prefix` 取一个操作数，中缀运算符 `infix`、`infixl`、`infixr` 取两个。
+`operator` 可以标在顶层函数或[普通接口的方法签名或派生方法](13-formal-declarations.md#运算符的上下文参数)上。声明后仍可按函数名或成员名调用。前缀运算符 `prefix` 取一个操作数，中缀运算符 `infix`、`infixl`、`infixr` 取两个。
 
 | 符号 | 声明要求 | 示例前缀 |
 | --- | --- | --- |
@@ -160,7 +160,7 @@ fun choose(this: Bool, yes: Nat, no: Nat): Nat = if (this) yes else no
 
 省略结合方式时，按除 `context` 之外的值形参数量选择内置语法。例如 `operator("-") fun neg(x: A): A` 表示前缀取负，`operator("-") fun sub(x: A, y: A): A` 表示中缀减法。
 
-声明 `==` 或顺序比较运算符时，须用顶层函数[证明布尔结果与命题的等价关系](13-formal-declarations.md#比较运算符的反射证明)。`!=` 由 `==` 取否定得到，不能单独声明。
+顺序比较可直接声明为[返回 `Prop` 的关系](13-formal-declarations.md#关系运算符与判定)。声明 `==` 或返回 `Bool` 的顺序比较时，须用顶层函数[证明布尔结果与命题的等价关系](13-formal-declarations.md#比较运算符的反射证明)。`!=` 由 `==` 取否定得到，不能单独声明。
 
 例如，Prelude 为自然数加法提供了下列定义。表达式的分组由[运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)决定，选用的函数由[参数类型和可见候选](13-formal-declarations.md#139-operator)决定。
 

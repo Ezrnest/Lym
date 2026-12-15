@@ -36,7 +36,7 @@
 | `P -> Q -> R` | `P -> (Q -> R)` | 箭头右结合。 |
 | `P ↔ Q ↔ R` | `(P ↔ Q) ↔ R` | 等价从左向右分组。 |
 
-幂运算 `x ^ y` 使用可见的 `operator("^")` 定义。底数、指数与结果可以有不同的类型。`x ^ -y` 表示 `x ^ (-y)`，是否允许取负取决于相应的定义。`**` 可以由库自行声明。[程序与依赖索引测试](../../src/frontend/src/test/kotlin/lymc/elab/OperatorBindingTest.kt)
+幂运算 `x ^ y` 使用可见的 `operator("^")` 定义。底数、指数与结果可以有不同的类型。`x ^ -y` 表示 `x ^ (-y)`，是否允许取负取决于相应的定义。若底数是整数字面量，先用声明中确定的底数类型，再考虑表达式的期望类型，缺省为 `Int`。指数按自己的参数类型检查。例如 `pow(x: Int, n: Nat): Int` 的 `2 ^ 3` 中，`2` 是 `Int`，`3` 是 `Nat`。`**` 可以由库自行声明。[程序与依赖索引测试](../../src/frontend/src/test/kotlin/lymc/elab/OperatorBindingTest.kt)
 
 [运算符声明](05-declarations.md#运算符声明)中的 `prefix` 取一个操作数，包含右侧优先级大于或等于自身的中缀运算。同级中缀运算连续出现时，`infix` 和 `infixl` 先结合左边，`infixr` 先结合右边。自定义符号须指定优先级。例如可见的声明含 `operator("⋆", infixl, 70)` 时，`a + b ⋆ c` 解析为 `a + (b ⋆ c)`。
 
@@ -46,7 +46,7 @@
 
 ## 日常比较与布尔值
 
-值位置的比较计算 `Bool`。在契约、`check`、不变式、定理等期望 `Prop` 的位置，`==` 直接表示核心等式，无需导入布尔比较函数。顺序比较需要可见的运算符。若其[反射证明](13-formal-declarations.md#比较运算符的反射证明)给出 `Iff<result == true, P>`，则该比较在命题位置表示代入实际操作数后的 `P`。
+值位置的比较计算 `Bool`。在契约、`check`、不变式、定理等期望 `Prop` 的位置，`==` 直接表示核心等式，无需导入布尔比较函数。顺序比较需要可见的运算符。返回 `Prop` 的[关系运算符](13-formal-declarations.md#关系运算符与判定)在命题位置直接给出关系，在 `if` 条件或布尔值位置还需要判定该关系的算法。若运算符返回 `Bool` 且其[反射证明](13-formal-declarations.md#比较运算符的反射证明)给出 `Iff<result == true, P>`，则该比较在命题位置表示代入实际操作数后的 `P`。
 
 例如，令 `i`、`n` 为 `Nat`，导入 `lym.math.nat.compare.natEqual` 和 `lym.math.nat.order.*`。
 

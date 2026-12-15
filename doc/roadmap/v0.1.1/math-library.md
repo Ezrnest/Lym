@@ -18,6 +18,8 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 LymStdlib `bbb214f` 把加、减、乘、除、余数与取负的符号直接写在[接口方法](interface-members.md)上。`Semiring.addZero` 由 `addComm` 和 `zeroAdd` 证明。构造半环时少交一条证明，构造加法幺半群时仍可直接传递 `s.addZero`。`Ring.subtraction` 与 `Field.division` 用 `instance val` 声明。反射比较仍由带证明的顶层函数提供。[发布与运行记录](acceptance.md#接口运算符和派生成员)
 
+LymStdlib `32fabe0` 用 `LE` 和 `LT` 替换 `Ord`。预序派生严格比较，`DecidableOrder` 在可执行线序中只要求实现 `decideLe`。`Semiring` 用乘法幺半群提供自然数次幂，可用独立的 `Pow<A, B, out R>` 定义其他指数类型。[幂运算、序关系与跨库记号](acceptance.md#幂运算序关系与跨库记号)
+
 在 LymStdlib 中，`Semiring` 的 `zero`、`one` 与 `Monoid` 的 `identity` 是普通 `val`。只有需要为后续成员提供词法候选的值才写 `context val`。带操作数的运算用 `fun`，规律用 `theorem`。域的两条无参规律写作 `theorem nontrivial: Not<one == zero>` 和 `theorem invZero: inv(zero) == zero`，所用的值都来自继承的同一个半环。
 
 `NatSemiring` 按字段名给出运算、常量与定律。`NatAddition` 和 `NatMultiplication` 分别由 `semiringAddition(NatSemiring)` 与 `semiringProduct(NatSemiring)` 派生。两者具有相同的 `Monoid<Nat>` 类型，一起启用时调用者仍须选定其中之一。

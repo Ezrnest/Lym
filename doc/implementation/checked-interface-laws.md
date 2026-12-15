@@ -8,7 +8,9 @@
 
 [派生成员](../../src/frontend/src/main/kotlin/lymc/frontend/DerivedInterfaceMembers.kt)在记录检查前从字段列表分离，以接口限定名进入普通定义或定理的检查流程。完整的接收者在定义内部提供词法上下文。方法和定理的显式调用会传入实际接收者，自动实例沿用同一项定义。[继承查找](../../src/frontend/src/main/kotlin/lymc/elab/RecordInheritance.kt)比较各路径到达的接收者。派生定理即使证明同一命题，也不能仅凭证明无关性合并不同来源。
 
-运算符标记附着在已检查的方法投影上。记录内部的后续规律直接引用先前绑定的方法。记录外部按操作数确定公开的候选，从词法上下文取得字典，再投影并调用。[加载发布物](../../src/toolchain/src/main/kotlin/lymc/toolchain/PublishedModuleScope.kt)时核对派生成员的声明者、形参数量与实际接收者类型，并检查运算符投影的参数及符号限制。
+运算符可标记方法投影或固定的派生方法。记录内部的后续规律直接引用先前绑定的方法。记录外部按操作数确定公开的候选，从词法上下文取得字典，调用投影或把字典作为派生方法的接收者。[加载发布物](../../src/toolchain/src/main/kotlin/lymc/toolchain/PublishedModuleScope.kt)时核对派生成员的声明者、形参数量与实际接收者类型，并检查运算符投影的参数及符号限制。
+
+[判定方法查找](../../src/frontend/src/main/kotlin/lymc/elab/MemberDecisions.kt)先用关系名缩小候选范围，再检查应用实际字典和操作数后的判定项是否具有目标 `Decidable` 类型。执行时保留按源顺序取得的操作数。发布物装载时从受检类型重建关系、接收者及参数列表，拒绝更换关联或固定部分操作数。[关系回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/RelationOperatorTest.kt)
 
 ## 方法签名与契约边界
 

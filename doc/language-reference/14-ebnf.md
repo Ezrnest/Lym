@@ -40,8 +40,8 @@ NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
 ### 声明注解
 
 ```text
-FunAnnotation ::= "@" "tactic" | "@" "decisionFor" "(" QualifiedName ")"
-                | "@" "intrinsic" "(" StringLiteral ")"
+FunAnnotation ::= "@" "tactic" | DecisionAnnotation | "@" "intrinsic" "(" StringLiteral ")"
+DecisionAnnotation ::= "@" "decisionFor" "(" QualifiedName ")"
 QuotientPrimitive ::= "@" "primitive" "(" "\"quotient\"" ")"
                       Visibility? "type" Ident Params ":" Type
 CoercionAnnotation ::= "@" "coercion" "(" CoercionRole ("," CoercionRole)* ")"
@@ -51,7 +51,7 @@ CoercionRole  ::= "type" | "call" | "value"
 | 注解 | 适用位置与约束 |
 | --- | --- |
 | [`@tactic`](11-proof-language.md#115-自定义-tactic) | 无接收者、显式声明结果类型的顶层全函数。 |
-| [`@decisionFor(P)`](10-contracts.md#命题判定) | 为命题 `P` 提供默认判定的顶层全函数。括号中写命题的声明名。 |
+| [`@decisionFor(P)`](10-contracts.md#命题判定) | 顶层全函数写命题的声明名，普通接口的[判定方法](13-formal-declarations.md#关系运算符与判定)写关系的成员名。 |
 | [`@coercion`](16-elaboration.md#1621-隐式参数与受控转换) | 源类型定义模块的公开归纳记录字段或只读扩展属性。可列出多个角色。 |
 | [`@intrinsic`](../implementation/native-execution.md#内置数组表示) | 工具链随附的 Prelude 中与受检参考定义对应的内置操作。 |
 | [`@primitive("quotient")`](06-types-and-propositions.md#610-通用商类型) | 仅限 Prelude 的普通包。内核核验商类型族的签名，生成引入和消去规则。 |
@@ -78,9 +78,10 @@ InterfaceParams ::= "<" InterfaceParam ("," InterfaceParam)* ">"
 InterfaceParam  ::= "out"? TypeParam
 Parents       ::= Type | NamedParent ("," NamedParent)*
 NamedParent   ::= Type "as" Ident
-InterfaceMember ::= Visibility? (OperatorSpec? "fun" Ident TypeParams? Params ":" Type
+MemberDecision ::= "@" "decisionFor" "(" Ident ")"
+InterfaceMember ::= Visibility? ((OperatorSpec | MemberDecision)? "fun" Ident TypeParams? Params ":" Type
                     | ValueField | "theorem" Ident TypeParams? Params? ":" Expression ProofBody?
-                    | "instance"? "fun" Ident TypeParams? Params (":" Type)? FunctionSpec* FunctionBody
+                    | ("instance" | OperatorSpec | MemberDecision)? "fun" Ident TypeParams? Params (":" Type)? FunctionSpec* FunctionBody
                     | "instance"? "val" Ident ":" Type "=" Expression)
 ValueField    ::= "context"? "val" Ident ":" Type
 ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ValueField "=" Expression | ProofDecl))* "}"

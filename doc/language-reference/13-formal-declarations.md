@@ -399,13 +399,42 @@ public interface Sum<A: Type u>: Add<A, A, A> {
 }
 ```
 
-接口的运算符方法只写签名，使用接口自身的类型参数，不能再声明方法类型参数、上下文参数或契约。在后续定律中可以直接使用先前声明的方法或可见的父角色。跨包使用时须让声明运算符的成员可见，例如 `import operations.Add` 或 `import operations.Add.plus`。仅导入 `operations.Sum` 不引入 `operations.Add` 的符号。若同层两个字典的输入相同，即使结果类型不同也有歧义。可用 `withContext(op) { x + y }` 缩小范围，或直接写 `op.plus(x, y)`。[接口运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceOperatorTest.kt)
+接口可以给运算符方法写签名，也可以给出固定的派生实现。两者都使用接口自身的类型参数和普通操作数。只写签名的方法不能带契约，后续定律可以直接使用这些已声明的方法或可见的父角色。派生实现可以引用 `this`，构造时无需提供它，也不能替换它。跨包使用时须让声明运算符的成员可见，例如 `import operations.Add` 或 `import operations.Add.plus`。仅导入 `operations.Sum` 不引入 `operations.Add` 的符号。若同层两个字典的输入相同，即使结果类型不同也有歧义。可用 `withContext(op) { x + y }` 缩小范围，或直接写 `op.plus(x, y)`。[接口运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceOperatorTest.kt)
 
 顶层运算符函数遵循[位置调用](#1381-context-参数)的规则。若值形参数量恰好等于操作数数量，每个操作数都显式传入。否则，省略所有 `context` 形参后必须恰好剩下前缀的一个或中缀的两个操作数。比较运算的后件按显式操作数的位置检查，不能用省略的上下文值代替左边或右边。[顶层运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextOperatorTest.kt)
 
+### 关系运算符与判定
+
+顺序比较可以返回 `Prop`。下面的 `LE` 只要求提供一个关系，反向比较由它定义。在假设、定理或静态前提中，`x ≤ y` 和 `y >= x` 表示同一个命题。只有要执行比较的程序才需要判定。
+
+```lym
+import lym.logic.*
+
+universe u
+
+public interface LE<A: Type u> {
+    operator("<=") fun le(x: A, y: A): Prop
+    operator(">=") fun ge(x: A, y: A): Prop = le(y, x)
+}
+
+public interface Checked<A: Type u>: LE<A> {
+    @decisionFor(le)
+    fun run(x: A, y: A): Decidable<le(x, y)>
+    @decisionFor(ge)
+    fun reverse(x: A, y: A): Decidable<ge(x, y)> = run(y, x)
+}
+
+public fun choose<A: Type u>(context o: Checked<A>, x: A, y: A): A =
+    if (x <= y) x else y
+```
+
+`@decisionFor(le)` 中写关系的成员名。判定方法的结果须为该关系按顺序应用全部操作数后的 `Decidable`。例如 `run` 不能返回 `Decidable<le(y, x)>`，也不能省略一个操作数并把它固定为另一个。
+
+先选择运算符和接收者，再按[判定规则](10-contracts.md#命题判定)查找算法。按词法层从内到外检查可见的判定方法，每层先查直接接收者，再查父角色。判定类型必须匹配本次调用的具体命题。同一个类型上的整除关系和通常序可以同时存在，通常序的判定无法用来执行整除比较。定义相等的判定合并，同层同级有多个不同判定时报歧义。缺少判定时仍可证明关系，不能将它用作分支条件或布尔值。[跨库和拒绝测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/RelationOperatorTest.kt)
+
 ### 比较运算符的反射证明
 
-`==`、`<`、`<=`、`≤`、`>`、`>=` 和 `≥` 必须声明为返回 `Bool` 的可执行全函数，并证明后件 `#ensures { Iff<result == true, P> }`。左侧必须是实际返回值与 `true` 的等式，右侧的命题 `P` 不能引用 `result`。
+`==` 必须返回 `Bool`。它和返回 `Bool` 的 `<`、`<=`、`≤`、`>`、`>=`、`≥` 必须声明为顶层可执行全函数，并证明后件 `#ensures { Iff<result == true, P> }`。左侧必须是实际返回值与 `true` 的等式，右侧的命题 `P` 不能引用 `result`。
 
 - 对 `==`，`P` 须按形参顺序表示核心等式 `left == right`。写成 `left == left` 或 `right == left` 都会被拒绝。
 - 对顺序比较，`P` 须引用两个操作数。例如自然数的 `<` 对应 `Lt<left, right>`，`>` 对应 `Lt<right, left>`。传递性等规律需要另外证明。
