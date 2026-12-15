@@ -27,8 +27,8 @@ internal class IncompleteInstanceSearch(span: SourceSpan, val outcome: String, m
 
 internal data class ScopedInstanceRule(val rule: InstanceRule, val depth: Int)
 
-/** The requested record determines the generic arguments and any ordinary numeral
- * before we look for lexical inputs. Search never discharges proof obligations. */
+/** Infer static arguments before searching for premises. Attached builders have an
+ * already selected source whose type can contribute additional constraints. */
 internal class InstanceRule(
     val declaration: LDeclaration, signature: CallableSignature, val shape: SourceShape.Function?,
     kernel: CoreTypeQueries, span: SourceSpan, outputs: Map<LName, Set<Int>> = emptyMap(),
@@ -321,9 +321,10 @@ internal class LexicalContextSearch(
         val inferred = List(rule.inferredCount) { LogicArgument(span, null) }
         val prefix = try {
             LogicApplication(kernel, emptyList(), scope.context, rule.declaration, null, inferred, span)
-                .resolvePrefix(target, deferredBinders = rule.premiseCount, resultInputs = goal as? ContextGoal.Inputs)
+                .resolvePrefix(target, deferredBinders = rule.premiseCount,
+                    resultInputs = goal as? ContextGoal.Inputs, knownPremise = source?.type)
         } catch (_: LogicDiagnostic) {
-            // Only slots inferred from the result are present. Their types or levels may rule out this builder.
+            // Input types or levels may rule out this builder.
             return null
         }
         // An ordinary index must have a runtime source. Only a literal is self-contained.

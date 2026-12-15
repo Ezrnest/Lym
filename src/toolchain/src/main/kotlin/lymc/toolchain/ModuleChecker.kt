@@ -573,7 +573,7 @@ internal class ModuleChecker(
         if (!capture.publicOnly) {
             claim.validateScope(plan.scopes, visibleExports(dependencies.values))
         }
-        claim.validateSourceBindings(module)
+        claim.validateSourceBindings(module, dependencies.values)
         // Keep the checked order intact until the requested implementation closure is known.
         if (capture.collectWorkers) capture.workers[source.name] = steps
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })
@@ -679,17 +679,18 @@ internal class ModuleChecker(
         val exports = claim.exports(scopes, visibleImports.values, library::reject)
         val module = try {
             val surface = claim.surface
-            if (surface != null) {
+            val installed = if (surface != null) {
                 claim.validateInterfaceSymbols()
                 installation.installInterface(name, modules, visibleExports(visibleImports.values) + implicitCoreReferences,
                     scopes.values.flatMapTo(linkedSetOf()) { it.publicNames }, surface, checkpoint, publication = publicIdentity.hex)
-                    .also(claim::validateSourceBindings)
             } else {
                 claim.validateScope(scopes, visibleExports(dependencies.values))
                 installModule(name, modules, scopes.values, checkpoint, decisionReexports(exports, scopes)) { sessions ->
                     replaySteps(sessions, claim.steps)
-                }.also(claim::validateSourceBindings)
+                }
             }
+            claim.validateSourceBindings(installed, dependencies.values)
+            installed
         } catch (failure: IOException) {
             library.reject("invalid scope for '$name' (${failure.message})")
         } catch (failure: CoreKernelException) {

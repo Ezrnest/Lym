@@ -167,6 +167,7 @@ internal class LogicApplication(
         deferredBinders: Int = 0,
         evaluationOrder: List<Int>? = null,
         resultInputs: ContextGoal.Inputs? = null,
+        knownPremise: LymTerm? = null,
     ): ResolvedApplication {
         if (resultInputs != null) {
             check(expected == null && domains.size == arguments.size)
@@ -180,6 +181,12 @@ internal class LogicApplication(
             val independent = returned.withoutInnerBinders(deferredBinders)
             if (independent != null) constrainType(independent, expected, domains.size, LevelRelation.AT_MOST)
             else inference.match(returned, expected.weaken(deferredBinders), domains.size, depth = deferredBinders, sort = LevelRelation.AT_MOST)
+        }
+        // An attached builder already has its sole premise. Use its actual type as an
+        // additional input, without putting the source value among the inferred operands.
+        if (knownPremise != null) {
+            check(deferredBinders == 1)
+            constrainType((result as LymTerm.Pi).domain, knownPremise, domains.size)
         }
         // Named operands execute in source order while their terms retain declaration positions.
         val pending = evaluationOrder?.toMutableSet()?.apply { addAll(domains.indices) } ?: domains.indices.toMutableSet()

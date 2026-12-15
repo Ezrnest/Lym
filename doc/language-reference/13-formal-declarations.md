@@ -329,7 +329,9 @@ public instance fun build(context s: Source): Target #transparent = Target.mk(s.
 public theorem use(context s: Source): read() == s.n by proof { @exact(refl) }
 ```
 
-自动构造函数恰有一个普通的 `context` 值形参，来源必须是本包在同一模块定义的公开记录。它和显式启用的构造函数遵守相同的全函数、结果与泛型限制。导入来源记录即可使用其规则，包括通过别名导入。直接写函数名仍须令该名称可见。普通函数即使签名相同也须显式启用。[跨包、重查和拒绝示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/AttachedInstanceTest.kt)
+自动构造函数恰有一个普通的 `context` 值形参，来源必须是本包在同一模块定义的公开记录。函数必须是无前置条件的纯全函数，结果类型不能依赖实际的来源值。导入来源记录即可使用其规则，包括通过别名导入。直接写函数名仍须令该名称可见。普通函数即使签名相同也须显式启用。[跨包、重查和拒绝示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/AttachedInstanceTest.kt)
+
+自动构造函数的泛型参数由已选来源的完整类型和结果记录的输入位置共同确定。例如，`Reader<C, out A>` 只按 `C` 查找。若有 `Source<C, A>` 到 `Reader<C, A>` 的自动构造函数，编译器可以从已选来源得到 `A`。同一层若有 `Source<Nat, Bool>` 与 `Source<Nat, Nat>`，即使调用处要求返回 `Nat`，仍须显式选择来源。只出现在结果的 `out` 位置的参数不能据此推断。[联合推断与跨包校验](../../src/toolchain/src/test/kotlin/lymc/toolchain/InstanceInputTest.kt)
 
 自动构造函数还可以在来源前接收一个普通参数 `n: Nat`。它必须直接出现在结果记录的非 `out` 参数位置。自动调用只从目标提取自然数字面量，既不反解表达式，也不把任意索引当作运行时数据。例如 `numeral<A: Type u>(n: Nat, context s: Arithmetic<A>): OfNat<A, n>` 在目标为 `OfNat<A, 2>` 时生成 `numeral(2, s)`。需要跨库执行时，使用这个普通参数传递数值。[跨库示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedNumeralTest.kt)
 

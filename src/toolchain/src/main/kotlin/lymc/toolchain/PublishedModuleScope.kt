@@ -118,9 +118,19 @@ internal fun DeclarationCandidate.Inductive.optionalNestedRecursorName(): LName?
 }
 
 /** Source metadata must describe the installed fields and authored binders. */
-internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) {
+internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, providers: Collection<LogicPackage>) {
     val parents = mutableSetOf<LName>()
     val bindings = files.asSequence().flatMap { it.declarations }.flatten().associateBy(LogicSymbol::name)
+    // An attached function can return a record from a different module. Its provider
+    // determines which positions are outputs even if the record was imported by alias.
+    val importedOutputs by lazy(LazyThreadSafetyMode.NONE) {
+        buildMap {
+            for (provider in providers) for (exports in provider.names.values) for (export in exports) {
+                val outputs = export.binding.sourceShape as? DeclarationShape.Outputs ?: continue
+                put(export.name, outputs.positions)
+            }
+        }
+    }
     for (symbol in bindings.values) {
         module.visitConstructorInputs(symbol.name) { constructor, arity, prefix ->
             val binding = bindings[constructor] ?: return@visitConstructorInputs
@@ -161,7 +171,9 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) 
             format(signature != null && symbol.implicitParameters == signature.genericParameterCount &&
                 symbol.parameterNames?.size == signature.explicitParameterCount, "invalid instance signature for '$name'")
             checkInstanceType(type, signature, module::publicRecordArity, { family ->
-                (bindings[family]?.sourceShape as? DeclarationShape.Outputs)?.positions.orEmpty()
+                val local = bindings[family]
+                if (local == null) importedOutputs[family].orEmpty()
+                else (local.sourceShape as? DeclarationShape.Outputs)?.positions.orEmpty()
             }, attachment) { throw java.io.IOException("invalid instance '$name': $it") }
         }
         module.theoremSignatureOf(symbol.name)?.let { signature ->

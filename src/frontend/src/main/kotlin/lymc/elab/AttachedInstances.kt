@@ -69,6 +69,9 @@ fun checkInstanceType(
         }
         return head.name
     }
+    // A selected source has a fully known type, including its own output slots.
+    // Its domain and the result below both live under the inferred prefix.
+    var pinnedDomain: LymTerm? = null
     var rest = type
     repeat(signature.explicitParameterCount) { index ->
         val binder = rest as? LymTerm.Pi ?: invalid("requires a checked parameter telescope")
@@ -77,7 +80,10 @@ fun checkInstanceType(
         }
         if (index >= inferredCount) {
             val source = record(binder.domain)
-            if (attachment != null && attachment.source != source) invalid("has an inconsistent source record")
+            if (attachment != null) {
+                if (attachment.source != source) invalid("has an inconsistent source record")
+                pinnedDomain = binder.domain
+            }
         }
         rest = binder.codomain
     }
@@ -87,8 +93,12 @@ fun checkInstanceType(
     val hidden = outputs(target)
     val inputs = familyApplication(result).second.filterIndexed { index, _ -> index !in hidden }
     if (hasIndex && bound(0) !in inputs) invalid("requires its Nat index directly in the result inputs")
-    if ((0 until inferredCount).any { slot -> inputs.none { it.usesOuterBinder(slot) } }) {
-        invalid("must determine its generic arguments from the result inputs")
+    val source = pinnedDomain
+    if ((0 until inferredCount).any { slot ->
+            source?.usesOuterBinder(slot) != true && inputs.none { it.usesOuterBinder(slot) }
+        }) {
+        val sources = if (attachment == null) "the result inputs" else "the result inputs and the source record"
+        invalid("must determine its generic arguments from $sources")
     }
     return target
 }
