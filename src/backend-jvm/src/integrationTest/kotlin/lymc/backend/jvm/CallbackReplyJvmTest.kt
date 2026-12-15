@@ -42,6 +42,56 @@ class CallbackReplyJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals(result, runtime.display()) }
     }
 
+    @Test fun nonthrowingViewsKeepTheOriginalHigherRankedHandle() =
+        runExample("MixedRankReturn", "mixedrank.run", "(11, 3)",
+            "Box<n>(n)" to "Box<n>(0)", "forget(f: Read): Plain" to "forget(f: Plain): Read",
+            "fun(n: Nat): Box<n> #nothrow #ensures" to "fun(n: Nat): Box<n> #ensures",
+            "fun(n: Nat): Box<n> #nothrow #ensures" to "fun(n: Nat): Box<n> #nothrow #requires { n == 1 } #ensures",
+            "return (checked(11),observed(raw(3)))" to
+                "val reply = raw(3)\n    check { reply.value == 3 } by proof { @assumption() }\n    return (checked(11),observed(reply))")
+
+    @Test fun anImportedTotalViewSelectsTheSignedOperandAndCanBeForwarded() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("projections").createDirectories().resolve("Select.lym")
+        provider.writeText("""
+            package projections
+            import lym.core.*
+
+            public type Read = fun(n: Nat): Pair<Nat,Nat> #nothrow #ensures { result.first == n }
+            public type Plain = fun(n: Nat): Pair<Nat,Nat> #nothrow
+            public fun select(left: Read, right: Read): Plain #total = right
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("projection.jar"),
+            listOf("projections.select")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val file = clientRoot.resolve("reader").createDirectories().resolve("Use.lym")
+        file.writeText("""
+            package reader
+            import lym.core.*
+            import projections.*
+
+            public fun use(f: Plain, n: Nat): Nat #nothrow = f(n).second
+            public fun apply(left: Read, right: Read, n: Nat): Pair<Nat,Nat> #nothrow {
+                val g = select(left,right)
+                return (g(n).second,use(g,n))
+            }
+            public fun main(): Pair<Nat,Nat> #nothrow {
+                val one: Read = { x -> (x,11) }
+                val two: Read = { x -> (x,x) }
+                return apply(one,two,29)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { session ->
+            session.check(listOf(file), listOf(clientRoot))
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("reader.main"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(29, 29)", runtime.display()) }
+    }
+
     @Test fun forwardedFactoriesPreserveTheirTerminalPostThroughAnIndexedRecord() =
         runExample("ReturnedFactoryCheck", "stage.higherRun", "(30, 30)",
             "val r = g(29)" to "val r = g(11)", "val r = inner(n)" to "val r = inner(0)")

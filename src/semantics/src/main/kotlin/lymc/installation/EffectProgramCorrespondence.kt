@@ -196,6 +196,7 @@ internal sealed interface CheckedCallbackSource {
 }
 
 private class CapturedCallback(val source: CheckedCallbackSource) : CapturedEffectCallable
+private class ViewedParameter(val parameter: Int) : CapturedEffectCallable
 private class ReadCallback(
     val field: SirEffectTerminator.ReadField,
     val source: CheckedCallbackSource?,
@@ -976,6 +977,7 @@ internal fun checkEffectProgramCorrespondence(
         reject("checked computation changes the ambient system, error or result type")
     }
     val checkedPureCalls = linkedMapOf<SirEffectTerminator, CheckedCallSite>()
+    val callbackViews = linkedMapOf<LName, Int>()
     val applications = mutableMapOf<SirEffectTerminator.Evaluate, MutableList<CheckedEffectApplication>>()
     val decisions = linkedMapOf<SirEffectTerminator.Selection, CheckedEffectDecision>()
     val openReplies = IdentityHashMap<SirEffectTerminator, MutableList<CheckedEffectValueType>>()
@@ -1350,6 +1352,7 @@ internal fun checkEffectProgramCorrespondence(
 
             fun callbackParameter(local: SirValue.Local): Int? =
                 (local.index - firstLexicalValue).takeIf { it in callbackParameters }
+                    ?: (callableAt(coreSlot(local.index)) as? ViewedParameter)?.parameter
 
             fun checkLocal(local: SirValue.Local, operand: LymTerm) {
                 if (operand != localDataOperand(local)) {
@@ -1520,7 +1523,7 @@ internal fun checkEffectProgramCorrespondence(
                     }
                 }
             }
-            fun checkPureCall(site: SirEffectTerminator, call: SirValue.Call, term: LymTerm) {
+            fun checkPureCall(site: SirEffectTerminator, call: SirValue.Call, term: LymTerm, reply: LymTerm? = null) {
                 val target = purePrograms[call.name] ?: reject("no checked pure program '${call.name}'")
                 val staticArguments = call.genericArguments.map { specializeReply(it, scopeSize) }
                 val arguments = checkedCallOperands(call, target, term, ::reject, staticArguments) { specializeReply(it, scopeSize) }
@@ -1548,6 +1551,15 @@ internal fun checkEffectProgramCorrespondence(
                 }
                 if (site is SirEffectTerminator.Evaluate && guardEntrance != null) {
                     noteGuardedCall(site, RuntimeGuardCallee.Pure(call.name), staticArguments + arguments, call.arguments, call.universes)
+                }
+                if (reply != null && target.postcondition != null && EffectCallbackType.shape(kernel.whnf(scope, reply)) != null) {
+                    target.callbackViewParameter(kernel)?.let { position ->
+                        val actual = call.arguments[position - staticArguments.size] as? SirValue.Local ?: return@let
+                        val source = callbackOrigin(actual)?.let(::CapturedCallback)
+                            ?: callbackParameter(actual)?.let(::ViewedParameter) ?: return@let
+                        callbackViews[target.name] = position
+                        boundCallableSlots[scopeSize] = source
+                    }
                 }
                 val importedApplication = (target as? ImportedPureCall)?.let {
                     CheckedImportedPureApplication(it, scope, staticArguments + arguments)
@@ -3050,7 +3062,8 @@ internal fun checkEffectProgramCorrespondence(
                     val admitted = admittedCallback(origin)
                     val handle = (if (admitted == null) localOperand(end.handle) else lexicalOperand(end.handle))
                         ?: reject("callback invocation needs its actual local handle")
-                    val shape = (if (parameter == null) {
+                    val parameterView = callableAt(coreSlot(end.handle.index)) is ViewedParameter
+                    val shape = (if (parameter == null || parameterView) {
                         EffectCallbackType.shape(kernel.whnf(scope, kernel.infer(scope, handle)))?.takeIf { it.hasSupportedBound }
                     } else {
                         val erased = typeSlots.map { bound(scopeSize - 1 - it) }
@@ -3103,7 +3116,7 @@ internal fun checkEffectProgramCorrespondence(
                         openReplies.getOrPut(end, ::mutableListOf).add(checked.result)
                     }
                     enterInvocation(candidate, call, reply, false, emptyList(),
-                        EffectProofInvocation.Callback(handle, packet, parameter, admitted, arguments))
+                        EffectProofInvocation.Callback(handle, packet, parameter.takeUnless { parameterView }, admitted, arguments))
                 }
                 is SirEffectTerminator.BindMethod -> {
                     if (end.next.target != index + 1 || index == blocks.lastIndex) reject("invalid method binding continuation in block $index")
@@ -3166,7 +3179,7 @@ internal fun checkEffectProgramCorrespondence(
                     val initializer = observation?.initializer ?: done.last()
                     val value = end.value
                     when (value) {
-                        is SirValue.Call -> checkPureCall(end, value, initializer)
+                        is SirValue.Call -> checkPureCall(end, value, initializer, reply)
                         is SirValue.Apply -> checkPureApplication(end, value, initializer, reply)
                         is SirValue.Lambda -> {
                             if (!isDataType(scope, reply, level(0))) reject("lambda needs a Type 0 callable in its checked scope")
@@ -4253,7 +4266,8 @@ internal fun checkEffectProgramCorrespondence(
     val entryFields = sir.arguments.entryFields(firstLexicalValue, firstAuthoredValueSlot, context.size)
     checkRegion(sir.blocks, body, RegionBindings(context, erasedEntrySlots, reachedFields = entryFields),
         RegionCompletion.Ordinary(EffectRegionResult(workerResult, workUniverse = workUniverse)))
-    val checkedValues = CheckedEffectValues(java.util.Map.copyOf(checkedPureCalls), applications.mapValues { java.util.List.copyOf(it.value) },
+    val checkedValues = CheckedEffectValues(java.util.Map.copyOf(checkedPureCalls), java.util.Map.copyOf(callbackViews),
+        applications.mapValues { java.util.List.copyOf(it.value) },
         java.util.Map.copyOf(decisions), openReplies.freezeOccurrences(), openFinalizerReplies.freezeOccurrences(),
         openStates.freezeOccurrences(), matches.freezeOccurrences(),
         constructions.mapValues { java.util.List.copyOf(it.value) }, projections.freezeOccurrences(),

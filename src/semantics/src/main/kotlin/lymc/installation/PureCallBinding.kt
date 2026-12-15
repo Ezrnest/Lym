@@ -3,18 +3,22 @@ package lymc.installation
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
 import lymc.core.CoreLevel
+import lymc.core.CorePrelude
 import lymc.core.LDeclaration
 import lymc.core.LDeclarationKind
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.instantiateArguments
 import lymc.core.instantiateLevels
+import lymc.core.weaken
 import lymc.signature.CallPhase
 import lymc.signature.CallableSignature
 import lymc.signature.proofPlanName
 import lymc.signature.proofReferenceName
 import lymc.sir.CallableContract
+import lymc.sir.EffectCallbackType
 import lymc.sir.purePostconditionName
 
 internal sealed interface PureCallBinding {
@@ -24,6 +28,27 @@ internal sealed interface PureCallBinding {
     val parameterTypes: List<LymTerm>
     val nominalOwner: LName?
     val postcondition: LName? get() = contract.ordinaryPostcondition
+}
+
+/**
+ * Only a theorem equating the result to the view of a particular parameter
+ * transfers provenance. A matching ABI or a callable result type cannot do so.
+ * The index includes the erased generic prefix.
+ */
+internal fun PureCallBinding.callbackViewParameter(kernel: LymKernel): Int? {
+    var statement = kernel.environment.lookup(postcondition ?: return null)?.type ?: return null
+    var scope = CoreContext.empty
+    for (type in parameterTypes) {
+        statement = (statement as? LymTerm.Pi)?.codomain ?: return null
+        scope = scope.extend(null, type)
+    }
+    val result = statement as? LymTerm.Let ?: return null
+    val equality = result.body.constantApplication() ?: return null
+    if (equality.first.name != CorePrelude.EQ || equality.second.size != 3) return null
+    val view = equality.second.last()
+    if (result.body != CorePrelude.eqType(result.type.weaken(1), bound(0), view)) return null
+    val local = EffectCallbackType.valueViewLocal(kernel.typeQueries(), scope.extend(null, result.type), view) ?: return null
+    return (scope.size - local.index).takeIf { it in parameterTypes.indices && it >= signature.genericParameterCount }
 }
 
 /** A checked kernel operation, available to the Prelude's ordinary definitions. */

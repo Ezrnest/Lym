@@ -2,6 +2,7 @@ package lymc.elab
 
 import lymc.core.CoreContext
 import lymc.core.CoreKernelException
+import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymKernel
 import lymc.core.LymTerm
@@ -25,6 +26,7 @@ import lymc.signature.NominalFieldName
 import lymc.signature.ParameterField
 import lymc.signature.RuntimeRequirementArgument
 import lymc.signature.RuntimeRequirementFailure
+import lymc.sir.EffectCallbackType
 import lymc.sir.ExceptionAncestry
 import lymc.sir.NominalAllocationOperand
 import lymc.sir.SirFunction
@@ -173,13 +175,22 @@ internal fun elaboratePureProgram(
     } finally {
         terms.totalDefinition = null
     }
-    val value = checkedBody.value
+    val returned = checkedBody.value
+    // A total projection can pass the same executable local through. Its
+    // equality is part of the checked interface, even for an opaque body.
+    val view = if (returned.sir is SirValue.Local && returned.term is LymTerm.BVar &&
+        EffectCallbackType.shape(kernel.whnf(scope.context, result))?.errorType == LymTerm.Const(CorePrelude.NOTHING)) {
+        EffectCallbackType.forgetValuePosts(kernel.whnf(scope.context, kernel.infer(scope.context, returned.term)), returned.term)
+    } else null
+    val value = if (view == null) returned else PureValue(returned.sir, view)
     try {
         kernel.checkTerm(scope.context, value.term, result)
     } catch (e: CoreKernelException) {
         throw LogicDiagnostic(bodySpan, e.message ?: "returned value does not match the return type")
     }
-    val success = ensures?.let success@{ clause ->
+    val success = if (view != null && ensures == null) {
+        CorePrelude.eqType(result.weaken(1), bound(0), view.weaken(1)) to CorePrelude.eqRefl(result, view)
+    } else ensures?.let success@{ clause ->
         try {
             val post = checkNotNull(postcondition)
             checkedBody.postconditionProof?.let { return@success post to it }

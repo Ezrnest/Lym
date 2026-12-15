@@ -120,13 +120,14 @@ internal val linkedNativeClosureFactoryBindConditionWith = callable.child("linke
 internal val linkedNativeClosureFactoryBindConditionObservingAt = callable.child("linkedNativeClosureFactoryBindConditionObservingAt")
 internal val sameNormalRegistry = semantics.child("RegistryGrowth").child("same")
 internal val concatenateNormalRegistryGrowth = semantics.child("concatenateGrowth")
+internal val linkedNonthrowingIdentityReceipt = callable.child("linkedNonthrowingIdentityReceipt")
 internal val linkedClosureNormalReceipt = callable.child("LinkedClosureNormalReceipt")
 internal val selectedClosureNormalReceipt = callable.child("selectedClosureNormalReceipt")
 internal val selectedClosureNormalConditionAt = callable.child("selectedClosureNormalConditionAt")
 internal val carryLinkedClosureNormalReceipt = callable.child("carryLinkedClosureNormalReceipt")
 internal val linkedClosureReceiptNormal = callable.child("linkedClosureReceiptNormal")
 internal val callbackNormalExitReferences = setOf(linkedNativeClosureFactoryBindConditionWith, linkedNativeClosureFactoryBindConditionObservingAt,
-    linkedClosureNormalReceipt, selectedClosureNormalReceipt, selectedClosureNormalConditionAt, carryLinkedClosureNormalReceipt, linkedClosureReceiptNormal,
+    linkedNonthrowingIdentityReceipt, linkedClosureNormalReceipt, selectedClosureNormalReceipt, selectedClosureNormalConditionAt, carryLinkedClosureNormalReceipt, linkedClosureReceiptNormal,
     lymc.sir.RegisteredEffectCallback.registeredCallbackWorker,
     EffectCore.invoke, EffectCore.function, EffectCore.exit, normalExit, sameNormalRegistry, concatenateNormalRegistryGrowth)
 private val noNormalCalls = callable.child("noNormalCalls")
@@ -263,6 +264,10 @@ internal class LinkedCallbackReceipt(private val signature: LinkedCallbackReceip
 }
 
 internal class LinkedCallbackReceiptSignature(val levels: List<CoreLevel>, val indices: List<LymTerm>) {
+    /** Replace only F in S, E, F, A, B, table. No invocation data changes. */
+    fun nonthrowingView(): LinkedCallbackReceiptSignature =
+        LinkedCallbackReceiptSignature(levels, indices.mapIndexed { i, type -> if (i == 2) EffectCallbackType.publicError else type })
+
     fun weaken(count: Int): LinkedCallbackReceiptSignature =
         LinkedCallbackReceiptSignature(levels, indices.map { it.weaken(count) })
 }

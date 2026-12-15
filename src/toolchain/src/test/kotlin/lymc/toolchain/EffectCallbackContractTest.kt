@@ -16,11 +16,59 @@ import lymc.installation.EffectProofs
 import lymc.sir.EffectLiteralWorkerCandidate
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
+import lymc.sir.SirFunction
+import lymc.sir.SirValue
 import lymc.sir.effectTerminators
 import org.junit.jupiter.api.io.TempDir
 
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
+
+    @Test fun aTotalViewCannotReplaceItsSignedLocalDuringReplay() {
+        val file = root.resolve("projections").createDirectories().resolve("Select.lym")
+        file.writeText("""
+            package projections
+            import lym.core.*
+
+            public type Read = fun(n: Nat): Pair<Nat,Nat> #nothrow #ensures { result.first == n }
+            public type Plain = fun(n: Nat): Pair<Nat,Nat> #nothrow
+            public fun select(left: Read, right: Read): Plain #total = right
+
+            public fun apply(f: Read, g: Read, n: Nat): Nat #nothrow {
+                val picked = select(f,g)
+                return picked(n).second
+            }
+        """.trimIndent())
+        val archive = root.resolve("projection.snapshot")
+        val saved = CompilationSession().use { session ->
+            LogicLibraryInput.localSnapshot(archive, session.writeLocalBuildSnapshot(listOf(file), listOf(root), archive))
+        }
+        Files.delete(file)
+        CompilationSession(listOf(saved)).use { restored ->
+            val api = restored.checkLibraryFor("projections.apply")
+            val call = api.selectExport("projections.apply")
+            assertEquals(emptySet(), call.owner.replayDependencies(call.name).axioms)
+        }
+        val image = PublishedLogicLibrary.read(saved).contents
+        val module = image.modules.getValue("projections")
+        val select = module.functionName("projections.select")
+        val steps = module.steps.map { step ->
+            if (step.candidate.replayName != select) return@map step
+            val program = step.candidate as DeclarationCandidate.Program
+            val sir = program.sir
+            assertEquals(SirValue.Local(1), sir.returned)
+            val changed = SirFunction(sir.name, sir.universeParameters, sir.parameterTypes, sir.returnType,
+                SirValue.Local(0), sir.genericParameterCount, assertNotNull(sir.postcondition))
+            step.copy(candidate = program.copy(sir = changed))
+        }
+        val bytes = LogicLibraryCodec.encode(image.copy(modules = mapOf("projections" to module.copy(steps = steps))))
+        val forged = Files.write(root.resolve("wrong.snapshot"), bytes)
+        assertFailsWith<LogicInputError> {
+            CompilationSession(listOf(LogicLibraryInput.localSnapshot(forged, ArtifactIdentity.content(bytes).hex))).use {
+                it.checkLibraryFor("projections.apply")
+            }
+        }
+    }
 
     @Test fun forwardingAHandleIncludesTheDependentReplyRankEvenWhenBothPublicDataTypesAreSmall() {
         val file = root.resolve("ranks").createDirectories().resolve("Pass.lym")

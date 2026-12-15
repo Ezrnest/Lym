@@ -294,6 +294,8 @@ public fun read(): Nat #nothrow {
 
 ### 回调保证如何随实例传递
 
+`fun forget(f: Read): Plain #total = f` 可以去掉 `#nothrow` 回调的值后件。两个签名须保留相同的调用参数、前提和依赖结果。直接返回形参且没有另写后件时，编译器为公开接口生成等式，指出结果是哪个形参的视图。客户据此沿用该实例的登记与正常退出证明。通过 `Plain` 调用时不能再使用已去掉的后件。这个转换不会去掉动态判定，也不能把可能抛异常的回调改成 `#nothrow`。[独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/CallbackReplyJvmTest.kt) · [同一句柄的证明](../../prelude/lym/program/semantics/callable/LinkedNormalExits.lymx)
+
 创建时检查实际捕获下的依赖签名与公开签名相等。普通函数 `use(f: Id,n: Nat)` 若在 `val r = f(n)` 后检查 `r == n`，检查器会给这次调用生成入口条件。同一实例可以连续调用。在 `twice` 中，第二次调用的实参是第一次实际返回值的后继，两次返回分别提供各自的等式。另一个函数也可以转交入口条件。
 
 调用方写 `val f = make()` 再把 `f` 传给 `use` 或转交函数时，工厂的实际返回证明给出所需的登记项。若调用时传入另一个同签名实例，却仍提供 `f` 的登记证据，入口检查会拒绝该调用。[普通调用方](../../tests/fixtures/program-contracts/surface/OpenCallbackCheck.lym) · [工厂发放规则](../../prelude/lym/program/semantics/SourceFactoryEntry.lymx)

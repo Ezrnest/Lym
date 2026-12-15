@@ -17,6 +17,7 @@ import lymc.core.isTypeBinding
 import lymc.core.usesOuterBinder
 import lymc.core.weaken
 import lymc.core.withoutInnerBinders
+import lymc.sir.EffectCallbackType
 import lymc.sir.ErasedIndexRecursion
 import lymc.sir.ProgramLocalDefinition
 import lymc.sir.RecordFieldBinding
@@ -475,7 +476,9 @@ private fun checkProgramValueBody(
                     reject("loop state packet cannot be used as a runtime value")
                 }
                 val slot = scope.coreSlot(value.index)
-                if (value.index < genericCount || slot == null || scope.localReference(term)?.index != scope.context.size - 1 - slot) {
+                val local = scope.localReference(term)
+                    ?: EffectCallbackType.valueViewLocal(kernel.typeQueries(), scope.context, term)
+                if (value.index < genericCount || slot == null || local?.index != scope.context.size - 1 - slot) {
                     reject("checked return does not use the SIR return operand")
                 }
                 if (scope.cases.any { value.index in it.hypotheses.values }) {

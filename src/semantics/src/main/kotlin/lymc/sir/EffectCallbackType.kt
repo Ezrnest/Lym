@@ -25,11 +25,32 @@ import lymc.core.withoutInnerBinders
 /** Source callback signatures are independent of the ambient machine and code registry. */
 object EffectCallbackType {
     val handle = LName("lym.program.computation.ClosureHandle")
+    val nonthrowingIdentity = LName("lym.program.computation.nonthrowingHandleIdentity")
     val certified = LName("lym.program.computation.CallbackReturns")
     val ensures = LName("lym.program.computation.CallbackEnsures")
 
     /** A contract is part of the checked handle type, independent of the runtime registry. */
     fun withPost(bound: LymTerm, clause: LymTerm): LymTerm = apply(ensures, emptyList(), listOf(bound, clause))
+
+    /** A pure view may forget only value clauses over an unchanged nonthrowing packet. */
+    fun forgetValuePosts(type: LymTerm, local: LymTerm): LymTerm? {
+        val shape = shape(type) ?: return null
+        var index = shape.errorType
+        if (index == publicError) return null
+        while (index != publicError) {
+            val (levels, operands) = index.callbackApplication(ensures, 2) ?: return null
+            if (levels.isNotEmpty()) return null
+            index = operands.first()
+        }
+        return apply(nonthrowingIdentity, listOf(shape.argumentUniverse, shape.resultUniverse),
+            listOf(shape.errorType, shape.argumentType, shape.resultFamily, local))
+    }
+
+    /** Recover the exact operand, checking the complete operation, including both ranks. */
+    internal fun valueViewLocal(types: CoreTypeQueries, scope: CoreContext, term: LymTerm): LymTerm.BVar? {
+        val local = term.callbackApplication(nonthrowingIdentity, 4)?.second?.last() as? LymTerm.BVar ?: return null
+        return local.takeIf { forgetValuePosts(types.whnf(scope, types.infer(scope, it)), it) == term }
+    }
 
     private fun LymTerm.contractLayer(): List<LymTerm>? =
         (callbackApplication(ensures, 2) ?: callbackApplication(CallbackHeapContract.state, 2))

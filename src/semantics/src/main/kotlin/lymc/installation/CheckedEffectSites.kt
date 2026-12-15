@@ -140,6 +140,7 @@ internal class CheckedEffectCalls private constructor(
 /** Checked value occurrences retained by the installed worker, without its proof construction state. */
 internal class CheckedEffectValues(
     val pureCalls: Map<SirEffectTerminator, CheckedCallSite>,
+    val callbackViews: Map<LName, Int>,
     val applications: Map<SirEffectTerminator.Evaluate, List<CheckedEffectApplication>>,
     val decisions: Map<SirEffectTerminator.Selection, CheckedEffectDecision>,
     val openReplies: Map<SirEffectTerminator, List<CheckedEffectValueType>>,

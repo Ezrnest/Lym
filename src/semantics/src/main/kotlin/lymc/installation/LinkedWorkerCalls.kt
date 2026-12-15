@@ -21,6 +21,7 @@ import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectPartialLoopOperands
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
+import lymc.sir.purePostconditionName
 
 private val linkedRegistry = LName("lym.program.semantics.LinkedRegistry")
 private val codeTable = LName("lym.core.List")
@@ -210,6 +211,7 @@ internal class LinkedWorkerCalls private constructor(
     val accessor: (LName) -> LName,
     private val loops: Map<Int, RecursiveLoopPremise>,
     val returnedValues: Boolean,
+    val callbackViews: Map<LName, Int>,
 ) {
     fun registry(): LinkedProofRegistry = LinkedProofRegistry(this, emptyList())
 
@@ -512,7 +514,7 @@ internal class LinkedWorkerCalls private constructor(
                 ParameterCallbackPremise(handleSlot, slot, signature, post)
             }
             return LinkedWorkerCalls(scope, universe, tableSlot, baseSlot, slots, laws, callees, factories, callbacks, callbackAdapters,
-                callbackParameters, accessor, loops, requirements.returnedValues)
+                callbackParameters, accessor, loops, requirements.returnedValues, body.values.callbackViews)
         }
     }
 }
@@ -998,6 +1000,17 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
                 applyConstant(carryLinkedClosureNormalReceipt, signature.levels,
                     signature.indices + listOf(before, after, handle, prior, growth))
             }
+        if (handle is LymTerm.App) {
+            val (callee, arguments) = handle.constantApplication() ?: throw CoreKernelException("unregistered callback expression")
+            calls.callbackViews[callee.name]?.let { position ->
+                val source = arguments[position]
+                val (signature, normal) = callbackReceipt(scope, source)
+                val same = applyConstant(purePostconditionName(callee.name), callee.levels, arguments)
+                val proof = applyConstant(linkedNonthrowingIdentityReceipt, signature.levels, signature.indices +
+                    listOf(baseAt(scope), source, handle, normal, same))
+                return signature.nonthrowingView() to proof
+            }
+        }
         calls.parameterCallback(scope, handle, parameter)?.let { (indices, receipt) ->
             return carry(indices, calls.baseAt(scope), issued, receipt)
         }
