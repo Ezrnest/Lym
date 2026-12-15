@@ -4,9 +4,13 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import lymc.artifact.ArtifactIdentity
+import lymc.elab.LogicSymbol
 import lymc.elab.parseLogic
 import lymc.elab.usesEffectWorker
+import lymc.frontend.Lexer
+import lymc.frontend.Parser
 import lymc.frontend.SourceFile
+import lymc.frontend.SourceOperatorMetadata
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ast.ImportDecl
@@ -21,7 +25,8 @@ internal data class LogicSourceRevision(val path: String, val digest: String)
 
 internal data class ParsedLogicSource(
     val revision: LogicSourceRevision, val program: Program, val proofGroupSources: Map<Int, ArtifactIdentity>,
-    val interfaceRevision: LogicSourceRevision = revision, val opaqueEffectBodies: List<Int> = emptyList(),
+    val interfaceRevision: LogicSourceRevision, val opaqueEffectBodies: List<Int>,
+    val localOperators: List<LogicSymbol>, val importedOperators: List<SourceOperatorMetadata>,
 )
 
 /** An explicit source grouping supplied to the toolchain. Package visibility still follows the source. */
@@ -77,7 +82,8 @@ internal class ModuleSources(
         root
     }
     private val files = mutableMapOf<String, ParsedLogicSource>()
-    private val byPackage = mutableMapOf<String, MutableList<ParsedLogicSource>>()
+    private val headers = mutableMapOf<String, SourceHeader>()
+    private val byPackage = mutableMapOf<String, MutableList<SourceHeader>>()
     private val discovered = mutableMapOf<String, List<Path>>()
     private val reachableProjects = mutableMapOf<Path, Set<Path>>()
     // Manifest entries belong to this class loader. Source contents and provider
@@ -161,23 +167,34 @@ internal class ModuleSources(
         LogicSourceRevision(path, sourceTextDigest(resource(path)))
     }
 
-    private fun parse(path: String, text: String, cacheGroups: Boolean = false, allowNativeBindings: Boolean = false): ParsedLogicSource {
+    private fun header(
+        path: String, text: String, cacheGroups: Boolean = false, allowNativeBindings: Boolean = false, retain: Boolean = true,
+    ): SourceHeader {
         val revision = LogicSourceRevision(path, sourceTextDigest(text))
-        previous[path]?.takeIf { it.revision == revision && (allowNativeBindings || it.program.nativeBindings.isEmpty()) }?.let { return it }
+        val cached = previous[path]?.takeIf { it.revision == revision && (allowNativeBindings || it.program.nativeBindings.isEmpty()) }
         val source = SourceFile(path, text)
-        val program = parseLogic(source, allowNativeBindings)
-        val groups = if (cacheGroups) program.proofGroupSources(source) else emptyMap()
-        val opaqueBodies = if (cacheGroups) program.declarations.indices.filter { index ->
-            (program.declarations[index] as? FunDecl)?.hasOpaqueEffectBody() == true
-        } else emptyList()
-        val interfaceRevision = if (opaqueBodies.isEmpty()) revision else program.effectInterfaceRevision(source, opaqueBodies)
-        return ParsedLogicSource(revision, program, groups, interfaceRevision, opaqueBodies)
+        val tokens by lazy(LazyThreadSafetyMode.NONE) { Lexer(source).lex() }
+        val program = cached?.program ?: Parser.header(tokens)
+        val local = cached?.localOperators ?: operatorHeaders(program.packageName, tokens)
+        return SourceHeader(program, local) { imported ->
+            val parsed = if (cached != null && cached.importedOperators == imported) cached else {
+                val tree = Parser(tokens, importedOperators = imported).parseLogic(source, allowNativeBindings)
+                val groups = if (cacheGroups) tree.proofGroupSources(source, imported) else emptyMap()
+                val opaqueBodies = if (cacheGroups) tree.declarations.indices.filter { index ->
+                    (tree.declarations[index] as? FunDecl)?.hasOpaqueEffectBody() == true
+                } else emptyList()
+                val boundary = if (opaqueBodies.isEmpty()) revision else tree.effectInterfaceRevision(source, opaqueBodies)
+                ParsedLogicSource(revision, tree, groups, boundary, opaqueBodies, local, imported)
+            }
+            if (retain) files[path] = parsed
+            parsed
+        }
     }
 
-    private fun read(path: Path): ParsedLogicSource = files.getOrPut(path.toString()) {
+    private fun read(path: Path): SourceHeader = headers.getOrPut(path.toString()) {
         checkpoint()
         if (!isSource(path)) throw LogicInputError("expected .lym or .lymx source: $path")
-        val file = parse(path.toString(), Files.readString(path), cacheProofGroups, allowNativeBindings = nativeProject)
+        val file = header(path.toString(), Files.readString(path), cacheProofGroups, allowNativeBindings = nativeProject)
         val name = file.program.packageName.orEmpty()
         val extension = standardLibrary
         if (extension != null) {
@@ -226,7 +243,7 @@ internal class ModuleSources(
 
     fun hasSource(name: String): Boolean = isToolchainPackage(name) || name in byPackage || discover(name).isNotEmpty()
 
-    private fun preludeSource(path: String, name: String): ParsedLogicSource {
+    private fun preludeSource(path: String, name: String): SourceHeader {
         val listed = workspacePrelude?.resolve(path)
         val origin = listed?.toString() ?: path
         checkpoint()
@@ -242,25 +259,24 @@ internal class ModuleSources(
                 throw LogicInputError("cannot read listed Prelude source '$listed': ${failure.message}")
             }
         }
-        val file = parse(origin, text)
+        val file = header(origin, text, retain = listed != null)
         if (file.program.packageName != name) throw LogicInputError("Prelude source '$origin' must declare package '$name'")
         // The manifest lists each bundled file once. An installed module retains its revisions
         // and symbols, so there is no consumer for a second, session-long copy of its syntax.
         // Workspace files still need commit-time revalidation and per-file edit reuse.
-        if (listed != null) files[origin] = file
         return file
     }
 
-    private fun optInSource(path: String, name: String): ParsedLogicSource = files.getOrPut(path) {
+    private fun optInSource(path: String, name: String): SourceHeader = headers.getOrPut(path) {
         checkpoint()
-        val file = parse(path, resource(path))
+        val file = header(path, resource(path))
         if (file.program.packageName != name || !file.program.isTrusted) {
             throw LogicInputError("opt-in source '$path' must declare trusted package '$name'")
         }
         file
     }
 
-    fun packageSources(name: String): List<ParsedLogicSource> {
+    fun packageSources(name: String): List<SourceHeader> {
         prelude[name]?.let { paths -> return paths.map { preludeSource(it, name) } }
         optIn[name]?.let { paths -> return paths.map { optInSource(it, name) } }
         for (path in discover(name)) {

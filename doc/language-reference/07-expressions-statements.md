@@ -11,6 +11,7 @@
 
 | 优先级 | 写法 | 分组 |
 | ---: | --- | --- |
+| 85 | `^`（幂） | 右结合 |
 | 80 | 一元 `+`、`-` | 前缀 |
 | 75 | `as T`、`as? T` | 依次转换左侧表达式 |
 | 70 | `*`、`/`、`%` | 左结合 |
@@ -29,18 +30,23 @@
 
 | 源码 | 分组 | 依据 |
 | --- | --- | --- |
+| `-x ^ y ^ z` | `-(x ^ (y ^ z))` | 幂比一元负号结合紧。若底数为负，写 `(-x) ^ y`。 |
 | `!a == b && p` | `(!(a == b)) && p` | 等式比否定结合紧，否定又比合取结合紧。要先否定 `a`，写 `(!a) == b`。 |
 | `P ∧ Q ∧ R` | `P ∧ (Q ∧ R)` | 合取右结合。 |
 | `P -> Q -> R` | `P -> (Q -> R)` | 箭头右结合。 |
 | `P ↔ Q ↔ R` | `(P ↔ Q) ↔ R` | 等价从左向右分组。 |
 
-[运算符声明](05-declarations.md#运算符声明)中的 `prefix` 取一个操作数，包含右侧优先级大于或等于自身的中缀运算。同级中缀运算连续出现时，`infix` 和 `infixl` 先结合左边，`infixr` 先结合右边。自定义符号须指定优先级。例如在同一文件声明 `operator("⋆", infixl, 70)` 后，`a + b ⋆ c` 解析为 `a + (b ⋆ c)`。
+幂运算 `x ^ y` 使用可见的 `operator("^")` 定义。底数、指数与结果可以有不同的类型。`x ^ -y` 表示 `x ^ (-y)`，是否允许取负取决于相应的定义。若底数是整数字面量，先用声明中确定的底数类型，再考虑表达式的期望类型，缺省为 `Int`。指数按自己的参数类型检查。例如 `pow(x: Int, n: Nat): Int` 的 `2 ^ 3` 中，`2` 是 `Int`，`3` 是 `Nat`。`**` 可以由库自行声明。[程序与依赖索引测试](../../src/frontend/src/test/kotlin/lymc/elab/OperatorBindingTest.kt)
+
+[运算符声明](05-declarations.md#运算符声明)中的 `prefix` 取一个操作数，包含右侧优先级大于或等于自身的中缀运算。同级中缀运算连续出现时，`infix` 和 `infixl` 先结合左边，`infixr` 先结合右边。自定义符号须指定优先级。例如可见的声明含 `operator("⋆", infixl, 70)` 时，`a + b ⋆ c` 解析为 `a + (b ⋆ c)`。
+
+内置符号始终按表分组。例如接口方法上的 `operator("+")` 和顶层函数上的 `operator("+", infixl)` 都让 `a + b + c` 解析为 `(a + b) + c`。每次加法分别按[操作数类型和可见的上下文](13-formal-declarations.md#运算符的上下文参数)选择实现。
 
 尖括号还用于界定类型实参。若实参中有 `<` 或 `>` 比较，可给比较加括号消歧，例如 `F<(x < y)>`。
 
 ## 日常比较与布尔值
 
-值位置的比较计算 `Bool`。在契约、`check`、不变式、定理等期望 `Prop` 的位置，`==` 直接表示核心等式，无需导入布尔比较函数。顺序比较需要可见的运算符。若其[反射证明](13-formal-declarations.md#比较运算符的反射证明)给出 `Iff<result == true, P>`，则该比较在命题位置表示代入实际操作数后的 `P`。
+值位置的比较计算 `Bool`。在契约、`check`、不变式、定理等期望 `Prop` 的位置，`==` 直接表示核心等式，无需导入布尔比较函数。顺序比较需要可见的运算符。返回 `Prop` 的[关系运算符](13-formal-declarations.md#关系运算符与判定)在命题位置直接给出关系，在 `if` 条件或布尔值位置还需要判定该关系的算法。若运算符返回 `Bool` 且其[反射证明](13-formal-declarations.md#比较运算符的反射证明)给出 `Iff<result == true, P>`，则该比较在命题位置表示代入实际操作数后的 `P`。
 
 例如，令 `i`、`n` 为 `Nat`，导入 `lym.math.nat.compare.natEqual` 和 `lym.math.nat.order.*`。
 
@@ -94,11 +100,26 @@ false
 unit
 ```
 
-日常十进制数字按期望 `Nat` 或 `Int` 类型解释；无约束时默认为 `Int`，`Nat` 不接受负数。列表字面量展开为普通源码构造器，元素类型可来自标注、参数或返回类型。
+十进制整数字面量先从标注、实参位置、预期结果或相等式的另一侧取得目标类型。已绑定的类型参数也可以是目标。没有其他约束的局部数字默认取 `Int`，`1 == 0` 也按 `Int` 解释。可用的数字实例不会反过来决定目标类型。
+
+二元运算中只有一侧是数字、另一侧的类型已知时，可以从运算符的参数类型或当前作用域的运算字典及其可见父角色确定数字的类型。例如 `v: V` 与 `Mul<S, V, V>` 使 `2 * v` 中的 `2` 取类型 `S`。同级出现不同的可行输入时，需给数字加类型标注。推断输入时不查派生规则，也不按 `out`、期望结果或可用的数字实例筛选。若运算字典的来源同时派生了该数字，独立选择的数字解释须与它定义相等，否则应显式选择整个结构或先写出转换。[运算示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/LiteralOperatorInputTest.kt)
+
+目标为 `Int`、`Nat`、`Size` 或定宽整数时，使用该类型的内建表示和范围检查。`Nat` 与 `Size` 只接受非负值。其他目标类型 `A` 上的非负字面量 `n` 通过[词法查找](13-formal-declarations.md#1385-字典实参的解析)取得 [`OfNat<A, n>`](../../prelude/lym/core/OfNat.lymx) 的 `value` 字段。同层同级存在多种定义不等的解释时，须显式选择，例如用 `withContext(first)` 开启内层作用域。一般的 `n: Nat` 变量仍保留原类型。
+
+```lym
+import lym.core.OfNat
+universe u
+
+public fun unitValue<A: Type u>(context one: OfNat<A, 1>): A #transparent = 1
+public theorem unitLaw<A: Type u>(context one: OfNat<A, 1>):
+    unitValue(one) == one.value by proof { @exact(refl) }
+```
+
+目标为泛型 `A` 时，`-2` 先取 `OfNat<A, 2>` 的值，再应用可见的前缀运算符 `-`。这条规则也适用于 `-0`。内建整数把负号与数字一起检查，因此 `-2147483648` 可以直接写在 `Int32` 位置。[程序与定理回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)
 
 定宽整数的类型标注、参数或运算的另一侧可以约束字面量类型。导入 `lym.core.*` 后，`fun step(x: Int32): Int32 = x + 1` 中的 `1` 使用 32 位表示。超出目标范围的字面量在检查时报告，已定型的值使用显式转换。普通定宽运算同宽回绕，显式受检接口处理溢出。 [核心定宽整数](../stdlib/numbers.md#核心定宽整数)
 
-没有外部预期类型时，先用同组元素中已知的普通类型约束数字与空列表，再应用数字默认类型。例如 `n: Nat` 使 `[1, n]` 与 `[n, 1]` 都具有 `List<Nat>`；只有数字的 `[1, 2]` 默认为 `List<Int>`。结构相同的嵌套列表和二元字面量逐层收集约束，所以 `[[[]], [[1, n]]]` 可推断为 `List<List<List<Nat>>>`，`[(1, n), (n, 1)]` 可推断为 `List<Pair<Nat, Nat>>`。每个元素仍按所得类型检查，不在已定型的 `Int` 和 `Nat` 值之间隐式转换。
+列表字面量展开为普通源码构造器。没有外部预期类型时，先用同组元素中已知的普通类型约束数字与空列表，再应用数字默认类型。例如 `n: Nat` 使 `[1, n]` 与 `[n, 1]` 都具有 `List<Nat>`。只有数字的 `[1, 2]` 默认为 `List<Int>`。结构相同的嵌套列表和二元字面量逐层收集约束，所以 `[[[]], [[1, n]]]` 可推断为 `List<List<List<Nat>>>`，`[(1, n), (n, 1)]` 可推断为 `List<Pair<Nat, Nat>>`。每个元素仍按所得类型检查，不在已定型的 `Int` 和 `Nat` 值之间隐式转换。
 
 局部初始化器的推断适用于纯函数和效果函数，也用于解构的右侧。调用的其他实参可以为字面量提供类型约束。类型推断不执行这些实参，实际求值仍按源码顺序进行。
 
@@ -391,6 +412,21 @@ fun index(n: Nat, boxed: Box<n>): Nat #total = n
 fun example(boxed: Box<4>): Nat #total = index(boxed = boxed)
 fun fromExpected(): Box<4> #total = Box(value = true)
 ```
+
+接口的 `.mk` 和其他记录构造器按字段名接受具名实参。给定 `plus` 和 `times` 两个自然数运算，可以从结果类型确定外层和内层构造器的类型参数。
+
+```lym
+import lym.math.nat.*
+
+interface Add<A: Type> { fun plus(x: A, y: A): A }
+interface Mul<A: Type> { fun times(x: A, y: A): A }
+interface Operations<A: Type>: Add<A> as add, Mul<A> as mul {}
+
+fun naturalOps(): Operations<Nat> #total =
+    Operations.mk(mul = Mul.mk(times), add = Add.mk(plus))
+```
+
+具名标签对应构造器的直接字段。具名父记录用角色名，单个未命名的父记录用 `super`。例如，构造[幺半群](13-formal-declarations.md#继承成员与父记录)时用 `super` 传入半群，`op` 是半群的字段。每个字段都须给出一次，包含定理字段。编译器按声明顺序确定后序字段所依赖的实际值，在程序中按实参的书写顺序求值。导入构造器即可使用形参名，字段读取另按投影的可见性检查。 [跨包构造示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/NamedRecordConstructionTest.kt)
 
 具名应用在检查后是按原声明参数顺序构造的完整核心应用。参数名依据实际选中的声明解析。扩展函数中，接收者以外的参数可以具名。例如第 5 章的 [`choose`](05-declarations.md#泛型与接收者) 可写成 `flag.choose(yes = 1, no = 2)` 或 `choose(flag, yes = 1, no = 2)`。回调和类方法派发使用位置实参。
 

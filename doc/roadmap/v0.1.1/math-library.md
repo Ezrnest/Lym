@@ -1,10 +1,10 @@
 # 数学结构、实例与数学库验收
 
-v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同一份运算和规律。自然数上的加法和乘法则应允许调用者分别选用。前者由结构声明和构造检查保证，后者由实参和词法作用域决定。下面给出目标语义及检验它的源码场景，具体语法和库 API 待评审。
+v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同一份运算和规律。自然数上的加法和乘法则应允许调用者分别选用。前者由结构声明和构造检查保证，后者由实参和词法作用域决定。下面区分已迁移的结构与后续设计。
 
 ## 现有能力
 
-- 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、`context val` 和依赖前序字段的规律。继承成员可直接按名字访问。单个未命名的父记录用 `.super` 读取，具名父记录用角色名读取。后一个父记录依赖先前的父记录时，[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)要求显式提供类型实参。[语言参考](../../language-reference/13-formal-declarations.md#继承成员与父记录) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
+- 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、普通 `val`、`context val` 和依赖前序字段的规律。继承成员可直接按名字访问。单个未命名的父记录用 `.super` 读取，具名父记录用角色名读取。[声明父记录](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)时写出所依赖的前序角色。[具名构造](../../language-reference/07-expressions-statements.md#具名实参与类型推断)时可以从预期类型推断载体及依赖索引。[语言参考](../../language-reference/13-formal-declarations.md#继承成员与父记录) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
 - [幺半群](../../../tests/fixtures/proofs/formalization/provider/algebra/Monoid.lymx)已用 `Semigroup` 父记录、单位元和实际运算的单位律定义 `Monoid`。[客户](../../../tests/fixtures/proofs/formalization/client/customer/Fold.lymx)在同一词法层显式选择两个实例，折叠 `[2,3]` 分别得到 `5` 和 `6`。省略实参应报告歧义。v0.1.0 在父记录和 `context val` 上的旧报错仅说明当时的限制。
 - 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口已支持父投影查找、显式启用的函数和[输出参数](#由输入选择字典)。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
 
@@ -13,6 +13,33 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 独立仓库 LymStdlib 在本地 `v0.1.1` 分支开始正式迁移。提交 `a9492fc` 的 `tools/stdlib.py` 选入原库 208 份源码中的 40 份及新增的 20 份。幺半群、群、半环、环、域均允许 `Type u` 载体。半环用两个具名父接口区分加法和乘法，并提供两侧单位律和零吸收律。群同态、子群与核复用实际群实例。二元域约定零的逆为零，乘法消去要求非零证据。
 
 可判定线序给出格，自然数整除偏序的下确界是最大公因数。以零为最大元构造交换幺半群后，列表折叠满足共同整除的双向刻画。整数交换环的乘法结合律和分配律化为自然数恒等式，使用库内的多项式策略生成证明。跨包客户可直接在含 `withContext` 的目标上调用该策略。[本地验收记录](acceptance.md#首批标准库源码)
+
+### 值字段、运算与定律
+
+LymStdlib `bbb214f` 把加、减、乘、除、余数与取负的符号直接写在[接口方法](interface-members.md)上。`Semiring.addZero` 由 `addComm` 和 `zeroAdd` 证明。构造半环时少交一条证明，构造加法幺半群时仍可直接传递 `s.addZero`。`Ring.subtraction` 与 `Field.division` 用 `instance val` 声明。反射比较仍由带证明的顶层函数提供。[发布与运行记录](acceptance.md#接口运算符和派生成员)
+
+LymStdlib `32fabe0` 用 `LE` 和 `LT` 替换 `Ord`。预序派生严格比较，`DecidableOrder` 在可执行线序中只要求实现 `decideLe`。`Semiring` 用乘法幺半群提供自然数次幂，可用独立的 `Pow<A, B, out R>` 定义其他指数类型。[幂运算、序关系与跨库记号](acceptance.md#幂运算序关系与跨库记号)
+
+在 LymStdlib 中，`Semiring` 的 `zero`、`one` 与 `Monoid` 的 `identity` 是普通 `val`。只有需要为后续成员提供词法候选的值才写 `context val`。带操作数的运算用 `fun`，规律用 `theorem`。域的两条无参规律写作 `theorem nontrivial: Not<one == zero>` 和 `theorem invZero: inv(zero) == zero`，所用的值都来自继承的同一个半环。
+
+`NatSemiring` 按字段名给出运算、常量与定律。`NatAddition` 和 `NatMultiplication` 分别由 `semiringAddition(NatSemiring)` 与 `semiringProduct(NatSemiring)` 派生。两者具有相同的 `Monoid<Nat>` 类型，一起启用时调用者仍须选定其中之一。
+
+### 泛型数字与代数分层
+
+[泛型数字与词法派生](literal-instances.md)由语言的 [`OfNat<A, n>`](../../../prelude/lym/core/OfNat.lymx) 和定义方的 [`public instance fun`](../../language-reference/13-formal-declarations.md#实例构造函数) 共同提供。LymStdlib `e5967b5` 在 `lym.math.algebra` 中给出了半环到数字、环到减法及域到除法的构造。调用者可直接写出下列函数。
+
+```lym
+import lym.math.algebra.*
+
+universe u
+
+public fun affine<A: Type u>(context s: Semiring<A>, x: A): A #transparent = 2 * x + 1
+```
+
+- 由运算字典确定两个数字的目标类型 `A`。`semiringOfNat(2, s)` 接收普通自然数实参，直接调用 `fromNat(s, 2)` 构造结果。半环解释通过折半和倍加共享中间值。一般的 `n: Nat` 仍须显式映射，也可在局部启用 [`Coercion<Nat, A>`](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)。
+- `Zero<A>`、`One<A>` 分别是 `OfNat<A, 0>` 和 `OfNat<A, 1>` 的别名。只需取零或一的函数可使用这些约束。半环保留原来的两个普通字段，从它派生的零和一分别与 `s.zero`、`s.one` 定义相等。
+- `1 == 0` 缺少载体信息，仍按 `Int` 解释。域的非平凡性使用 `Not<one == zero>`。同一载体可以有多种不同结构，客户用内层 `withContext` 选择其中一个，不能用输出类型消除同层歧义。
+- 泛型系数的计算和 `@ring` 构造证明共用 `binaryNumeral`。策略检查构造出来的原项与目标中的数字定义相等。正规形仍按单位项展开系数。[运行与证明范围](acceptance.md#泛型数字与跨库派生)
 
 ### 迁移前的基线和独立用例
 
@@ -49,7 +76,7 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ## 从词法上下文构造实例
 
-[实例查找](../../../src/frontend/src/main/kotlin/lymc/elab/InstanceSearch.kt)支持 `withContext(instance f)`。规则为本层显式启用的纯全函数，结果记录的输入决定泛型和层级，前提为普通记录上下文参数。函数的前置条件和结果对前提值的依赖都不在这一范围。[语言参考](../../language-reference/13-formal-declarations.md#1385-字典实参的解析)
+[实例查找](../../../src/frontend/src/main/kotlin/lymc/elab/InstanceSearch.kt)支持定义方的自动规则，也支持 `withContext(instance f)`。后一种规则为本层显式启用的纯全函数，结果记录的输入决定泛型和层级，前提为普通记录上下文参数。函数的前置条件和结果对前提值的依赖都不在这一范围。[语言参考](../../language-reference/13-formal-declarations.md#1385-字典实参的解析)
 
 [跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ScopedInstanceTest.kt)把抽象环存在普通字段里，从该字段沿两条规则链构造加法字典。客户只写 `withUnit(x)`，证明用另一条路径取得的单位律。换成乘法规则后，调用处列出两条冲突路径。另在同一会话中修改透明投影，把原来定义相等的两个候选改成不同值，歧义诊断与干净重建一致。取消启用或恢复原投影后重新通过。
 

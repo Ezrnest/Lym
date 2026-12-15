@@ -620,14 +620,14 @@ class LexerParserTest {
 
         val interfaceDecl = assertIs<FormalInterfaceDecl>(program.declarations[6])
         assertEquals(Visibility.PUBLIC, interfaceDecl.visibility)
-        assertEquals(Visibility.PUBLIC, assertIs<FormalContextValMember>(interfaceDecl.members[0]).visibility)
-        assertEquals(Visibility.PRIVATE, assertIs<FormalContextValMember>(interfaceDecl.members[1]).visibility)
+        assertEquals(Visibility.PUBLIC, assertIs<FormalValMember>(interfaceDecl.members[0]).visibility)
+        assertEquals(Visibility.PRIVATE, assertIs<FormalValMember>(interfaceDecl.members[1]).visibility)
         assertEquals(Visibility.PUBLIC, assertIs<FormalFunMember>(interfaceDecl.members[2]).declaration.visibility)
         assertEquals(Visibility.PUBLIC, assertIs<FormalProofMember>(interfaceDecl.members[3]).visibility)
 
         val objectDecl = assertIs<FormalObjectDecl>(program.declarations[7])
         assertEquals(Visibility.INTERNAL, objectDecl.visibility)
-        assertEquals(Visibility.PUBLIC, assertIs<FormalContextValMember>(objectDecl.members.single()).visibility)
+        assertEquals(Visibility.PUBLIC, assertIs<FormalValMember>(objectDecl.members.single()).visibility)
     }
 
     @Test

@@ -17,18 +17,21 @@ UniverseDecl  ::= "universe" Ident ("," Ident)* ";"?
 Declaration   ::= MutualGroup | MutualInductives | NativeBinding | QuotientPrimitive
                 | CoercionAnnotation "public" ExtensionVal
                 | FunAnnotation* Visibility? FunDecl
+                | "public" "instance" "fun" Ident TypeParams? Params ":" Type FunctionSpec* FunctionBody
                 | Visibility? (TypeAlias | TopVal | ClassDecl | InductiveDecl
                             | InterfaceDecl | ObjectDecl | ProofDecl | RuleGroup | AxiomDecl)
 Visibility    ::= "public" | "internal" | "private"
 TypeAlias     ::= "type" Ident TypeParams? Params? "=" Type ";"?
 TopVal        ::= "val" Ident (":" Type)? Transparent? "=" Expression | ExtensionVal
 ExtensionVal  ::= "val" Ident TypeParams? "(" Receiver ")" ":" Type Transparent? "=" Expression
-ProofDecl     ::= "theorem" QualifiedName TypeParams? Params ":" Expression ProofBody
+ProofDecl     ::= "theorem" QualifiedName TypeParams? Params? ":" Expression ProofBody
 RuleGroup     ::= "rulegroup" Ident "{" QualifiedName ("," QualifiedName)* ","? "}"
 AxiomDecl     ::= "axiom" QualifiedName TypeParams? Params ":" Expression
 NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
                   StringLiteral StringLiteral StringLiteral "assumes" Ident ";"?
 ```
+
+顶层的 `public instance fun` 声明一个[实例构造函数](13-formal-declarations.md#实例构造函数)。它只有一个普通的 `context` 值形参，来源须为同包定义的公开记录。`instance` 在此位置作为修饰词，普通标识符仍可以使用这个名字。
 
 类型别名可以单独或同时声明泛型参数和值参数，如 `type Endo<A> = A -> A`、`type At<A>(x: A) = Endo<A>`。顶层 `val` 只有在声明[扩展属性](05-declarations.md#扩展属性)时才可带泛型参数，且此时必须显式标注结果类型。
 
@@ -37,8 +40,8 @@ NativeBinding ::= "native" Ident "for" QualifiedName "using" "jvm"
 ### 声明注解
 
 ```text
-FunAnnotation ::= "@" "tactic" | "@" "decisionFor" "(" QualifiedName ")"
-                | "@" "intrinsic" "(" StringLiteral ")"
+FunAnnotation ::= "@" "tactic" | DecisionAnnotation | "@" "intrinsic" "(" StringLiteral ")"
+DecisionAnnotation ::= "@" "decisionFor" "(" QualifiedName ")"
 QuotientPrimitive ::= "@" "primitive" "(" "\"quotient\"" ")"
                       Visibility? "type" Ident Params ":" Type
 CoercionAnnotation ::= "@" "coercion" "(" CoercionRole ("," CoercionRole)* ")"
@@ -48,7 +51,7 @@ CoercionRole  ::= "type" | "call" | "value"
 | 注解 | 适用位置与约束 |
 | --- | --- |
 | [`@tactic`](11-proof-language.md#115-自定义-tactic) | 无接收者、显式声明结果类型的顶层全函数。 |
-| [`@decisionFor(P)`](10-contracts.md#命题判定) | 为命题 `P` 提供默认判定的顶层全函数。括号中写命题的声明名。 |
+| [`@decisionFor(P)`](10-contracts.md#命题判定) | 顶层全函数写命题的声明名，普通接口的[判定方法](13-formal-declarations.md#关系运算符与判定)写关系的成员名。 |
 | [`@coercion`](16-elaboration.md#1621-隐式参数与受控转换) | 源类型定义模块的公开归纳记录字段或只读扩展属性。可列出多个角色。 |
 | [`@intrinsic`](../implementation/native-execution.md#内置数组表示) | 工具链随附的 Prelude 中与受检参考定义对应的内置操作。 |
 | [`@primitive("quotient")`](06-types-and-propositions.md#610-通用商类型) | 仅限 Prelude 的普通包。内核核验商类型族的签名，生成引入和消去规则。 |
@@ -75,13 +78,16 @@ InterfaceParams ::= "<" InterfaceParam ("," InterfaceParam)* ">"
 InterfaceParam  ::= "out"? TypeParam
 Parents       ::= Type | NamedParent ("," NamedParent)*
 NamedParent   ::= Type "as" Ident
-InterfaceMember ::= Visibility? ("fun" Ident TypeParams? Params ":" Type
-                    | ContextField | "theorem" Ident TypeParams? Params ":" Expression)
-ContextField  ::= "context" "val" Ident ":" Type
-ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ContextField "=" Expression | ProofDecl))* "}"
+MemberDecision ::= "@" "decisionFor" "(" Ident ")"
+InterfaceMember ::= Visibility? ((OperatorSpec | MemberDecision)? "fun" Ident TypeParams? Params ":" Type
+                    | ValueField | "theorem" Ident TypeParams? Params? ":" Expression ProofBody?
+                    | ("instance" | OperatorSpec | MemberDecision)? "fun" Ident TypeParams? Params (":" Type)? FunctionSpec* FunctionBody
+                    | "instance"? "val" Ident ":" Type "=" Expression)
+ValueField    ::= "context"? "val" Ident ":" Type
+ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ValueField "=" Expression | ProofDecl))* "}"
 ```
 
-类名后的构造参数只有写出 `val` 或 `var` 才形成字段。冒号后带实参列表的是父类构造调用，只接受位置实参。普通接口有多个父记录时，每个父记录都须用 `as` 命名。引用协议不接受父记录、`context val`、泛型方法或定理成员。 [类与父视图](09-state-heap-snapshots.md#普通类的父视图) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
+类名后的构造参数只有写出 `val` 或 `var` 才形成字段。冒号后带实参列表的是父类构造调用，只接受位置实参。普通接口有多个父记录时，每个父记录都须用 `as` 命名。引用协议不接受父记录、值字段、泛型方法或定理成员。 [类与父视图](09-state-heap-snapshots.md#普通类的父视图) · [接口与对象](13-formal-declarations.md#1382-formal-interface-与-formal-object)
 
 ## 函数与规格
 
@@ -92,7 +98,10 @@ ExtensionParams ::= "(" Receiver ("," Param)* ")"
 Receiver      ::= "this" ":" Type
 FunctionBody  ::= "=" Expression | Block | ProofBody
 MutualGroup   ::= "mutual" "{" (Visibility? FunDecl ";"?)+ "}"
-OperatorSpec  ::= "operator" "(" StringLiteral "," Fixity ("," Number)? ")"
+OperatorSpec  ::= "operator" "(" BuiltinSymbol ("," Fixity)? ")"
+                | "operator" "(" CustomSymbol "," Fixity "," Number ")"
+BuiltinSymbol ::= StringLiteral
+CustomSymbol  ::= StringLiteral
 Fixity        ::= "prefix" | "infix" | "infixl" | "infixr"
 FunctionSpec  ::= Guarantee | Contract | Decreases | WellFoundedDecreases | Transparent
 Transparent   ::= "#" "transparent"
@@ -114,6 +123,8 @@ WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression
 ```
 
 顶层函数须有可检查的定义体，缺省返回类型为 `Unit`。`ghost` 函数修饰符用于顶层声明。`#transparent` 控制定义能否跨文件展开。 [编译期函数](18-erasure-semantics.md#ghost-fun) · [可见性与展开](04-source-files-packages.md#43-可见性) · [运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)
+
+`BuiltinSymbol` 指拼写与元数匹配内置运算的字符串，例如二元幂 `"^"`。`CustomSymbol` 须满足[复合符号规则](03-lexical-conventions.md#复合符号)，例如 `"**"`、`"⊗⊗"`。中缀 `"@"` 在使用时须满足同行和空白要求。具体约束见[运算符声明](05-declarations.md#运算符声明)。
 
 泛型参数写在函数名之后。扩展函数的接收者 `this: T` 只能位于第一组值参数的首位，不能带 `ghost` 或 `context`。类方法的接收者由类提供。 [泛型与接收者](05-declarations.md#泛型与接收者)
 
@@ -170,7 +181,8 @@ UniverseArgs  ::= "." "{" Level ("," Level)* "}"
 TypeArgs      ::= "<" Type ("," Type)* ">"
 Arguments     ::= Expression ("," Expression)*
 CallArguments ::= Arguments ("," NamedArguments)? | NamedArguments
-NamedArguments ::= Ident "=" Expression ("," Ident "=" Expression)*
+NamedArguments ::= ArgumentLabel "=" Expression ("," ArgumentLabel "=" Expression)*
+ArgumentLabel ::= Ident | "super"
 Lambda        ::= "{" (LambdaParams? | "(" LambdaParams? ")") "->" BlockContents "}"
 LambdaParams  ::= LambdaParam ("," LambdaParam)*
 LambdaParam   ::= "ghost"? Ident (":" Type)?
@@ -182,7 +194,7 @@ ContextEntry  ::= (Ident "=")? Expression
                 | ("instance" | "coercion" | "typeCoercion" | "functionCoercion") QualifiedName
 ```
 
-显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。连续应用从左到右结合，`f(x)(y, z)` 的第二组作用于 `f(x)` 的返回值。位置实参在具名实参之前，每个标签至多出现一次。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [分组调用](07-expressions-statements.md#分组调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
+显式实例化按层级、类型、值实参的顺序书写，例如 `f.{u}<A>(x)`。连续应用从左到右结合，`f(x)(y, z)` 的第二组作用于 `f(x)` 的返回值。位置实参在具名实参之前，每个标签至多出现一次。构造接口记录时可用 `super = base` 指定未命名的父记录。全用位置实参时，最后一个 lambda 可写在括号外。类型索引和命题中的值调用沿用这套实参语法。 [分组调用](07-expressions-statements.md#分组调用) · [上下文](13-formal-declarations.md#1383-withcontext-scope)
 
 带前提或正常后置条件的分组程序函数只接受位置实参，`using` 只能跟在最后一组之后，暂不支持 `gives`。部分应用可在完整的一组后结束。作为回调传递或返回时，剩余各组须符合[目标回调类型](10-contracts.md#部分应用作为程序回调)。
 

@@ -37,11 +37,11 @@ constant/function/axiom 条目不会变成成功证据，同名旧声明也不�
 接口的实际字段和访问函数全部通过后记为 `CHECKED_DEFINITION`。单个未命名的父字段叫 `super`，
 具名父字段分别按角色名记录，后一个父记录的类型可以依赖已检查的前一个值。接口定理字段及其访问函数也记为
 `CHECKED_DEFINITION`，对象的实际证明经检查后才记录为 `VERIFIED_THEOREM`。见[接口规律](checked-interface-laws.md)。
-多个父记录缺少角色名、接口成员带默认实现、没有任何字段的接口和没有显式目标接口类型的对象均报错。失败处理记为
+多个父记录缺少角色名、对象试图替换接口的派生成员、没有任何字段的接口和没有显式目标接口类型的对象均报错。失败处理记为
 `FAILED`，尚未进入处理的声明为 `NOT_BRIDGED`。
 对象 law 只有在实际证书和接口要求都检查后才记为 `VERIFIED_THEOREM`；未实现或错误的
 proof member 记为 `FAILED`。
-formal function/context value 子记录展示该成员对应的真实产物；父记录也保留完整产物，
+方法与值字段的子记录展示该成员对应的真实产物；父记录也保留完整产物，
 汇总 core 数量时须按本次检查的 core 名去重，不能把父子引用算两次。
 
 `introducedTrustEntries` 只表示本声明新引入的显式公理，不表示某 theorem 的最小公理依赖集。

@@ -1,8 +1,12 @@
 package lymc.toolchain
 
 import lymc.artifact.format
+import lymc.core.prop
 import lymc.core.LName
+import lymc.core.LymTerm
 import lymc.core.UncheckedRecordClass
+import lymc.elab.checkInstanceType
+import lymc.elab.interfaceOperatorArity
 import lymc.elab.DeclarationCandidate
 import lymc.elab.DeclarationShape
 import lymc.elab.LogicDeclarationNames
@@ -117,7 +121,7 @@ internal fun DeclarationCandidate.Inductive.optionalNestedRecursorName(): LName?
 }
 
 /** Source metadata must describe the installed fields and authored binders. */
-internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) {
+internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, providers: Collection<LogicPackage>) {
     // A private factory can have a local completion proof for creating the next
     // handle. Only a declared #terminating belongs to the final application.
     val declaredTermination = steps.mapNotNullTo(hashSetOf()) { step ->
@@ -125,6 +129,16 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) 
     }
     val parents = mutableSetOf<LName>()
     val bindings = files.asSequence().flatMap { it.declarations }.flatten().associateBy(LogicSymbol::name)
+    // An attached function can return a record from a different module. Its provider
+    // determines which positions are outputs even if the record was imported by alias.
+    val importedOutputs by lazy(LazyThreadSafetyMode.NONE) {
+        buildMap {
+            for (provider in providers) for (exports in provider.names.values) for (export in exports) {
+                val outputs = export.binding.sourceShape as? DeclarationShape.Outputs ?: continue
+                put(export.name, outputs.positions)
+            }
+        }
+    }
     for (symbol in bindings.values) {
         module.visitConstructorInputs(symbol.name) { constructor, arity, prefix ->
             val binding = bindings[constructor] ?: return@visitConstructorInputs
@@ -137,10 +151,57 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) 
                 "constructor groups of '$constructor' differ from its checked telescope")
         }
         if (symbol.sourceShape == DeclarationShape.Parent) parents.add(symbol.name)
+        symbol.operatorName?.let { operator ->
+            val field = module.recordProjectionOf(symbol.name) ?: return@let
+            val arity = interfaceOperatorArity(operator)
+            val parameters = module.publicRecordArity(field.family)
+            val valid = !field.isGhost && symbol.member == null && symbol.sourceShape == null &&
+                parameters != null && parameters == symbol.implicitParameters && arity != null &&
+                validOperatorResult(operator, module.typeOf(symbol.name), parameters + 1 + arity)
+            format(valid, "invalid operator projection '${symbol.name}'")
+        }
         val outputs = symbol.sourceShape as? DeclarationShape.Outputs
         if (outputs != null) {
             format(module.supportsDictionaryOutputs(symbol.name, outputs.positions),
                 "invalid dictionary outputs for '${symbol.name}'")
+        }
+        symbol.member?.takeIf { it.derived }?.let { member ->
+            val owner = symbol.name.value.substringBeforeLast('.', "")
+            val validOperator = symbol.operatorName?.let { operator ->
+                member.kind == ReceiverMemberKind.DERIVED_FUNCTION && interfaceOperatorArity(operator) == member.arity &&
+                    validOperatorResult(operator, module.typeOf(symbol.name), symbol.implicitParameters + 1 + member.arity)
+            } ?: true
+            format(owner.isNotEmpty() && member.arity >= 0 && validOperator &&
+                (member.kind != ReceiverMemberKind.DERIVED_PROPERTY || member.arity == 0) &&
+                symbol.parameterNames?.size == symbol.implicitParameters + member.arity + 1 &&
+                module.supportsDerivedMember(symbol.name, LName(owner), symbol.implicitParameters, member.arity,
+                    symbol.instance != null, member.kind == ReceiverMemberKind.DERIVED_THEOREM),
+                "invalid derived member '${symbol.name}'")
+        }
+        symbol.memberDecision?.let { relation ->
+            val field = module.recordProjectionOf(symbol.name)
+            format(relation.value.isNotEmpty() && '.' !in relation.value && symbol.operatorName == null &&
+                (field != null && !field.isGhost || symbol.member?.kind == ReceiverMemberKind.DERIVED_FUNCTION) &&
+                module.supportsMemberDecision(symbol.name, relation, symbol.implicitParameters), "invalid decision member '${symbol.name}'")
+        }
+        symbol.instance?.let { attachment ->
+            val owner = bindings[attachment.source]
+            val name = symbol.name
+            val receiver = name.value.substringBeforeLast('.', "")
+            val validOwner = if (symbol.member?.derived == true) receiver == attachment.source.value
+                else symbol.member == null && receiver == attachment.source.value.substringBeforeLast('.', "")
+            format(symbol.visibility == Visibility.PUBLIC && validOwner && symbol.operatorName == null &&
+                symbol.parameterGroupSizes.isEmpty() && owner?.visibility == Visibility.PUBLIC &&
+                module.ownsDeclaration(attachment.source), "invalid instance owner of '$name'")
+            val type = module.typeOf(name) ?: throw java.io.IOException("missing instance '$name'")
+            val signature = module.programSignatureOf(name)
+            format(signature != null && symbol.implicitParameters == signature.genericParameterCount &&
+                symbol.parameterNames?.size == signature.explicitParameterCount, "invalid instance signature for '$name'")
+            checkInstanceType(type, signature, module::publicRecordArity, { family ->
+                val local = bindings[family]
+                if (local == null) importedOutputs[family].orEmpty()
+                else (local.sourceShape as? DeclarationShape.Outputs)?.positions.orEmpty()
+            }, attachment) { throw java.io.IOException("invalid instance '$name': $it") }
         }
         module.theoremSignatureOf(symbol.name)?.let { signature ->
             format(symbol.implicitParameters == signature.genericParameterCount &&
@@ -160,6 +221,13 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) 
             "parameter names of '${symbol.name}' differ from its checked effect signature")
     }
     format(module.supportsRecordParents(parents), "invalid record parent roles in '${module.name}'")
+}
+
+/** Remaining binders after the written operands belong to the result type. */
+private fun validOperatorResult(operator: String, declaration: LymTerm?, count: Int): Boolean {
+    var type = declaration
+    repeat(count) { type = (type as? LymTerm.Pi)?.codomain ?: return false }
+    return operator !in setOf("lt", "le", "gt", "ge") || type == prop()
 }
 
 private fun DeclarationCandidate.memberNames(): Set<LName> = when (this) {

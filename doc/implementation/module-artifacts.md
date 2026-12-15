@@ -28,7 +28,9 @@
 
 在定理的直接调用中，可用 `context` 参数或只含绑定和 `instance` 的 `withContext`。提供方可见的父角色与普通字段可能具有相同的签名。每次实际搜索都重取所访问记录的有序父角色，包含原先没有路径的记录。直接读取字段则只核对投影及对应的受检访问器。即使没有导入记录名，也会跟随候选类型核对输出参数位置。名义类布局和额外转换等查询仍保留源码检查。[换库对照](../roadmap/v0.1.1/acceptance.md#字典查找的声明依赖)
 
-[调用候选](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallBindingReplayTest.kt)按名字、运算符和接收者分别取回。参数分组不匹配可能在定型实参之前排除一个备选证明。此时也要记录查询过的函数和值。写 `Box(f)` 时还要核对主构造器的字段分组。换库后若 `f` 的参数由两次调用改为一次传齐，原先失败的证明就可能优先入选。前缀和中缀使用各自的规范名。声明了自定义运算符的文件还固定其结合方式和优先级，避免对同一段文本回放另一种解析。比较命题依赖公开反射证书中的关系。接收者查询按成员名、实参数量和属性或方法区分，沿用源检查中省略上下文参数的规则。若 `box.op(n)` 来自函数字段，此前未找到扩展函数这一结果也要复查。另见[半环策略的换库验收](../roadmap/v0.1.1/acceptance.md#多项式策略的替换)。
+[调用候选](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallBindingReplayTest.kt)按名字、运算符和接收者分别取回。参数分组不匹配可能在定型实参之前排除一个备选证明。此时也要记录查询过的函数和值。写 `Box(f)` 时还要核对主构造器的字段分组。换库后若 `f` 的参数由两次调用改为一次传齐，原先失败的证明就可能优先入选。前缀和中缀使用各自的规范名。[本地和导入的自定义运算符](../../src/toolchain/src/main/kotlin/lymc/toolchain/OperatorImports.kt)按可见范围固定符号、结合方式和优先级。包内或导入的语法变化会让未编辑的客户重新解析并核对依赖的证明。旧版含自定义运算符的库需要重新发布，以补齐语法信息。[跨库和缓存测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ImportedOperatorTest.kt)
+
+布尔比较的命题解释依赖公开反射证书中的关系。直接返回命题的运算符依赖所选关系，执行判定时还记录按成员名查得的判定候选。接收者查询按成员名、实参数量和属性或方法区分，沿用源检查中省略上下文参数的规则。若 `box.op(n)` 来自函数字段，此前未找到扩展函数这一结果也要复查。另见[半环策略的换库验收](../roadmap/v0.1.1/acceptance.md#多项式策略的替换)。
 
 检查策略和 Prelude 由外层身份固定。无法复现查询或涉及尚未记录的上下文时，按源码重查。恢复成功仍须把原证明交给当前环境重新核验。[依赖记录](../../src/toolchain/src/main/kotlin/lymc/toolchain/ProofGroupReplay.kt) · [有序搜索与方程变化](../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleGroupTest.kt)
 

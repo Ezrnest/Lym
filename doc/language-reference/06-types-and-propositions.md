@@ -78,6 +78,8 @@ public fun typeIdentity(): Type 0 #total = identity.{1}<Type 0>(Bool)
 
 `Size` 用 `Size(n)` 包装任意 `n: Nat`，通过 `.toNat` 取回数学值。预期类型为 `Size` 时，非负整数字面量也可直接构造该值。加法、截断减法和比较沿用自然数定义。JVM 原生执行物化超过 `2³¹−1` 的 `Size` 时，运行器报告资源 `Error`。证明仍使用精确的自然数值。 [原生执行](../implementation/native-execution.md)
 
+[`OfNat<A, n>`](../../prelude/lym/core/OfNat.lymx) 是以类型 `A: Type u` 和自然数 `n: Nat` 为输入的接口。字段 `value: A` 给出这个数字在该类型上的解释。`OfNat<A, 0>` 和 `OfNat<A, 1>` 可分别提供零和一。只需要其中一个值的函数可以只要求对应的实例。[数字的类型与上下文选择](07-expressions-statements.md#71-字面量)
+
 ## 6.3 可选值
 
 可选值用 `Option<A>` 表示，构造子为 `Option.none` 和 `Option.some(value)`。当 `A` 是引用类型时，`some` 携带实际引用。在 `Option<Option<Nat>>` 中，外层 `some` 即使保存内层 `none`，也与外层 `none` 匹配到不同分支。显式携带错误数据的结果可使用 `Result<A, E>`。 [可选值与错误结果](../stdlib/result-data.md)

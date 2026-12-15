@@ -18,28 +18,46 @@ private fun Token?.isSpecificationName(): Boolean = this?.kind == TokenKind.IDEN
 private fun Token.withSpecificationPrefix(prefix: Token): Token =
     copy(span = SourceSpan(prefix.span.start, span.end))
 
+/** Match only adjacent symbol tokens. In particular a shorter infix may be followed by a prefix. */
+private class OperatorSpelling(val metadata: SourceOperatorMetadata) {
+    val parts = if (metadata.isBuiltin || metadata.token.length == 1) listOf(metadata.token)
+        else Lexer(SourceFile("<operator>", metadata.token)).lex().dropLast(1).map { it.text }
+
+    fun matches(tokens: List<Token>, index: Int): Boolean {
+        if (metadata.token == "@") {
+            val at = tokens[index]
+            val line = at.span.start.line
+            return at.spacedAt && tokens.getOrNull(index - 1)?.span?.end?.line == line &&
+                tokens.getOrNull(index + 1)?.span?.start?.line == line
+        }
+        for (offset in 1 until parts.size) {
+            val part = tokens.getOrNull(index + offset) ?: return false
+            if (!part.isSymbol(parts[offset]) ||
+                tokens[index + offset - 1].span.end.offset != part.span.start.offset) return false
+        }
+        return true
+    }
+}
+
+private class OperatorPosition(operators: List<SourceOperatorMetadata>) {
+    private val candidates = operators.sortedByDescending { it.token.length }.map(::OperatorSpelling).groupBy { it.parts.first() }
+
+    fun match(tokens: List<Token>, index: Int): OperatorSpelling? {
+        val first = tokens.getOrNull(index)?.takeIf { it.kind == TokenKind.SYMBOL } ?: return null
+        return candidates[first.text]?.firstOrNull { it.matches(tokens, index) }
+    }
+}
+
 /** One binding table for terms, type annotations and the embedded terms of callable signatures. */
 private class OperatorSyntax(operators: List<SourceOperatorMetadata>) {
-    private val binary = operators.filter { it.arity == 2 }.associateBy { it.token }
-    private val unary = operators.filter { it.arity == 1 }.associateBy { it.token }
-    private val inequality = binary.getValue("==").copy(token = "!=")
+    val arrow = operators.first { it.token == "->" }
+    private val inequality = operators.first { it.token == "==" }.copy(token = "!=")
     private val range = SourceOperatorMetadata("..<", "range", 2, SourceOperatorFixity.INFIXL, 55)
-    val arrow = binary.getValue("->")
+    private val binary = OperatorPosition(operators.filter { it.arity == 2 } + inequality + range)
+    val unary = OperatorPosition(operators.filter { it.arity == 1 })
 
-    private val Token.operatorText: String?
-        get() = when (kind) {
-            TokenKind.SYMBOL, TokenKind.IDENT, TokenKind.KEYWORD -> text
-            else -> null
-        }
-
-    fun prefix(token: Token?): SourceOperatorMetadata? = token?.operatorText?.let(unary::get)
-
-    fun infix(token: Token?, minimum: Int): SourceOperatorMetadata? = when (val op = token?.operatorText) {
-        null -> null
-        "!=" -> inequality
-        "..<" -> range
-        else -> binary[op]
-    }?.takeIf { it.precedence >= minimum }
+    fun infix(tokens: List<Token>, index: Int, minimum: Int): OperatorSpelling? =
+        binary.match(tokens, index)?.takeIf { it.metadata.precedence >= minimum }
 }
 
 private val SourceOperatorMetadata.rightMinimum: Int
@@ -88,14 +106,18 @@ class Parser private constructor(
     private val operatorSyntax: OperatorSyntax,
     private val contractImports: ContractImports = ContractImports(),
 ) {
-    constructor(tokens: List<Token>, diagnostics: DiagnosticBag = DiagnosticBag()) :
-        this(tokens, diagnostics, OperatorSyntax(SourceOperators.parserOperatorsFrom(tokens))) {
+    constructor(
+        tokens: List<Token>, diagnostics: DiagnosticBag = DiagnosticBag(),
+        importedOperators: List<SourceOperatorMetadata> = emptyList(),
+    ) : this(tokens, diagnostics, OperatorSyntax(SourceOperators.parserOperatorsFrom(tokens, diagnostics, importedOperators))) {
         for (token in tokens) token.error?.let { diagnostics.error(it, token.span) }
     }
 
     private var index = 0
     private val totalSource = tokens.firstOrNull()?.span?.permitsLanguageExceptions == false
-    fun parseProgram(): Pair<Program, List<Diagnostic>> {
+
+    /** Read the package and imports without requiring expression syntax from the imported modules. */
+    fun parseHeader(): Program {
         val start = current().span.start
         val isTrusted = matchKeyword("trusted")
         val packageName = if (isTrusted) {
@@ -111,7 +133,13 @@ class Parser private constructor(
         while (checkKeyword("import") || (checkKeyword("public") && peek(1).isKeyword("import"))) {
             imports += parseImport()
         }
+        val end = if (index == 0) start else previousOrCurrent().span.end
+        return Program(packageName, isTrusted, imports, emptyList(), SourceSpan(start, end), sourcePath = start.sourcePath)
+    }
 
+    fun parseProgram(): Pair<Program, List<Diagnostic>> {
+        val start = current().span.start
+        val header = parseHeader()
         val declarations = mutableListOf<Decl>()
         val nativeBindings = mutableListOf<NativeBindingDecl>()
         val universes = mutableListOf<UniverseParam>()
@@ -130,22 +158,24 @@ class Parser private constructor(
                     else declarations += parseMutualGroup()
                 checkNativeBinding() -> {
                     val binding = parseNativeBinding()
-                    if (!isTrusted) diagnostics.error("native binding requires an explicit trusted package", binding.span)
+                    if (!header.isTrusted) diagnostics.error("native binding requires an explicit trusted package", binding.span)
                     nativeBindings += binding
                 }
-                else -> declarations += parseTopDecl()
+                else -> {
+                    val declaration = parseTopDecl()
+                    if (declaration is FormalInterfaceDecl && !declaration.reference) {
+                        declarations += declaration.withDerivedMembers(diagnostics)
+                    } else declarations += declaration
+                }
             }
         }
 
         val end = previousOrCurrent().span.end
-        return Program(
-            packageName = packageName,
-            isTrusted = isTrusted,
-            imports = imports + contractImports.declarations,
+        return header.copy(
+            imports = header.imports + contractImports.declarations,
             declarations = declarations,
             span = SourceSpan(start, end),
             universeParameters = universes,
-            sourcePath = start.sourcePath,
             nativeBindings = nativeBindings,
         ) to diagnostics.all()
     }
@@ -249,6 +279,9 @@ class Parser private constructor(
             advance()
             "<error>"
         }
+        if (checkSymbol(")")) {
+            return checkedOperatorSpec(SourceOperatorSpec(operatorToken, null, null, SourceSpan(start, advance().span.end)))
+        }
         expectSymbol(",")
         val fixityToken = current()
         val fixityText = if (fixityToken.kind == TokenKind.IDENT || fixityToken.kind == TokenKind.KEYWORD) {
@@ -278,7 +311,14 @@ class Parser private constructor(
             null
         }
         val end = expectSymbol(")").span.end
-        return SourceOperatorSpec(operatorToken, fixity, precedence, SourceSpan(start, end))
+        return checkedOperatorSpec(SourceOperatorSpec(operatorToken, fixity, precedence, SourceSpan(start, end)))
+    }
+
+    private fun checkedOperatorSpec(spec: SourceOperatorSpec): SourceOperatorSpec {
+        if (spec.token != "#" && SourceOperators.allowedFixities(spec.token).isEmpty() && SourceOperators.syntaxMetadataForSpec(spec) == null) {
+            diagnostics.error(SourceOperators.unsupportedDeclarationMessage(spec.fixity?.arity ?: 2, spec), spec.span)
+        }
+        return spec
     }
 
     private fun rejectModifiersOnNonFun(parsedModifiers: ParsedFunModifiers, target: String) {
@@ -401,6 +441,11 @@ class Parser private constructor(
         }
         val visibility = parseVisibility()
         val modality = parseClassModality()
+        val instance = current().text == "instance" && peek(1).isKeyword("fun")
+        if (instance) {
+            val modifier = advance()
+            if (visibility != Visibility.PUBLIC) diagnostics.error("instance fun requires public visibility", modifier.span)
+        }
 
         val parsedModifiers = parseFunModifiers()
         val modifiers = parsedModifiers.modifiers
@@ -431,6 +476,7 @@ class Parser private constructor(
                 decisionFor = decisionFor,
                 allowProofBody = true,
                 allowExceptionalEnsures = true,
+                isInstance = instance,
             )
             checkKeyword("val") -> parseTopVal(visibilityStart, visibility, coercionRoles.orEmpty())
             checkKeyword("theorem") -> parseProofDecl(visibilityStart, visibility ?: Visibility.PUBLIC)
@@ -492,6 +538,7 @@ class Parser private constructor(
         decisionFor: DecisionAnnotation? = null,
         allowProofBody: Boolean = false,
         allowExceptionalEnsures: Boolean = false,
+        isInstance: Boolean = false,
         recordReceiverUniverse: ((LevelAst) -> Unit)? = null,
     ): FunDecl {
         val functionModifiers = modifiers.toMutableSet()
@@ -671,6 +718,7 @@ class Parser private constructor(
             reads = access.reads,
             modifies = access.modifies,
             noEscape = noEscape,
+            isInstance = isInstance,
         )
         return if (groups.isEmpty()) declaration else declaration.withParameterGroups(groups, diagnostics)
     }
@@ -839,11 +887,13 @@ class Parser private constructor(
         )
     }
 
+    private fun parseTheoremParameters(): List<Param> = if (checkSymbol(":")) emptyList() else parseParamList()
+
     private fun parseProofDecl(start: SourceLocation, visibility: Visibility): ProofDecl {
         expectKeyword("theorem")
         val name = parseQualifiedName()
         val typeParams = parseTypeParams()
-        val params = parseParamList()
+        val params = parseTheoremParameters()
         expectSymbol(":")
         val proposition = parseExpression()
         expectKeyword("by")
@@ -943,13 +993,31 @@ class Parser private constructor(
             val firstToken = current()
             val start = firstToken.span.start
             val visibility = parseVisibility() ?: Visibility.PUBLIC
+            val decision = if (checkSymbol("@") && peek(1).text == "decisionFor") {
+                advance()
+                advance()
+                expectSymbol("(")
+                val id = current()
+                val target = Expr.Name(expectIdentifier("relation member"), id.span)
+                val span = SourceSpan(start, expectSymbol(")").span.end)
+                if (ownerKind != "interface" || allowExceptionalEnsures)
+                    diagnostics.error("@decisionFor requires a record method", span)
+                DecisionAnnotation(target, span)
+            } else null
+            val instance = isInstanceMemberStart()
+            if (instance) {
+                val modifier = advance()
+                if (ownerKind != "interface" || allowExceptionalEnsures)
+                    diagnostics.error("instance members require a record interface", modifier.span)
+            }
             val parsedModifiers = parseFunModifiers()
             val modifiers = parsedModifiers.modifiers
             if (!checkKeyword("fun")) {
                 rejectModifiersOnNonFun(parsedModifiers, current().text)
             }
+            if (decision != null && !checkKeyword("fun")) diagnostics.error("@decisionFor requires a method", decision.span)
             members += when {
-                checkKeyword("context") -> parseFormalContextValMember(start, ownerKind, visibility)
+                checkKeyword("context") || checkKeyword("val") -> parseFormalValMember(start, ownerKind, visibility).copy(isInstance = instance)
                 checkKeyword("fun") -> FormalFunMember(
                     parseFunDecl(
                         modifiers = modifiers,
@@ -959,6 +1027,8 @@ class Parser private constructor(
                         returnStopKeywords = formalMemberStartKeywords + "by",
                         operatorSpec = parsedModifiers.operatorSpec,
                         allowExceptionalEnsures = allowExceptionalEnsures,
+                        isInstance = instance,
+                        decisionFor = decision,
                     ),
                 )
                 checkKeyword("theorem") -> {
@@ -980,10 +1050,10 @@ class Parser private constructor(
         return members
     }
 
-    private fun parseFormalContextValMember(start: SourceLocation, ownerKind: String, visibility: Visibility): FormalContextValMember {
-        expectKeyword("context")
+    private fun parseFormalValMember(start: SourceLocation, ownerKind: String, visibility: Visibility): FormalValMember {
+        val isContext = matchKeyword("context")
         expectKeyword("val")
-        val name = expectIdentifier("context value name")
+        val name = expectIdentifier(if (isContext) "context value name" else "value name")
         expectSymbol(":")
         val type = parseTypeAstUntil(
             stopSymbols = setOf("=", "}", ";"),
@@ -993,18 +1063,19 @@ class Parser private constructor(
             parseExpression()
         } else {
             if (ownerKind == "object") {
-                diagnostics.error("object context val '$name' requires a body", previousOrCurrent().span)
+                val kind = if (isContext) "context val" else "val"
+                diagnostics.error("object $kind '$name' requires a body", previousOrCurrent().span)
             }
             null
         }
-        return FormalContextValMember(name, type, value, SourceSpan(start, previousOrCurrent().span.end), visibility)
+        return FormalValMember(name, type, value, SourceSpan(start, previousOrCurrent().span.end), isContext, visibility)
     }
 
     private fun parseFormalProofMember(start: SourceLocation, visibility: Visibility, keyword: String = "theorem"): FormalProofMember {
         expectKeyword(keyword)
         val name = expectIdentifier("theorem member name")
         val typeParams = parseTypeParams()
-        val params = parseParamList()
+        val params = parseTheoremParameters()
         expectSymbol(":")
         val proposition = parseExpression()
         val proof = if (matchKeyword("by")) parseProofBlock() else null
@@ -1831,11 +1902,12 @@ class Parser private constructor(
                 continue
             }
 
-            val operator = operatorSyntax.infix(current(), minPrecedence) ?: break
-            val opToken = advance()
-            val right = parseExpression(operator.rightMinimum)
+            val operator = operatorSyntax.infix(tokens, index, minPrecedence) ?: break
+            index += operator.parts.size
+            val op = operator.metadata.token
+            val right = parseExpression(operator.metadata.rightMinimum)
             val span = SourceSpan(expr.span.start, right.span.end)
-            expr = if (opToken.text == "..<") Expr.Range(expr, right, span) else Expr.Binary(expr, opToken.text, right, span)
+            expr = if (op == "..<") Expr.Range(expr, right, span) else Expr.Binary(expr, op, right, span)
         }
         return expr
     }
@@ -1923,10 +1995,10 @@ class Parser private constructor(
 
     private fun parsePrefix(): Expr {
         val token = current()
-        operatorSyntax.prefix(token)?.let { operator ->
-            advance()
-            val expr = parseExpression(operator.precedence)
-            return Expr.Unary(token.text, expr, SourceSpan(token.span.start, expr.span.end))
+        operatorSyntax.unary.match(tokens, index)?.let { operator ->
+            index += operator.parts.size
+            val expr = parseExpression(operator.metadata.precedence)
+            return Expr.Unary(operator.metadata.token, expr, SourceSpan(token.span.start, expr.span.end))
         }
         return when {
             token.kind == TokenKind.KEYWORD && token.text in setOf("Type", "Prop", "Sort") -> {
@@ -2500,10 +2572,11 @@ class Parser private constructor(
                 parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true && contextualDeclarationStart()) break
             if (angle == 0 && paren == 0 && brace == 0 &&
                 (token.text in stopKeywords || (stopAtDeclaration && token.text in topDeclKeywords)) && !startsCallableType(tokens, index)) {
-                if (token.kind == TokenKind.KEYWORD ||
+                if (token.kind == TokenKind.KEYWORD || isInstanceMemberStart() ||
                     isClassInitializerStart() && parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true) break
             }
-            if (angle == 0 && paren == 0 && brace == 0 && token.isSymbol("@")) break
+            if (angle == 0 && paren == 0 && brace == 0 && token.isSymbol("@") &&
+                (parts.isEmpty() || operatorSyntax.infix(tokens, index, 0) == null)) break
             if (angle == 0 && paren == 0 && brace == 0 && isModifiedFunctionStart() && !startsCallableType(tokens, index) &&
                 parts.lastOrNull()?.let { !it.isSymbol("->") && !it.isSymbol(".") } == true) break
             // A universe application belongs to the type, even where a brace starts the declaration body.
@@ -2711,8 +2784,11 @@ class Parser private constructor(
         return WellFoundedDecreaseClause(parameter, relation, witness, SourceSpan(start, expectSymbol(")").span.end))
     }
 
+    private fun isInstanceMemberStart(): Boolean =
+        current().text == "instance" && (peek(1).isKeyword("fun") || peek(1).isKeyword("val"))
+
     private fun isFormalMemberStart(): Boolean =
-        checkKeyword("public") || checkKeyword("private") || checkKeyword("internal") ||
+        (checkSymbol("@") && peek(1).text == "decisionFor") || isInstanceMemberStart() || checkKeyword("public") || checkKeyword("private") || checkKeyword("internal") ||
             checkKeyword("operator") || isModifiedFunctionStart() ||
             checkKeyword("context") || checkKeyword("fun") || checkKeyword("val") ||
             checkKeyword("theorem")
@@ -2813,6 +2889,11 @@ class Parser private constructor(
     )
 
     companion object {
+        private val headerSyntax = OperatorSyntax(SourceOperators.all)
+
+        /** A header does not need a scan of the file's operator declarations or its lexical diagnostics. */
+        fun header(tokens: List<Token>): Program = Parser(tokens, DiagnosticBag(), headerSyntax).parseHeader()
+
         internal fun standaloneType(text: String, span: SourceSpan): TypeAst {
             val tokens = Lexer(SourceFile("<type>", text)).lex()
             val parser = Parser(tokens)
@@ -2843,6 +2924,7 @@ class Parser private constructor(
             "object",
         )
         private val formalMemberStartKeywords = setOf(
+            "instance",
             "public",
             "private",
             "internal",
@@ -2933,15 +3015,17 @@ private class TypeParser(
     }
 
     private fun parseType(minPrecedence: Int = 0, closeAngle: Boolean = false): TypeAst {
-        val prefix = operatorSyntax.prefix(peek())
+        val prefix = operatorSyntax.unary.match(tokens, index)
         var left = if (prefix != null) {
-            val start = advance().span.start
-            val argument = parseType(prefix.precedence, closeAngle)
-            TypeAst.Operator(null, prefix.token, argument, SourceSpan(start, argument.span.end))
+            val start = tokens[index].span.start
+            index += prefix.parts.size
+            val argument = parseType(prefix.metadata.precedence, closeAngle)
+            TypeAst.Operator(null, prefix.metadata.token, argument, SourceSpan(start, argument.span.end))
         } else parsePostfixType(closeAngle)
         while (!closeAngle || !peekIsSymbol(">")) {
-            val operator = operatorSyntax.infix(peek(), minPrecedence) ?: break
-            advance()
+            val spelling = operatorSyntax.infix(tokens, index, minPrecedence) ?: break
+            index += spelling.parts.size
+            val operator = spelling.metadata
             val right = parseType(operator.rightMinimum, closeAngle)
             val span = SourceSpan(left.span.start, right.span.end)
             left = when (operator.token) {

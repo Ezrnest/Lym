@@ -33,6 +33,7 @@ lym/core/List.lymx
 lym/core/Sigma.lymx
 lym/core/Subtype.lymx
 lym/core/Coercion.lymx
+lym/core/OfNat.lymx
 lym/core/True.lymx
 lym/core/False.lymx
 lym/core/EqTools.lymx

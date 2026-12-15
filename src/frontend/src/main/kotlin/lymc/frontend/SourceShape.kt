@@ -80,7 +80,7 @@ internal class ShapeReader(private val lookup: (String) -> SourceShape?) {
     fun dictionary(declaration: FormalInterfaceDecl): SourceShape.Function = scope { added ->
         val domains = declaration.recordMembers().map { member ->
             val shape = when (member) {
-                is FormalContextValMember -> read(member.type)
+                is FormalValMember -> read(member.type)
                 is FormalFunMember -> {
                     val method = member.declaration
                     if (method.typeParams.isNotEmpty()) null

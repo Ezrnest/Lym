@@ -490,6 +490,10 @@ class CheckedModule private constructor(
         if (name in exports) effectPrograms[name]?.sourceInterface?.type
             ?: checked.environment.lookup(recordAccessors[name]?.accessor ?: name)?.type else null
 
+    /** A public field's checked identity, excluding its generated implementation name. */
+    fun recordProjectionOf(name: LName): RecordFieldBinding? =
+        recordAccessors[name]?.takeIf { name in exports && it.projection == name }
+
     /** Includes checked private and generated declarations needed to track ownership at publication. */
     fun ownsDeclaration(name: LName): Boolean {
         if (name in deploymentSupport) return false
@@ -591,6 +595,71 @@ class CheckedModule private constructor(
             record.projectionNames.take(fields.size).all { it in projections } &&
                 kernel.hasRecordPrefix(record, fields.size)
         }
+    }
+
+    /** Public source metadata may refer to a builder by declaration identity even in a thin library. */
+    fun programSignatureOf(name: LName): CallableSignature? =
+        if (name in exports) (programs[name] ?: publishedPureCalls[name])?.signature else null
+
+    fun publicRecordArity(name: LName): Int? {
+        if (name !in exports && (interfaceImports?.contains(name) == false || imports.none { name in it.exports })) return null
+        return (checked.environment.lookupInductive(name) as? LRecordClass)?.parameterCount
+    }
+
+    /** Published derived members are separate declarations with an actual receiver of
+     * the declaring record type. Check its generic arguments in the installed telescope. */
+    fun supportsDerivedMember(
+        name: LName, owner: LName, generics: Int, arity: Int, sourceLast: Boolean, theorem: Boolean,
+    ): Boolean {
+        val count = publicRecordArity(owner) ?: return false
+        if (!ownsDeclaration(owner) || !ownsDeclaration(name) || count > generics) return false
+        val declaration = checked.environment.lookup(name) ?: return false
+        if (declaration.kind.theorem != theorem) return false
+        if (!theorem) {
+            val signature = programSignatureOf(name) ?: logicalSignatures[name] ?: return false
+            if (signature.genericParameterCount != generics || signature.authoredParameterCount != generics + arity + 1)
+                return false
+        }
+        val slot = generics + if (sourceLast) arity else 0
+        var type = declaration.type
+        for (i in 0..generics + arity) {
+            val pi = type as? LymTerm.Pi ?: return false
+            if (i == slot) {
+                var domain = pi.domain
+                for (j in count - 1 downTo 0) {
+                    val app = domain as? LymTerm.App ?: return false
+                    if (app.argument != bound(slot - 1 - j)) return false
+                    domain = app.function
+                }
+                if ((domain as? LymTerm.Const)?.name != owner) return false
+            }
+            type = pi.codomain
+        }
+        return true
+    }
+
+    /** Reconstruct the relation and its operand telescope from the checked decision type.
+     * An archive cannot register a partial application or the decision for another field. */
+    fun supportsMemberDecision(name: LName, relation: LName, generics: Int): Boolean {
+        var type = typeOf(name) ?: return false
+        var operands = -generics - 1
+        while (type is LymTerm.Pi) {
+            type = type.codomain
+            operands++
+        }
+        if (operands < 0) return false
+        val (family, terms) = type.constantApplication() ?: return false
+        if (family.name != LName("lym.logic.Decidable")) return false
+        val (head, arguments) = terms.singleOrNull()?.constantApplication() ?: return false
+        val accessor = recordAccessors[head.name] ?: imports.firstNotNullOfOrNull { it.recordAccessors[head.name] }
+        val projection = accessor?.projection ?: head.name
+        if (projection.value.substringAfterLast('.') != relation.value) return false
+        val ownerName = projection.value.substringBeforeLast('.', "")
+        if (ownerName.isEmpty()) return false
+        val owner = checked.environment.lookupInductive(LName(ownerName)) as? LRecordClass ?: return false
+        if (arguments.size != owner.parameterCount + 1 + operands) return false
+        if (!arguments[owner.parameterCount].usesOuterBinder(operands)) return false
+        return (0 until operands).all { i -> arguments[arguments.lastIndex - i] == bound(i) }
     }
 
     fun supportsDictionaryOutputs(name: LName, outputs: Set<Int>): Boolean {

@@ -25,11 +25,14 @@ import lymc.elab.DeclarationReads
 import lymc.elab.SourceElaborator
 import lymc.elab.usesEffectWorker
 import lymc.frontend.SourceFile
+import lymc.frontend.SourceOperatorMetadata
 import lymc.frontend.SourceOperators
 import lymc.frontend.ast.Decl
 import lymc.frontend.ast.DestructureValStmt
 import lymc.frontend.ast.Expr
 import lymc.frontend.ast.ExprStmt
+import lymc.frontend.ast.FormalFunMember
+import lymc.frontend.ast.FormalInterfaceDecl
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ast.Param
 import lymc.frontend.ast.Pattern
@@ -71,7 +74,7 @@ internal data class ProofGroupQueries(
 )
 
 /** Use the authored declaration and its file's lexical setup independently of its schedule position. */
-internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIdentity> {
+internal fun Program.proofGroupSources(source: SourceFile, imported: List<SourceOperatorMetadata>): Map<Int, ArtifactIdentity> {
     val candidates = declarations.withIndex().filter { it.value.supportsProofGroupReplay() }
     if (candidates.isEmpty()) return emptyMap()
     val scope = ArtifactIdentity.build("v0.43 theorem source scope") {
@@ -86,10 +89,16 @@ internal fun Program.proofGroupSources(source: SourceFile): Map<Int, ArtifactIde
         }
         count(universeParameters.size)
         universeParameters.forEach { text(it.name) }
-        // A file-local operator declaration can change the parse of unchanged source.
-        val custom = declarations.filterIsInstance<FunDecl>().mapNotNull { function ->
+        // Imported and local syntax can both change the parse of an unchanged proof.
+        val custom = declarations.flatMap { declaration ->
+            when (declaration) {
+                is FunDecl -> listOf(declaration)
+                is FormalInterfaceDecl -> declaration.members.filterIsInstance<FormalFunMember>().map { it.declaration }
+                else -> emptyList()
+            }
+        }.mapNotNull { function ->
             function.operatorSpec?.let(SourceOperators::syntaxMetadataForSpec)?.takeUnless { it.isBuiltin }
-        }
+        } + imported
         count(custom.size)
         for (op in custom) {
             text(op.token)
@@ -470,7 +479,7 @@ private fun ProofGroupQueries.readIdentity(
                 text(binding.name.value)
                 count(genericCount)
                 flag(primaryConstructor)
-                if (primaryConstructor) primaryShape.writeShape(::count, ::count, ::optionalText)
+                if (primaryConstructor) primaryShape.writeShape(::count, ::count, ::optionalText) { text(it.value) }
                 flag(binding.receiverLookup)
                 flag(binding.member != null)
                 binding.member?.let {
@@ -479,13 +488,17 @@ private fun ProofGroupQueries.readIdentity(
                     text(it.nominalKind.name)
                 }
                 optionalText(binding.operatorName)
+                binding.customOperator?.let {
+                    text(it.fixity.name)
+                    count(it.precedence)
+                }
                 if (query is BindingQuery.Operator) optionalText(transaction.queryPurePostcondition(binding.name)?.value)
                 flag(binding.parameterNames != null)
                 binding.parameterNames?.let {
                     count(it.size)
                     it.forEach(::text)
                 }
-                binding.sourceShape.writeShape(::count, ::count, ::optionalText)
+                binding.sourceShape.writeShape(::count, ::count, ::optionalText) { text(it.value) }
                 count(binding.finalRequirementNames.size)
                 binding.finalRequirementNames.forEach(::optionalText)
                 flag(binding.effectGroupWorker)
@@ -501,16 +514,21 @@ private fun BindingQuery.writeTo(number: (Int) -> Unit, text: (String) -> Unit) 
         is BindingQuery.Direct -> 0
         is BindingQuery.Operator -> 1
         is BindingQuery.Receiver -> if (property) 2 else 3
+        is BindingQuery.Instances -> 4
+        is BindingQuery.Decisions -> 5
     })
     text(spelling)
     if (this is BindingQuery.Receiver && !property) number(arity)
+    if (this is BindingQuery.Instances) text(target.value)
 }
 
-private fun DataInputStream.readQuery(): BindingQuery = when (readCount(3)) {
+private fun DataInputStream.readQuery(): BindingQuery = when (readCount(5)) {
     0 -> BindingQuery.Direct(readRequiredString())
     1 -> BindingQuery.Operator(readRequiredString())
     2 -> BindingQuery.Receiver(readRequiredString(), 0, true)
-    else -> BindingQuery.Receiver(readRequiredString(), readCount(Int.MAX_VALUE), false)
+    3 -> BindingQuery.Receiver(readRequiredString(), readCount(Int.MAX_VALUE), false)
+    4 -> BindingQuery.Instances(LName(readRequiredString()), LName(readRequiredString()))
+    else -> BindingQuery.Decisions(readRequiredString())
 }
 
 internal object ProofGroupReplayCodec {

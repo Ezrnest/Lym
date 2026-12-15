@@ -15,6 +15,8 @@ data class Token(
     val text: String,
     val span: SourceSpan,
     val error: String? = null,
+    /** A bare @ may be an infix only with actual whitespace on both sides. */
+    val spacedAt: Boolean = false,
 ) {
     fun isKeyword(value: String): Boolean = kind == TokenKind.KEYWORD && text == value
     fun isSymbol(value: String): Boolean = kind == TokenKind.SYMBOL && text == value
@@ -133,7 +135,10 @@ class Lexer(private val source: SourceFile) {
             return
         }
         val c = advance()
-        tokens += token(TokenKind.SYMBOL, c.toString(), span(start))
+        if (c.isHighSurrogate() && !isAtEnd() && peek().isLowSurrogate()) advance()
+        val spacedAt = c == '@' && text.getOrNull(start.offset - 1)?.isWhitespace() == true &&
+            text.getOrNull(index)?.isWhitespace() == true
+        tokens += Token(TokenKind.SYMBOL, text.substring(start.offset, index), span(start), spacedAt = spacedAt)
     }
 
     private fun skipLineComment() {
@@ -250,7 +255,8 @@ class Lexer(private val source: SourceFile) {
             "unit",
         )
 
-        private val twoCharSymbols = setOf("==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<-")
+        // Keep |> and @@ intact during delimiter scans. Neither has a built-in operator binding.
+        private val twoCharSymbols = setOf("==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<-", "|>", "@@")
 
         private fun isIdentifierStart(c: Char): Boolean =
             c == '_' || c.isLetter()

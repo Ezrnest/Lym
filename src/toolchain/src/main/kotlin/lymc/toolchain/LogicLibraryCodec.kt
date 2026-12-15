@@ -10,11 +10,14 @@ import lymc.artifact.readRequiredString
 import lymc.artifact.readString
 import lymc.artifact.readTag
 import lymc.artifact.writeString
+import lymc.elab.BindingQuery
 import lymc.elab.DeclarationShape
 import lymc.core.LName
 import lymc.elab.LogicSymbol
 import lymc.elab.ReceiverMember
 import lymc.elab.ReceiverMemberKind
+import lymc.frontend.SourceOperatorFixity
+import lymc.frontend.SourceOperators
 import lymc.frontend.SourceShape
 import lymc.frontend.groupWidths
 import lymc.frontend.ast.Visibility
@@ -200,7 +203,7 @@ internal object LogicLibraryCodec {
     }
 }
 
-private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT, OUTPUTS }
+private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT, OUTPUTS, INSTANCE, DECISION, DERIVED_DECISION }
 private enum class ShapeTag { NONE, PARAMETER, APPLIED, FUNCTION, PROGRAM, CONTRACTED_TOTAL }
 private const val maxShapeDepth = 256
 private const val maxShapeChildren = 1_000_000
@@ -215,7 +218,9 @@ private fun SourceShape.TotalContract.validate() {
 }
 
 /** Library publication and proof replay must agree on every source-level type distinction. */
-internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> Unit, label: (String?) -> Unit) {
+internal fun DeclarationShape?.writeShape(
+    tag: (Int) -> Unit, number: (Int) -> Unit, label: (String?) -> Unit, identity: (LName) -> Unit,
+) {
     fun write(type: SourceShape?, depth: Int) {
         format(depth <= maxShapeDepth, "source type exceeds the module replay depth limit")
         fun children(types: List<SourceShape?>) {
@@ -253,13 +258,26 @@ internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> U
     when (this) {
         null -> tag(DeclarationTag.NONE.ordinal)
         DeclarationShape.Parent -> tag(DeclarationTag.PARENT.ordinal)
+        is DeclarationShape.Decision -> {
+            tag(DeclarationTag.DECISION.ordinal)
+            identity(relation)
+        }
         is DeclarationShape.Outputs -> {
             tag(DeclarationTag.OUTPUTS.ordinal)
             number(positions.size)
             positions.sorted().forEach(number)
         }
         is DeclarationShape.Function -> {
-            tag(DeclarationTag.FUNCTION.ordinal)
+            tag(when {
+                decision != null -> DeclarationTag.DERIVED_DECISION
+                instance != null -> DeclarationTag.INSTANCE
+                else -> DeclarationTag.FUNCTION
+            }.ordinal)
+            decision?.let(identity)
+            instance?.let {
+                identity(it.source)
+                identity(it.target)
+            }
             number(groupCount)
             write(type, 0)
         }
@@ -298,9 +316,10 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
         }
     }
     fun type() = read(0) ?: throw java.io.IOException("missing source type for '$name'")
-    return when (readTag(DeclarationTag.entries)) {
+    return when (val tag = readTag(DeclarationTag.entries)) {
         DeclarationTag.NONE -> null
         DeclarationTag.PARENT -> DeclarationShape.Parent
+        DeclarationTag.DECISION -> DeclarationShape.Decision(this.name())
         DeclarationTag.OUTPUTS -> {
             val positions = List(readCount(minOf(maxShapeChildren, available() / Int.SIZE_BYTES))) { index() }
             format(positions.isNotEmpty() && positions.zipWithNext().all { (a, b) -> a < b },
@@ -309,15 +328,20 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
         }
         DeclarationTag.ALIAS -> DeclarationShape.Alias(type())
         DeclarationTag.VALUE -> DeclarationShape.Value(type())
-        DeclarationTag.FUNCTION -> {
+        DeclarationTag.FUNCTION, DeclarationTag.INSTANCE, DeclarationTag.DERIVED_DECISION -> {
+            val decision = if (tag == DeclarationTag.DERIVED_DECISION) this.name() else null
+            val instance = if (tag == DeclarationTag.INSTANCE) BindingQuery.Instances(this.name(), this.name()) else null
             val groups = index()
             val function = read(0, groups) as? SourceShape.Function
                 ?: throw java.io.IOException("missing function shape for '$name'")
             format(groups in 1..function.groupWidths().size, "invalid parameter groups for '$name'")
-            DeclarationShape.Function(function, groups)
+            DeclarationShape.Function(function, groups, instance, decision)
         }
     }
 }
+
+// This slot was a Boolean before custom notation was exported. Fail closed on missing syntax.
+private const val customSyntaxTag = 2
 
 private fun ReplayWriter.symbol(symbol: LogicSymbol) {
     writeString(symbol.spelling)
@@ -331,8 +355,14 @@ private fun ReplayWriter.symbol(symbol: LogicSymbol) {
         writeByte(member.nominalKind.ordinal)
     }
     writeString(symbol.operatorName)
+    symbol.customOperator?.let {
+        check(it.canonicalName == symbol.operatorName && !it.isBuiltin)
+        writeByte(customSyntaxTag)
+        writeByte(it.fixity.ordinal)
+        writeInt(it.precedence)
+    }
     optional(symbol.parameterNames) { values(it, ::writeString) }
-    symbol.sourceShape.writeShape(::writeByte, ::writeInt, ::writeString)
+    symbol.sourceShape.writeShape(::writeByte, ::writeInt, ::writeString, ::name)
     values(symbol.finalRequirementNames, ::writeString)
     writeBoolean(symbol.effectGroupWorker)
 }
@@ -345,6 +375,16 @@ private fun ReplayReader.symbol(): LogicSymbol {
     val primary = flag()
     val member = optional { ReceiverMember(index(), readTag(ReceiverMemberKind.entries), readTag(NominalMemberKind.entries)) }
     val operator = readString()
+    // Built-in operator names have fixed syntax. Only custom names carry a syntax payload.
+    val custom = operator?.takeUnless { name -> SourceOperators.all.any { it.canonicalName == name } }?.let {
+        format(readUnsignedByte() == customSyntaxTag, "missing operator syntax for '$name', republish the library")
+        val fixity = readTag(SourceOperatorFixity.entries)
+        val precedence = readInt()
+        val token = SourceOperators.tokenForCanonicalName(it, fixity.arity)
+        val syntax = token?.let { SourceOperators.customOperator(it, fixity, precedence) }
+        format(syntax != null, "invalid custom operator syntax for '$name'")
+        syntax
+    }
     val parameters = optional { values(::readRequiredString) }
     val shape = readShape(name, implicit)
     val requirements = values(::readString)
@@ -365,7 +405,7 @@ private fun ReplayReader.symbol(): LogicSymbol {
             "invalid final group requirements for '$name'")
     }
     return LogicSymbol(spelling, name, visibility, implicit, primary, member, operator, parameters,
-        sourceShape = shape, finalRequirementNames = requirements, effectGroupWorker = worker)
+        sourceShape = shape, finalRequirementNames = requirements, effectGroupWorker = worker, customOperator = custom)
 }
 
 private fun ReplayReader.names(imports: List<LName>? = null) = values {

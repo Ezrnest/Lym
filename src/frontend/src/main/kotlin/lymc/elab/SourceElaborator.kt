@@ -90,8 +90,11 @@ internal class LexicalVisibility(
     }
 }
 
-fun parseLogic(source: SourceFile, allowNativeBindings: Boolean = false): Program {
-    val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
+fun parseLogic(source: SourceFile, allowNativeBindings: Boolean = false): Program =
+    Parser(Lexer(source).lex()).parseLogic(source, allowNativeBindings)
+
+fun Parser.parseLogic(source: SourceFile, allowNativeBindings: Boolean): Program {
+    val (program, diagnostics) = parseProgram()
     diagnostics.firstOrNull { it.severity == Severity.ERROR }?.let {
         throw LogicDiagnostic(it.span ?: spanOf(source.text, 0, 0, source.path), it.message)
     }
@@ -271,11 +274,25 @@ class SourceElaborator(
         }
     }
 
+    // A package can supply its own builders before their definitions are checked.
+    // Imports carry builders on the record binding even when only that name was imported.
+    private val instances = buildMap<BindingQuery.Instances, MutableMap<LName, LogicNameBinding>> {
+        fun register(binding: LogicNameBinding) {
+            val key = binding.instance ?: return
+            getOrPut(key, ::linkedMapOf)[binding.name] = binding
+        }
+        for (binding in sourceBindings.values) {
+            register(binding)
+            binding.attached.forEach(::register)
+        }
+    }.mapValues { (_, bindings) -> bindings.values.sortedBy { it.name.value } }
+
     private fun visibleBindings(spelling: String) = lexicalNames[spelling]?.first().orEmpty()
 
     private val accessible = hashSetOf<LName>()
     private val visibility = LexicalVisibility(accessible)
     private val operators = mutableMapOf<String, MutableList<LName>>()
+    private val memberDecisions = mutableMapOf<String, MutableList<LogicNameBinding>>()
     private val receiverNames: Map<String, List<LogicNameBinding>>
 
     init {
@@ -284,6 +301,7 @@ class SourceElaborator(
         for ((spelling, layers) in lexicalNames) for (binding in layers.first()) {
             if (accessible.add(binding.name)) {
                 binding.operatorName?.let { operators.getOrPut(it, ::mutableListOf).add(binding.name) }
+                binding.memberDecision?.let { memberDecisions.getOrPut(it.value, ::mutableListOf).add(binding) }
             }
             if (binding.receiverLookup) {
                 receivers.getOrPut(spelling.substringAfterLast('.'), ::linkedSetOf).add(binding)
@@ -298,6 +316,8 @@ class SourceElaborator(
     ): List<LexicalBindingRead> {
         val selected = when (query) {
             is BindingQuery.Direct -> visibleBindings(query.spelling)
+            is BindingQuery.Decisions -> memberDecisions[query.spelling].orEmpty()
+            is BindingQuery.Instances -> instanceBindings(query)
             is BindingQuery.Operator -> operators[query.spelling].orEmpty().map(sourceBindings::getValue)
             is BindingQuery.Receiver -> query.candidates(receiverNames, environment, callable)
         }
@@ -311,7 +331,13 @@ class SourceElaborator(
         }
     }
 
+    private fun instanceBindings(query: BindingQuery.Instances): List<LogicNameBinding> =
+        if (query.source in accessible) instances[query].orEmpty() else emptyList()
+
     fun implicitParameterCount(name: LName): Int = generics[name] ?: 0
+
+    fun instanceAttachment(declaration: FunDecl): BindingQuery.Instances =
+        checkNotNull(declarationSlots.getValue(declaration).single().instance)
 
     fun dictionaryOutputs(name: LName): Set<Int> = outputs[name].orEmpty()
 
@@ -347,7 +373,7 @@ class SourceElaborator(
         })
 
     private fun decisionClaim(declaration: FunDecl, observe: (String, SourceSpan, List<LName>) -> Unit): DecisionClaim? =
-        declaration.decisionFor?.let { annotation ->
+        declaration.decisionFor?.takeUnless { declaration.params.firstOrNull()?.isInterfaceReceiver == true }?.let { annotation ->
             val spelling = logicName(annotation.proposition)
                 ?: throw LogicDiagnostic(annotation.span, "@decisionFor expects a proposition declaration name")
             DecisionClaim(resolveLogicName(spelling, annotation.span, logicNameCandidates(visibleBindings(spelling)), observe), annotation.span)
@@ -451,7 +477,8 @@ class SourceElaborator(
             nominalField = nominalField, nominalObservation = nominalObservation, guardProjection = guardProjection,
             nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-            virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents,
+            memberDecisions = memberDecisions,
+            virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, instanceBindings = ::instanceBindings,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,
             onContext = observations.context,
@@ -596,7 +623,8 @@ class SourceElaborator(
                 nominalArraySlot = nominalArraySlot, nominalAllocation = nominalAllocation,
                 superMethod = superMethod, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-                virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, reads = reads,
+                memberDecisions = memberDecisions,
+                virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, instanceBindings = ::instanceBindings, reads = reads,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
                 onTactic = observations.tactic, onContext = observations.context,
                 tacticImplementation = tacticImplementation, ruleGroup = ruleGroup, canUseEliminator = canUseEliminator)
@@ -863,9 +891,19 @@ class SourceElaborator(
                     if (!worker.usesEffectWorker) terms.grouping.definition(worker)
                     val parameters = terms.bind(root, worker.typeParams, worker.params)
                     val returnType = terms.typeTerm(worker.returnType, parameters)
+                    if (declaration.params.firstOrNull()?.isInterfaceReceiver == true) {
+                        declaration.decisionFor?.let {
+                            terms.checkDecisionMember(it, returnType, parameters, declaration.params.size - 1)
+                        }
+                        declaration.operatorSpec?.let {
+                            if (it.token in logicalOperatorTokens || it.token == "==")
+                                throw LogicDiagnostic(it.span, "reserved operator cannot be a derived member")
+                        }
+                    }
                     declaration.comparisonToken?.let { token ->
-                        if (!declaration.isTotal || declaration.isGhost ||
-                            !kernel.isTypeDefEq(parameters.context, returnType, CorePrelude.boolType())) {
+                        val relation = token in orderOperators && returnType == prop()
+                        if (!relation && (!declaration.isTotal || declaration.isGhost ||
+                            !kernel.isTypeDefEq(parameters.context, returnType, CorePrelude.boolType()))) {
                             throw LogicDiagnostic(declaration.span, "comparison operator '$token' requires a total function returning Bool")
                         }
                     }
@@ -1021,6 +1059,9 @@ internal data class LogicScope(
     private val heapFacts: PersistentMap<String, ScopedHeapFact> = persistentHashMapOf(),
     /** Slots of the declared parents currently in scope inside an interface telescope. */
     val interfaceParents: IntRange? = null,
+    val interfaceReceiver: Int? = null,
+    /** Earlier operator fields are available to laws before the record itself exists. */
+    val interfaceOperators: Map<LName, Int> = emptyMap(),
     // Keep an expired capture's spelling reserved until a new local shadows it.
     private val unavailableProofNames: Map<String, SourceSpan> = emptyMap(),
 ) {

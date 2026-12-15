@@ -13,10 +13,11 @@ internal class CallBindingReplayTest : ReplayCacheFixture() {
         public operator("+", infixl) fun left(x: Nat, y: Nat): Nat #transparent = x
         public operator("+", prefix) fun single(x: Nat): Nat #transparent = x
         public inductive class Box(op: Nat -> Nat): Type
+        public val callback(this: Box): Nat -> Nat = this.op
         public fun apply(f: Nat -> Nat, x: Nat): Nat #transparent = f(x)
     """.trimIndent()
 
-    @Test fun anEmptyExtensionLookupIsStillAnInputToAFunctionFieldApplication() {
+    @Test fun anEmptyExtensionLookupAffectsAFunctionPropertyButNotADeclaredField() {
         val declarations = source("ops/Apply.lymx", ops)
         val client = source("client/Use.lymx", """
             package client
@@ -24,6 +25,7 @@ internal class CallBindingReplayTest : ReplayCacheFixture() {
             public theorem binary(x: Nat, y: Nat): x + y == x by proof { @exact(refl) }
             public theorem prefixLaw(x: Nat): +x == x by proof { @exact(refl) }
             public theorem member(b: Box, n: Nat): b.op(n) == apply(b.op, n) by proof { @exact(refl) }
+            public theorem property(b: Box, n: Nat): b.callback(n) == apply(b.callback, n) by proof { @exact(refl) }
         """)
         val files = listOf(declarations, client)
         val events = mutableListOf<DeclarationWork>()
@@ -34,8 +36,8 @@ internal class CallBindingReplayTest : ReplayCacheFixture() {
         }
         fun rechecked() = events.filter { it.module == "client" && !it.replayed }.map { it.name!!.value }
         check(ops)
-        assertEquals(3, rechecked().size)
-        val extra = ops + "\npublic fun op(this: Box, n: Nat, other: Bool): Nat #transparent = n"
+        assertEquals(4, rechecked().size)
+        val extra = ops + "\npublic fun callback(this: Box, n: Nat, other: Bool): Nat #transparent = n"
         check(extra)
         assertEquals(emptyList(), rechecked())
         val binary = extra + "\n" + """public operator("+", infixl) fun take(x: Bool, y: Bool): Bool #transparent = y"""
@@ -44,14 +46,18 @@ internal class CallBindingReplayTest : ReplayCacheFixture() {
         val prefix = binary + "\n" + """public operator("+", prefix) fun positive(x: Bool): Bool #transparent = x"""
         check(prefix)
         assertEquals(listOf("client.prefixLaw"), rechecked())
+        val field = prefix + "\npublic fun op(this: Box, n: Nat): Nat #transparent = n"
+        check(field)
+        assertEquals(emptyList(), rechecked())
+        CompilationSession().use { it.check(files, roots) }
         val changed = assertFailsWith<LogicDiagnostic> {
-            check(prefix + "\npublic fun op(this: Box, n: Nat): Nat #transparent = n")
+            check(field + "\npublic fun callback(this: Box, n: Nat): Nat #transparent = n")
         }
-        assertEquals(listOf("client.member"), rechecked())
+        assertEquals(listOf("client.property"), rechecked())
         val clean = assertFailsWith<LogicDiagnostic> { CompilationSession().use { it.check(files, roots) } }
         assertEquals(clean.message, changed.message)
         assertEquals(clean.span, changed.span)
-        assertEquals(5, changed.span.start.line)
+        assertEquals(6, changed.span.start.line)
     }
 
     @Test fun replacingTheReflectionCertificateChangesTheMeaningOfTheSameComparison() {
@@ -110,5 +116,22 @@ internal class CallBindingReplayTest : ReplayCacheFixture() {
         assertEquals(clean.message, changed.message)
         assertEquals(clean.span, changed.span)
         assertEquals(5, changed.span.start.line)
+    }
+
+    @Test fun changingAFieldOperatorReparsesTheUnchangedTheorem() {
+        val file = source("ops/Field.lymx", "")
+        val text = """
+            package ops
+            public interface Op<A: Type> { operator("⋆", infixr, 70) fun apply(x: A, y: A): A }
+            public theorem grouping<A: Type>(context op: Op<A>, a: A, b: A, c: A):
+                a ⋆ b ⋆ c == op.apply(a, op.apply(b, c)) by proof { @exact(refl) }
+        """.trimIndent()
+        file.writeText(text)
+        compileClient(file)
+        file.writeText(text.replace("infixr", "infixl"))
+        val changed = assertFailsWith<LogicDiagnostic> { compileClient(file) }
+        val clean = assertFailsWith<LogicDiagnostic> { CompilationSession().use { it.check(listOf(file), roots) } }
+        assertEquals(clean.message, changed.message)
+        assertEquals(clean.span, changed.span)
     }
 }

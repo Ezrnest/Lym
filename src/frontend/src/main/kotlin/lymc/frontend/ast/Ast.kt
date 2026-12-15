@@ -138,6 +138,8 @@ data class FunDecl(
     val coercionRoles: Set<CoercionRole> = emptySet(),
     /** Authored value arities, including the first group. Empty for single-list declarations. */
     val parameterGroupSizes: List<Int> = emptyList(),
+    /** A public builder attached to its single source record's defining package. */
+    val isInstance: Boolean = false,
     override val effects: Expr? = null,
 ) : Decl, CallableSpec {
     val hasFinalGroupContract: Boolean get() = contracts.isNotEmpty() || hasAccessBound || requiresTermination
@@ -207,7 +209,7 @@ data class FormalInterfaceDecl(
 ) : Decl
 
 internal fun FormalInterfaceDecl.recordMembers(): List<FormalMember> =
-    parents.map { FormalContextValMember(it.role ?: "super", it.type, null, it.span) } + members
+    parents.map { FormalValMember(it.role ?: "super", it.type, null, it.span, isContext = true) } + members
 
 data class FormalObjectDecl(
     val name: String,
@@ -224,7 +226,7 @@ sealed interface FormalMember {
 
 internal fun FormalMember.declaredName(): String? = when (this) {
     is FormalFunMember -> declaration.name
-    is FormalContextValMember -> name
+    is FormalValMember -> name
     is FormalProofMember -> name
     is UnsupportedFormalMember -> null
 }
@@ -236,12 +238,14 @@ data class FormalFunMember(
         get() = declaration.span
 }
 
-data class FormalContextValMember(
+data class FormalValMember(
     val name: String,
     val type: TypeAst,
     val value: Expr?,
     override val span: SourceSpan,
+    val isContext: Boolean,
     val visibility: Visibility = Visibility.PUBLIC,
+    val isInstance: Boolean = false,
 ) : FormalMember
 
 data class FormalProofMember(
@@ -458,6 +462,8 @@ data class Param(
     val isContext: Boolean = false,
     val fieldVisibility: Visibility? = null,
     val coercionRoles: Set<CoercionRole> = emptySet(),
+    /** The checked receiver of a definition written inside a record interface. */
+    val isInterfaceReceiver: Boolean = false,
 )
 
 data class TypeParam(

@@ -20,6 +20,7 @@ import lymc.installation.PreludeOrigin
 import lymc.installation.ProgramPostconditionException
 import lymc.installation.RecursiveEffectWorker
 import lymc.installation.ScopedProofSearch
+import lymc.core.LRecordClass
 import lymc.core.CoreKernelException
 import lymc.core.CorePositivityException
 import lymc.core.CorePrelude
@@ -394,8 +395,18 @@ internal class ModuleChecker(
             val image = measurePrelude.measurePhase("prelude-decode") { BundledPreludeReplay.load(sources, bundledPrelude) }
             if (image != null) return importPrelude(image, bundledPrelude)
         }
+        val dependencies = linkedMapOf<String, LogicPackage>()
+        fun external(name: String, from: SourceSpan?): Map<String, List<Export>> {
+            if (source.isPrelude) throw LogicInputError("$from: Prelude module has no source for package '$name'")
+            if (source.isToolchainOwned && !sources.isToolchainPackage(name)) {
+                throw LogicInputError("$from: opt-in module '${source.name}' cannot depend on non-toolchain package '$name'")
+            }
+            return dependencies.getOrPut(name) { check(name, from) }.names
+        }
+        if (!source.isPrelude) external("lym.core", null)
         val inputs = measurePrelude.measurePhase("prelude-read-parse") {
-            source.packages.associateWith(sources::packageSources)
+            val headers = source.packages.associateWith(sources::packageSources)
+            parseWithOperatorImports(headers, sources::packageFor, ::external)
         }
         for ((name, files) in inputs) {
             if (files.isEmpty()) throw LogicInputError("module '${source.name}' has no source for package '$name'")
@@ -406,15 +417,6 @@ internal class ModuleChecker(
         if (source.isPrelude && programs.values.any { files -> files.any { it.isTrusted } }) {
             throw LogicInputError("trusted Prelude sources require a separate module with explicit imports")
         }
-        val dependencies = linkedMapOf<String, LogicPackage>()
-        fun external(name: String, from: SourceSpan?): Map<String, List<Export>> {
-            if (source.isPrelude) throw LogicInputError("$from: Prelude module has no source for package '$name'")
-            if (source.isToolchainOwned && !sources.isToolchainPackage(name)) {
-                throw LogicInputError("$from: opt-in module '${source.name}' cannot depend on non-toolchain package '$name'")
-            }
-            return dependencies.getOrPut(name) { check(name, from) }.names
-        }
-        if (!source.isPrelude) external("lym.core", null)
         val plan = measurePrelude.measurePhase("prelude-scope") {
             LogicModuleScope(programs, sources::packageFor, ::external)
         }
@@ -572,7 +574,7 @@ internal class ModuleChecker(
         if (!capture.publicOnly) {
             claim.validateScope(plan.scopes, visibleExports(dependencies.values))
         }
-        claim.validateSourceBindings(module)
+        claim.validateSourceBindings(module, dependencies.values)
         // Keep the checked order intact until the requested implementation closure is known.
         if (capture.collectWorkers) capture.workers[source.name] = steps
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })
@@ -678,17 +680,18 @@ internal class ModuleChecker(
         val exports = claim.exports(scopes, visibleImports.values, library::reject)
         val module = try {
             val surface = claim.surface
-            if (surface != null) {
+            val installed = if (surface != null) {
                 claim.validateInterfaceSymbols()
                 installation.installInterface(name, modules, visibleExports(visibleImports.values) + implicitCoreReferences,
                     scopes.values.flatMapTo(linkedSetOf()) { it.publicNames }, surface, checkpoint, publication = publicIdentity.hex)
-                    .also(claim::validateSourceBindings)
             } else {
                 claim.validateScope(scopes, visibleExports(dependencies.values))
                 installModule(name, modules, scopes.values, checkpoint, decisionReexports(exports, scopes)) { sessions ->
                     replaySteps(sessions, claim.steps)
-                }.also(claim::validateSourceBindings)
+                }
             }
+            claim.validateSourceBindings(installed, dependencies.values)
+            installed
         } catch (failure: IOException) {
             library.reject("invalid scope for '$name' (${failure.message})")
         } catch (failure: CoreKernelException) {
@@ -1307,6 +1310,19 @@ private fun InstallationTransaction.checkDeclaration(
             } else {
                 installCandidate(candidate, quotientDeclaredHere)
                 null
+            }
+            if (decl is FunDecl && decl.isInstance) {
+                if (candidate !is DeclarationCandidate.Program) {
+                    throw LogicDiagnostic(decl.span, "instance '${decl.name}' requires a total function")
+                }
+                val name = candidate.replayName
+                val kernel = queryKernel()
+                val checked = checkNotNull(kernel.environment.lookup(name))
+                checkInstanceType(checked.type, queryCallable(name),
+                    { (kernel.environment.lookupInductive(it) as? LRecordClass)?.parameterCount },
+                    elab::dictionaryOutputs, elab.instanceAttachment(decl)) {
+                    throw LogicDiagnostic(decl.span, "instance '${decl.name}' $it")
+                }
             }
             ModuleReplayStep(file, index, candidate, proofs)
         }

@@ -11,10 +11,11 @@ fun <T> resolveImport(
     exports: Map<String, List<T>>,
     explicitOnly: (T) -> Boolean,
     includeDescendant: (T) -> Boolean,
+    requireMember: Boolean = true,
 ): List<ImportBinding<T>> {
     val all = spec.name == provider || spec.name == "$provider.*"
     val member = if (all) "" else spec.name.removePrefix("$provider.")
-    if (!all && member !in exports) throw LogicDiagnostic(spec.span, "'$member' is not exported by '$provider'")
+    if (requireMember && !all && member !in exports) throw LogicDiagnostic(spec.span, "'$member' is not exported by '$provider'")
     return buildList {
         for ((key, bindings) in exports) {
             if (!all && key != member && !key.startsWith("$member.")) continue

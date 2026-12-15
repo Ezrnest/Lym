@@ -18,18 +18,28 @@ public interface Semigroup<A: Type u> {
 }
 
 public interface Monoid<A: Type u>: Semigroup<A> {
-    context val identity: A
+    val identity: A
     theorem leftUnit(value: A): op(identity, value) == value
     theorem rightUnit(value: A): op(value, identity) == value
 }
 
 public val NatAddition: Monoid<Nat> #transparent =
-    Monoid.mk<Nat>(Semigroup.mk<Nat>(plus, plusAssoc), Nat.Zero, plusZeroLeft, plusZeroRight)
+    Monoid.mk(
+        super = Semigroup.mk(op = plus, associativity = plusAssoc),
+        identity = 0,
+        leftUnit = plusZeroLeft,
+        rightUnit = plusZeroRight
+    )
 
 public val NatMultiplication: Monoid<Nat> #transparent =
-    Monoid.mk<Nat>(Semigroup.mk<Nat>(times, timesAssoc), 1, plusZeroRight, { value: Nat ->
-        eqTrans(times(value, 1), times(1, value), value, timesComm(value, 1), plusZeroRight(value))
-    })
+    Monoid.mk(
+        super = Semigroup.mk(op = times, associativity = timesAssoc),
+        identity = 1,
+        leftUnit = plusZeroRight,
+        rightUnit = { value: Nat ->
+            eqTrans(times(value, 1), times(1, value), value, timesComm(value, 1), plusZeroRight(value))
+        }
+    )
 
 public fun monoidFold<A: Type u>(context ctx: Monoid<A>, xs: List<A>): A #transparent = when (xs) {
     case List.nil => ctx.identity

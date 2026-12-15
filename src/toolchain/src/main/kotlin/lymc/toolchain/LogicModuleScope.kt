@@ -28,7 +28,7 @@ internal data class Export(
     val explicitOnly: Boolean = false,
 ) {
     val name: LName get() = binding.name
-    val includeByPrefix: Boolean get() = binding.member == null || binding.member?.kind == ReceiverMemberKind.NOMINAL_METHOD
+    val includeByPrefix: Boolean get() = binding.member == null || binding.member?.kind == ReceiverMemberKind.NOMINAL_METHOD || binding.member?.derived == true
 
     fun reexportedAs(spelling: String): Export = copy(
         explicitOnly = binding.member == null && reexportRequiresExplicitImport(spelling, name.value, declaringPackage),
@@ -37,9 +37,13 @@ internal data class Export(
 
 internal fun ownExports(name: String, symbols: List<LogicSymbol>): Map<String, List<Export>> {
     val exports = linkedMapOf<String, MutableList<Export>>()
+    val attached = symbols.mapNotNull { function ->
+        function.instance?.let { it.source to function.toNameBinding() }
+    }.groupBy({ it.first }, { it.second })
     for (symbol in symbols) {
         if (symbol.visibility != Visibility.PUBLIC) continue
-        val binding = Export(symbol.toNameBinding(), name)
+        val declaration = symbol.toNameBinding()
+        val binding = Export(attached[symbol.name]?.let { declaration.copy(attached = it) } ?: declaration, name)
         for (spelling in symbol.sourceSpellings) exports.getOrPut(spelling, ::mutableListOf).add(binding)
     }
     return exports
@@ -72,6 +76,44 @@ internal class PackageScopes(name: String, val files: List<ReplayFileScope>) {
     val publicNames = symbols.filter { it.visibility == Visibility.PUBLIC }.mapTo(mutableSetOf()) { it.name }
     val sharedNames: Set<LName> = java.util.Set.copyOf(sharedSymbols.mapTo(implicitCoreReferences.toMutableList()) { it.name })
     val explicitAxioms = files.flatMapTo(mutableSetOf()) { it.explicitAxioms }
+}
+
+/** Both the syntax pass and the declaration pass follow exactly the same public import graph. */
+internal class ExportIndex(
+    private val imports: Map<String, List<Pair<ImportDecl, String>>>,
+    private val own: Map<String, Map<String, List<Export>>>,
+    private val external: (String, SourceSpan?) -> Map<String, List<Export>>,
+    private val syntaxOnly: Boolean = false,
+) {
+    // The syntax pass has no entries for non-operator declarations. Check for missing names in the full pass.
+    fun resolve(spec: ImportDecl, provider: String) =
+        resolveImport(spec, provider, invoke(provider, spec.span), Export::explicitOnly, Export::includeByPrefix,
+            requireMember = !syntaxOnly)
+
+    private val indexed = linkedMapOf<String, Map<String, List<Export>>>()
+    private val visiting = linkedSetOf<String>()
+    operator fun invoke(name: String, span: SourceSpan?): Map<String, List<Export>> {
+        val local = imports[name] ?: return external(name, span)
+        indexed[name]?.let { return it }
+        if (!visiting.add(name)) {
+            throw LogicInputError("$span: cyclic public re-exports: ${(visiting.toList() + name).joinToString(" -> ")}")
+        }
+        val exported = linkedMapOf<String, MutableList<Export>>()
+        for ((spec, provider) in local) {
+            if (!spec.isPublic) continue
+            val resolved = resolve(spec, provider)
+            for ((spelling, _, binding) in resolved) {
+                exported.getOrPut(spelling, ::mutableListOf).add(binding.reexportedAs(spelling))
+            }
+        }
+        for ((spelling, bindings) in own.getValue(name)) {
+            exported.getOrPut(spelling, ::mutableListOf).addAll(bindings)
+        }
+        return exported.mapValues { it.value.distinct() }.also {
+            visiting.remove(name)
+            indexed[name] = it
+        }
+    }
 }
 
 /** Index only source names here. The installer supplies all checked types and definitions. */
@@ -125,31 +167,7 @@ internal class LogicModuleScope(
                 }
             }
         }
-        val indexed = linkedMapOf<String, Map<String, List<Export>>>()
-        val visiting = linkedSetOf<String>()
-        fun index(name: String, span: SourceSpan?): Map<String, List<Export>> {
-            val local = packages[name] ?: return external(name, span)
-            indexed[name]?.let { return it }
-            if (!visiting.add(name)) {
-                throw LogicInputError("$span: cyclic public re-exports: ${(visiting.toList() + name).joinToString(" -> ")}")
-            }
-            val exported = linkedMapOf<String, MutableList<Export>>()
-            for (file in local) for ((spec, provider) in fileImports.getValue(file)) {
-                if (!spec.isPublic) continue
-                val resolved = resolveImport(spec, provider, index(provider, spec.span), Export::explicitOnly, Export::includeByPrefix)
-                for ((spelling, _, binding) in resolved) {
-                    exported.getOrPut(spelling, ::mutableListOf).add(binding.reexportedAs(spelling))
-                }
-            }
-            for ((spelling, bindings) in own.getValue(name)) {
-                exported.getOrPut(spelling, ::mutableListOf).addAll(bindings)
-            }
-            return exported.mapValues { it.value.distinct() }.also {
-                visiting.remove(name)
-                indexed[name] = it
-            }
-        }
-
+        val index = ExportIndex(packages.mapValues { (_, programs) -> programs.flatMap(fileImports::getValue) }, own, external)
         val indexedExports = packages.keys.associateWith { index(it, null) }
         val defaults = if (packages.keys.all { it == "lym.core" }) emptyMap() else buildMap {
             for ((provider, spellings) in listOf("lym.core" to defaultCoreSpellings, "lym.logic" to defaultLogicConnectiveSpellings)) {
@@ -212,7 +230,11 @@ internal class LogicModuleScope(
         scopes = packages.mapValues { (name, programs) ->
             PackageScopes(name, programs.map { file ->
                 val slots = declarationSymbols.getValue(file)
-                val visible = imports.getValue(file).values.asSequence().flatten().mapTo(mutableSetOf()) { it.name }
+                val visible = mutableSetOf<LName>()
+                for (names in imports.getValue(file).values) for (binding in names) {
+                    visible.add(binding.name)
+                    binding.attached.mapTo(visible) { it.name }
+                }
                 val axioms = if (file.isTrusted) file.declarations.indices.filter { file.declarations[it] is AxiomDecl }
                     .mapTo(mutableSetOf()) { slots[it].single().name } else emptySet()
                 ReplayFileScope(checkNotNull(file.sourcePath), slots, visible, axioms)

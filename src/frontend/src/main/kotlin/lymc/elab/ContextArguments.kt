@@ -32,7 +32,7 @@ private fun omittedContextSlots(valueCount: Int, operandCount: Int, contexts: Li
 
 /** Positions in the same telescope as [contextParameterPositions], including the generic prefix. */
 internal fun FunDecl.operatorOperandPositions(): List<Int> {
-    val count = operatorSpec?.fixity?.arity ?: params.size
+    val count = operatorSpec?.fixity?.arity ?: params.count { !it.isContext }
     val omitted = omittedContextSlots(params.size, count, contextParameterPositions())
     return (typeParams.size until typeParams.size + params.size).filterNot { it in omitted }
 }
@@ -72,6 +72,7 @@ internal sealed class ContextEvidence(val term: LymTerm, val shape: SourceShape?
 
     class Instance(
         val prefix: ResolvedApplication, val premises: List<ContextEvidence>, shape: SourceShape?,
+        val index: SirValue.Natural?,
     ) : ContextEvidence(premises.fold(prefix.term()) { head, input -> LymTerm.App(head, input.term) },
         shape, ContextMatch.INSTANCE)
 
@@ -89,11 +90,13 @@ internal sealed class ContextEvidence(val term: LymTerm, val shape: SourceShape?
                 val inputs = premises.map { it.materialize(added, retain) to added() }
                 val depth = added()
                 val head = prefix.callee
-                val static = prefix.arguments.map { it.weaken(depth) }
-                val call = SirValue.Call(head.name, head.levels, static, inputs.map { it.first.sir })
+                val arguments = prefix.arguments.map { it.weaken(depth) }
+                val values = inputs.map { it.first.sir }
+                val call = if (index == null) SirValue.Call(head.name, head.levels, arguments, values)
+                else SirValue.Call(head.name, head.levels, arguments.dropLast(1), listOf(index) + values)
                 // A retained child is now a local in both representations. Later children may have
                 // introduced more binders, so use the position at which each result was obtained.
-                val applied = if (retain == null) term else inputs.fold(static.fold(head as LymTerm, LymTerm::App)) {
+                val applied = if (retain == null) term else inputs.fold(arguments.fold(head as LymTerm, LymTerm::App)) {
                     function, (input, at) -> LymTerm.App(function, input.term.weaken(depth - at))
                 }
                 PureValue(call, applied)

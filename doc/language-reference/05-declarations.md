@@ -149,14 +149,18 @@ fun choose(this: Bool, yes: Nat, no: Nat): Nat = if (this) yes else no
 
 ### 运算符声明
 
-`operator` 为函数指定符号和结合方式。声明后仍可按普通函数名调用。前缀运算符 `prefix` 取一个操作数，中缀运算符 `infix`、`infixl`、`infixr` 取两个。
+`operator` 可以标在顶层函数或[普通接口的方法签名或派生方法](13-formal-declarations.md#运算符的上下文参数)上。声明后仍可按函数名或成员名调用。前缀运算符 `prefix` 取一个操作数，中缀运算符 `infix`、`infixl`、`infixr` 取两个。
 
 | 符号 | 声明要求 | 示例前缀 |
 | --- | --- | --- |
-| 内置符号 | 结合方式须与内置定义匹配，不能指定优先级 | `operator("+", infixl)` |
-| 自定义符号 | 显式指定结合方式和优先级 | `operator("⋆", infixl, 70)` |
+| 内置符号 | 可省略结合方式。显式写出时须与内置定义匹配，不能指定优先级 | `operator("^")`、`operator("+", infixl)` |
+| 自定义符号 | 显式指定结合方式和优先级 | `operator("⋆", infixl, 70)`、`operator("**", infixr, 85)` |
 
-声明 `==` 或顺序比较运算符时，还须[证明布尔结果与命题的等价关系](13-formal-declarations.md#比较运算符的反射证明)。`!=` 由 `==` 取否定得到，不能单独声明。
+自定义符号须满足[复合符号规则](03-lexical-conventions.md#复合符号)。优先级为 0 至 2147483646 的整数。同一文件中的声明不受书写先后限制。对同一拼写、同一操作数数量，所有可见声明必须给出相同的结合方式和优先级。若两个导入给 `⋆` 指定了不同的优先级，即使参数类型不同，解析时也会报告冲突。前缀和中缀可以使用不同的优先级。[声明和冲突测试](../../src/frontend/src/test/kotlin/lymc/frontend/OperatorMetadataTest.kt)
+
+省略结合方式时，按除 `context` 之外的值形参数量选择内置语法。例如 `operator("-") fun neg(x: A): A` 表示前缀取负，`operator("-") fun sub(x: A, y: A): A` 表示中缀减法。
+
+顺序比较可直接声明为[返回 `Prop` 的关系](13-formal-declarations.md#关系运算符与判定)。声明 `==` 或返回 `Bool` 的顺序比较时，须用顶层函数[证明布尔结果与命题的等价关系](13-formal-declarations.md#比较运算符的反射证明)。`!=` 由 `==` 取否定得到，不能单独声明。
 
 例如，Prelude 为自然数加法提供了下列定义。表达式的分组由[运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)决定，选用的函数由[参数类型和可见候选](13-formal-declarations.md#139-operator)决定。
 
@@ -192,14 +196,16 @@ inductive class Tree<A: Type>: Type {
 theorem identity<A: Type>(x: A): x == x by proof { @exact(refl) }
 ```
 
-`theorem` 的结论须为命题，证明须通过内核核验。`axiom` 只能在显式的 `trusted package` 中声明，跨模块使用须显式导入。公理会计入[信任摘要](19-diagnostics-trust-build.md#192-trust-summary)，不提供计算实现。
+`theorem` 的结论须为命题，证明须通过内核核验。没有值形参时，顶层、接口及对象的定理都可以省略形参列表的 `()`。`axiom` 只能在显式的 `trusted package` 中声明，跨模块使用须显式导入。公理会计入[信任摘要](19-diagnostics-trust-build.md#192-trust-summary)，不提供计算实现。
 
 ## 5.5 接口、对象与 context
 
-普通 `interface` 声明方法签名、`context val` 值字段与定理字段，也可声明一个或多个父记录。多个父记录逐个用 `as` 命名，后者可以依赖前者。方法按全函数签名检查，不带默认函数体，不声明前提、后置条件、效果或特殊形参。定理字段声明命题，不带默认证明或 `context` 参数。接口可带类型参数，也可在成员类型或命题中引用前序字段。
+普通 `interface` 可以声明父记录、方法、值和定理。多个父记录逐个用 `as` 命名，后者可以依赖前者。无实现的方法、值和定理构成记录字段，后续字段的类型与命题可以引用前面的字段。`context val` 还为后续字段提供词法候选。方法字段按全函数签名检查，不声明前提、后置条件、效果或特殊形参。定理字段声明命题，不带 `context` 参数。
+
+有实现的 `fun`、`val` 和有证明的 `theorem` 是[派生成员](13-formal-declarations.md#派生成员)。它们使用完整的接口值，在接口定义处检查一次。`instance val` 和 `instance fun` 还可为该接口值提供自动构造规则。
 
 继承的成员可以直接按名字使用。例如，`Monoid` 继承 `Semigroup` 后，接口内可直接写 `op(x, y)`，接口外可写 `m.op(x, y)`。需要整个父记录时，单个未命名的父记录用 `super` 或 `m.super`，具名父记录用角色名。 [继承成员与父记录](13-formal-declarations.md#继承成员与父记录)
 
-命名 `object` 须指定一个具体的接口类型，并为每个成员提供相应的实现或受检证明。记录层级由实际字段的 `Sort` 决定，下限为 `Type`。派生规律可写成以该接口值为参数的普通定理。 [接口与定理字段](13-formal-declarations.md)
+命名 `object` 须指定一个具体的接口类型，为每个记录字段提供相应的实现或受检证明。记录层级由实际字段的 `Sort` 决定，下限为 `Type`。 [接口与定理字段](13-formal-declarations.md)
 
 `context` 参数和词法上下文提供编译期的局部实例选择。`withContext` 可在块内增加候选。成员选择和运算符解析须确定唯一候选。 [上下文参数](13-formal-declarations.md#138-context-参数与-lexical-context)

@@ -4,6 +4,7 @@ import java.util.HexFormat
 import lymc.core.LName
 import lymc.core.LymEnvironment
 import lymc.frontend.CallableSignatureScope
+import lymc.frontend.SourceOperatorMetadata
 import lymc.frontend.SourceOperators
 import lymc.frontend.SourceShape
 import lymc.frontend.afterGroups
@@ -19,12 +20,17 @@ import lymc.sir.NominalMemberKind
 class LogicPendingDeclaration(val dependency: LName, span: SourceSpan) :
     LogicDiagnostic(span, "logical declaration '$dependency' is not installed yet")
 
-enum class ReceiverMemberKind { NOMINAL_METHOD, EXTENSION_FUNCTION, EXTENSION_PROPERTY }
+enum class ReceiverMemberKind {
+    NOMINAL_METHOD, EXTENSION_FUNCTION, EXTENSION_PROPERTY,
+    DERIVED_FUNCTION, DERIVED_PROPERTY, DERIVED_THEOREM,
+}
 
 data class ReceiverMember(
     val arity: Int, val kind: ReceiverMemberKind, val nominalKind: NominalMemberKind = NominalMemberKind.FINAL,
 ) {
-    val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY
+    val derived get() = kind == ReceiverMemberKind.DERIVED_FUNCTION || kind == ReceiverMemberKind.DERIVED_PROPERTY ||
+        kind == ReceiverMemberKind.DERIVED_THEOREM
+    val property get() = kind == ReceiverMemberKind.EXTENSION_PROPERTY || kind == ReceiverMemberKind.DERIVED_PROPERTY
 }
 
 /** Separate the source namespaces even if a token, member and lexical name are spelled alike. */
@@ -33,6 +39,10 @@ sealed interface BindingQuery {
 
     data class Direct(override val spelling: String) : BindingQuery
     data class Operator(override val spelling: String) : BindingQuery
+    data class Decisions(override val spelling: String) : BindingQuery
+    data class Instances(val source: LName, val target: LName) : BindingQuery {
+        override val spelling: String get() = source.value
+    }
     data class Receiver(override val spelling: String, val arity: Int, val property: Boolean) : BindingQuery {
         internal fun candidates(
             names: Map<String, List<LogicNameBinding>>, environment: LymEnvironment,
@@ -56,18 +66,28 @@ internal fun LogicNameBinding.acceptsMemberArity(
 
 /** Source distinctions that cannot be recovered from a checked term's type. */
 sealed interface DeclarationShape {
-    data class Function(val type: SourceShape.Function, val groupCount: Int = 1) : DeclarationShape {
+    data class Function(
+        val type: SourceShape.Function, val groupCount: Int = 1, val instance: BindingQuery.Instances? = null,
+        val decision: LName? = null,
+    ) : DeclarationShape {
         val parameterGroups = if (groupCount == 1) emptyList() else type.groupWidths().take(groupCount)
         val resultGroups = type.afterGroups(groupCount).groupWidths()
     }
     data class Alias(val type: SourceShape) : DeclarationShape
     data class Value(val type: SourceShape) : DeclarationShape
     data object Parent : DeclarationShape
+    data class Decision(val relation: LName) : DeclarationShape
     data class Outputs(val positions: Set<Int>) : DeclarationShape
 }
 
 interface ShapedSymbol {
     val sourceShape: DeclarationShape?
+    val instance: BindingQuery.Instances? get() = (sourceShape as? DeclarationShape.Function)?.instance
+    val memberDecision: LName? get() = when (val shape = sourceShape) {
+        is DeclarationShape.Decision -> shape.relation
+        is DeclarationShape.Function -> shape.decision
+        else -> null
+    }
     val functionShape: SourceShape.Function? get() = (sourceShape as? DeclarationShape.Function)?.type
     val aliasShape: SourceShape? get() = (sourceShape as? DeclarationShape.Alias)?.type
     val valueShape: SourceShape? get() = (sourceShape as? DeclarationShape.Value)?.type
@@ -78,13 +98,16 @@ interface ShapedSymbol {
 data class LogicNameBinding(
     val name: LName,
     val member: ReceiverMember? = null,
-    val receiverLookup: Boolean = member != null,
+    val receiverLookup: Boolean = member != null && !member.derived,
     val operatorName: String? = null,
     val parameterNames: List<String>? = null,
     val checkedFamilyMemberOf: LName? = null,
     override val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
     val effectGroupWorker: Boolean = false,
+    /** Public builders follow their source through imports without bringing their spellings into scope. */
+    val attached: List<LogicNameBinding> = emptyList(),
+    val customOperator: SourceOperatorMetadata? = null,
 ) : ShapedSymbol
 
 data class LogicSymbol(
@@ -100,11 +123,12 @@ data class LogicSymbol(
     override val sourceShape: DeclarationShape? = null,
     val finalRequirementNames: List<String?> = emptyList(),
     val effectGroupWorker: Boolean = false,
+    val customOperator: SourceOperatorMetadata? = null,
 ) : ShapedSymbol {
     fun toNameBinding() = LogicNameBinding(name, member, operatorName = operatorName,
         parameterNames = parameterNames, checkedFamilyMemberOf = checkedFamilyMemberOf,
         sourceShape = sourceShape, finalRequirementNames = finalRequirementNames,
-        effectGroupWorker = effectGroupWorker)
+        effectGroupWorker = effectGroupWorker, customOperator = customOperator)
 
     val sourceSpelling: String get() = when (member?.kind) {
         ReceiverMemberKind.EXTENSION_FUNCTION, ReceiverMemberKind.EXTENSION_PROPERTY -> spelling.substringBefore("\$overload")
@@ -216,10 +240,22 @@ fun logicSymbolsByDeclaration(
     val owners = programs.groupBy { it.packageName }.mapValues { (pkg, files) ->
         LogicDeclarationNames(pkg, files.mapNotNull { it.sourcePath })
     }
+    val records by lazy(LazyThreadSafetyMode.NONE) {
+        programs.groupBy { it.packageName }.mapValues { (pkg, files) ->
+            files.flatMap { it.declarations }.filterIsInstance<FormalInterfaceDecl>()
+                .filter { it.visibility == Visibility.PUBLIC && !it.reference }
+                .mapTo(hashSetOf()) { LName(if (pkg.isNullOrEmpty()) it.name else "$pkg.${it.name}") }
+        }
+    }
     return programs.associateWith { program ->
         val names = owners.getValue(program.packageName)
         program.declarations.map { declaration ->
             declarationSymbols(program, declaration, scope, names) { root, symbol ->
+                symbol.instance?.let { attachment ->
+                    if (attachment.source !in records.getValue(program.packageName)) {
+                        throw LogicDiagnostic(root.span, "instance source must be a public record defined in this package")
+                    }
+                }
                 // Compare the signature seen by a direct call, including an explicit receiver as slot zero.
                 val direct = when {
                     root !is FunDecl -> null
@@ -245,8 +281,23 @@ fun logicSymbolsByDeclaration(
     }
 }
 
+private fun FunDecl.customOperator(): SourceOperatorMetadata? =
+    operatorSpec?.let(SourceOperators::syntaxMetadataForSpec)?.takeUnless { it.isBuiltin }
+
+private fun FunDecl.operatorName(): String? {
+    if (FunModifier.OPERATOR !in modifiers) return null
+    val arity = operatorOperandPositions().size
+    return SourceOperators.forDeclaration(name, arity, span, operatorSpec)?.canonicalName
+        ?: throw LogicDiagnostic(operatorSpec?.span ?: span, SourceOperators.unsupportedDeclarationMessage(arity, operatorSpec))
+}
+
 private fun FunDecl.declarationShape(scope: CallableSignatureScope, program: Program) =
-    DeclarationShape.Function(scope.functionShape(program, this), parameterGroupSizes.size.coerceAtLeast(1))
+    DeclarationShape.Function(scope.functionShape(program, this), parameterGroupSizes.size.coerceAtLeast(1),
+        if (isInstance) instanceAttachment(program, scope) else null,
+        if (params.firstOrNull()?.isInterfaceReceiver == true) decisionFor?.relationName() else null)
+
+internal fun DecisionAnnotation.relationName(): LName =
+    LName((proposition as? Expr.Name)?.value ?: throw LogicDiagnostic(span, "expected a relation member"))
 
 fun logicSymbols(
     program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
@@ -303,15 +354,16 @@ private fun logicSymbols(
             is ClassDecl -> decl.typeParams.size
             else -> 0
         }
-        val member = (decl as? FunDecl)?.takeIf { it.extensionMemberName != null }?.let {
-            val kind = if (it.isExtensionProperty) ReceiverMemberKind.EXTENSION_PROPERTY else ReceiverMemberKind.EXTENSION_FUNCTION
-            ReceiverMember(it.params.size - 1, kind)
-        }
-        val operator = (decl as? FunDecl)?.takeIf { FunModifier.OPERATOR in it.modifiers }?.let {
-            val arity = it.operatorOperandPositions().size
-            SourceOperators.forDeclaration(it.name, arity, it.span, it.operatorSpec)
-                ?: throw LogicDiagnostic(it.operatorSpec?.span ?: it.span,
-                    SourceOperators.unsupportedDeclarationMessage(arity, it.operatorSpec))
+        val member = when {
+            decl is ProofDecl && decl.params.firstOrNull()?.isInterfaceReceiver == true ->
+                ReceiverMember(decl.params.size - 1, ReceiverMemberKind.DERIVED_THEOREM)
+            decl is FunDecl && decl.params.any { it.isInterfaceReceiver } ->
+                ReceiverMember(decl.params.size - 1, if (decl.isExtensionProperty) ReceiverMemberKind.DERIVED_PROPERTY
+                    else ReceiverMemberKind.DERIVED_FUNCTION)
+            decl is FunDecl && decl.extensionMemberName != null ->
+                ReceiverMember(decl.params.size - 1, if (decl.isExtensionProperty) ReceiverMemberKind.EXTENSION_PROPERTY
+                    else ReceiverMemberKind.EXTENSION_FUNCTION)
+            else -> null
         }
         val parameters = when (decl) {
             is ProofDecl -> decl.typeParams.map { it.name } + decl.params.map { it.name }
@@ -328,7 +380,7 @@ private fun logicSymbols(
             else -> null
         }
         add(LogicSymbol(spelling, name, visibility, implicits,
-            decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, operator?.canonicalName,
+            decl is InductiveClassDecl && decl.constructors.singleOrNull()?.isPrimary == true, member, (decl as? FunDecl)?.operatorName(),
             parameters, sourceShape = when (decl) {
                 is FunDecl -> decl.declarationShape(scope, program)
                 is FormalInterfaceDecl -> decl.outputPositions().takeIf { it.isNotEmpty() }?.let(DeclarationShape::Outputs)
@@ -337,7 +389,8 @@ private fun logicSymbols(
                 else -> null
             },
             finalRequirementNames = (decl as? FunDecl)?.finalRequirementNames.orEmpty(),
-            effectGroupWorker = decl is FunDecl && decl.usesEffectGroupWorker))
+            effectGroupWorker = decl is FunDecl && decl.usesEffectGroupWorker,
+            customOperator = (decl as? FunDecl)?.customOperator()))
         if (decl is QuotientDecl) {
             for (operation in quotientMembers) {
                 add(LogicSymbol("$spelling.$operation", name.child(operation), Visibility.PRIVATE))
@@ -345,18 +398,23 @@ private fun logicSymbols(
         }
         if (decl is FormalInterfaceDecl && !decl.reference) {
             val parameters = decl.typeParams.size
-            val fields = decl.recordMembers().mapNotNull { member ->
-                when (member) {
+            val fields = decl.recordMembers().mapIndexedNotNull { index, member ->
+                val (field, fieldVisibility) = when (member) {
                     is FormalFunMember -> member.declaration.name to member.declaration.visibility
                     is FormalProofMember -> member.name to member.visibility
-                    is FormalContextValMember -> member.name to member.visibility
-                    is UnsupportedFormalMember -> null
+                    is FormalValMember -> member.name to member.visibility
+                    is UnsupportedFormalMember -> return@mapIndexedNotNull null
                 }
-            }
-            for ((index, entry) in fields.withIndex()) {
-                val (field, fieldVisibility) = entry
                 add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
-                    checkedFamilyMemberOf = name, sourceShape = if (index < decl.parents.size) DeclarationShape.Parent else null))
+                    operatorName = (member as? FormalFunMember)?.declaration?.operatorName(),
+                    customOperator = (member as? FormalFunMember)?.declaration?.customOperator(),
+                    checkedFamilyMemberOf = name, sourceShape = when {
+                        index < decl.parents.size -> DeclarationShape.Parent
+                        member is FormalFunMember && member.declaration.decisionFor != null ->
+                            DeclarationShape.Decision(member.declaration.decisionFor.relationName())
+                        else -> null
+                    }))
+                field to fieldVisibility
             }
             add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,
                 parameterNames = decl.typeParams.map { it.name } + fields.map { it.first },
