@@ -120,6 +120,8 @@ public final class Costs {
         });
         require((int) folded == n + 7 && seen[0] == n && reads == n && writes == 0, "fold result or cost");
         require(arrays == 0 && bulkCopies == 0 && wrappers == 0 && listCells == 0, "fold copied the source");
+        require(bigIntegerCalls <= 4 * n, "unexpected unbounded arithmetic in foldTotal");
+        System.out.printf("array-list n=%d foldTotal reads=%d BigInteger calls=%d%n", n, reads, bigIntegerCalls);
     }
 
     private static void search(int n, int stop) {

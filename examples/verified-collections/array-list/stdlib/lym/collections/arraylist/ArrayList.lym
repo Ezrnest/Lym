@@ -1658,53 +1658,49 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             @exact(model.reconstructed)
         }
         var acc: S = initial
-        var i: Nat = Nat.Zero
-        var remaining: Nat = count.toNat
-        check { plus(remaining,i) == count.toNat } by proof { @exact(plusZeroRight(count.toNat)) }
-        while (true)
-            #invariant { plus(remaining,i) == count.toNat }
+        var i: Size = 0
+        check { natLe(i.toNat,count.toNat) } by proof { @exact(leZero(count.toNat)) }
+        while (i < count)
+            #invariant { natLe(i.toNat,count.toNat) }
             #invariant { this.length == count }
             #invariant { before == observedPrefix(at,count.toNat) }
             #invariant { this.contents == before }
             #invariant { this.at == at }
-            #invariant { acc == visits<A,S>(at,initial,step,i) }
-            #decreases { remaining } {
-            ghost val prior = remaining
-            when (remaining) {
-                case Zero => {
-                    val end = check { plus(Nat.Zero,i) == count.toNat } by proof { @assumption() }
-                    ghost val last = acc
-                    val done = check { last == visits<A,S>(at,initial,step,i) } by proof { @assumption() }
-                    check { last == visits<A,S>(at,initial,step,count.toNat) } by proof {
-                        @rewriteBack(end)
-                        @exact(done)
-                    }
-                    check { last == foldValues(before,initial,step) } by proof {
-                        @rewrite(agree)
-                        @rewriteBack(visitFold(at,initial,step,count.toNat))
-                        @rewriteBack(end)
-                        @exact(done)
-                    }
-                    break
-                }
-                case Succ(k) => {
-                    val same = check { plus(Nat.Succ(k),i) == count.toNat } by proof { @assumption() }
-                    val live = check { Lt<i,count.toNat> } by proof { @exact(pendingIndex(count.toNat,i,k,same)) }
-                    val item = this.get(Size(i))
-                    val seen = check { at(Size(i)) == Option.some<A>(item) } by proof { @assumption() }
-                    ghost val prev = acc
-                    val stored = check { prev == visits<A,S>(at,initial,step,i) } by proof { @assumption() }
-                    acc = step(acc,item)
-                    check { step(prev,item) == visits<A,S>(at,initial,step,Nat.Succ(i)) } by proof {
-                        @exact(nextVisit<A,S>(at,initial,step,i,item,prev,seen,stored))
-                    }
-                    check { plus(k,Nat.Succ(i)) == count.toNat } by proof { @exact(advanceIndex(count.toNat,i,k,same)) }
-                    i = Nat.Succ(i)
-                    remaining = k
-                    check { Lt<remaining,prior> } by proof { @exact(ltSucc(k)) }
-                    continue
-                }
+            #invariant { acc == visits<A,S>(at,initial,step,i.toNat) }
+            #exits { i.toNat == count.toNat } by proof {
+                @have(bound, natLe(i.toNat,count.toNat)) { @assumption() }
+                @have(stopped, sizeLess(i,count) == false) { @assumption() }
+                @exact(positionAtEnd(i,count,bound,stopped))
             }
+            #decreases { minus(count.toNat,i.toNat) } {
+            val test = check { sizeLess(i,count) == true } by proof { @assumption() }
+            val item = this.get(i)
+            val seen = check { at(i) == Option.some<A>(item) } by proof { @assumption() }
+            ghost val prev = acc
+            val stored = check { prev == visits<A,S>(at,initial,step,i.toNat) } by proof { @assumption() }
+            acc = step(acc,item)
+            check { step(prev,item) == visits<A,S>(at,initial,step,(i + 1).toNat) } by proof {
+                @exact(nextVisitAt<A,S>(at,initial,step,i,item,prev,seen,stored))
+            }
+            check { natLe((i + 1).toNat,count.toNat) } by proof {
+                @rewrite(nextPosition(i))
+                @exact(natLeBoolTrue(Nat.Succ(i.toNat),count.toNat,test))
+            }
+            check { Lt<minus(count.toNat,(i + 1).toNat),minus(count.toNat,i.toNat)> } by proof {
+                @exact(lessRemaining(i,count,test))
+            }
+            i = i + 1
+        }
+        val end = check { i.toNat == count.toNat } by proof { @assumption() }
+        val last = check { acc == visits<A,S>(at,initial,step,i.toNat) } by proof { @assumption() }
+        val done = check { acc == visits<A,S>(at,initial,step,count.toNat) } by proof {
+            @rewriteBack(end)
+            @exact(last)
+        }
+        check { acc == foldValues(before,initial,step) } by proof {
+            @rewrite(agree)
+            @rewriteBack(visitFold(at,initial,step,count.toNat))
+            @exact(done)
         }
         return acc
     }
