@@ -35,6 +35,7 @@ mutual {
         }
     }
 
+    // Both cursors have the same type. Only the third argument decreases.
     private fun right(m: Meter, previous: Cursor, current: Cursor): Bool #terminating #nothrow
         #decreases (current, Earlier, access(current)) {
         m.right = Succ(m.right)

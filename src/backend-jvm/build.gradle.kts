@@ -40,9 +40,11 @@ tasks.register<Test>(integrationTest.name) {
         include("**/*.lym", "**/*.lymx")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(rootProject.fileTree("tests/installed-toolchain") {
-        include("recursion/stride/Countdown.lymx", "recursion/client/Countdown.lymx", "indexed/**/*.lymx",
-            "worker-evidence/*/nested/*.lym", "formalization/provider/companions/Induct.lymx")
+        include("formalization/**/*.lymx", "indexed/**/*.lymx", "recursion/**/*.lymx")
+        include("worker-evidence/*/nested/*.lym")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootProject.file("tests/fixtures/language/checked-well-founded-recursion.lym"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     shouldRunAfter(tasks.test)
 }
 

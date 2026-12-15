@@ -24,8 +24,9 @@ tasks.test {
         include("**/*.lym", "**/*.lymx")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(rootProject.fileTree("tests") {
-        include("installed-toolchain/**/*.lymx", "installed-toolchain/worker-evidence/**/*.lym", "fixtures/language/packages/**/*.lymx")
-        include("fixtures/program-contracts/surface/MeasuredPeerReturns.lym")
+        include("installed-toolchain/**/*.lymx", "installed-toolchain/**/*.lym")
+        include("fixtures/language/packages/**/*.lymx", "fixtures/language/checked-well-founded-recursion.lym")
+        include("fixtures/program-contracts/surface/MeasuredPeerReturns.lym", "fixtures/program-contracts/surface/SumMapped*.lym")
         exclude("installed-toolchain/polynomial/**", "installed-toolchain/structures/**")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
 }
