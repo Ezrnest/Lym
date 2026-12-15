@@ -5,6 +5,7 @@ import lymc.core.CoreKernelException
 import lymc.core.CorePositivityException
 import lymc.core.LName
 import lymc.installation.CheckedModule
+import lymc.installation.EvidenceDeclaration
 import lymc.installation.VerifiedTheoremEvidence
 import lymc.installation.VerifiedWorkerEvidence
 
@@ -67,11 +68,18 @@ internal class WorkerVerification(
 }
 
 private fun ProofAttachment.verify(owner: CheckedModule, expectedPublication: String): VerifiedTheoremEvidence {
-    if (publication.hex != expectedPublication || rules != owner.kernelRules.sorted()) {
+    if (publication.hex != expectedPublication) throw LogicInputError("wrong publication for '$target'")
+    return owner.checkCertificate(target, rules, evidence)
+}
+
+private fun CheckedModule.checkCertificate(
+    target: LName, rules: List<String>, evidence: List<EvidenceDeclaration>,
+): VerifiedTheoremEvidence {
+    if (rules != kernelRules.sorted()) {
         throw LogicInputError("wrong publication or kernel rules for '$target'")
     }
     return try {
-        owner.verifyTheoremEvidence(target, evidence)
+        verifyTheoremEvidence(target, evidence)
     } catch (failure: CorePositivityException) {
         throw LogicInputError("invalid proof inductive for '$target': ${failure.message}")
     }
@@ -90,37 +98,54 @@ internal fun ProofAttachment.checkForExport(checked: CheckedCompilation, expecte
     }
 }
 
+/** Establish the authority for each proof from the customer's installed modules.
+ * Recheck the proof before deriving its smaller interface so malformed certificates
+ * still report the failing step. Commit only after exact comparison of every record. */
+private fun CheckedCompilation.verifySupplements(
+    root: ProofAttachment, records: List<PublishedLogicLibrary>, inputs: List<ProofInput>,
+): Map<LName, VerifiedTheoremEvidence> = buildMap {
+    val archives = records.associate { it.publication to it.contents }
+    val index = AuditInterfaces(archives)
+    val whole = mutableMapOf<CheckedModule, Map<ArtifactIdentity, ByteArray>>()
+    for (input in inputs) {
+        val record = ProofAttachment.readRecord(input)
+        val name = record.target
+        val identity = record.publication
+        if (name == root.target || name in this) throw LogicInputError("duplicate proof for '$name'")
+        if (identity !in root.interfaces) throw LogicInputError("mismatched publication ${identity.hex} for '$name'")
+        val owner = proofOwnerOrNull(name) ?: throw LogicInputError("unrelated proof for '$name'")
+        if (libraryPublicationOf(owner) != identity.hex) {
+            throw LogicInputError("mismatched publication ${identity.hex} for '$name'")
+        }
+        val surface = archives.getValue(identity).modules[owner.name]?.surface
+            ?: throw LogicInputError("missing interface for '$name'")
+        val verified = owner.checkCertificate(name, record.rules, record.evidence)
+        val selected = owner.proofInterface(surface, name, record.evidence)
+        val expected = if (selected == null) whole.getOrPut(owner) {
+            index.select(identity, owner.name, root.interfaces)
+        } else index.select(identity, owner.name, root.interfaces, selected)
+        record.bind(expected)
+        put(name, verified)
+    }
+}
+
 /** Additional proofs may discharge assumptions but never supply or replace the customer's logical environment. */
 internal fun verifyProof(
     target: String, input: ProofInput, additions: List<ProofInput>, complete: Boolean,
     timings: CompilationTimings?, workerInputs: List<ProofInput> = emptyList(),
     includeDeclarations: Boolean = false,
 ): ProofAuditReport {
-    val attachments = linkedMapOf<LName, ProofAttachment>()
     val (root, workers) = timings.measurePhase("proof-read") {
         val main = ProofAttachment.read(input)
         if (main.target.value != target) throw LogicInputError("proof is for '${main.target}', expected '$target'")
-        attachments[main.target] = main
         main to WorkerAttachment.readAll(workerInputs)
     }
     val records = timings.measurePhase("proof-interfaces") {
         root.interfaces.auditLibraries(input.file)
     }
     val checked = CompilationSession.forProofAudit(records, timings).use { it.checkLibraryFor(target) }
-    if (additions.isNotEmpty()) timings.measurePhase("proof-supplements") {
-        val index = AuditInterfaces(records.associate { it.publication to it.contents })
-        val projections = mutableMapOf<CheckedModule, Map<ArtifactIdentity, ByteArray>>()
-        for (extra in additions) {
-            val proof = ProofAttachment.read(extra) { name, identity ->
-                if (identity !in root.interfaces) throw LogicInputError("mismatched publication ${identity.hex} for '$name'")
-                val owner = checked.proofOwner(name)
-                if (checked.libraryPublicationOf(owner) != identity.hex) {
-                    throw LogicInputError("mismatched publication ${identity.hex} for '$name'")
-                }
-                projections.getOrPut(owner) { index.select(identity, owner.name, root.interfaces) }
-            }
-            if (attachments.put(proof.target, proof) != null) throw LogicInputError("duplicate proof for '${proof.target}'")
-        }
+    val supplements = if (additions.isEmpty()) emptyMap() else timings.measurePhase("proof-supplements") {
+        checked.verifySupplements(root, records, additions)
     }
     return timings.measurePhase("proof-evidence") {
         val selected = checked.selectExport(target)
@@ -146,12 +171,12 @@ internal fun verifyProof(
                 ?: throw LogicInputError("missing publication for '$name'")
             val program = linked[name]
             val result = if (program == null) {
-                val proof = attachments[name]
+                val proof = if (name == root.target) root.verify(owner, publication) else supplements[name]
                 if (proof == null) {
                     pending[name] = publication
                     continue
                 }
-                proof.verify(owner, publication)
+                proof
             } else {
                 val worker = workers[program]
                 if (worker == null) {
@@ -189,7 +214,7 @@ internal fun verifyProof(
         }
         // Check every supplied dependency even if a different attachment covered it.
         // A local proof is never an assumption in the proof of another local theorem.
-        for (name in attachments.keys) {
+        for (name in supplements.keys) {
             if (name !in required || name in linked) throw LogicInputError("unrelated proof for '$name'")
         }
         for (name in workers.keys) {

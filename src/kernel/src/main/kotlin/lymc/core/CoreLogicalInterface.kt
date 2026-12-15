@@ -22,6 +22,21 @@ data class CoreInterfaceRegeneration(val name: LName, val provides: Set<LName>, 
 
 class CoreInterfaceProjection internal constructor(val entries: List<CoreInterfaceEntry>, val externalReferences: Set<LName>)
 
+/** Direct requirements of a published entry, without inspecting any unpublished body. */
+fun LymEnvironment.interfaceReferences(entry: CoreInterfaceEntry): Set<LName> = when (entry) {
+    is CoreInterfaceEntry.Signature -> termDependencies(entry.type, null) + entry.axioms
+    is CoreInterfaceEntry.Definition -> termDependencies(entry.declaration.type, entry.declaration.value)
+    is CoreInterfaceEntry.Inductives -> buildSet {
+        for (member in entry.block.inductives) {
+            addAll(termDependencies(member.type, null))
+            for (constructor in member.constructors) addAll(termDependencies(constructor.type, null))
+            val family = checkNotNull(lookupInductive(member.name))
+            family.nestedRecursor?.let { addAll(it.traversalRecursors) }
+        }
+    }
+    is CoreInterfaceEntry.Regenerate -> error("regenerated declarations require their layout dependencies")
+}
+
 /** Checked executable equations bound to the opaque declarations they implement. */
 class CheckedCoreImplementation internal constructor(
     internal val delta: CheckedEnvironmentDelta, internal val signatures: Map<LName, LDeclaration>,
@@ -86,11 +101,8 @@ private fun LymKernel.projectCore(
         family.generatedMembers().forEach { owner[it] = first }
         if (family.name == first) {
             val block = UncheckedInductiveBlock(group.map { member -> projected.inductives.getValue(member).interfaceRecipe() })
-            val references = block.inductives.flatMapTo(mutableSetOf()) { member ->
-                termDependencies(member.type, null) + member.constructors.flatMap { termDependencies(it.type, null) }
-            }
-            family.nestedRecursor?.let { references.addAll(it.traversalRecursors) }
-            items[first] = Item(CoreInterfaceEntry.Inductives(block), references)
+            val entry = CoreInterfaceEntry.Inductives(block)
+            items[first] = Item(entry, environment.interfaceReferences(entry))
         }
     }
     for ((name, declaration) in projected.declarations) {
@@ -105,7 +117,7 @@ private fun LymKernel.projectCore(
             else -> throw CoreKernelException("unsupported Core interface declaration '$name'")
         }
         owner[name] = name
-        items[name] = Item(entry, termDependencies(declaration.type, declaration.value) + declaration.proofDependencies)
+        items[name] = Item(entry, environment.interfaceReferences(entry))
     }
 
     val incoming = mutableMapOf<LName, Int>()

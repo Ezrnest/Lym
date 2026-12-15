@@ -219,6 +219,21 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 与 `importedFamily` 合跑 `--profile --jobs 2` 共 29.80 秒。客户附件 9,962 字节，完整复核用时 1.71 秒。另在[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)中给 `basis.flip` 增加名为 `customer.inactive` 的附件私有引理，四个模块的引用清单保持不变。
 
+### 按声明裁剪目标模块
+
+在上一轮的[客户](../../../tests/installed-toolchain/proof-materials/customer/Result.lymx)之外，给[提供方](../../../tests/installed-toolchain/proof-materials/second/Shift.lymx)也加入一条同模块的 `inactive`。安装版 `--case materials` 仍核对三个发布身份。下表的字节数仅计对应发布的逻辑接口。
+
+| 附件目标 | 所含 `first`、`second`、`extra` 的材料 | 字节 |
+| --- | --- | ---: |
+| 原始发布 | 三个完整模块 | 3,293 |
+| `customer.commute` | `first` 和 `second` 均完整，含 `second.inactive` | 2,554 |
+| `second.shifted` | `first` 完整，`second` 只保留 `shifted` | 2,348 |
+| `first.invert` | 只有 `first` | 1,626 |
+
+客户的自身接口为 1,712 字节，含 `customer.commute`，已移除 `customer.inactive`。全部补齐后，五条随附核心声明中有四条被引用。另在测试中用 `second.inactive` 作为 `basis.flip` 私有引理的名字，确认未误计入引用。将补证换为同一发布、同一组模块的 2,554 字节接口，重新计算摘要后仍被拒绝。
+
+与 `shapes`、`polynomial` 合跑 `--profile --jobs 3` 共 55.26 秒。三份补证乱序交付，客户完整复核用时 2.02 秒。嵌套归纳和多项式客户分别补齐所用证明，复核用时 1.99 和 1.76 秒。
+
 ### 导入归纳族中的未选构造器
 
 `--case importedFamily` 的[提供方](../../../tests/installed-toolchain/proof-materials/laws/Ticket.lymx)为 `Ticket` 定义两种构造器。`standard` 没有参数，`custom` 的参数类型通过 `Message` 使用了 `laws.exchange`。[客户](../../../tests/installed-toolchain/proof-materials/gate/Check.lym)只导入 `Ticket`，只构造 `standard`。

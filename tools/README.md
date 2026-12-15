@@ -62,7 +62,7 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 "$maintenance" verify-proof customer.preservedSize client.lymproof "$client_sha" --with-proof tree.lymproof "$tree_sha" --complete
 ```
 
-给 `verify-proof` 加上 `--materials`，每行 `interface` 分别给出原逻辑发布身份、随附接口的 SHA-256 和字节数、模块及包名。接口按根目标所在模块的导入关系选取。补交定理可以只带其中一部分。检查器从已固定的材料重建这条定理所需的完整模块集合，并比对原发布和接口内容。指定 `--timings` 时，`proof-supplements` 单列读取和比对补证的时间。
+给 `verify-proof` 加上 `--materials`，每行 `interface` 分别给出原逻辑发布身份、随附接口的 SHA-256 和字节数、模块及包名。接口按根目标所在模块的导入关系选取。补交定理可以只带其中一部分。对不含效果入口和对象布局的目标模块，检查器还会[按声明选取](../doc/roadmap/v0.1.1/proof-audit.md#定义方的接口选择)。导入的提供方模块完整保留。接收方在已固定的环境中核验补证并逐字节比对所需接口。选取规则变化后，较大的旧补证需重新导出并更新摘要。指定 `--timings` 时，`proof-supplements` 单列读取、核验和比对补证的时间。
 
 `verified` 仅列已核验的公开定理。私有引理和定义在独立作用域内检查，它们引用的公理仍会计入报告。`opaque` 仅列目标证明依赖且尚缺证据的外部定理，`opaqueDefinitions` 列出只取得类型的定义。`packageAxioms` 汇总包的信任依赖，`axioms` 记录已核验部分实际涉及的公理，`reportedAxioms` 单列来自签发声明的公理。`--complete` 仍允许显式公理，需另查公理清单。`kernelRules` 给出检查器的规则集。
 

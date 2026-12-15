@@ -1029,6 +1029,10 @@ class CheckedModule private constructor(
             dependencies, implementation, this, links.modules + replay)
     }
 
+    /** Reconstruct the declaration selection from an original interface in the defining scope. */
+    fun proofInterface(surface: PublishedModuleInterface, target: LName, evidence: List<EvidenceDeclaration>): ProofInterface? =
+        checked.environment.selectProofInterface(surface, target, evidence)
+
     /** Export only the local proofs and private equations needed beyond the pinned interface. */
     fun exportTheoremEvidence(target: LName, surface: PublishedModuleInterface): List<EvidenceDeclaration> {
         if (target !in certificates || checked.environment.lookup(target)?.kind != LDeclarationKind.CHECKED_THEOREM) {

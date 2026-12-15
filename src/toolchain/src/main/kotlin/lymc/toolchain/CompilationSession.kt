@@ -115,9 +115,9 @@ class CheckedCompilation internal constructor(
     internal fun libraryPublicationOf(module: CheckedModule): String? = libraries[module]?.publication?.hex
     private fun libraryOwner(name: LName) = libraries.keys.singleOrNull { name in it.exports }
     internal fun libraryPublicationOf(symbol: LName): String? = libraryOwner(symbol)?.let(::libraryPublicationOf)
+    internal fun proofOwnerOrNull(name: LName): CheckedModule? = libraries.keys.singleOrNull { it.ownsPublishedTheorem(name) }
     internal fun proofOwner(name: LName): CheckedModule =
-        libraries.keys.singleOrNull { it.ownsPublishedTheorem(name) }
-            ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
+        proofOwnerOrNull(name) ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
     internal fun workerPublication(name: LName): Pair<CheckedModule, String> = libraries.workerPublication(name)
 
     internal fun proofDeclarations(references: Map<CheckedModule, Set<LName>>): List<ProofDeclarations> =
@@ -507,7 +507,7 @@ class CompilationSession internal constructor(
         // A local helper or hidden layout may be available only in the issuer's source environment.
         // Commit the output only if the serialized selection is sufficient on the public interface.
         timings.measurePhase("worker-preflight") {
-            val records = published.interfaces.auditLibraries(destination)
+            val records = published.select().auditLibraries(destination)
             val imported = capture.checkPublishedInputs(records, selected.name)
             WorkerVerification(imported::workerPublication, records) { name ->
                 if (name == selected.name) WorkerAttachment.decode(bytes, destination)

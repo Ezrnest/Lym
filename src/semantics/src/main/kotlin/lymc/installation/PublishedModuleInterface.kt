@@ -53,28 +53,34 @@ internal fun CoreInterfaceEntry.providedName(): LName = when (this) {
     is CoreInterfaceEntry.Regenerate -> name
 }
 
+private suspend fun SequenceScope<LName>.callRequirements(requirements: List<CallRequirement>) {
+    for (runtime in requirements.mapNotNull { it.runtime }) {
+        yield(LName(runtime.decision))
+        for (argument in runtime.decisionStaticArguments) yieldAll(termDependencies(argument, null))
+        for (argument in runtime.decisionArguments) when (argument) {
+            is RuntimeDecisionArgument.Parameter -> yieldAll(argument.projections)
+            is RuntimeDecisionArgument.Observation -> yieldAll(argument.projections)
+            is RuntimeDecisionArgument.Literal -> yieldAll(termDependencies(argument.term, null))
+        }
+        yield(LName(runtime.failure.owner))
+        for (argument in runtime.failure.arguments) when (argument) {
+            is RuntimeRequirementArgument.Parameter -> Unit
+            is RuntimeRequirementArgument.Literal -> yieldAll(termDependencies(argument.term, null))
+            is RuntimeRequirementArgument.SourceText -> yieldAll(termDependencies(preludeText(argument.value), null))
+        }
+    }
+}
+
+internal fun CallableSignature.interfaceReferences(): Sequence<LName> = sequence {
+    callRequirements(requirements)
+    for (path in observedFields) yield(path.field.owner)
+}
+
 /** References from retained clauses and equations, collected as part of projecting the checked surface. */
 class ModuleInterfaceProjection internal constructor(
     val surface: PublishedModuleInterface, private val externalCoreReferences: Set<LName>,
 ) {
     fun references(): Sequence<LName> = sequence {
-        suspend fun SequenceScope<LName>.callRequirements(requirements: List<CallRequirement>) {
-            for (runtime in requirements.mapNotNull { it.runtime }) {
-                yield(LName(runtime.decision))
-                for (argument in runtime.decisionStaticArguments) yieldAll(termDependencies(argument, null))
-                for (argument in runtime.decisionArguments) when (argument) {
-                    is RuntimeDecisionArgument.Parameter -> yieldAll(argument.projections)
-                    is RuntimeDecisionArgument.Observation -> yieldAll(argument.projections)
-                    is RuntimeDecisionArgument.Literal -> yieldAll(termDependencies(argument.term, null))
-                }
-                yield(LName(runtime.failure.owner))
-                for (argument in runtime.failure.arguments) when (argument) {
-                    is RuntimeRequirementArgument.Parameter -> Unit
-                    is RuntimeRequirementArgument.Literal -> yieldAll(termDependencies(argument.term, null))
-                    is RuntimeRequirementArgument.SourceText -> yieldAll(termDependencies(preludeText(argument.value), null))
-                }
-            }
-        }
         yieldAll(externalCoreReferences)
         for (members in surface.ruleGroups.values) yieldAll(members)
         yieldAll(surface.pureNominalOwners.values)
@@ -84,10 +90,7 @@ class ModuleInterfaceProjection internal constructor(
             yield(accessor.projection)
         }
         for (clazz in surface.nominalClasses) clazz.opaqueConstructor?.let { yield(it) }
-        for (signature in surface.signatures.values) {
-            callRequirements(signature.requirements)
-            for (path in signature.observedFields) yield(path.field.owner)
-        }
+        for (signature in surface.signatures.values) yieldAll(signature.interfaceReferences())
         for (effect in surface.effects) {
             val contract = effect.contract
             yieldAll(termDependencies(effect.type, null))

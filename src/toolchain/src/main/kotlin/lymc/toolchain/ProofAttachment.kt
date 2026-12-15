@@ -82,18 +82,17 @@ internal data class ProofAttachment(
             val surface = published.contents.modules[selected.owner.name]?.surface
                 ?: throw LogicInputError("export the proof from the defining module of '${selected.name}'")
             val evidence = selected.owner.exportTheoremEvidence(selected.name, surface)
-            return ProofAttachment(selected.name, published.publication, published.interfaces, selected.owner.kernelRules.sorted(), evidence)
+            val selection = selected.owner.proofInterface(surface, selected.name, evidence)
+            return ProofAttachment(selected.name, published.publication, published.select(selection), selected.owner.kernelRules.sorted(), evidence)
         }
 
-        fun read(
-            input: ProofInput,
-            pinnedFor: ((LName, ArtifactIdentity) -> Map<ArtifactIdentity, ByteArray>)? = null,
-        ): ProofAttachment = decode(input.readBytes("proof"), input.file, pinnedFor)
+        fun read(input: ProofInput): ProofAttachment = readRecord(input).bind()
 
-        fun decode(
-            bytes: ByteArray, origin: Path,
-            pinnedFor: ((LName, ArtifactIdentity) -> Map<ArtifactIdentity, ByteArray>)? = null,
-        ): ProofAttachment {
+        fun readRecord(input: ProofInput): ProofRecord = decodeRecord(input.readBytes("proof"), input.file)
+
+        fun decode(bytes: ByteArray, origin: Path): ProofAttachment = decodeRecord(bytes, origin).bind()
+
+        private fun decodeRecord(bytes: ByteArray, origin: Path): ProofRecord {
             try {
                 val stream = DataInputStream(bytes.inputStream())
                 format(stream.readInt() == FORMAT, "unsupported proof format")
@@ -101,35 +100,24 @@ internal data class ProofAttachment(
                 with(ReplayReader(stream, roots)) {
                     val target = name()
                     val publication = ArtifactIdentity.parse(readRequiredString())
-                    val expected = pinnedFor?.invoke(target, publication)
+                    // Keep byte ranges until the proof's declaration roots are known.
+                    // A supplement never supplies an interface for decoding or installation.
                     val materials = values {
                         val identity = ArtifactIdentity.parse(readRequiredString())
                         val size = readCount(available() - Int.SIZE_BYTES)
-                        if (expected == null) {
-                            identity to ByteArray(size).also(::readFully)
-                        } else {
-                            // Never decode or install an interface supplied by a supplement.
-                            val pinned = expected[identity]
-                            val offset = bytes.size - available()
-                            if (pinned == null || !java.util.Arrays.equals(bytes, offset, offset + size, pinned, 0, pinned.size)) {
-                                throw LogicInputError("mismatched publication ${identity.hex} for '$target'")
-                            }
-                            skipNBytes(size.toLong())
-                            identity to pinned
-                        }
+                        val offset = bytes.size - available()
+                        skipNBytes(size.toLong())
+                        identity to (offset until offset + size)
                     }
-                    val interfaces = materials.toMap()
-                    format(materials.size == interfaces.size && publication in interfaces, "invalid proof publication records")
-                    if (expected != null && interfaces.keys != expected.keys) {
-                        throw LogicInputError("mismatched publication set for '$target'")
-                    }
+                    val ranges = materials.toMap()
+                    format(materials.size == ranges.size && publication in ranges, "invalid proof publication records")
                     val rules = values(::readRequiredString)
                     val evidence = values {
                         val blocks = values { UncheckedInductiveBlock(values(::inductive)) }
                         EvidenceDeclaration(name(), values(::index), term(), term(), flag(), blocks)
                     }
                     format(available() == 0, "trailing proof metadata")
-                    return ProofAttachment(target, publication, interfaces, rules, evidence)
+                    return ProofRecord(target, publication, rules, evidence, bytes, ranges)
                 }
             } catch (failure: IOException) {
                 throw LogicInputError("invalid proof attachment '$origin': ${failure.message}")
@@ -137,5 +125,33 @@ internal data class ProofAttachment(
                 throw LogicInputError("invalid proof attachment '$origin': ${failure.message}")
             }
         }
+    }
+}
+
+/** Keep a supplement's interfaces as uninterpreted bytes while checking its
+ * certificate. Only the root record supplies bytes to the logical installer. */
+internal class ProofRecord(
+    val target: LName,
+    val publication: ArtifactIdentity,
+    val rules: List<String>,
+    val evidence: List<EvidenceDeclaration>,
+    private val bytes: ByteArray,
+    private val ranges: Map<ArtifactIdentity, IntRange>,
+) {
+    fun bind(expected: Map<ArtifactIdentity, ByteArray>? = null): ProofAttachment {
+        if (expected != null && ranges.keys != expected.keys) {
+            throw LogicInputError("mismatched publication set for '$target'")
+        }
+        val interfaces = ranges.mapValues { (identity, range) ->
+            if (expected == null) bytes.copyOfRange(range.first, range.last + 1)
+            else {
+                val pinned = expected.getValue(identity)
+                if (!java.util.Arrays.equals(bytes, range.first, range.last + 1, pinned, 0, pinned.size)) {
+                    throw LogicInputError("mismatched publication ${identity.hex} for '$target'")
+                }
+                pinned
+            }
+        }
+        return ProofAttachment(target, publication, interfaces, rules, evidence)
     }
 }

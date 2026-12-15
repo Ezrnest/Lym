@@ -877,7 +877,7 @@ class ProofAuditTest {
         fun read(bytes: ByteArray, pinned: ProofAttachment? = null): ProofAttachment {
             val file = Files.write(root.resolve("record.lymproof"), bytes)
             val input = ProofInput(file, ArtifactIdentity.content(bytes).hex)
-            return if (pinned == null) ProofAttachment.read(input) else ProofAttachment.read(input) { _, _ -> pinned.interfaces }
+            return ProofAttachment.readRecord(input).bind(pinned?.interfaces)
         }
         val encoded = attachment.encode()
         val pinned = read(encoded)
@@ -902,6 +902,41 @@ class ProofAuditTest {
         val file = root.resolve("$side/$name.lymx")
         Files.createDirectories(file.parent)
         return Files.writeString(file, checkNotNull(javaClass.getResource("/$name.lymx")).readText())
+    }
+
+    @Test fun proofProjectionRetainsOriginalAxiomsAndOnlyRequiredRecordBundles() {
+        val file = Files.createDirectories(root.resolve("provider/laws")).resolve("Records.lymx")
+        Files.writeString(file, """
+            trusted package laws
+            import lym.core.*
+
+            public axiom witnessed(n: Nat): n == n
+            public inductive class Box(value: Nat): Type
+            public inductive class Other(value: Bool): Type
+            public fun read(box: Box): Nat #total #transparent = box.value
+            public theorem stored(n: Nat): read(Box(n)) == n by proof { @exact(refl) }
+            public theorem uses(n: Nat): n == n by proof { @exact(witnessed(n)) }
+            public rulegroup hints { stored, uses }
+        """.trimIndent())
+        val inputs = providerInputs("laws", listOf(file))
+        val stored = export("laws.stored", inputs)
+        val uses = export("laws.uses", inputs)
+        Files.delete(file)
+        fun read(proof: Proof) = ProofAttachment.read(ProofInput(proof.file, proof.digest))
+        fun module(proof: Proof) = read(proof).interfaces.auditLibraries(proof.file).single().contents.modules.values.single()
+        val selected = module(stored)
+        val surface = assertNotNull(selected.surface)
+        val names = selected.files.single().declarations.flatten().map { it.name.value }
+        assertTrue("laws.witnessed" in names && "laws.stored" in names && "laws.Box" in names)
+        assertFalse(names.any { it.startsWith("laws.Other") || it == "laws.uses" || it == "laws.hints" })
+        assertTrue(surface.ruleGroups.isEmpty())
+        assertEquals(LName("laws.Box"), surface.accessors.single().family)
+        assertEquals(read(stored).publication, read(uses).publication)
+        assertEquals(2, assertNotNull(module(uses).surface).core.size)
+        val result = verify(stored, complete = true)
+        assertContains(result, "packageAxioms=[laws.witnessed]")
+        assertContains(result, "axioms=[]")
+        assertContains(verify(uses, complete = true), "axioms=[laws.witnessed]")
     }
 
     @Test fun moduleProjectionsRetainTransitiveImportsAndReconstructOnlyPinnedSupplements() {
@@ -945,6 +980,8 @@ class ProofAuditTest {
         val stageId = ArtifactIdentity.parse(release)
         val stageBytes = root.interfaces.getValue(stageId)
         assertTrue(stageBytes.size < original.size)
+        assertTrue(read(late).interfaces.getValue(stageId).size < stageBytes.size)
+        assertNotEquals(root.publication, ArtifactIdentity.content(root.interfaces.getValue(root.publication)))
         assertTrue(read(early).interfaces.getValue(stageId).size < stageBytes.size)
         val command = listOf("verify-proof", goal.target, goal.file.toString(), goal.digest, "--materials")
         val materials = maintain(command)
@@ -959,17 +996,19 @@ class ProofAuditTest {
             }
         }
         val initial = declarations()
-        assertEquals(mapOf("customer" to "2 reached=[customer.commute]", "second" to "1 reached=[second.shifted]",
+        assertEquals(mapOf("customer" to "1 reached=[customer.commute]", "second" to "2 reached=[second.shifted]",
             "first" to "1 reached=[]", "basis" to "1 reached=[]"), initial)
         assertEquals(initial + ("first" to "1 reached=[first.invert]"), declarations(late))
         val used = initial + mapOf("first" to "1 reached=[first.invert]", "basis" to "1 reached=[basis.flip]")
         assertEquals(used, declarations(late, early))
         val sameName = tamper(flip) { proof ->
             val target = proof.evidence.single()
-            val helper = target.copy(name = LName("customer.inactive"))
+            val helper = target.copy(name = LName("second.inactive"))
             proof.copy(evidence = listOf(helper, target.copy(value = LymTerm.Const(helper.name))))
         }
         assertEquals(used, declarations(sameName, late, early))
+        val fullSecond = tamper(late) { it.copy(interfaces = it.interfaces + (stageId to stageBytes)) }
+        assertContains(verify(goal, fullSecond, early, flip, expected = 1), "mismatched publication")
         maintain(command + listOf("--declarations", "--declarations"), 2)
         assertReport(verify(goal), late.target, goal.target)
         assertReport(verify(goal, late), early.target, goal.target, late.target)

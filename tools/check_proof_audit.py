@@ -143,13 +143,14 @@ def materials_case(checker, record, *, profile=False):
 
         client = materials("clientMaterials", goal, {owner: "customer", edition: "first, second", base: "basis"})
         provider = materials("providerMaterials", early, {edition: "first", base: "basis"})
+        second = materials("secondMaterials", late, {edition: "first, second", base: "basis"})
         changed = materials("otherMaterials", "otherEdition", {replacement: "first", base: "basis"})
         if (client[base] != provider[base] or provider[edition] != changed[replacement]
-                or not provider[edition]["bytes"] < client[edition]["bytes"] < originals[edition]
+                or not provider[edition]["bytes"] < second[edition]["bytes"] < client[edition]["bytes"] < originals[edition]
                 or client[base]["bytes"] >= originals[base]):
             raise RuntimeError("incorrect projection of pinned library modules")
         audit.record("selection", originalBytes=originals)
-        declarations = {(owner, "customer"): (2, [goal]), (edition, "second"): (1, [late]),
+        declarations = {(owner, "customer"): (1, [goal]), (edition, "second"): (2, [late]),
                         (edition, "first"): (1, []), (base, "basis"): (1, [])}
         audit.verify("clientOnly", goal, pending={late: edition}, declarations=declarations)
         declarations[edition, "first"] = (1, [early])

@@ -6,3 +6,5 @@ public theorem shifted(x: Nat, y: Nat, h: x == y): Nat.Succ(x) == Nat.Succ(y) by
     @rewrite(invert(x, y, h))
     @exact(refl)
 }
+
+public theorem inactive(x: Bool): x == x by proof { @exact(refl) }

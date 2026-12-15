@@ -1,16 +1,28 @@
 package lymc.toolchain
 
 import lymc.artifact.ArtifactIdentity
+import lymc.installation.ProofInterface
 import lymc.installation.PublishedCoreUsage
 
+/** Preserve the original order, visibility, declaration groups and packages. */
+private fun PublishedLogicModule.forProof(selection: ProofInterface): PublishedLogicModule =
+    copy(surface = selection.surface, packages = packages.mapValues { (_, pkg) ->
+        val files = pkg.files.map { file ->
+            file.copy(declarations = file.declarations.mapNotNull { slot ->
+                slot.filter { it.name in selection.names }.takeIf { it.isNotEmpty() }
+            })
+        }
+        pkg.copy(files = files, aliases = pkg.aliases.filter { it.owner !in packages || it.name in selection.names })
+    })
+
 /**
- * Select complete modules from the original publication graph. An import names
- * a package, but selecting that package always selects its whole owning module,
- * including dependencies that need not be visible to a client of the interface.
+ * Select the defining module and its complete imports from the original graph.
+ * Only the defining module can use the declaration selection for this proof.
  */
 internal class AuditInterfaces(private val archives: Map<ArtifactIdentity, LogicLibraryContents>) {
     fun select(
         publication: ArtifactIdentity, module: String, pinned: Map<ArtifactIdentity, ByteArray> = emptyMap(),
+        proof: ProofInterface? = null,
     ): Map<ArtifactIdentity, ByteArray> {
         val selected = linkedMapOf<ArtifactIdentity, MutableSet<String>>()
         val bootstrap = mutableMapOf<ArtifactIdentity, MutableSet<String>>()
@@ -38,12 +50,15 @@ internal class AuditInterfaces(private val archives: Map<ArtifactIdentity, Logic
             val archive = archives.getValue(identity)
             val required = bootstrap[identity].orEmpty()
             val entire = names.size == archive.modules.size && required.size == archive.bootstrap.size
-            if (entire && identity in pinned) pinned.getValue(identity) else {
+            val selection = proof?.takeIf { identity == publication }
+            if (entire && selection == null && identity in pinned) pinned.getValue(identity) else {
                 // Preserve original order so the receiver can reconstruct a smaller
                 // provider projection from the already pinned customer projection.
-                val contents = if (entire) archive else LogicLibraryContents(
-                    archive.bootstrap.filterKeys { it in required }, archive.modules.filterKeys { it in names },
-                )
+                val modules = archive.modules.filterKeys { it in names }
+                val projected = if (selection == null) modules else modules.mapValues { (name, claim) ->
+                    if (name == module) claim.forProof(selection) else claim
+                }
+                val contents = LogicLibraryContents(archive.bootstrap.filterKeys { it in required }, projected)
                 LogicLibraryCodec.encode(contents, includeTactics = false)
             }
         }
@@ -52,19 +67,21 @@ internal class AuditInterfaces(private val archives: Map<ArtifactIdentity, Logic
 
 /** The full release identity is independent of which module supplied the evidence. */
 internal class AuditPublication(
-    val contents: LogicLibraryContents, imports: List<PublishedLogicLibrary>, module: String,
+    val contents: LogicLibraryContents, imports: List<PublishedLogicLibrary>, private val module: String,
 ) {
     val publication: ArtifactIdentity
-    val interfaces: Map<ArtifactIdentity, ByteArray>
+    private val interfaces: AuditInterfaces
+    private val original: Map<ArtifactIdentity, ByteArray>
 
     init {
         val archive = LogicLibraryCodec.encode(contents)
         publication = ArtifactIdentity.content(archive)
-        val available = imports.associate { it.publication to it.contents } + (publication to contents)
+        interfaces = AuditInterfaces(imports.associate { it.publication to it.contents } + (publication to contents))
         val hasTactics = contents.modules.values.any { it.surface?.tacticImplementations?.isNotEmpty() == true }
-        val original = if (hasTactics) emptyMap() else mapOf(publication to archive)
-        interfaces = AuditInterfaces(available).select(publication, module, original)
+        original = if (hasTactics) emptyMap() else mapOf(publication to archive)
     }
+
+    fun select(proof: ProofInterface? = null) = interfaces.select(publication, module, original, proof)
 }
 
 internal data class ProofMaterial(
