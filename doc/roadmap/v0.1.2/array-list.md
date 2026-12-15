@@ -18,11 +18,13 @@ check { ys.size == xs.size }
 check { sum == 63 }
 ```
 
-**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。二十七组客户结果覆盖原地转换和现场遍历的首项、中途、末项失败与全部成功，以及比较器中断和别名长度变化。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加的完整序列与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。开放效果版本保留运行时重入保护，带受检协议的遍历按实际读写范围检查回调。
+**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。二十八组客户结果覆盖原地转换和现场遍历的首项、中途、末项失败与全部成功，以及比较器中断、别名长度变化和小容量限额。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加的完整序列与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。开放效果版本保留运行时重入保护，带受检协议的遍历按实际读写范围检查回调。
 
 [独立客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)的 `three` 和 `mappedSum` 已核验开头的例子。客户用 `appendTwice` 经别名追加前两项，再追加第三项，证明正常返回的列表长为 3、内容为 `[10,20,30]` 且有效槽无缺失。`mapTotal` 采用加一的全函数，`foldTotal` 从零累加。仅凭公开契约和库定义，客户证明映射保持长度、结果有效槽无缺失，求和正常返回 63。[漏掉加一](../../../tests/installed-toolchain/collections/array-list/RejectedMappedSum.lym)时相同的求和结论无法成立。
 
 ## 从定长到扩容
+
+存储的容量仍是数组类型的索引，已改为 `ghost` 构造字段。JVM 上列表的存储字段直接持有数组，用 `mutableArraySize` 读取容量。[布局检查](../../../tests/installed-toolchain/collections/array-list/Costs.java)要求该字段是数组，并逐次比较实际长度和公开容量。槽位保留 `Option` 包装。
 
 **扩容后件**　[实际扩容方法](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym)在已有容量足够和更换存储两条正常路径上都证明长度保持、容量不减并满足请求值。异常出口保留旧长度、旧容量和原存储记录。[分库客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)用别名转发两组保证。
 
@@ -145,7 +147,9 @@ xs.snapshot().forEach { x -> alias.clear() }  // 按快照遍历，允许修改�
 
 [增长定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Growth.lymx)已对与实现共用的容量函数证明取两者较大值。`Reserved` 连接实际入口容量、请求和出口容量。`AppendTrace` 从空表累积每次成功尾插的证据。[独立客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)在任意已证前缀上调用 `add`，根据实际容量变化计费。扩容时搬移有效前缀并按整个新数组计初始化量，累计搬移量至多为 `2n`，初始化量至多为 `4n`。两项均从零容量起算，排除额外的显式预留。[执行计数](../../../examples/verified-collections/README.md#运行成本)另查真实循环与这项计费的对应关系。已证步数覆盖复制关系中的搬移事件，额外的宿主指令与分配次数由探针单独检验。
 
-分别发布容器库和回调提供方。在隔离的客户工程中移走提供方源码后，用公开接口检查客户，生成独立链接输入，链接并运行上述例子。替换满足同一公开承诺的实现，检查客户类文件不被重写。修改回调写上界、移除模型规律或错换闭包证据时，检查器或链接器须在相应边界拒绝过期材料。
+[小限额客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)在 `Nat` 上核对所需长度和可能的倍增量，凭 `reservationBound` 证明预留后的容量上界。若原容量已够用，直接按现有容量判定。业务限额不足时，原存储、内容和长度都保留。[只核对请求和旧容量](../../../tests/installed-toolchain/collections/array-list/RejectedQuota.lym)会漏掉增长后的越限。
+
+[三方独立发布](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/ArrayListCallbackJvmTest.kt)分别发布容器库和回调提供方。在隔离的客户工程中移走提供方源码后，用公开接口检查客户，生成独立链接输入，链接并运行上述例子。替换满足同一公开承诺的实现，检查客户类文件不被重写。修改回调写上界、移除模型规律或错换闭包证据时，检查器或链接器须在相应边界拒绝过期材料。
 
 | 项目 | 验收方法 |
 | --- | --- |

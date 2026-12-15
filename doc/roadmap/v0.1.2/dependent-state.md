@@ -26,13 +26,17 @@ backing = Storage(newCapacity, newData)      // 接受，位置的类型始终�
 
 右侧按普通求值顺序执行一次。失败时保留已经发生的效果，跳过本次赋值。若准备过程中经别名修改了列表，须在替换点重新证明与当前长度和内容的关系。成功后，列表别名看到新存储，旧数组引用仍指向原数组。本版暂缓任意左值的联合赋值，避免为重叠目标、接收者副作用及中途失败另设规则。
 
-后端可将记录展开为字段，或直接从数组长度取得容量。分开写入时，中间状态不得被观察，也不能在其间插入可能失败的步骤。这里仅讨论顺序程序。
+[列表实现](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/ArrayList.lym)把容量作为仅供证明的构造字段，JVM 从数组长度取得容量。后端也可将记录展开为字段。分开写入时，中间状态不得被观察，也不能在其间插入可能失败的步骤。这里仅讨论顺序程序。
 
 **已核验的记录选择**　[程序后件](../../language-reference/10-contracts.md)可从记录形参逐层投影引用，利用同一记录里的容量检查数组下标。签发接口保留每一步的字段名，重放按实际类型复核取值和分配位置，拒绝把证据移给同类型的另一字段。[替换投影反例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt)覆盖这一点。[更换存储的独立客户](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NominalObservationJvmTest.kt)还验证了从可变字段取得出口记录，再按新记录里的容量读取新数组快照。检查器重建该次读取的地址、描述和分配位置。客户只靠公开契约取得新位置。原数组仍保持独立身份。对入口已有的对象，也已区别 `old(p.ref.n)`、`old(p.ref).n` 和 `p.ref.n`。连续两次调用、经别名换掉引用再调用、先改旧对象再指向新对象，均有移除提供方源码后的证明和执行检查。
 
 ### 控制流中的状态传递
 
+[循环和证明状态](../../../tests/fixtures/program-contracts/surface/GhostLoopHeap.lym)在同一个带下降量的循环中分别维护 `model.left == rest` 和 `c.remaining == rest`。前一项使用可更新的逻辑见证，后一项核对当时的堆。两者共同约束实际的循环变量。当前堆断言不能直接依赖随回边变化的辅助见证。
+
 分支可产生容量不同的完整记录。汇合时引入与实际分支对应的容量及存储，只有各可达分支都能证明的共同性质才能直接保留。循环按当前记录建立不变式，初始化、每个回边、`continue`、`break` 和正常出口都要分别检查。下降量负责终止证明。
+
+[嵌套清理](../../../tests/fixtures/program-contracts/surface/TransactionCleanup.lym)把内层循环封装为带契约的函数，分别证明清理次数与判定次数。禁用内层循环时，每轮外层仍要判定一次。启用时，最后一次判定和 `break` 时的清理均计入后件。两层循环都在 `finally` 中处理回边的下降量。
 
 异常处理器取得抛出时已经完成的状态。`finally` 可能继续更新记录，后续跳转、出口及回边都要使用清理后的真实状态。测试应覆盖扩容前抛出、提交后抛出、清理中再次替换存储，并拒绝拼接不同分支的容量和数组。参见[现有循环堆观察测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MeasuredLoopHeapPostTest.kt)。
 
