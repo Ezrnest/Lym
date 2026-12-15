@@ -80,6 +80,19 @@ def cases(family):
         }
         for name, (old, new, *remaining) in TRANSACTION_REJECTIONS.items():
             yield name, "transactions/Transactions.lym", [(old, new), *remaining], where[name]
+    elif family == "replacement":
+        yield "wrong-final-store", "use/Main.lym", [
+            ("#ensures throws { Image<A>(w.store.n,w.store.data.snapshot()) == Image<A>(finalStore.n,old(finalStore.data.snapshot())) }",
+             "#ensures throws { Image<A>(w.store.n,w.store.data.snapshot()) == Image<A>(candidate.n,old(candidate.data.snapshot())) }")
+        ], ("relay", "#ensures", "#ensures throws")
+        yield "no-store-write", "use/Main.lym", [("#modifies {w.store}", "#modifies {}")], (
+            "relay", "callee #modifies is not contained in the caller's entry #modifies range", "cleanup<A>(")
+    elif family == "once":
+        yield "lost-write-on-throw", "consumer/Once.lym", [
+            ("(error == issue) ∧ (c.calls == Nat.Succ(old(c.calls)))", "(error == issue) ∧ (c.calls == old(c.calls))")
+        ], ("call", "#ensures", "#ensures throws")
+        yield "wrong-callback-input", "consumer/Once.lym", [("once(c,issue,stop,", "once(c,issue,false,")], (
+            "call", "#ensures", "#ensures")
     elif family == "containers":
         where = {
             "put": ("put", "#ensures", ""),

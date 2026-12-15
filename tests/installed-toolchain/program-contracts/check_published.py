@@ -130,7 +130,7 @@ def main():
     parser.add_argument("compiler", type=Path)
     parser.add_argument("runtime", type=Path)
     parser.add_argument("--case", choices=["transactions", "containers", "ring", "universe-factory", "ranked-reply",
-                                          "dependent-generator", "bound-slot", "proof-package"],
+                                          "dependent-generator", "bound-slot", "proof-package", "replacement", "once"],
                         action="append", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--maintenance", type=Path, help="independently replay the customer's named proofs")
@@ -152,6 +152,20 @@ def main():
                        "transactionclient.forward.$normalExits", "transactionclient.forward.$dataAccess",
                        "transactionclient.forward.$termination", "transactionclient.forward.$heapPost$0",
                        "transactionclient.forward.$heapPost$1"]})
+        elif case == "replacement":
+            source = EXAMPLES / "replacement"
+            verify(compiler, runtime, work, case, sources(source / "cells"), sources(source / "use"),
+                   {"use.main": "[[1,0,0],[1,2,2],[0,2,2],[1,3,3],[1,3,3],[0,3,3]]"},
+                   maintenance=maintenance, rejections=args.rejections,
+                   proofs={"use.relay": ["use.relay.$dataAccess", "use.relay.$termination",
+                                         "use.relay.$heapPost$0", "use.relay.$heapPost$1", "use.relay.$heapPost$2"]})
+        elif case == "once":
+            source = EXAMPLES / "composition"
+            verify(compiler, runtime, work, case, sources(source / "actions"), sources(source / "consumer"),
+                   {"consumer.main": "[[6,6,7,7],[1,6,7,7]]"}, maintenance=maintenance, rejections=args.rejections,
+                   proofs={"consumer.call": ["consumer.call.$dataAccess", "consumer.call.$termination",
+                                             "consumer.call.$heapPost$0", "consumer.call.$heapPost$1",
+                                             "consumer.call.$heapPost$2"]})
         elif case == "containers":
             source = EXAMPLES / "containers"
             client = sources(source / "containerclient")

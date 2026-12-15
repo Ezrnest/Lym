@@ -13,12 +13,14 @@ maintenance=src/toolchain/build/install/lymc-checker/libexec/lym-maintenance
 python3 tests/installed-toolchain/program-contracts/check_published.py "$lymc" "$lym" \
   --maintenance "$maintenance" --case transactions --case containers --case ring \
   --case universe-factory --case ranked-reply --case dependent-generator --case bound-slot \
-  --case proof-package --rejections --output build/hybrid-customers
+  --case proof-package --case replacement --case once --rejections --output build/hybrid-customers
 
 JAVA_OPTS=-Xmx512m python3 tests/installed-toolchain/program-contracts/quicksort/check.py "$lymc" --lym "$lym"
 python3 tests/installed-toolchain/program-contracts/incremental-fields/check.py "$lymc" --lym "$lym"
 ```
 
 - `check_published.py` 的 `--case` 可重复，`--rejections` 要求对应的文件、声明及诊断均匹配预期。
+- `replacement` 在正常与异常出口都核对清理时最后装入的容量和数组。客户若在异常路径采用中间数组或省去允许的写入，重查失败。
+- `once` 检查回调返回和抛出后的计数以及异常身份。客户若忽略抛出前的写入，或把调用参数固定为不抛出，同样失败。
 - 快排脚本默认核对三层独立发布、实际数组操作、证明擦除及非递减回边。也可以通过 `--only swap`、`ranges`、`recursive-ranges`、`decrease`、`partition-loop` 或 `order` 选择专项。
 - 增量脚本用独立进程核对缓存复用、实现替换与访问范围变化。 [增量夹具和结果](../../fixtures/program-contracts/incremental-fields/README.md)
