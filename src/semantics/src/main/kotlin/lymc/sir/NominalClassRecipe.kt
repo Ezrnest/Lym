@@ -20,6 +20,14 @@ fun nominalMemberWorker(name: LName, kind: NominalMemberKind): LName =
 
 data class PureNominalMember(val name: LName, val ownerParameterCount: Int)
 
+/** A super call starts at the lexical parent. The receiver has the instantiated declaring class type. */
+sealed class NominalSuperMethod(val receiverType: LymTerm) {
+    class Pure internal constructor(receiverType: LymTerm, val method: PureNominalMember) : NominalSuperMethod(receiverType)
+    class Effect internal constructor(
+        receiverType: LymTerm, val signature: EffectCallSignature, val checksEntryRequirements: Boolean,
+    ) : NominalSuperMethod(receiverType)
+}
+
 /** Call convention supplied by the owning class for construction across its public boundary. */
 class NominalConstructorCall(val signature: EffectCallSignature, argumentNames: List<String>) {
     val argumentNames: List<String> = java.util.List.copyOf(argumentNames)

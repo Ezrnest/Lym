@@ -1338,6 +1338,7 @@ private fun InstallationTransaction.elaborateSource(
     virtualNominalMember = { owner, spelling -> queryVirtualNominalMember(owner, spelling) != null },
     virtualEffectCall = ::queryVirtualEffectCall,
     nominalWorker = member?.workerName,
+    superMethod = member?.let { it::querySuperMethod },
     inheritedVirtualArguments = member?.inheritedVirtualArguments,
     checksInheritedVirtualEntry = member?.checksInheritedVirtualEntry == true,
     nominalStableField = member?.let { it::queryStableField } ?: ::queryStableField,

@@ -37,6 +37,7 @@ import lymc.sir.NominalParent
 import lymc.sir.NominalParentShape
 import lymc.sir.NominalStableFieldOperand
 import lymc.sir.NominalStorage
+import lymc.sir.NominalSuperMethod
 import lymc.sir.NominalUpcast
 import lymc.sir.VirtualEffectCall
 import lymc.sir.PureNominalMember
@@ -551,6 +552,7 @@ class SourceElaborator(
         virtualNominalMember: (LName, String) -> Boolean = { _, _ -> false },
         virtualEffectCall: (LymTerm, String) -> VirtualEffectCall? = { _, _ -> null },
         nominalWorker: LName? = null,
+        superMethod: ((CoreContext, LymTerm, String) -> NominalSuperMethod?)? = null,
         inheritedVirtualArguments: EffectArgumentTelescope? = null,
         checksInheritedVirtualEntry: Boolean = false,
         nominalConstructorCall: (LName) -> NominalConstructorCall? = { null },
@@ -576,7 +578,7 @@ class SourceElaborator(
                 defaultDecisions, provisional,
                 pureNominalMember, nominalStableField, nominalUpcast, knowsNominalClass, effectNominalMember,
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
-                nominalField = nominalField, linkedEntry = { linkedEntry(it, kernel) },
+                nominalField = nominalField, superMethod = superMethod, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
                 virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, reads = reads,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,

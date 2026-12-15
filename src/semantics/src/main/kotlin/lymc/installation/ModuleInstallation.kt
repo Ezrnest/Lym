@@ -67,6 +67,7 @@ import lymc.sir.EffectRegionResult
 import lymc.sir.EffectCallSignature
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.NominalMemberKind
+import lymc.sir.NominalSuperMethod
 import lymc.sir.nominalMemberWorker
 import lymc.sir.ExceptionAncestry
 import lymc.sir.NominalAllocationOperand
@@ -315,6 +316,8 @@ internal class ImportedEffectCall(
 internal class CheckedStaticEffectWorker(val points: CheckedEffectPoints, val proofReferences: Set<LName>)
 
 internal class CheckedEffectProgram(
+    /** Registration and linking use the signed member name. The implementation remains private. */
+    override val name: LName,
     val sir: SirEffectFunction,
     override val sourceInterface: CheckedEffectInterface,
     directTargets: Collection<LName>,
@@ -353,7 +356,6 @@ internal class CheckedEffectProgram(
     override val returnedClosureDepth get() = returnedClosure?.takeIf { it.measuredField == null }?.depth ?: 0
     override val returnedMeasuredField get() = returnedClosure?.measuredField
     override val hasNormalExitProof get() = normalExits != null
-    override val name get() = sir.name
     /** Targets needing their own published capability in this worker's environment. */
     val directTargets: List<LName> = java.util.List.copyOf(directTargets)
     /** Actual group calls, in order of their hidden handles in the checked worker. */
@@ -763,7 +765,7 @@ class CheckedModule private constructor(
         roots: List<Pair<CheckedModule, CheckedEffectProgram>>,
     ): Map<LName, CheckedEffectExecutionEntry> {
         val modules = executionModules()
-        val seen = roots.mapTo(mutableSetOf()) { it.second.sir.name }
+        val seen = roots.mapTo(mutableSetOf()) { it.second.name }
         val pending = ArrayDeque<Pair<CheckedModule, EffectCallBinding>>(roots)
         val workers = mutableListOf<CheckedEffectExecutionGraph.Worker>()
         val scopes = mutableMapOf<CheckedModule, Set<LName>>()
@@ -1449,6 +1451,7 @@ class NominalMemberScope internal constructor(
     val workerName: LName,
     val inheritedVirtualArguments: EffectArgumentTelescope?,
     val checksInheritedVirtualEntry: Boolean,
+    private val superMethod: (CoreContext, LymTerm, String) -> NominalSuperMethod?,
     private val fieldAt: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand?,
     private val stableFieldAt: (CoreContext, LymTerm, String) -> NominalStableFieldOperand?,
     private val slotAt: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand?,
@@ -1461,6 +1464,11 @@ class NominalMemberScope internal constructor(
     private var active = true
     internal var installed = false
         private set
+
+    fun querySuperMethod(context: CoreContext, receiver: LymTerm, spelling: String): NominalSuperMethod? {
+        check(active) { "inactive nominal member scope" }
+        return superMethod(context, receiver, spelling)
+    }
 
     fun queryField(context: CoreContext, field: NominalFieldName, type: LymTerm): NominalFieldOperand? {
         check(active) { "inactive nominal member scope" }
@@ -1982,11 +1990,16 @@ class InstallationTransaction internal constructor(
         return findEffectCall(name)
     }
 
-    private fun findEffectCall(name: LName, forFactory: Boolean = false): EffectCallSignature? {
+    private fun findEffectCall(
+        name: LName, forFactory: Boolean = false, superFrom: CheckedNominalClass? = null,
+    ): EffectCallSignature? {
         val own = findModuleEffectProgram(name)
         val local = own as? CheckedEffectProgram
         val program = own ?: findImportedEffectProgram(name) ?: return null
-        if (program.virtualMethod != null) throw CoreKernelException("virtual member '$name' needs checked receiver dispatch")
+        if (program.virtualMethod != null) {
+            val selected = if (forFactory) null else findNominalMethod(superFrom?.parent, name.value.substringAfterLast('.'))
+            if (selected?.name != name) throw CoreKernelException("virtual member '$name' needs checked receiver dispatch")
+        }
         val source = program.sourceInterface
         val nominalOwner = program.nominalOwner
         val constructorOwner = program.constructorOwner
@@ -2061,6 +2074,31 @@ class InstallationTransaction internal constructor(
         val selected = findNominalMethod(findNominalClass(ownerName), spelling) ?: return null
         if (selected.phase != CallPhase.EFFECTFUL) return null
         return findEffectCall(selected.name)
+    }
+
+    private fun checksSuperEntry(program: EffectCallBinding): Boolean {
+        val slot = program.virtualMethod ?: return false
+        if (program.sourceInterface.arguments.requirements.isEmpty()) return false
+        val owner = checkNotNull(findNominalClass(checkNotNull(program.nominalOwner)))
+        return program.sourceInterface.arguments.requiresVirtualReceiver() || checksInheritedVirtualEntry(owner, slot)
+    }
+
+    private fun superMethod(
+        owner: CheckedNominalClass, context: CoreContext, receiver: LymTerm, spelling: String,
+    ): NominalSuperMethod? {
+        val selected = findNominalMethod(owner.parent, spelling) ?: return null
+        val instance = CheckedNominalInstance.instantiate(kernel, context, owner, receiver) ?: return null
+        val declaringType = instance.ancestry(kernel, context).first { it.layout === selected.owner }.type
+        return when (selected.phase) {
+            CallPhase.PROGRAM -> {
+                checkReference(selected.name)
+                NominalSuperMethod.Pure(declaringType, PureNominalMember(selected.name, selected.owner.typeParameters.size))
+            }
+            CallPhase.EFFECTFUL -> NominalSuperMethod.Effect(declaringType,
+                checkNotNull(findEffectCall(selected.name, superFrom = owner)),
+                checksSuperEntry(checkNotNull(findEffectProgram(selected.name))))
+            else -> error("invalid class method phase")
+        }
     }
 
     fun queryEffectNominalConstructor(ownerName: LName): NominalConstructorCall? {
@@ -3584,10 +3622,14 @@ class InstallationTransaction internal constructor(
             throw CoreKernelException("recursive effect group at '${sir.name}' requires direct calls to its members")
         }
         val callees = (directTargets + boundTargets).distinct().associateWith {
-            findEffectCall(it, forFactory = it in boundTargets)
+            findEffectCall(it, forFactory = it in boundTargets, superFrom = memberOwner)
                 ?: throw CoreKernelException("no checked effectful declaration '$it'")
         }
         val checkedCallees = callees.keys.associateWith { target -> checkNotNull(findEffectProgram(target)) }
+        val superTargets = checkedCallees.filterValues { it.virtualMethod != null }.mapValues { checksSuperEntry(it.value) }
+        for (binding in terminators.filterIsInstance<SirEffectTerminator.BindFunction>()) {
+            if (binding.target in superTargets) throw CoreKernelException("super needs a direct call to '${binding.target}'")
+        }
         val registeredTargets = effectCallInstances(sir.blocks, sir.staticCalls).mapTo(hashSetOf(), EffectCallInstance::target)
         val staticWorkers = sir.staticCalls.associateWith { target ->
             (checkedCallees[target] as? CheckedEffectProgram)?.staticLeaf?.takeIf {
@@ -3641,8 +3683,9 @@ class InstallationTransaction internal constructor(
                     kernel.checkTerm(callerPrefix, actual, domain.instantiateArguments(instance.typeArguments.take(position)))
                 }
             }
-            if (instance.packsValueIndices) authored.packetize(instance.universeArguments, instance.typeArguments)
-            else signature.instantiate(instance.typeArguments)
+            val selected = if (instance.packsValueIndices) authored.packetize(instance.universeArguments, instance.typeArguments)
+                else signature.instantiate(instance.typeArguments)
+            if (superTargets[instance.target] == true) selected.virtualWorkerSignature() else selected
         }
         // The exact pure application in the definition goes through the normal source and default-decision visibility checks.
         val pureCalls = terminators.mapNotNull {
@@ -4178,6 +4221,7 @@ class InstallationTransaction internal constructor(
             nominalUpcast = { context, source, target -> findNominalUpcast(context, source, target) }, virtualCalls = virtualCalls,
             referenceIdentity = ::findReferenceIdentity,
             virtualBindings = virtualBindings, virtualBySlot = virtualBySlot, callbacks = callbackBindings, recordAccessor = ::findRecordAccessor,
+            superTargets = superTargets,
             directCalls = directCalls, staticWorkers = staticWorkers, isNominalClass = { findNominalClass(it) != null },
             allocationAt = { scope, type -> findNominalAllocation(type, context = scope) },
             lambdaPureCall = ::executablePureCall, admittedCallees = admittedCallees,
@@ -4511,7 +4555,7 @@ class InstallationTransaction internal constructor(
             CheckedStaticEffectWorker(body.proofPoints.forStaticCall(), references)
         } else null
         effectPrograms[sourceName] = CheckedEffectProgram(
-            sir, source, body.registeredCalls.keys.mapTo(linkedSetOf(), EffectCallInstance::target), recursiveTargets,
+            sourceName, sir, source, body.registeredCalls.keys.mapTo(linkedSetOf(), EffectCallInstance::target), recursiveTargets,
             mayEscape = escapes, normalExits = normal?.normal, dataAccess = accessLaw, postconditions = fieldPosts.toList(),
             requests = body.requests, calls = body.calls, values = body.values, nominalOwner = memberOwner?.name, purity = purity?.purity,
             partialLoops = body.partialLoops.map { it.first }, hasPartialDeployment = hasPartialDeployment,
@@ -5577,6 +5621,7 @@ class InstallationTransaction internal constructor(
                 }
                 val workerName = nominalMemberWorker(memberName, member.kind)
                 val scope = NominalMemberScope(memberName, workerName, inheritedVirtualArguments(owner, slot), checksInheritedVirtualEntry(owner, slot),
+                    { context, receiver, spelling -> superMethod(owner, context, receiver, spelling) },
                     { context, field, type ->
                         ensureOpen()
                         findNominalField(field, type, owner, context = context)

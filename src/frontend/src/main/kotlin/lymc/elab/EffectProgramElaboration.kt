@@ -95,6 +95,7 @@ import lymc.sir.EffectRequirement
 import lymc.sir.ExceptionAncestry
 import lymc.sir.NominalAllocationOperand
 import lymc.sir.NominalConstructorCall
+import lymc.sir.NominalSuperMethod
 import lymc.sir.NominalUpcast
 import lymc.sir.NominalExceptionView
 import lymc.sir.IndexedObjectOperand
@@ -446,6 +447,7 @@ private sealed interface EffectInvocation : CallCandidate {
     data class Named(
         val target: EffectCallSignature, override val arguments: List<Expr>, val writtenSlots: List<Int>? = null,
         val registration: EffectCallSignature = target,
+        val superMethod: NominalSuperMethod.Effect? = null,
         val checkedAt: Int? = null,
         val valueIndices: List<LymTerm> = emptyList(),
     ) : EffectInvocation {
@@ -1407,6 +1409,12 @@ internal fun elaborateEffectBody(
                 }
             }
             val member = callee as? Expr.Field
+            if (member != null) when (val parent = terms.superCall(member, scope)) {
+                is NominalSuperMethod.Effect -> return listOf(EffectInvocation.Named(parent.signature,
+                    listOf(Expr.Name("this", member.target.span)) + call.args, superMethod = parent))
+                is NominalSuperMethod.Pure -> return emptyList()
+                null -> Unit
+            }
             if (member != null && !terms.isQualifiedValue(member, scope)) {
                 val receiver = declaredResult(member.target, ::callCandidates)
                 if (receiver != null) {
@@ -2622,7 +2630,8 @@ internal fun elaborateEffectBody(
             val failureState = failure?.state.orEmpty().map { it.operand }
             val (end, action) = when (invocation) {
                 is EffectInvocation.Named -> {
-                    val target = invocation.registration
+                    val target = if (invocation.superMethod?.checksEntryRequirements == true)
+                        invocation.registration.virtualWorkerSignature() else invocation.registration
                     val linked = registeredCall(target)
                     val outer = scope.bindings.size + linked.slot
                     val added = scope.bindings.size - typePrefixDepth
@@ -2861,7 +2870,8 @@ internal fun elaborateEffectBody(
                     argumentType(slot)?.let { return@writtenArgumentOperands evaluate(it) }
                 }
                 val value = try {
-                    evaluate(null)
+                    // A generic superclass can rearrange or fix the child's parameters. Match its concrete view.
+                    evaluate(if (slot == 0) named?.superMethod?.receiverType else null)
                 } catch (delayed: LogicUnsolved) {
                     // A later written argument can supply its type without advancing the current program point.
                     for ((source, later) in invocation.arguments.withIndex()) {
@@ -2992,8 +3002,8 @@ internal fun elaborateEffectBody(
             }
             val telescope = virtual?.sourceArguments ?: named?.signatureAt(scope)?.arguments ?: invocation.telescope
             val requirements = telescope.requirements
-            val checkVirtualEntry = virtual?.checksEntryRequirements == true
-            val publicArguments = if (!checkVirtualEntry) arguments else {
+            val checkVirtualEntry = virtual?.checksEntryRequirements == true || named?.superMethod?.checksEntryRequirements == true
+            val publicArguments = if (virtual?.checksEntryRequirements != true) arguments else {
                 listOf(arguments.first().copy(term = checkNotNull(virtual).entryReceiver(arguments.first().term))) + arguments.drop(1)
             }
             val instance = named?.registration?.instance ?: EffectCallInstance(virtual?.slot ?: invocation.name)
@@ -3344,7 +3354,7 @@ internal fun elaborateEffectBody(
         fun checkEvaluatedReceiver(call: Expr.Call): Pair<Expr.Call, EffectInvocation>? {
             val applied = call.callee as? Expr.TypeApply
             val member = (applied?.callee ?: call.callee) as? Expr.Field ?: return null
-            if (terms.isQualifiedValue(member, scope)) return null
+            if (terms.isClassSuperCall(member) || terms.isQualifiedValue(member, scope)) return null
             fun callbackField(receiverType: LymTerm): Pair<NominalFieldOperand, EffectCallbackType.Shape>? {
                 if (applied != null) return null
                 val type = kernel.whnf(scope.context, receiverType)

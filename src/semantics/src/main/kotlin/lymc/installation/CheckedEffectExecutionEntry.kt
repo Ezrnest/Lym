@@ -270,7 +270,7 @@ class CheckedEffectExecutionEntry private constructor(
     val executionTargets get() = installed.executionTargets
     override val mayEscape get() = installed.mayEscape
     val sir: SirEffectFunction get() = installed.sir
-    override val name get() = installed.name
+    override val name get() = sir.name
     override val sourceInterface get() = installed.sourceInterface
 
     override fun sameInstalledTarget(other: CheckedEffectTarget): Boolean =

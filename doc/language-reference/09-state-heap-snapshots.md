@@ -91,7 +91,25 @@ public class Vault(private var value: Nat) {
 
 `active` 和 `alias` 都指向 `first`。`saved(next)` 执行 `Marked.store`，递增 `first.uses` 并写入 `first.current`。通过 `alias.current` 读到的也是 `next`。
 
-**当前限制。** `super.method(...)` 表示在同一接收者上直接选择词法父类的实现和契约。当前工具链能解析这种写法，尚不支持这种直接调用。名义对象的 `as?` 动态下转也不在支持范围内。 [虚方法的递归限制](08-effects-purity-termination.md#虚方法的递归限制)
+### 直接调用父类方法
+
+在类方法中，`super.method(...)` 从声明当前方法的类的直接父类开始查找，使用找到的第一个可见方法的实现和契约。调用保留 `this` 的对象身份，对继承字段的写入可由原有别名观察。父类方法内部的 `this.method(...)` 仍按实际对象派发。
+
+```lym
+public open class Base(var value: Nat) {
+    public open fun bump(): Nat #nothrow {
+        this.value = Nat.Succ(this.value)
+        return this.value
+    }
+}
+public class Counter(start: Nat): Base(start) {
+    public override fun bump(): Nat #nothrow = Nat.Succ(super.bump())
+}
+```
+
+调用 `Counter(4).bump()` 时，`Base.bump` 把同一对象的 `value` 改为 5，覆写的方法返回 6。即使通过 `Base` 类型的引用调用，结果也相同。[多层覆写与父类前提回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SuperMethodJvmTest.kt)
+
+类方法中的 `super` 仅用于直接调用，不能单独作为值，也不能绑定 `super.method`。名义对象的 `as?` 动态下转不在支持范围内。见[虚方法的递归限制](08-effects-purity-termination.md#虚方法的递归限制)。
 
 ### 引用协议与身份
 

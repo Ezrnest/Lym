@@ -39,7 +39,7 @@ internal class EffectRegisteredContracts(
     private val accessLaws = mutableMapOf<Int, LymTerm>()
     private val fieldPostLaws = mutableMapOf<Pair<Int, Int>, LymTerm>()
     private val groupNormalLaws = mutableMapOf<Set<Int>, GroupNormalLink>()
-    private val slotsByName by lazy { rows.values.associate { it.row.program.sir.name to it.row.index } }
+    private val slotsByName by lazy { rows.values.associate { it.row.program.name to it.row.index } }
 
     fun reference(index: Int): LinkedCallReference {
         val row = named(index)
@@ -400,7 +400,7 @@ internal class EffectRegisteredContracts(
         measuredField: (Int) -> LymTerm = ::measuredFieldNormal,
     ): List<LymTerm> {
         val dependencies = when (row) {
-            is EffectCodeRow -> row.dependencies.associate { it.program.sir.name to it.index }
+            is EffectCodeRow -> row.dependencies.associate { it.program.name to it.index }
             is EffectRecursiveRow -> row.program.directTargets.associateWith(::slotOf)
         }
         val loops = when (row) {

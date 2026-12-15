@@ -149,6 +149,11 @@ class EffectCallSignature internal constructor(
             indexedOperation = indexedOperation)
     }
 
+    /** Receiver-dependent virtual premises are proved at the caller, outside the implementation packet. */
+    fun virtualWorkerSignature(): EffectCallSignature =
+        EffectCallSignature(name, arguments.withRequirements(emptyList()), returnType, ownerText, ownerAccessor,
+            errorBound, mayEscape, nominalOwner, noThrow, workerCarrier, instance, universeParameters, contract)
+
     /** Rebase an instantiated call under additional ambient bindings. */
     fun weakenAmbient(count: Int): EffectCallSignature = if (count == 0 || instance.typeArguments.none { it.maxLooseBVarIndex >= 0 }) this
         else EffectCallSignature(name, arguments.weakenAmbient(count), returnType.weaken(count, parameterTypes.size),

@@ -38,6 +38,7 @@ import lymc.sir.EffectRecursionOrder
 import lymc.sir.NominalAllocationOperand
 import lymc.sir.NominalFieldOperand
 import lymc.sir.NominalStableFieldOperand
+import lymc.sir.NominalSuperMethod
 import lymc.sir.NominalUpcast
 import lymc.sir.VirtualEffectCall
 import lymc.sir.PureNominalMember
@@ -320,6 +321,7 @@ internal class LogicTerms(
     private val purePostcondition: (LName) -> LName? = { null },
     private val referenceIdentity: (CoreContext, LymTerm, LymTerm) -> ReferenceIdentity? = { _, _, _ -> null },
     private val nominalField: (CoreContext, NominalFieldName, LymTerm) -> NominalFieldOperand? = { _, _, _ -> null },
+    private val superMethod: ((CoreContext, LymTerm, String) -> NominalSuperMethod?)? = null,
     private val linkedEntry: (LName) -> LName? = { null },
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     private val parameterGroups: Map<LName, ApplicationGroups>,
@@ -2497,6 +2499,30 @@ internal class LogicTerms(
         expression: Expr, scope: LogicScope, lookup: (CoreContext, LymTerm) -> NominalAllocationOperand?,
     ): NominalAllocationOperand? = nominalConstructorReference(expression, scope)?.let { nominalAllocation(it, scope, lookup) }
 
+    fun isClassSuperCall(field: Expr.Field): Boolean = superMethod != null && (field.target as? Expr.Name)?.value == "super"
+
+    /** Only an enclosing class supplies this lookup. An explicit super call never selects an extension. */
+    fun superCall(field: Expr.Field, scope: LogicScope): NominalSuperMethod? {
+        if (!isClassSuperCall(field)) return null
+        val lookup = checkNotNull(superMethod)
+        val receiver = scope.local("this") ?: throw LogicDiagnostic(field.span, "super needs the current class receiver")
+        val type = kernel.whnf(scope.context, kernel.infer(scope.context, receiver))
+        val selected = lookup(scope.context, type, field.name)
+            ?: throw LogicDiagnostic(field.span, "no visible superclass method '${field.name}'")
+        val name = when (selected) {
+            is NominalSuperMethod.Pure -> selected.method.name
+            is NominalSuperMethod.Effect -> selected.signature.name
+        }
+        onLookup(field.name, field.span, listOf(name))
+        return selected
+    }
+
+    private fun pureSuperCall(field: Expr.Field, scope: LogicScope): NominalSuperMethod.Pure? {
+        val selected = superCall(field, scope) ?: return null
+        return selected as? NominalSuperMethod.Pure
+            ?: throw LogicDiagnostic(field.span, "super.${field.name} needs an effectful method body")
+    }
+
     fun virtualEffectMember(field: Expr.Field, receiverType: LymTerm, scope: CoreContext): VirtualEffectCall? {
         val type = kernel.whnf(scope, receiverType)
         val owner = nominalTypeHead(type)?.name ?: return null
@@ -2674,7 +2700,11 @@ internal class LogicTerms(
                 }
             }
             if (!valueCall) rejectNamedArguments(labels, span)
-            val receiver = operand(base.target, scope)
+            val parent = if (valueCall) pureSuperCall(base, scope) else null
+            val receiver = if (parent == null) operand(base.target, scope) else LogicArgument(base.target.span) {
+                val self = checkNotNull(scope.local("this"))
+                checkNotNull(parentView(scope, self, parent.receiverType)).term
+            }
             return if (valueCall) logicalMemberCall(receiver, base.name, applied?.universeArgs, generics, args, scope, span,
                 expected, using, labels)
             else logicalRead(receiver, base.name, scope, span, expected, applied?.universeArgs, generics)
@@ -3568,9 +3598,12 @@ internal class LogicTerms(
         if (base is Expr.Field && head?.isQualified != true) {
             if (!explicitCall) rejectNamedArguments(labels, span)
             if (!explicitCall) return programRead(base, applied, scope, expected, genericCount)
-            val argument = programOperand(base.target, scope, genericCount)
-            val ordered = callEvaluation?.let { OrderedCall(it, listOf(base.target) + arguments) }
-            val nominal = declaredReceiver(scope, base.name, span, { argument.build(null) }, PureValue::term) { value, path ->
+            val parent = pureSuperCall(base, scope)
+            val target = if (parent == null) base.target else Expr.Name("this", base.target.span)
+            val argument = programOperand(target, scope, genericCount)
+            val ordered = callEvaluation?.let { OrderedCall(it, listOf(target) + arguments) }
+            val nominal = if (parent != null) argument.build(parent.receiverType) to parent.method
+            else declaredReceiver(scope, base.name, span, { argument.build(null) }, PureValue::term) { value, path ->
                 rejectNamedArguments(labels, span)
                 rejectUsing(using)
                 if (applied != null) throw LogicDiagnostic(span, "record field '${base.name}' has no explicit type arguments")
@@ -3581,18 +3614,19 @@ internal class LogicTerms(
                 val function = programCallable(scope, path.programValue(value), base.span, genericCount)
                 return applyProgram(function, operands, scope)
             }
-            val method = nominal?.second ?: callEvaluation?.declaredResult?.invoke(base.target)?.let { type ->
+            val method = nominal?.second ?: callEvaluation?.declaredResult?.invoke(target)?.let { type ->
                 lookupPureNominalMember(scope, type, base.name, span)
             }
             if (method != null) {
                 rejectNamedArguments(labels, span)
                 onLookup(base.name, span, listOf(method.name))
                 val receiver = nominal?.first?.let { value ->
-                    ProgramOperand(argument.span, source = base.target) { type -> programView(scope, value, type, argument.span) ?: value }
+                    ProgramOperand(argument.span, source = target) { type -> programView(scope, value, type, argument.span) ?: value }
                 } ?: argument
                 return withinCall {
                     programNamedApplication(method.name, base.name, applied, listOf(receiver) + operands, span, scope, expected,
-                        explicitCall = true, using = using, inferredOwnerArguments = method.ownerParameterCount, ordered = ordered)
+                        explicitCall = true, using = using, inferredOwnerArguments = method.ownerParameterCount, ordered = ordered,
+                        ownerArguments = parent?.let { familyApplication(it.receiverType).second })
                 }
             }
             val candidates = receiverCandidates(base.name, arguments.size, property = false)
@@ -3742,6 +3776,7 @@ internal class LogicTerms(
         using: List<RequireArgument> = emptyList(),
         labels: List<String?> = emptyList(),
         inferredOwnerArguments: Int = 0,
+        ownerArguments: List<LymTerm>? = null,
         ordered: OrderedCall? = null,
         allowPartial: Boolean = false,
         continueDynamic: ((DynamicGroupCall) -> PureValue)? = null,
@@ -3903,7 +3938,10 @@ internal class LogicTerms(
         val supportsOrdered = signature?.phase == CallPhase.PROGRAM || (family != null && ghosts.isEmpty())
         val orderedCall = ordered?.takeIf { supportsOrdered && callOperands.size == directCount }
         fun currentScope() = orderedCall?.evaluation?.scope?.invoke() ?: scope
-        val writtenGenerics = List(inferredOwnerArguments) { LogicArgument(span, null) } + explicit.map { type ->
+        val writtenGenerics = List(inferredOwnerArguments) { index ->
+            if (ownerArguments == null) LogicArgument(span, null)
+            else LogicArgument(span) { ownerArguments[index].weaken(currentScope().bindings.size - scope.bindings.size) }
+        } + explicit.map { type ->
             if (type is TypeAst.Hole) LogicArgument(type.span, null)
             else LogicArgument(type.span) { expectedType -> typeTerm(type, currentScope(), expectedType) }
         }

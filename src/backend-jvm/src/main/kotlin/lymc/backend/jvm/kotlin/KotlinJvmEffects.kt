@@ -280,7 +280,12 @@ private fun StringBuilder.writeNominalClass(
             val actual = values.adaptVirtualOperand(name, type.resultType(), function.parameters[index + 1].resultType(), target.layouts)
             appendLine("${bodyIndent}val p${index + 1} = $actual")
         }
-        writeRegionBody(function, values, target.layouts, nominalAbi, cleanupTags, bodyIndent)
+        if (slot.worker in target.directVirtualWorkers) {
+            val call = values.staticCall(function.method, function.parameters.indices.map { "p$it" })
+            appendLine("${bodyIndent}return $call")
+        } else {
+            writeRegionBody(function, values, target.layouts, nominalAbi, cleanupTags, bodyIndent)
+        }
         appendLine("$memberIndent}")
     }
     appendLine("$indent}")
