@@ -1418,6 +1418,11 @@ internal fun elaborateEffectBody(
         fun sourceCall(call: SirValue.Call, span: SourceSpan): SirValue.Call =
             SirValue.Call(call.name, call.universes, call.genericArguments, call.arguments.map { sourceOperand(it, span) })
 
+        // The extra operand is the receiver in object.property(args) and super.property(args).
+        // A qualified Owner.property(object) names the worker and supplies its receiver explicitly.
+        fun EffectInvocation.Named.appliesGetter(call: Expr.Call): Boolean =
+            arguments.size > call.args.size && terms.isGetter(name)
+
         fun declaredResult(expression: Expr, candidates: (Expr) -> List<CallCandidate>): LymTerm? = when (expression) {
             is Expr.Name -> if (scope.effectGroup(expression.value) != null) null else
                 scope.local(expression.value)?.let { kernel.infer(scope.context, it) }
@@ -1425,7 +1430,7 @@ internal fun elaborateEffectBody(
             is Expr.Call -> candidates(expression).let { calls ->
                 if (calls.any { it !is EffectInvocation || it.telescope.typeParameters.isNotEmpty() ||
                         it is EffectInvocation.Named && (it.target.universeParameters.isNotEmpty() ||
-                            terms.isGetter(it.name)) }) null
+                            it.appliesGetter(expression)) }) null
                 else calls.filterIsInstance<EffectInvocation>().map {
                     when (it) {
                         is EffectInvocation.Callback -> it.shapeAt(scope).let { shape ->
@@ -3877,7 +3882,7 @@ internal fun elaborateEffectBody(
                 val call = selected?.first ?: expression
                 val candidates = if (selected == null) callCandidates(call) else listOf(selected.second)
                 val method = candidates.singleOrNull() as? EffectInvocation.Named
-                if (method != null && terms.isGetter(method.name)) {
+                if (method != null && method.appliesGetter(call)) {
                     val field = call.callee as? Expr.Field
                         ?: throw LogicDiagnostic(call.span, "computed properties have no explicit type arguments")
                     val read = Expr.Call(field, emptyList(), field.span)
