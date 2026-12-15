@@ -17,7 +17,6 @@ import lymc.signature.preludeName
 import lymc.sir.EffectLoopOperands
 import lymc.sir.EffectValuePacket
 import lymc.sir.EffectValueRefinement
-import lymc.sir.RecordFieldBinding
 import lymc.sir.SirLoopLayout
 import lymc.sir.SirValue
 
@@ -117,7 +116,7 @@ internal class PureLoopElaboration(
         fun exposeState(target: BlockFrame<PureValue>, stateValue: (LogicScope) -> PureValue, locals: PureLoopElaboration) {
             val at = target.scope
             val shift = at.bindings.size - depth
-            val payload = refinement?.weaken(shift)?.let { unwrap(it, stateValue(at), accessor) } ?: stateValue(at)
+            val payload = refinement?.weaken(shift)?.let { it.projectValue(stateValue(at), accessor) } ?: stateValue(at)
             val packet = layout(at)
             val fields = packet.project(payload.sir, accessor).zip(packet.unpack(payload.term, accessor), ::PureValue)
             for ((local, value) in carried.zip(fields)) {
@@ -194,7 +193,7 @@ internal class PureLoopElaboration(
             apply(LymTerm.Const(runner, levels), generics + arguments.map(PureValue::term)))
         frame.append(null, exit.type, invocation, SirLoopLayout(carried.size, invariants != null, guard.initializers.size))
         fun finalResult(at: LogicScope) = exit.weaken(at.bindings.size - depth)
-        exposeState(frame, { at -> unwrap(finalResult(at), localValue(at, depth), accessor) }, this)
+        exposeState(frame, { at -> finalResult(at).projectValue(localValue(at, depth), accessor) }, this)
         val final = frame.scope
         frame.scope = final.withFact(finalResult(final).property(localValue(final, depth).term, accessor))
     }
@@ -204,22 +203,10 @@ internal class PureLoopElaboration(
         return PureValue(SirValue.Lambda(listOf(type), value.sir), LymTerm.Lam(type, value.term))
     }
 
-    private fun unwrap(refinement: EffectValueRefinement, value: PureValue, accessor: (LName) -> LName): PureValue {
-        val family = EffectValueRefinement.family
-        val field = family.child("value")
-        return PureValue(SirValue.Projection(RecordFieldBinding(family, field, accessor(field)),
-            refinement.constructor.levels, listOf(refinement.data, refinement.predicate), value.sir),
-            refinement.value(value.term, accessor))
-    }
-
     private fun weakenProjection(value: SirValue, added: Int): SirValue =
         if (value is SirValue.Projection && added != 0) SirValue.Projection(value.field, value.universes,
             value.genericArguments.map { it.weaken(added) }, weakenProjection(value.receiver, added))
         else value
-
-    private fun packRefinement(refinement: EffectValueRefinement, value: PureValue, proof: LymTerm): PureValue =
-        constructor(EffectValueRefinement.family, "intro", refinement.constructor.levels,
-            listOf(refinement.data, refinement.predicate), listOf(value, PureValue(SirValue.Proof(proof), proof)))
 
     private fun constructor(
         family: LName, name: String, levels: List<CoreLevel>, types: List<LymTerm>, fields: List<PureValue>,

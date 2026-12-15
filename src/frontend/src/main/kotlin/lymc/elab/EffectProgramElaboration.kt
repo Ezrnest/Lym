@@ -187,6 +187,8 @@ private data class CheckedLocal(
     val operand: SirValue.Local,
     val term: LymTerm,
     val definition: ProgramLocalDefinition? = null,
+    /** In the scope immediately before the evaluated slot, like its initializer. */
+    val callProof: LymTerm? = null,
 ) {
     fun value(): PureValue = PureValue(operand, term)
 
@@ -1585,7 +1587,9 @@ internal fun elaborateEffectBody(
             if (prefix != null) {
                 scope = scope.copy(dynamicGroupCalls = scope.dynamicGroupCalls.put(scope.bindings.lastIndex, prefix))
             }
-            return reply().copy(definition = ProgramLocalDefinition(result, value.term))
+            val proof = value.postconditionProof
+            if (proof != null) scope = scope.withFact(proof.weaken(1))
+            return reply().copy(definition = ProgramLocalDefinition(result, value.term), callProof = proof)
         }
 
         fun recordEvaluation(value: PureValue, result: LymTerm, span: SourceSpan, binding: String? = null): CheckedLocal {
@@ -1811,7 +1815,7 @@ internal fun elaborateEffectBody(
         }
 
         val guardEvaluation = ProgramGuardEvaluation<PureValue>(
-            retainProjection = { value, type, span -> recordEvaluation(value, type, span).pureArgument() },
+            retain = { value, type, span -> recordEvaluation(value, type, span).pureArgument() },
             select = { guard, success -> guardCall(guard, success) },
         )
         val callEvaluation = ProgramCallEvaluation(
@@ -3916,7 +3920,7 @@ internal fun elaborateEffectBody(
         lateinit var evaluateBlock: (Expr.Block, LymTerm?, String?, Boolean) -> CheckedLocal
 
         fun evaluated(expression: Expr, expected: LymTerm? = null, binding: String? = null,
-                      inFunctionFlow: Boolean = false): CheckedLocal {
+                      inFunctionFlow: Boolean = false, statement: Boolean = false): CheckedLocal {
             val before = scope.bindings.size
             terms.grouping.check(expression, scope)
             val conditional = expression.effectConditional()
@@ -3938,6 +3942,15 @@ internal fun elaborateEffectBody(
                     raise(expression)
                     unreachableReply(type.weaken(scope.bindings.size - before), binding)
                 }
+                statement && expression is Expr.Call && expression.gives != null -> {
+                    val gives = expression.gives
+                    checkShadow(gives.name, gives.span)
+                    val actual = atom(expression.copy(gives = null), expected, binding)
+                    val proof = actual.callProof?.weaken(scope.bindings.size - actual.operand.index)
+                    scope = terms.bindCallEvidence(scope, gives, binding, actual.pureArgument().term, proof)
+                    mutable = mutable.remove(gives.name)
+                    actual
+                }
                 else -> atom(expression, expected, binding)
             }
             return if (expected == null) value else
@@ -3946,8 +3959,10 @@ internal fun elaborateEffectBody(
         fun evaluatedValue(expression: Expr, expected: LymTerm?, binding: String? = null): CheckedLocal =
             inStandaloneValueBlock(expression) { evaluated(expression, expected, binding) }
 
-        fun localInitializer(expression: Expr, annotation: LymTerm?, binding: String? = null): CheckedLocal =
-            evaluatedValue(expression, annotation ?: terms.localLiteralType(expression, scope, callEvaluation.declaredResult), binding)
+        fun localInitializer(expression: Expr, annotation: LymTerm?, binding: String? = null): CheckedLocal {
+            val type = annotation ?: terms.localLiteralType(expression, scope, callEvaluation.declaredResult)
+            return inStandaloneValueBlock(expression) { evaluated(expression, type, binding, statement = binding != null) }
+        }
 
         evaluateOperand = { expression, expected -> evaluatedValue(expression, expected) }
 
@@ -5127,7 +5142,7 @@ internal fun elaborateEffectBody(
                         value is Expr.Try -> evaluated(value, unit)
                         value is Expr.Throw -> raise(value)
                         value is Expr.Call || value is Expr.Block || value is Expr.WithContext ->
-                            evaluated(value, inFunctionFlow = inFunctionFlow)
+                            evaluated(value, inFunctionFlow = inFunctionFlow, statement = true)
                         else -> throw LogicDiagnostic(statement.span, "unsupported expression statement in a checked field program region")
                     }
                 }

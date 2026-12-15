@@ -211,7 +211,8 @@ internal fun elaboratePureProgram(
             val evidence = clause.proof?.let { script ->
                 val evidenceScope = scope.withAlias("result", value.term)
                 terms.prove(script, returnedFact?.let(evidenceScope::withFact) ?: evidenceScope, goal)
-            } ?: returnedFact?.takeIf { kernel.isDefEq(scope.context, kernel.infer(scope.context, it), goal) }
+            } ?: terms.implicitEvidence(scope, goal)
+                ?: returnedFact?.takeIf { kernel.isDefEq(scope.context, kernel.infer(scope.context, it), goal) }
                 ?: equalityReflexivity(kernel.whnf(scope.context, goal), clause.span)
             post to evidence
         } catch (e: CoreKernelException) {
