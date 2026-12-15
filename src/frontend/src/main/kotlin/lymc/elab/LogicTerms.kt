@@ -3023,8 +3023,9 @@ internal class LogicTerms(
             val goal = proposition(clause.expr, plan.scope)
             kernel.checkTerm(plan.scope.context, goal, prop())
             val (observations, predicate) = plan.close(goal)
-            val condition = outcome?.post(this, entry.scope, clause.span, predicate, observations.size,
-                returned, resultRank, exception) ?: predicate
+            val condition = outcome?.post(clause.span, predicate, observations.size, returned, resultRank, exception) { source, target ->
+                nominalUpcast(entry.scope.context, source, target)
+            } ?: predicate
             if (observations.isEmpty()) return@map false to condition
             val observed = observations.foldRightIndexed(LymTerm.App(LymTerm.Const(CallbackHeapContract.fact), condition) as LymTerm) {
                     index, item, tail ->
@@ -4876,8 +4877,8 @@ internal class LogicTerms(
                 }
                 save(value)
                 value.term
-            }.withInputHints(input.source, { path, term ->
-                val original = PureValue(checkNotNull(values[i]), term)
+            }.withInputHints(input.source, { path, _ ->
+                val original = checkNotNull(values[i])
                 val projected = when {
                     binder in ghosts -> PureValue(SirValue.Ghost(path.term), path.term)
                     orderedCall == null -> path.programValue(original)

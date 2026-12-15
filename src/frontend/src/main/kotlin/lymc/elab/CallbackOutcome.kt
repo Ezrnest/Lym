@@ -13,6 +13,7 @@ import lymc.signature.preludeName
 import lymc.frontend.SourceSpan
 import lymc.frontend.ast.*
 import lymc.sir.EffectCallbackType
+import lymc.sir.NominalUpcast
 
 /**
  * An exceptional handle still selects a worker with a checked normal-exit receipt.
@@ -35,8 +36,8 @@ internal class CallbackOutcome private constructor(val errors: List<LName>, val 
     /** Turn one source clause into a predicate on the worker's tagged reply.
      * Its payload binder is inside the observations in each selected arm. */
     fun post(
-        terms: LogicTerms, scope: LogicScope, span: SourceSpan, claim: LymTerm, count: Int,
-        result: LymTerm, rank: CoreLevel, exception: LymTerm.Const?,
+        span: SourceSpan, claim: LymTerm, count: Int,
+        result: LymTerm, rank: CoreLevel, exception: LymTerm.Const?, upcast: (LymTerm, LymTerm) -> NominalUpcast?,
     ): LymTerm {
         fun cases(left: LymTerm, right: LymTerm, level: CoreLevel, subject: LymTerm, ok: LymTerm, err: LymTerm): LymTerm {
             val head: LymTerm = LymTerm.Const(predicate, listOf(level))
@@ -54,7 +55,7 @@ internal class CallbackOutcome private constructor(val errors: List<LName>, val 
                 return cases(left, type.argument, level(0), bound(0), raised(left, depth + 1), raised(type.argument, depth + 1))
             }
             val value = if (type == exception) bound(0) else
-                terms.contextProjection(scope.context, type, exception)?.apply(bound(0))
+                upcast(type, exception)?.apply(bound(0))
                     ?: throw LogicDiagnostic(span, "the caught exception cannot be viewed at the callback's public exception bound")
             return selected(value, depth)
         }
