@@ -488,6 +488,15 @@ class CheckedModule private constructor(
             coreName in certificates, java.util.Set.copyOf(declarationAxioms(name)))
     }
 
+    /** A theorem's context slots govern source application only. Its proof
+     * stays opaque and there is no corresponding execution entry. */
+    fun theoremSignatureOf(name: LName): CallableSignature? = logicalSignatures[name]?.takeIf {
+        when (checked.environment.lookup(name)?.kind) {
+            LDeclarationKind.CHECKED_THEOREM, LDeclarationKind.IMPORTED_THEOREM -> true
+            else -> false
+        }
+    }
+
     fun effectInterfaceOf(name: LName): CheckedEffectInterface? =
         effectPrograms[name]?.sourceInterface?.takeIf { name in exports }
 
@@ -1686,6 +1695,10 @@ class InstallationTransaction internal constructor(
         }
         for ((name, signature) in surface.signatures) {
             val declaration = kernel.environment.lookup(name)
+            if (name in imported && declaration?.kind == LDeclarationKind.IMPORTED_THEOREM) {
+                installTheoremSignature(name, declaration.type, signature)
+                continue
+            }
             if (declaration == null || name !in imported ||
                 declaration.kind !in setOf(LDeclarationKind.IMPORTED_DEFINITION, LDeclarationKind.CHECKED_DEFINITION)) {
                 throw CoreKernelException("invalid public callable '$name'")
@@ -3023,8 +3036,21 @@ class InstallationTransaction internal constructor(
         ruleGroups[name] = ordered
     }
 
-    fun theorem(declaration: UncheckedDeclaration, exported: Boolean = true): Unit =
-        submit { installTheorem(declaration, exported) }
+    fun theorem(
+        declaration: UncheckedDeclaration, exported: Boolean = true, signature: CallableSignature? = null,
+    ): Unit = submit {
+        installTheorem(declaration, exported)
+        if (signature != null) installTheoremSignature(declaration.name, declaration.type, signature)
+    }
+
+    private fun installTheoremSignature(name: LName, type: LymTerm, signature: CallableSignature) {
+        if (signature.phase != CallPhase.LOGIC_ONLY || signature.contextParameters.isEmpty() ||
+            signature.requirements.isNotEmpty() || signature.tacticReferenceParameters != null) {
+            throw CoreKernelException("invalid theorem context signature for '$name'")
+        }
+        kernel.checkCallableTelescope(name, type, signature)
+        logicalSignatures[name] = signature
+    }
 
     internal fun installTheoremEvidence(
         publication: LymKernel, evidence: List<EvidenceDeclaration>, supplied: Set<LName>,

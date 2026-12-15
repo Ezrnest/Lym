@@ -25,7 +25,7 @@ public theorem inferredUniverse(prefix: List<Nat>, suffix: List<Nat>):
         NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, suffix)) by proof {
     @have(given, (tail: List<Nat>) -> monoidFold(NatAddition, listAppend(prefix, tail)) ==
         NatAddition.parent.op(monoidFold(NatAddition, prefix), monoidFold(NatAddition, tail))) {
-        @exact(monoidFoldAppend(NatAddition, prefix))
+        @exact(withContext(NatAddition) { monoidFoldAppend(prefix) })
     }
     @applyTo<List<Nat>>(given, suffix)
 }

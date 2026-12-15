@@ -137,6 +137,11 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) 
             format(module.supportsDictionaryOutputs(symbol.name, outputs.positions),
                 "invalid dictionary outputs for '${symbol.name}'")
         }
+        module.theoremSignatureOf(symbol.name)?.let { signature ->
+            format(symbol.implicitParameters == signature.genericParameterCount &&
+                symbol.parameterNames?.size == signature.explicitParameterCount,
+                "context parameters of '${symbol.name}' differ from its theorem signature")
+        }
         val signature = module.effectInterfaceOf(symbol.name)
         if (signature == null) {
             format(!symbol.effectGroupWorker, "missing checked effect worker for '${symbol.name}'")

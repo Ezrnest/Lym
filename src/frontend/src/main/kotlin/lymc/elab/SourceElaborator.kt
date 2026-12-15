@@ -110,7 +110,9 @@ sealed interface DeclarationCandidate {
         val typeAlias: Boolean = false,
         val callSignature: CallableSignature? = null,
     ) : DeclarationCandidate
-    data class Theorem(val declaration: UncheckedDeclaration, override val exported: Boolean) : DeclarationCandidate
+    data class Theorem(
+        val declaration: UncheckedDeclaration, override val exported: Boolean, val callSignature: CallableSignature? = null,
+    ) : DeclarationCandidate
     data class RuleGroup(val name: LName, val members: List<LName>, override val exported: Boolean) : DeclarationCandidate
     data class Quotient(val declaration: UncheckedDeclaration, override val exported: Boolean) : DeclarationCandidate
     data class Inductive(
@@ -176,11 +178,15 @@ private val FunDecl.indexedOperation: IndexedOperation?
 /** Ordinary bodies without full totality and bundled indexed operations use checked effect workers. */
 val FunDecl.usesEffectWorker: Boolean get() = !isTotal && (body != null || indexedOperation != null)
 
-internal fun FunDecl.contextParameterPositions(): List<Int> =
-    params.mapIndexedNotNull { index, parameter -> if (parameter.isContext) typeParams.size + index else null }
+private fun List<Param>.contextSlots(prefix: Int): List<Int> =
+    mapIndexedNotNull { index, parameter -> if (parameter.isContext) prefix + index else null }
 
-internal fun FunDecl.ghostParameterPositions(): List<Int> =
-    params.mapIndexedNotNull { index, parameter -> if (parameter.isGhost) typeParams.size + index else null }
+private fun List<Param>.ghostSlots(prefix: Int): List<Int> =
+    mapIndexedNotNull { index, parameter -> if (parameter.isGhost) prefix + index else null }
+
+internal fun FunDecl.contextParameterPositions(): List<Int> = params.contextSlots(typeParams.size)
+
+internal fun FunDecl.ghostParameterPositions(): List<Int> = params.ghostSlots(typeParams.size)
 
 internal fun logicName(expression: Expr): String? = when (expression) {
     is Expr.Name -> expression.value
@@ -642,7 +648,12 @@ class SourceElaborator(
                     val scope = terms.bind(root, declaration.typeParams, declaration.params)
                     val goal = terms.proposition(declaration.proposition, scope)
                     val proof = terms.prove(declaration.proof, scope, goal)
-                    DeclarationCandidate.Theorem(candidate(declaration.name, scope, goal, proof), exported)
+                    val prefix = declaration.typeParams.size
+                    val contexts = declaration.params.contextSlots(prefix)
+                    val signature = if (contexts.isEmpty()) null else CallableSignature(
+                        CallPhase.LOGIC_ONLY, prefix, scope.bindings.size, emptyList(),
+                        contextParameters = contexts, ghostParameters = declaration.params.ghostSlots(prefix))
+                    DeclarationCandidate.Theorem(candidate(declaration.name, scope, goal, proof), exported, signature)
                 }
                 is AxiomDecl -> {
                     if (!program.isTrusted) throw LogicDiagnostic(declaration.span, "axiom requires an explicit trusted package")

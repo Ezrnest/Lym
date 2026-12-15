@@ -187,6 +187,8 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 `context` 参数在核心调用中仍为显式实参。位置调用可以给出全部上下文实参，也可以整体省略，由词法查找补入。先根据接收者、已写实参和适用的结果约束求解查找输入。没有标记[输出参数](#接口的输出参数)的接口以全部参数为输入。依赖先前实参的上下文类型使用已确定的实际值实例化。最终仍无法确定搜索输入时，调用须显式提供实参。
 
+直接调用带 `context` 的定理也遵守上述规则。例如[折叠定理](../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)的首个参数是 `context ctx: Monoid<A>`。在[导入方](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)中，`withContext(NatAddition) { monoidFoldAppend(prefix) }` 与 `monoidFoldAppend(NatAddition, prefix)` 产生同一个证明项。结论中量化的后续参数仍由该证明项接受。
+
 对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑沿接口父记录投影或受检类的父视图转换取得的值，最后考虑本层显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
 
 ### 13.8.2 Formal interface 与 formal object
