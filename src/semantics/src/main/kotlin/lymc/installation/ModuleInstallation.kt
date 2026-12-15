@@ -79,8 +79,8 @@ import lymc.sir.RegisteredEffectCallback
 import lymc.sir.AdaptedEffectCallback
 import lymc.sir.NominalClassRecipe
 import lymc.sir.IndexedObjectOperand
-import lymc.sir.IndexedOperation
-import lymc.sir.checkedIndexedOperation
+import lymc.sir.IndexedCall
+import lymc.sir.checkedIndexedCall
 import lymc.sir.ReferenceIdentity
 import lymc.sir.NominalConstructorCall
 import lymc.sir.NominalUpcast
@@ -332,7 +332,7 @@ internal class CheckedEffectProgram(
     val termination: LName? = null,
     val valuePostTheorems: List<LName> = emptyList(),
     val heapPostTheorems: List<LName> = emptyList(),
-    val indexedOperation: IndexedOperation? = null,
+    val indexedCall: IndexedCall? = null,
     val staticLeaf: CheckedStaticEffectWorker? = null,
     override val publicNominalAdmissions: List<CheckedNominalAdmission> = emptyList(),
     val returnedClosure: CheckedReturnedClosure? = null,
@@ -491,7 +491,7 @@ class CheckedModule private constructor(
     fun hasOpaqueEffectBodyForClients(name: LName): Boolean {
         val worker = effectPrograms[name] as? CheckedEffectProgram ?: return false
         return !checked.hasVisibleEquation(name) && worker.sourceInterface.noThrow && !worker.mayEscape &&
-            worker.sir.coreErrorType == null && worker.sir.errorType == null && worker.indexedOperation == null &&
+            worker.sir.coreErrorType == null && worker.sir.errorType == null && worker.indexedCall == null &&
             worker.returnedClosure == null && worker.fieldCallbackNormalAdmissions().isEmpty() &&
             worker.publicNominalAdmissions.isEmpty() && worker.virtualAccessAdmissions.isEmpty()
     }
@@ -1739,7 +1739,7 @@ class InstallationTransaction internal constructor(
             nominalOwner = nominalOwner,
             workerCarrier = if (forFactory) (program as? CheckedEffectProgram)?.sir?.coreErrorType else null,
             universeParameters = source.universeParameters, contract = source.contract,
-            indexedOperation = (program as? CheckedEffectProgram)?.indexedOperation,
+            indexedCall = (program as? CheckedEffectProgram)?.indexedCall,
             staticLeaf = !forFactory && local?.staticLeaf != null && kernel.hasVisibleEquation(name))
     }
 
@@ -4201,8 +4201,8 @@ class InstallationTransaction internal constructor(
             checkPublicReferences(sourceName, LymTerm.Const(admission.field.owner))
             checkNotNull(findNominalClass(admission.field.owner)?.sourceField(admission.field.spelling))
         }
-        val indexedOperation = if (bundledPrelude && memberOwner?.indexed == true && source.noThrow && source.terminating &&
-            source.arguments.requirements.isEmpty()) checkedIndexedOperation(sir) else null
+        val indexedCall = if (bundledPrelude && source.noThrow && source.terminating && virtualMember == null &&
+            (memberOwner == null || memberOwner.indexed)) checkedIndexedCall(sir, direct = memberOwner != null) else null
         if (virtualMember?.second?.predecessor == null) {
             checkRuntimeBindings(sourceName, source.callSignature,
                 source.arguments.typeParameters.map { it.type } + source.arguments.workerDomains, exported, sir.universeParameters,
@@ -4254,7 +4254,7 @@ class InstallationTransaction internal constructor(
             virtualMethod = virtualMember?.second, publicObservation = observationName, typeSlots = body.typeSlots,
             constructorOwner = constructorOwner, termination = termination?.name,
             valuePostTheorems = valuePosts.map { it.certificate.name }, heapPostTheorems = heapPosts,
-            indexedOperation = indexedOperation, staticLeaf = staticLeaf, publicNominalAdmissions = publicAdmissions,
+            indexedCall = indexedCall, staticLeaf = staticLeaf, publicNominalAdmissions = publicAdmissions,
             returnedClosure = returned?.first, measuredFieldNormal = measuredField?.first,
             measuredFieldCompletion = measuredCompletion?.first, returnedClosureCompletion = returnedCompletion?.first,
             returnedValueClosure = valueClosure?.first)

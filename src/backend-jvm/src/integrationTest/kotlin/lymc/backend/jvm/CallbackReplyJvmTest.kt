@@ -181,6 +181,13 @@ class CallbackReplyJvmTest {
         withJvmFixture(jar) { runtime -> assertEquals("(11, (29, (13, 29)))", runtime.display()) }
     }
 
+    @Test fun aCapturedArrayReturnsOnlyTheValueWrittenToTheObservedSlot() =
+        runExample("SlotReadBack", "readback.runChecked", "29",
+            "arr[1] = value" to "arr[2] = value",
+            "arr[1] = value" to "arr[1] = 0",
+            "arr[1] = value" to "arr[3] = value",
+            "reply == n" to "reply == 0")
+
     @Test fun dependentArgumentsKeepTheChosenArray() = runExample("DependentReturnLaw", "dependentlaw.run", "29",
         "f(n,a,b)" to "f(n,b,a)", "left, right -> right" to "left, right -> left")
 

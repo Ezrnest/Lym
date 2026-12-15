@@ -80,7 +80,7 @@ class EffectCallSignature internal constructor(
     val universeParameters: List<Int> = emptyList(),
     /** The signed contract stays in the authored scope. The argument packet below is specialized for this call. */
     val contract: CallableContract? = null,
-    val indexedOperation: IndexedOperation? = null,
+    val indexedCall: IndexedCall? = null,
     val staticLeaf: Boolean = false,
 ) {
     constructor(
@@ -90,6 +90,23 @@ class EffectCallSignature internal constructor(
         contextParameters: List<Int> = emptyList(),
     ) : this(name, EffectArgumentTelescope(parameterTypes, requirements, contextParameters), returnType, ownerText,
         ownerAccessor, errorBound, mayEscape, nominalOwner, noThrow, workerCarrier)
+
+    /** Observation syntax consumes the slot itself, never a raw index with a pending precondition. */
+    val indexedOperation: IndexedOperation? get() = indexedCall?.takeUnless { it.packsIndex }?.operation
+
+    /** Rebuild both representations of the slot from the same checked call packet. */
+    fun packIndex(operands: List<SirValue>, terms: List<LymTerm>): Pair<SirValue.Constructor, LymTerm> {
+        val call = checkNotNull(indexedCall)
+        val pack = checkNotNull(call.constructor)
+        require(operands.size == arguments.workerDomains.size && terms.size == operands.size)
+        val levels = call.universeParameters.zip(instance.universeArguments).toMap()
+        val actuals = arguments.appliedTypeArguments + terms
+        fun <T> fields(values: List<T>) = listOf(values[1]) + values.drop(parameterTypes.size)
+        val slot = SirValue.Constructor(pack.family, pack.name, pack.universes.map { it.substituteParams(levels) },
+            pack.genericArguments.map { it.instantiateLevels(levels).instantiateArguments(actuals) }, fields(operands))
+        val head: LymTerm = LymTerm.Const(slot.name, slot.universes)
+        return slot to (slot.genericArguments + fields(terms)).fold(head, LymTerm::App)
+    }
 
     val parameterTypes: List<LymTerm> get() = arguments.parameterTypes
     val noThrow: Boolean = contract?.guarantees?.noThrow ?: noThrow
@@ -127,7 +144,7 @@ class EffectCallSignature internal constructor(
         val substitution = universeParameters.zip(levels).toMap()
         return EffectCallSignature(name, arguments.atUniverses(substitution), returnType.instantiateLevels(substitution),
             ownerText, ownerAccessor, errorBound, mayEscape, nominalOwner, noThrow, workerCarrier,
-            instance.copy(universeArguments = java.util.List.copyOf(levels)), contract = contract, indexedOperation = indexedOperation)
+            instance.copy(universeArguments = java.util.List.copyOf(levels)), contract = contract, indexedCall = indexedCall)
     }
 
     /** Substitute checked arguments while keeping ordinary value and proof binders in scope. */
@@ -141,7 +158,7 @@ class EffectCallSignature internal constructor(
         val (telescope, result) = signature.arguments.moveValueIndices(staticArgs, signature.returnType, valueIndexPositions)
         return EffectCallSignature(name, telescope, result, ownerText, ownerAccessor, errorBound, mayEscape, nominalOwner,
             noThrow, workerCarrier, signature.instance.copy(typeArguments = java.util.List.copyOf(staticArgs), packsValueIndices = true),
-            contract = contract, indexedOperation = indexedOperation)
+            contract = contract, indexedCall = indexedCall)
     }
 
     /** Recover the source call at the current indices. A registration moves indices to
@@ -152,7 +169,7 @@ class EffectCallSignature internal constructor(
         val result = returnType.instantiateArgumentsUnder(indices, source.parameterTypes.size)
         return EffectCallSignature(name, source, result, ownerText, ownerAccessor, errorBound, mayEscape, nominalOwner,
             noThrow, workerCarrier, instance.copy(typeArguments = source.appliedTypeArguments, packsValueIndices = false),
-            contract = contract, indexedOperation = indexedOperation)
+            contract = contract, indexedCall = indexedCall)
     }
 
     private fun instantiateTypes(typeArguments: List<LymTerm>): EffectCallSignature {
@@ -162,14 +179,14 @@ class EffectCallSignature internal constructor(
         val telescope = arguments.atTypes(types)
         return EffectCallSignature(name, telescope, returnType.instantiateArgumentsUnder(types, parameterTypes.size), ownerText, ownerAccessor, errorBound,
             mayEscape, nominalOwner, noThrow, workerCarrier, instance.copy(typeArguments = types), contract = contract,
-            indexedOperation = indexedOperation)
+            indexedCall = indexedCall)
     }
 
     /** Rebase an instantiated call under additional ambient bindings. */
     fun weakenAmbient(count: Int): EffectCallSignature = if (count == 0 || instance.typeArguments.none { it.maxLooseBVarIndex >= 0 }) this
         else EffectCallSignature(name, arguments.weakenAmbient(count), returnType.weaken(count, parameterTypes.size),
             ownerText, ownerAccessor, errorBound, mayEscape, nominalOwner, noThrow, workerCarrier, instance, universeParameters, contract,
-            indexedOperation)
+            indexedCall)
 }
 
 /** One canonical packet for invoking and registering a virtual slot. */

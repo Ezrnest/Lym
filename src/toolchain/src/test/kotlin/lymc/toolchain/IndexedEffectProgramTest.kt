@@ -24,10 +24,55 @@ import lymc.sir.SirDeclaredAccess
 import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirValue
+import lymc.sir.effectTerminators
 import org.junit.jupiter.api.io.TempDir
 
 class IndexedEffectProgramTest {
     @TempDir lateinit var root: Path
+
+    @Test fun bracketCallsPackOnlyProvenIndicesAndRetainTheGuardOnUnprovenInputs() {
+        val sources = Path.of("../../tests/fixtures/program-contracts/surface")
+        val fixture = root.resolve("readback").createDirectories().resolve("SlotReadBack.lym")
+        Files.copy(sources.resolve(fixture.fileName), fixture)
+        val file = root.resolve("brackets").createDirectories().resolve("Store.lym")
+        val source = """
+            package brackets
+            import lym.core.*
+            import lym.collections.array.*
+            universe u
+            public fun put<A: Type u,n: Size>(a: MutableArray<A,n>, i: Size, v: A): A
+                #nothrow #requires {ok: mutableArrayInBounds(a,i)}
+                #reads {a[i]} #modifies {a[i]} #ensures {result == v} {
+                a[i] = v
+                return a[i]
+            }
+            public fun read(a: MutableArray<Nat,3>, i: Size): Nat #terminating #reads {a} #modifies {} = a[i]
+        """.trimIndent()
+        val snapshot = root.resolve("brackets.snapshot")
+        val digest = CompilationSession().use { compiler ->
+            Files.writeString(file, source)
+            compiler.writeLocalBuildSnapshot(listOf(file, fixture), listOf(root), snapshot)
+        }
+        Files.delete(file)
+        Files.delete(fixture)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            fun replay(entry: String): List<SirEffectTerminator> {
+                val restored = compiler.checkLibraryFor(entry).selectExport(entry)
+                restored.owner.replay(restored.name)
+                assertTrue(restored.owner.replayDependencies(restored.name).axioms.isEmpty())
+                return effectTerminators(assertNotNull(restored.owner.effectProgramOf(restored.name)).blocks).toList()
+            }
+            val put = replay("brackets.put")
+            assertEquals(1, put.filterIsInstance<SirEffectTerminator.WriteIndexedSlot>().size)
+            assertEquals(1, put.filterIsInstance<SirEffectTerminator.ReadIndexedSlot>().size)
+            assertTrue(put.none { it is SirEffectTerminator.Decide })
+            val read = replay("brackets.read")
+            assertEquals(1, read.filterIsInstance<SirEffectTerminator.Decide>().count { it.runtimeGuard != null })
+            assertEquals(1, read.filterIsInstance<SirEffectTerminator.Invoke>().size)
+            replay("readback.make")
+            replay("readback.runChecked")
+        }
+    }
 
     @Test fun aProjectedReplySuppliesAnExitPositionButDoesNotGuaranteeTermination() {
         val file = root.resolve("located").createDirectories().resolve("Store.lym")

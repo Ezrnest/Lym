@@ -2634,14 +2634,22 @@ internal fun elaborateEffectBody(
 
         fun emitCheckedInvocation(
             span: SourceSpan, invocation: EffectInvocation, concreteError: LymTerm.Const?, established: List<PureValue>,
+            guarded: Boolean = false,
         ): PureValue {
             val named = invocation as? EffectInvocation.Named
             val callback = (invocation as? EffectInvocation.Callback)?.shapeAt(scope)
             val selected = named?.signatureAt(scope)
-            selected?.indexedOperation?.let { operation ->
+            // A runtime guard is bound to the exact registered invocation by independent replay.
+            // Static entry proofs can instead be fed to the installed worker's checked constructor.
+            selected?.indexedCall?.takeUnless { guarded }?.let { indexed ->
                 check(concreteError == null && selected.noThrow) { "checked indexed operation may propagate a failure" }
                 val entered = scope.bindings.size
-                val evaluated = established.take(selected.parameterTypes.size).map { argument ->
+                val supplied = established.take(selected.parameterTypes.size)
+                val inputs = if (!indexed.packsIndex) supplied else {
+                    val (slot, term) = selected.packIndex(established.map(PureValue::sir), established.map(PureValue::term))
+                    supplied.toMutableList().apply { set(1, PureValue(slot, term)) }
+                }
+                val evaluated = inputs.map { argument ->
                     val actual = argument.weakenCore(scope.bindings.size - entered)
                     val local = actual.sir as? SirValue.Local
                     val value = if (local != null) CheckedLocal(local, actual.term)
@@ -2649,8 +2657,8 @@ internal fun elaborateEffectBody(
                     value to scope.bindings.size
                 }
                 val operands = evaluated.map { (value, depth) -> value.copy(term = value.term.weaken(scope.bindings.size - depth)) }
-                val result = checkNotNull(named).signatureAt(scope).resultFor(operands.map(CheckedLocal::term))
-                return emitIndexedRequest(operation, operands, result, span).value()
+                val result = selected.resultFor(supplied.map(PureValue::term)).weaken(scope.bindings.size - entered)
+                return emitIndexedRequest(indexed.operation, operands, result, span).value()
             }
             val telescope = selected?.arguments ?: invocation.telescope
             val firstOperand = if (invocation is EffectInvocation.Bound || invocation is EffectInvocation.Virtual) 1 else 0
@@ -3133,10 +3141,17 @@ internal fun elaborateEffectBody(
             }
             val callee = if (invocation is EffectInvocation.Callback) RuntimeGuardCallee.Callback(invocation.handle)
                 else RuntimeGuardCallee.Effect(instance)
+            var guarded = false
+            val checks = if (named?.target?.indexedCall?.packsIndex != true) guardEvaluation else {
+                ProgramGuardEvaluation(guardEvaluation.retainProjection) { decision, success ->
+                    guarded = true
+                    guardEvaluation.select(decision, success)
+                }
+            }
             val value = terms.withinCall {
                 terms.establishCallRequirements(callee, requirements.map { it.callRequirement },
                     requirements.map { it.proposition }, publicArguments, call, { scope },
-                    guard = guardEvaluation, observations = observations) { established ->
+                    guard = checks, observations = observations) { established ->
                     val workerArguments = if (!checkVirtualEntry) established else {
                         for ((index, requirement) in requirements.withIndex()) {
                             val slot = publicArguments.size + index
@@ -3152,7 +3167,7 @@ internal fun elaborateEffectBody(
                         mutable.isEmpty() && returnLocals.isEmpty() && failureLocals.isEmpty()) {
                         caughtFailure?.callback?.workerFailure(error.name, lineage(error))
                     } else null
-                    if (handler == null) emitCheckedInvocation(call.span, invocation, error, workerArguments)
+                    if (handler == null) emitCheckedInvocation(call.span, invocation, error, workerArguments, guarded)
                     else {
                         val entered = EnteredCall(call.span, checkNotNull(named), checkNotNull(error), workerArguments)
                         bindControlResult(handleRegion(entered, listOf(handler), null, allowsReturn = true)).value()

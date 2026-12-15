@@ -1017,22 +1017,53 @@ class SirEffectFunction(
     val declaredExceptions: List<LName> = java.util.List.copyOf(declaredExceptions)
 }
 
-/** Recognize the installed Prelude's direct request over the complete authored operand list. */
-internal fun checkedIndexedOperation(function: SirEffectFunction): IndexedOperation? {
+/** A checked Prelude request, optionally preceded by packing the raw index and entry proofs. */
+class IndexedCall internal constructor(
+    val operation: IndexedOperation,
+    internal val constructor: SirValue.Constructor?,
+    internal val universeParameters: List<Int>,
+) {
+    val packsIndex: Boolean get() = constructor != null
+}
+
+/** Preserve the actual constructor and its generic arguments. No other computations, effects,
+ * extra fields or selection of a different proof may be dropped when forwarding a request. */
+internal fun checkedIndexedCall(function: SirEffectFunction, direct: Boolean): IndexedCall? {
     val blocks = function.blocks
-    val receiver = SirValue.Local(function.firstValueSlot)
-    val index = SirValue.Local(function.firstValueSlot + 1)
-    val value = SirValue.Local(function.firstValueSlot + 2)
-    val next = SirNormalEdge(1)
-    val operation = when (blocks.firstOrNull()?.end) {
+    val parameters = function.parameterTypes.size
+    val proofs = function.arguments.requirements.size
+    val first = function.firstValueSlot
+    val body = function.firstBodySlot
+    if (function.arguments.entryObservations.isNotEmpty() || blocks.any { it.proofDirectives.isNotEmpty() } ||
+        blocks.size != (if (direct) 2 else 3)) return null
+    val constructor = if (direct) {
+        if (proofs != 0) return null
+        null
+    } else {
+        val evaluation = blocks.first().end as? SirEffectTerminator.Evaluate ?: return null
+        if (evaluation.next != SirNormalEdge(1) || evaluation.observesResult || evaluation.logicObservation) return null
+        val pack = evaluation.value as? SirValue.Constructor ?: return null
+        if (proofs == 0 || pack.fields.size != proofs + 1 || pack.fields.first() != SirValue.Local(first + 1) ||
+            pack.genericArguments.any { it.maxLooseBVarIndex >= body - EffectCore.ambientBinders }) return null
+        for (index in 0 until proofs) {
+            val proof = pack.fields[index + 1]
+            if (proof != SirValue.Local(first + parameters + index) && proof != SirValue.Proof(bound(proofs - index - 1))) return null
+        }
+        pack
+    }
+    val receiver = SirValue.Local(first)
+    val index = SirValue.Local(if (direct) first + 1 else body)
+    val value = SirValue.Local(first + 2)
+    val next = SirNormalEdge(blocks.lastIndex)
+    val operation = when (blocks[blocks.lastIndex - 1].end) {
         SirEffectTerminator.ReadIndexedSlot(receiver, index, next) -> IndexedOperation.READ
         SirEffectTerminator.WriteIndexedSlot(receiver, index, value, next) -> IndexedOperation.WRITE
-        SirEffectTerminator.SnapshotIndexed(receiver, next) -> IndexedOperation.SNAPSHOT
+        SirEffectTerminator.SnapshotIndexed(receiver, next) -> if (direct) IndexedOperation.SNAPSHOT else return null
         else -> return null
     }
-    val reply = SirValue.Local(function.firstValueSlot + operation.arity)
-    val returned = blocks.getOrNull(1)?.end as? SirEffectTerminator.Return
-    return operation.takeIf { function.parameterTypes.size == operation.arity && blocks.size == 2 && returned?.value == reply }
+    val reply = SirValue.Local(body + blocks.lastIndex - 1)
+    if (parameters != operation.arity || blocks.last().end != SirEffectTerminator.Return(reply)) return null
+    return IndexedCall(operation, constructor, function.universeParameters)
 }
 
 fun SirValue.Local.matchesBinder(term: LymTerm?, scopeSize: Int, firstValue: Int): Boolean =
