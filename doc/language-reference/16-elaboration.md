@@ -35,6 +35,16 @@
 
 当 `b : Box<4>` 时，`index(boxed = b)` 由普通类型统一解出省略的 `n = 4`。补出的参数、由词法查找选出的实例和前提证据最终都成为显式的核心项。 [具名调用](07-expressions-statements.md#76-调用) · [字典的选择顺序](13-formal-declarations.md#1385-字典实参的解析)
 
+给定一个接口值，若普通实参、结果或依赖类型索引所需的父记录类型已确定，定型器可以沿[可见的父角色](13-formal-declarations.md#继承成员与父记录)插入投影。直接满足预期类型的值原样使用。多条投影路径给出定义不等的值时，需要显式选择父记录。没有预期类型时，值保留自身类型。
+
+以[环的声明](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)为例，设 `s: CommSemiring<A>`，`g: AddGroup<A>`。若泛型调用的预期类型尚未确定，可像第一行一样写出类型实参。
+
+| 位置 | 源码 | 所需的父记录类型 | 显式写法 |
+| --- | --- | --- | --- |
+| 函数实参 | `square<A>(s, x)` | `Semiring<A>` | `square<A>(s.super, x)` |
+| 函数结果 | `return g` | `Monoid<A>` | `return g.super` |
+| 依赖类型索引 | `Inverses<A, g>` | `Monoid<A>` | `Inverses<A, g.super>` |
+
 词法上下文查找所需的接口输入须由已知约束确定。查找按词法层依次尝试直接值、[父投影或父视图](13-formal-declarations.md#1382-formal-interface-与-formal-object)和显式启用的实例构造规则。接口声明中的 [`out` 形参](13-formal-declarations.md#接口的输出参数)由所选字典的完整类型确定。已有的输出约束须与之相容。
 
 源类型的定义模块可以用 `@coercion(role)` 标注公开的归纳记录字段或只读扩展属性。投影随公开类型接口发布，调用者取得类型的接口后即可使用。扩展属性仍按纯全函数检查。标注 `type` 的扩展属性随接口发布透明定义，调用方可以归约载体类型。

@@ -73,7 +73,7 @@ public import lym.math.nat.*
 
 顶层 `val` 也可按此规则发布。普通值允许调用方按类型读取。需要在其他文件的证明中使用具体取值时，可声明 `public val unitFlag: Bool #transparent = true`。私有的数学辅助定义可以供公开等式展开，仍限于原文件按名字访问。
 
-类型实参和定理陈述也可以用点号读取导入值的字段。例如 [`Natural.parent.next(n)`](../../src/toolchain/src/test/kotlin/lymc/toolchain/TopLevelValueTest.kt) 可先投影父接口，再调用其方法。首段若有局部绑定，按该绑定读取。否则优先查找完整的可见限定名，再尝试以较短的可见值名称为起点逐段读取字段。
+类型实参和定理陈述也可以用点号读取导入值的字段。例如 [`Natural.next(n)`](../../src/toolchain/src/test/kotlin/lymc/toolchain/TopLevelValueTest.kt) 直接调用从父接口继承的方法。首段若有局部绑定，按该绑定读取。否则优先查找完整的可见限定名，再尝试以较短的可见值名称为起点逐段读取字段。
 
 ```lym
 public fun model(flag: Bool): Bool #total #transparent = !flag

@@ -98,7 +98,7 @@ lymc check --project . --context-trace --json
 | `attempts` | 结果接口相符并开始推断的规则数。加上 `parentEdges` 即这一层花掉的尝试额度。 |
 | `candidates` | 进入该层候选比较的结果数，包含随后合并的定义相等路径。 |
 
-`exact`、`parent`、`instance` 分别表示直接命中、父投影或父视图、通过构造函数取得值。`missing` 表示查找结束且没有候选，`ambiguous` 表示有冲突，`cycle` 和 `exhausted` 分别是循环和额度耗尽，其他中断记为 `failed`。路径在同一候选内以 `=` 相连时，说明这些候选定义相等。跟踪包含重载试探。即使某次查找成功，调用仍须通过输出类型检查和重载选择。
+`exact`、`parent`、`instance` 分别表示直接命中、父投影或父视图、通过构造函数取得值。`missing` 表示查找结束且没有候选，`ambiguous` 表示有冲突，`cycle` 和 `exhausted` 分别是循环和额度耗尽，其他中断记为 `failed`。路径在同一候选内以 `=` 相连时，说明这些候选定义相等。例如，[`b.direct = b.deep.super`](../../src/toolchain/src/test/kotlin/lymc/cli/check/LogicCheckTest.kt) 中第二条路径经过未命名的父记录，结果类别为 `parent`。跟踪包含重载试探。即使某次查找成功，调用仍须通过输出类型检查和重载选择。
 
 ## 查询当前位置的证明目标
 

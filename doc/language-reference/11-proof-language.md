@@ -270,7 +270,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | `apply(function, arguments)` | 依次显式应用各个引用的项，允许部分应用。应用不成立时返回 `none`，不自动插入转换或字典 |
 | `natural(value)` | 将策略算出的自然数作为客户项返回，保留完整位宽。不能归约为具体自然数时返回 `none`。引用不携带计算它的私有表达式 |
 
-对于公开字段，应用拆分和 `ProofTerm.declaration` 视图按安装时核验的记录字段对应关系判断可见性。视图使用字段的逻辑名称，例如 `client.Box.value`。客户无权读取的字段仍不可见。
+对于公开字段，应用拆分和 `ProofTerm.declaration` 视图按安装时核验的记录字段对应关系判断可见性。视图使用字段的逻辑名称，例如 `client.Box.value`。客户无权读取的字段仍不可见。[多项式策略](../../tests/installed-toolchain/polynomial/strategy/Ring.lymx)逐层查询构造时的字段，先用 `"super"` 取得交换半环的父记录，再用 `"addition"` 和 `"multiplication"` 分别取得两种运算的记录。
 
 `ProofStep.sameHeadForm(left, right, resume)` 在当前上下文中把两项分别归约到弱头正规形，比较这两个结果的完整语法结构。结果为 `false` 时仍可能定义相等。例如，变量 `f` 和函数 `{ x: Nat -> f(x) }` 的弱头正规形不同，按函数类型比较则相等。策略可用这项查询筛选运算，最终证明仍需单独核验。
 
@@ -279,7 +279,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 [幺半群客户](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)用以下调用传入抽象类型、实际字典及参数。[策略](../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)核对 `x` 的类型，从 `m` 读取右单位律，构造 `m.rightUnit(x)` 并核对其结论。最后由 `ProofAction.exact` 提交该项。
 
 ```lym source=../../tests/installed-toolchain/formalization/client/customer/Fold.lymx
-public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, m.identity) == x by proof {
+public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.op(x, m.identity) == x by proof {
     @applyLaw(A, m, "rightUnit", x)
 }
 ```

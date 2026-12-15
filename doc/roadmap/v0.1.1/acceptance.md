@@ -744,6 +744,8 @@ used.prepared → outer.entry → outer.caller.$linkedEntry → outer.caller
 | 两个包的全部公开声明 | 1 | 3 | 0 | 0 | 1 | 999 | 2 | 967 |
 | 仅扩大为 `coefficients.*` | 5 | 0 | 12 | 4 | 6 | 989 | 2 | 960 |
 
+表中保留验收时的导入名 `Semiring.parent`。当前[查找脚本](../../../tools/check_structure_proofs.py)使用具名父角色 `Semiring.addition`。
+
 最小导入时，半环与加法群两条路径的最终结果定义相等。导入 `coefficients.product` 不改变候选，显式再启用它则有三个结果、两个不同的字典，调用报告歧义。撤回这次修改，查找记录逐项恢复。开放完整父路径后不再尝试构造函数。这是单次小样本，检查总耗时还包括安装依赖等工作，不能据此比较查找算法的速度。
 
 本次安装版验收用时 29.21 秒。移走生成环境后，最小导入的 `client.inferredAddition` 用 43,660 字节的附件单独复核，耗时 1.79 秒，无外部待补定理和公理。

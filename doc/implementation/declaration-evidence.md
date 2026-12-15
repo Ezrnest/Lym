@@ -34,8 +34,8 @@ constant/function/axiom 条目不会变成成功证据，同名旧声明也不�
 归纳类型的 family、constructor、recursor，以及 record 的投影都保留实际生成结果。
 生成的 `#ensures` theorem 和接口访问函数列在所属 source 记录中。
 
-接口的实际字段和访问函数全部通过后记为 `CHECKED_DEFINITION`。单个未命名的父字段叫 `parent`，
-多个父字段分别按角色名记录，后一个父记录的类型可以依赖已检查的前一个值。接口定理字段及其访问函数也记为
+接口的实际字段和访问函数全部通过后记为 `CHECKED_DEFINITION`。单个未命名的父字段叫 `super`，
+具名父字段分别按角色名记录，后一个父记录的类型可以依赖已检查的前一个值。接口定理字段及其访问函数也记为
 `CHECKED_DEFINITION`，对象的实际证明经检查后才记录为 `VERIFIED_THEOREM`。见[接口规律](checked-interface-laws.md)。
 多个父记录缺少角色名、接口成员带默认实现、没有任何字段的接口和没有显式目标接口类型的对象均报错。失败处理记为
 `FAILED`，尚未进入处理的声明为 `NOT_BRIDGED`。
