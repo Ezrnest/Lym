@@ -155,9 +155,3 @@ internal theorem prependCopy<A: Type,n: Size,m: Size,src: Array<A,n>,initial: Ar
     }
     @exact(grew)
 }
-
-internal theorem finishCopy<A: Type,n: Size,m: Size,src: Array<A,n>,initial: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>(
-    copied: copiedSuffix(src,initial,first,end,out)): first == Nat.Zero -> copiedSuffix(src,initial,Nat.Zero,end,out) by proof {
-    @intro(done)
-    @exact(subst({ k: Nat -> copiedSuffix(src,initial,k,end,out) },first,Nat.Zero,done,copied))
-}

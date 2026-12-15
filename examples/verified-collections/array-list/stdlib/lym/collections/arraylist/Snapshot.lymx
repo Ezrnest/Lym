@@ -11,15 +11,33 @@ import lym.collections.listAppendNilRight
 
 // Only an explicit snapshot allocates a new list. During the traversal,
 // the unseen prefix and the result so far reconstruct the original sequence.
+internal ghost fun gathering<A: Type,n: Size>(xs: Array<Option<A>,n>,k: Nat,items: List<A>,count: Nat): Prop #transparent =
+    And<listAppend(prefixValues(xs,k),items) == prefixValues(xs,count),
+        k == Nat.Zero -> items == prefixValues(xs,count)>
+
+private theorem snapshotProgress<A: Type,n: Size,xs: Array<Option<A>,n>,k: Nat,items: List<A>,count: Nat>(
+    joined: listAppend(prefixValues(xs,k),items) == prefixValues(xs,count)): gathering(xs,k,items,count) by proof {
+    @have(done, k == Nat.Zero -> items == prefixValues(xs,count)) {
+        @intro(end)
+        @rewriteBack(listAppendNilLeft(items))
+        @rewriteBack(emptyValues(xs))
+        @rewriteBack(end)
+        @exact(joined)
+    }
+    @exact(And(joined,done))
+}
+
 internal theorem snapshotStart<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Nat):
-    listAppend(prefixValues(xs,count),List.nil<A>) == prefixValues(xs,count) by proof {
+    gathering(xs,count,List.nil<A>,count) by proof {
+    @apply(snapshotProgress)
     @exact(listAppendNilRight(prefixValues(xs,count)))
 }
 
 internal theorem snapshotNext<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Nat,k: Nat,valid: Lt<k,n.toNat>,
     x: A,seen: xs.getIndexed(Index<n>(Size(k),valid)) == Option.some<A>(x),items: List<A>,
-    previous: listAppend(prefixValues(xs,Nat.Succ(k)),items) == prefixValues(xs,count)):
-    listAppend(prefixValues(xs,k),List.cons<A>(x,items)) == prefixValues(xs,count) by proof {
+    prior: Nat,previous: gathering(xs,prior,items,count),step: prior == Nat.Succ(k)):
+    gathering(xs,k,List.cons<A>(x,items),count) by proof {
+    @apply(snapshotProgress)
     @have(grew, prefixValues(xs,Nat.Succ(k)) == listAppend(prefixValues(xs,k),List.cons<A>(x,List.nil<A>))) {
         @rewrite(prefixStep(xs,k))
         @rewrite(slotRead(xs,k,valid))
@@ -32,13 +50,6 @@ internal theorem snapshotNext<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Nat
     }
     @rewriteBack(assoc)
     @rewriteBack(grew)
-    @exact(previous)
-}
-
-internal theorem snapshotEnd<A: Type,n: Size>(xs: Array<Option<A>,n>,count: Nat,items: List<A>,
-    all: listAppend(prefixValues(xs,Nat.Zero),items) == prefixValues(xs,count)):
-    items == prefixValues(xs,count) by proof {
-    @rewriteBack(listAppendNilLeft(items))
-    @rewriteBack(emptyValues(xs))
-    @exact(all)
+    @rewriteBack(step)
+    @exact(previous.left)
 }
