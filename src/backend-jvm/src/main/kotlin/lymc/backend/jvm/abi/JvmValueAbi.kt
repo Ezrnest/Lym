@@ -96,7 +96,7 @@ internal class JvmValueAbi private constructor(
                 if (includeCompanions && logicalType is JvmValueType.Variant && describedInstances.add(logicalType)) {
                     // Closed payloads can cross an exported boundary inside an Object field.
                     for (constructor in logicalType.cases.allConstructors) for (field in constructor.fields) {
-                        if (field is JvmVariantField.Stored && field.erasedByFamily && field.type is JvmValueType) {
+                        if (field is JvmVariantField.Stored && field.needsErasure && field.type is JvmValueType) {
                             dataDescriptor(field.type)
                         }
                     }

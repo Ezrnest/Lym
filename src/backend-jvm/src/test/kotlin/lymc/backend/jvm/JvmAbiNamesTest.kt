@@ -79,6 +79,14 @@ class JvmAbiNamesTest {
         assertEquals("model.Frame", abi.className(flags))
         assertEquals(abi.className(flags), abi.className(ints))
         assertEquals(4, abi.classes.size)
+
+        // The enclosing variant stores a Piece directly. Only the Piece's payload is boxed.
+        val points = JvmValueType.Product(listOf(JvmValueType.Scalar.INT, JvmValueType.Scalar.INT))
+        val nested = JvmValueAbi.forSignatures(emptyList(), storedTypes = listOf(flags, frame(points)))
+        assertEquals(nested.className(flags), nested.className(frame(points)))
+        assertEquals(5, nested.classes.size)
+        assertEquals(null, abi.className(points))
+        assertTrue(nested.className(points) != null)
     }
 
     @Test fun virtualMethodsEscapeHostConflictsWithoutStealingOtherSpellings() {
