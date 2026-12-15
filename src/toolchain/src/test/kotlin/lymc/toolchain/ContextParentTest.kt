@@ -26,12 +26,58 @@ internal class ContextParentTest : ReplayCacheFixture() {
     private val namedBase = base.replace(": Tag<A> {", ": Tag<A> as primary {")
     private val fieldBase = base.replace(": Tag<A> {", " { context val primary: Tag<A>")
 
-    private fun publish(): LogicLibraryInput {
-        val file = source("api/Tags.lymx", base)
+    private fun publish(declarations: String = base): LogicLibraryInput {
+        val file = source("api/Tags.lymx", declarations)
         val library = root.resolve("tags.lymlib")
         val publication = CompilationSession().use { it.publishInterface(listOf(file), roots, library, "api") }
         Files.delete(file)
         return LogicLibraryInput(library, publication.sha256)
+    }
+
+    @Test fun namedAndProjectedOperandsInferTheCarrierBeforeCheckingTheDependentIndex() {
+        val input = publish(base + "\n" + """
+            public val numbered: Child<Nat> #transparent = fetch()
+            public interface Holder { val tag: Child<Nat> }
+            public interface Both: Tag<Nat> as left, Tag<Nat> as right {}
+            public val split: Both #transparent = Both.mk(Tag.mk<Nat>(5), Tag.mk<Nat>(8))
+            public interface Stamp<A: Type, t: Tag<A>> { val value: A }
+            public fun stamped<A: Type>(t: Tag<A>, x: Stamp<A, t>): A #transparent = x.value
+            public fun keyOf<A: Type>(t: Tag<A>): A #transparent = t.key
+        """.trimIndent())
+        val path = source("client/Inputs.lymx", "")
+        val program = """
+            package client
+            import api.*
+            public fun selected(): Nat #transparent {
+                val value = stamped(numbered, Stamp.mk<Nat, Tag.mk<Nat>(5)>(9))
+                return value
+            }
+            public fun nested(h: Holder): Nat #transparent {
+                val value = keyOf(h.tag)
+                return value
+            }
+            public fun shadow(numbered: Child<Bool>): Bool #transparent {
+                val value = keyOf(numbered)
+                return value
+            }
+            public theorem result(): selected() == 9 by proof { @exact(refl) }
+            public theorem projected(h: Holder): nested(h) == h.tag.key by proof { @exact(refl) }
+            public theorem named(): keyOf(numbered) == 5 by proof { @exact(refl) }
+        """.trimIndent()
+        clientSession(listOf(input)).use { session ->
+            fun check(text: String): CheckedCompilation {
+                path.writeText(text)
+                return session.check(listOf(path), roots)
+            }
+            val checked = check(program)
+            for (name in listOf("result", "projected", "named")) {
+                checked.selectExport("client.$name").owner.replay(LName("client.$name"))
+            }
+            val mismatch = assertFailsWith<LogicDiagnostic> { check(program.replace("Tag.mk<Nat>(5)", "Tag.mk<Nat>(8)")) }
+            assertContains(mismatch.message.orEmpty(), "type mismatch")
+            val conflict = assertFailsWith<LogicDiagnostic> { check(program.replace("keyOf(h.tag)", "keyOf(split)")) }
+            for (part in listOf("ambiguous", "left", "right")) assertContains(conflict.message.orEmpty(), part)
+        }
     }
 
     @Test fun onlyVisibleRolesParticipateAfterPublicationAndAliasing() {

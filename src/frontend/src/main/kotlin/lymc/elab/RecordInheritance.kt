@@ -154,9 +154,9 @@ internal class RecordInheritance(
 
     /** Infer a carrier from an unambiguous parent family. Do not select any *value* here:
      * after specialization the actual operand still has to pass full dependent view lookup. */
-    fun inputHint(scope: LogicScope, name: String, formal: LymTerm, span: SourceSpan): LymTerm? {
+    fun inputHint(scope: LogicScope, formal: LymTerm, span: SourceSpan, receiver: () -> LymTerm?): LymTerm? {
         val owner = recordOwner(formal) ?: return null
-        val value = scope.local(name) ?: return null
+        val value = receiver() ?: return null
         val search = Search(scope, span, "parent '$owner'")
         search.views(value, owner, null)
         return search.commonType()

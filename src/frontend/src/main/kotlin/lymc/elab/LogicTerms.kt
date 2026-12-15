@@ -983,8 +983,13 @@ internal class LogicTerms(
     // elaborating ==. Only the annotated prefix contributes constraints here.
     // The full lambda, including its inputs, is still checked against the solved type.
     private inline fun LogicArgument.withInputHints(source: Expr?, crossinline scope: () -> LogicScope): LogicArgument {
-        if (source is Expr.Name) return copy(inputHint = { formal, _, _ ->
-            inheritance.inputHint(scope(), source.value, formal, source.span)
+        // A named input may be a local, an imported value or a projection. Resolve it
+        // in the caller's scope without invoking the operand builder (it may emit effects).
+        if (source is Expr.Name || source is Expr.Field && logicName(source) != null) return copy(inputHint = { formal, _, _ ->
+            val local = scope()
+            inheritance.inputHint(local, formal, source.span) {
+                (source as? Expr.Name)?.let { local.local(it.value) } ?: probeOperand { expr(source, local) }
+            }
         })
         if (source !is Expr.Lambda || source.params.isEmpty() || source.params.first().type is TypeAst.Hole) return this
         return copy(inputHint = { formal, inference, arity ->
@@ -4617,15 +4622,20 @@ internal class LogicTerms(
     private fun List<PureValue>.weakenOperands(added: Int): List<PureValue> =
         if (added == 0) this else map { it.weakenOperand(added) }
 
-    fun probeProgramOperand(authored: Expr, scope: LogicScope, expected: LymTerm?, ghost: Boolean = false): LymTerm? {
-        val before = elaborationUsage()
-        return try {
+    fun probeProgramOperand(authored: Expr, scope: LogicScope, expected: LymTerm?, ghost: Boolean = false): LymTerm? =
+        probeOperand {
             val term = if (ghost) expr(authored, scope, expected) else programValue(authored, scope, expected, 0).term
             kernel.infer(scope.context, term)
+        }
+
+    private inline fun probeOperand(probe: () -> LymTerm): LymTerm? {
+        val before = elaborationUsage()
+        return try {
+            probe()
         } catch (pending: LogicPendingDeclaration) {
             throw pending
         } catch (_: LogicDiagnostic) {
-            null // The eventual ordered evaluation supplies its own diagnostics.
+            null // Checking the actual argument supplies its own diagnostics.
         } catch (_: CoreKernelException) {
             null
         } finally {
