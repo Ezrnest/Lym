@@ -218,6 +218,8 @@ internal class SourceProofGoal(
                 is SourceTermQuery.TypeOf -> queries.infer(context, resolve(query.term))
                 is SourceTermQuery.FunctionOf -> visibleApplication(query.application)?.function
                 is SourceTermQuery.ArgumentOf -> visibleApplication(query.application)?.argument
+                is SourceTermQuery.Zeta -> (resolve(query.term) as? LymTerm.Let)?.takeIf(::visible)
+                    ?.let(queries::reduceHeadLets)?.also(evaluator::chargeInspection)
                 is SourceTermQuery.Project -> {
                     val receiver = resolve(query.receiver)
                     val owner = queries.whnf(context, queries.infer(context, receiver))

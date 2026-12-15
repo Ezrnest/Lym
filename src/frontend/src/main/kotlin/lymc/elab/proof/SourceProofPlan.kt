@@ -54,6 +54,7 @@ internal sealed interface SourceTermQuery {
     data class TypeOf(val term: Int) : SourceTermQuery
     data class FunctionOf(val application: Int) : SourceTermQuery
     data class ArgumentOf(val application: Int) : SourceTermQuery
+    data class Zeta(val term: Int) : SourceTermQuery
     data class Project(val receiver: Int, val field: String) : SourceTermQuery
     data class Apply(val function: Int, val arguments: List<Int>) : SourceTermQuery
     data class Natural(val value: BigInteger?) : SourceTermQuery
@@ -462,6 +463,7 @@ internal class SourceProofPlan(
             proofTermQueryName.child("typeOf") -> SourceTermQuery.TypeOf(referenceIndex(request.fields.single()))
             proofTermQueryName.child("functionOf") -> SourceTermQuery.FunctionOf(referenceIndex(request.fields.single()))
             proofTermQueryName.child("argumentOf") -> SourceTermQuery.ArgumentOf(referenceIndex(request.fields.single()))
+            proofTermQueryName.child("zeta") -> SourceTermQuery.Zeta(referenceIndex(request.fields.single()))
             proofTermQueryName.child("project") -> {
                 val (receiver, field) = request.fields
                 val literal = evaluation.whnf(CoreContext.empty, field) as? LymTerm.Literal

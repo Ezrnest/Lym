@@ -2034,6 +2034,10 @@ class LymKernel private constructor(
         return result.substituteTelescope(values, 0, values.size, transformBudget())
     }
 
+    internal fun reduceHeadLets(term: LymTerm.Let): LymTerm =
+        if (term.body is LymTerm.Let) instantiateHeadBody(term.body, listOf(term.value), 0, 1)
+        else instantiate(term.body, term.value)
+
     private fun reduceAtomicHead(term: LymTerm, unfolding: UnfoldingGuard): HeadReduction? = when (term) {
         is LymTerm.Const -> {
             val declaration = lookupDeclaration(term.name)
@@ -2049,8 +2053,7 @@ class LymKernel private constructor(
                     entered)
             } else null
         }
-        is LymTerm.Let -> HeadReduction(if (term.body is LymTerm.Let)
-            instantiateHeadBody(term.body, listOf(term.value), 0, 1) else instantiate(term.body, term.value), unfolding)
+        is LymTerm.Let -> HeadReduction(reduceHeadLets(term), unfolding)
         else -> null
     }
 

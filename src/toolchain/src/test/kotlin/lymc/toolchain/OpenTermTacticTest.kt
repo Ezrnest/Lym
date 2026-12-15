@@ -226,6 +226,27 @@ class OpenTermTacticTest {
             reject(text.replace("@rebuild(P, f)", "@rebuild(Q, f)"), "different predicate")
             reject(text.replace("functionOf(body)", "functionOf(p)"), "no visible application")
             reject(text.replace("argumentOf(body)", "argumentOf(x)"), "no visible application")
+            val lets = """
+                @tactic private fun inspectLet(expression: ProofRef, expected: ProofRef): ProofPlan =
+                    proofStepping(unit, { _: Unit -> { _: ProofGoal -> need(ProofTermQuery.zeta(expression), { app ->
+                        need(ProofTermQuery.argumentOf(app), { argument ->
+                            ProofStep.sameTerm<Unit, ProofPlan>(argument, expected, { same -> if (same)
+                                ProofStep.perform<Unit, ProofPlan>(ProofAction.refl, unit)
+                            else ProofStep.fail<Unit, ProofPlan>("different argument") })
+                        })
+                    }) } })
+                public fun keep(n: Nat): Nat #transparent = n
+                public theorem computed(x: Nat, y: Nat): x == x by proof {
+                    @inspectLet({
+                        val first = x
+                        val second = Nat.Succ(first)
+                        keep(second)
+                    }, Nat.Succ(x))
+                }
+            """.trimIndent()
+            check("$text\n$lets")
+            reject("$text\n" + lets.replace("first = x", "first = y"), "different argument")
+            reject("$text\n" + lets.replace("zeta(expression)", "zeta(expected)"), "no visible application")
             val shadow = """
                 @tactic private fun inspect(h: ProofRef): ProofPlan =
                     proofStepping(unit, { _: Unit -> { _: ProofGoal -> need(ProofTermQuery.typeOf(h), { t ->

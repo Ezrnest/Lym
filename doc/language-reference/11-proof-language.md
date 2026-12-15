@@ -265,6 +265,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 | `target` | 当前目标的命题或所需类型 |
 | `typeOf(ref)` | 引用项在当前上下文中的类型 |
 | `functionOf(app)`、`argumentOf(app)` | 将可见的核心应用 `f(a)(b)` 拆成函数 `f(a)` 和最后一个实参 `b`。不展开定义，也不丢弃类型参数。非应用、含不可见声明或已被遮住的外层绑定时返回 `none` |
+| `zeta(term)` | 顺次代入最外层连续的局部绑定，保留其余应用和定义。例如 `val a = x`、`val b = f(a)` 后的 `g(b)` 得到 `g(f(x))`，可再用 `argumentOf` 读取 `f(x)`。没有外层绑定或原项含不可见名字时返回 `none`。[局部绑定与应用查询](../../src/toolchain/src/test/kotlin/lymc/toolchain/OpenTermTacticTest.kt) |
 | `project(receiver, field)` | 从实际记录读取客户可见的字段，保留依赖于接收者的类型。字段不存在或不可见时返回 `none` |
 | `apply(function, arguments)` | 依次显式应用各个引用的项，允许部分应用。应用不成立时返回 `none`，不自动插入转换或字典 |
 | `natural(value)` | 将策略算出的自然数作为客户项返回，保留完整位宽。不能归约为具体自然数时返回 `none`。引用不携带计算它的私有表达式 |
