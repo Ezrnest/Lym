@@ -175,12 +175,9 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, 
         }
         symbol.memberDecision?.let { relation ->
             val field = module.recordProjectionOf(symbol.name)
-            var result = module.typeOf(symbol.name)
-            while (result is LymTerm.Pi) result = result.codomain
-            val family = ((result as? LymTerm.App)?.function as? LymTerm.Const)?.name
             format(relation.value.isNotEmpty() && '.' !in relation.value && symbol.operatorName == null &&
                 (field != null && !field.isGhost || symbol.member?.kind == ReceiverMemberKind.DERIVED_FUNCTION) &&
-                family == LName("lym.logic.Decidable"), "invalid decision member '${symbol.name}'")
+                module.supportsMemberDecision(symbol.name, relation, symbol.implicitParameters), "invalid decision member '${symbol.name}'")
         }
         symbol.instance?.let { attachment ->
             val owner = bindings[attachment.source]

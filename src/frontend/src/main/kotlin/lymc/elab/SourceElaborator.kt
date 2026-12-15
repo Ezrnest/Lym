@@ -473,7 +473,7 @@ class SourceElaborator(
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
-                memberDecisions = memberDecisions,
+            memberDecisions = memberDecisions,
             virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, instanceBindings = ::instanceBindings,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,

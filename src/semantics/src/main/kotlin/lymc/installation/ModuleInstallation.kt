@@ -618,6 +618,30 @@ class CheckedModule private constructor(
         return true
     }
 
+    /** Reconstruct the relation and its operand telescope from the checked decision type.
+     * An archive cannot register a partial application or the decision for another field. */
+    fun supportsMemberDecision(name: LName, relation: LName, generics: Int): Boolean {
+        var type = typeOf(name) ?: return false
+        var operands = -generics - 1
+        while (type is LymTerm.Pi) {
+            type = type.codomain
+            operands++
+        }
+        if (operands < 0) return false
+        val (family, terms) = type.constantApplication() ?: return false
+        if (family.name != LName("lym.logic.Decidable")) return false
+        val (head, arguments) = terms.singleOrNull()?.constantApplication() ?: return false
+        val accessor = recordAccessors[head.name] ?: imports.firstNotNullOfOrNull { it.recordAccessors[head.name] }
+        val projection = accessor?.projection ?: head.name
+        if (projection.value.substringAfterLast('.') != relation.value) return false
+        val ownerName = projection.value.substringBeforeLast('.', "")
+        if (ownerName.isEmpty()) return false
+        val owner = checked.environment.lookupInductive(LName(ownerName)) as? LRecordClass ?: return false
+        if (arguments.size != owner.parameterCount + 1 + operands) return false
+        if (!arguments[owner.parameterCount].usesOuterBinder(operands)) return false
+        return (0 until operands).all { i -> arguments[arguments.lastIndex - i] == bound(i) }
+    }
+
     fun supportsDictionaryOutputs(name: LName, outputs: Set<Int>): Boolean {
         val family = checked.environment.lookupInductive(name) as? LRecordClass ?: return false
         return outputs.isNotEmpty() && outputs.all { it in family.parameterBinders.indices } &&

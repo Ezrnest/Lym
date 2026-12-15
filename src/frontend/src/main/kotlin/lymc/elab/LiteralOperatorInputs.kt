@@ -10,13 +10,14 @@ import lymc.core.withoutInnerBinders
 import lymc.signature.CallableSignature
 
 /**
- * One operand has a type and the other is a literal. For a dictionary such as
+ * Use a fixed domain directly, even when both operands are literals. If the
+ * other operand has a type, we can also use a dictionary. For example, for
  * Mul<S, V, out R>, learn S from a bound Mul<_, V, _>. Neither the result nor
  * the availability of any particular numeric interpretation participates.
  */
 internal fun operatorLiteralInput(
     kernel: CoreTypeQueries, scope: LogicScope, declaration: LDeclaration, signature: CallableSignature,
-    outputs: Map<LName, Set<Int>>, digit: Int, peer: LymTerm,
+    outputs: Map<LName, Set<Int>>, digit: Int, peer: LymTerm?,
     search: (ContextGoal.Inputs) -> LexicalContextResolution,
 ): LymTerm? {
     val first = signature.genericParameterCount
@@ -33,6 +34,7 @@ internal fun operatorLiteralInput(
     val unknown = operands[digit]
     fun constant(term: LymTerm, depth: Int) =
         term.withoutInnerBinders(depth)?.takeIf { it.universeParameterIds().isEmpty() }
+    if (peer == null) return constant(domains[unknown], unknown)
     val peerDomain = constant(domains[known], known)
     if (peerDomain != null && !kernel.isTypeDefEq(scope.context, peerDomain, peer)) return null
     constant(domains[unknown], unknown)?.let { return it }

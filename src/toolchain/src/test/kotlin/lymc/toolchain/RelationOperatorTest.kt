@@ -3,11 +3,13 @@ package lymc.toolchain
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertNotNull
 import kotlin.test.assertFailsWith
-import lymc.core.LName
+import kotlin.test.assertNotNull
+import lymc.artifact.ArtifactIdentity
 import lymc.core.CorePrelude
+import lymc.core.LName
 import lymc.core.level
+import lymc.elab.DeclarationShape
 import lymc.elab.LogicDiagnostic
 
 internal class RelationOperatorTest : ReplayCacheFixture() {
@@ -71,6 +73,11 @@ internal class RelationOperatorTest : ReplayCacheFixture() {
 
     @Test fun effectRegionsEvaluateTheDecisionMethodBeforeApplyingIt() {
         val file = source("orders/Def.lym", relations + "\n" + """
+            private fun obtain(n: Nat): Nat #nothrow { return n }
+            public fun computed(context o: Checked<Nat>, x: Nat, y: Nat): Bool #nothrow {
+                val b: Bool = obtain(x) <= obtain(y)
+                return b
+            }
             public fun branch(context o: Checked<Nat>, x: Nat, y: Nat): Nat #nothrow {
                 if (x <= y) { return x } else { return y }
             }
@@ -82,6 +89,7 @@ internal class RelationOperatorTest : ReplayCacheFixture() {
         val checked = compileClient(file)
         assertNotNull(checked.effectExecutionEntry("orders.branch"))
         assertNotNull(checked.effectExecutionEntry("orders.flag"))
+        assertNotNull(checked.effectExecutionEntry("orders.computed"))
     }
 
     @Test fun aDifferentRelationOnTheSameCarrierCannotSupplyTheDecision() {
@@ -90,6 +98,62 @@ internal class RelationOperatorTest : ReplayCacheFixture() {
                 if (x <= y) x else y
         """.trimIndent())
         assertContains(assertFailsWith<LogicDiagnostic> { compileClient(file) }.message.orEmpty(), "missing executable Decidable")
+    }
+
+    @Test fun twoIndependentDecisionMembersDoNotChooseByDeclarationOrder() {
+        val duplicate = relations.replace("@decisionFor(ge)", """
+            @decisionFor(le)
+            fun other(x: A, y: A): Decidable<le(x, y)>
+            @decisionFor(ge)
+        """.trimIndent())
+        val file = source("orders/Def.lymx", duplicate + "\n" + """
+            public fun flag<A: Type u>(context o: Checked<A>, x: A, y: A): Bool = x <= y
+        """.trimIndent())
+        assertContains(assertFailsWith<LogicDiagnostic> { compileClient(file) }.message.orEmpty(), "ambiguous lexical Decidable")
+    }
+
+    @Test fun aRehashedLibraryCannotRelabelADecisionMember() {
+        val provider = source("orders/Def.lymx", relations)
+        val roots = listOf(root.resolve("sources"))
+        val archive = root.resolve("orders.lymlib")
+        val publication = clientSession().use { it.publishInterface(listOf(provider), roots, archive, "orders") }
+        Files.delete(provider)
+        val contents = PublishedLogicLibrary.read(LogicLibraryInput(archive, publication.sha256)).contents
+        val module = contents.modules.getValue("orders")
+        val pkg = module.packages.getValue("orders")
+        val file = pkg.files.single()
+        val declarations = file.declarations.map { group -> group.map { symbol ->
+            if (symbol.name == LName("orders.Checked.run"))
+                symbol.copy(sourceShape = DeclarationShape.Decision(LName("ge")))
+            else symbol
+        } }
+        val changed = pkg.copy(files = listOf(file.copy(declarations = declarations)))
+        val altered = module.copy(packages = mapOf("orders" to changed))
+        Files.write(archive, LogicLibraryCodec.encode(contents.copy(modules = mapOf("orders" to altered))))
+        val client = source("use/Main.lymx", "package use\nimport orders.*")
+        val input = LogicLibraryInput(archive, ArtifactIdentity.file(archive).hex)
+        val failure = assertFailsWith<LogicInputError> {
+            CompilationSession(listOf(input)).use { it.check(listOf(client), roots) }
+        }
+        assertContains(failure.message.orEmpty(), "invalid decision member")
+    }
+
+    @Test fun aDecisionCannotPinOneOperandOfTheRelation() {
+        val file = source("orders/Def.lymx", relations.replace(
+            "fun run(x: A, y: A): Decidable<le(x, y)>", "fun run(y: A): Decidable<le(y, y)>"))
+        assertContains(assertFailsWith<LogicDiagnostic> { compileClient(file) }.message.orEmpty(), "@decisionFor")
+    }
+
+    @Test fun aPowerCanHaveANonNumericResult() {
+        val file = source("alternate/Power.lymx", """
+            package alternate
+            public operator("^") fun test(x: Nat, n: Nat): Bool #transparent = true
+            public fun flag(n: Nat): Bool = 2 ^ n
+            public fun constant(): Bool = 2 ^ 3
+        """)
+        val checked = compileClient(file)
+        checked.program("alternate.flag").prepare()
+        checked.program("alternate.constant").prepare()
     }
 
     @Test fun aDecisionMustProveTheAnnouncedRelationInOperandOrder() {
