@@ -186,7 +186,8 @@ private fun CallableContract.hasRunLaw(proof: RunProof): Boolean =
     guarantees.terminating || proof == RunProof.Exit && postconditions.any { it.observedExit() != null }
 
 private fun EffectCallBinding.returnedCompletion(proof: RunProof): CheckedReturnedClosureCompletion? =
-    (this as? CheckedEffectProgram)?.returnedClosureCompletion?.takeIf { proof == RunProof.Completion }
+    ((this as? CheckedEffectProgram)?.returnedClosureCompletion as? CheckedReturnedClosureCompletion)
+        ?.takeIf { proof == RunProof.Completion }
 
 internal data class EffectCompletionGoal(
     val context: CoreContext, val proposition: LymTerm,
@@ -954,6 +955,25 @@ private fun callbackHeapLaw(
 ): CallbackHeapLaw {
     val body = workers.body
     val callback = CallbackInvocation(scope, workers, parameter)
+    val entered = callback.entered
+    val reply = callback.reply
+    val (objects, posts) = callbackExitSpec(kernel, entered, parameter, declaration, callback.decoded, reply,
+        admissions, layouts, record)
+    val invocation = HeapCompletionInvocation(callback.program, callback.decoded, reply, reply, null)
+    val machine = linkedCompletionMachine(callback.system, callback.error, body.workUniverse,
+        CompletionLink(null, calls.tableAt(entered), calls.baseAt(entered)), runProof)
+    val entry = linkedHeapCompletionEntryLaw(kernel, entered, machine, invocation, objects, admissions, accessor, posts)
+    return CallbackHeapLaw(callback, objects, posts, callback.quantify(entry))
+}
+
+private data class CallbackExitSpec(val objects: CompletionObjectSignature, val posts: CompletionCallPosts)
+
+private fun callbackExitSpec(
+    kernel: LymKernel, entered: CoreContext, parameter: Int, declaration: EffectCallbackType.Shape,
+    decoded: EffectCallPacketArguments, reply: LymTerm, admissions: NominalCompletionAdmissions,
+    layouts: HeapObservationLayouts, record: (SirHeapPost) -> Unit,
+    positions: Map<SirHeapReceiver.Parameter, CheckedNominalClass> = emptyMap(),
+): CallbackExitSpec {
     val clauses = declaration.contractPosts((0 until parameter).reversed().map(::bound)).map {
         it.observedExit()?.also(record) ?: throw CoreKernelException("a callback needs a checked exit observation")
     }
@@ -963,22 +983,52 @@ private fun callbackHeapLaw(
     val posts = CompletionCallPosts(clauses, layouts, paths, selected)
     val receivers = clauses.flatMap { it.observations }.mapNotNull { it.receiver as? SirHeapReceiver.Parameter } +
         paths.map { SirHeapReceiver.Parameter(it.parameter) } + selected.map { it.root }
-    val entered = callback.entered
-    val entries = receivers.distinct().sortedBy { it.index }.associateWith { path ->
-        val input = callback.decoded.values.getOrNull(path.index)
+    val entries = positions + receivers.distinct().filterNot { it in positions }.sortedBy { it.index }.associateWith { path ->
+        val input = decoded.values.getOrNull(path.index)
             ?: throw CoreKernelException("callback observation needs an actual receiver")
         val value = layouts.select(kernel, entered, path, input)
         admissions.layoutOf(kernel.whnf(entered, kernel.infer(entered, value)))
             ?: throw CoreKernelException("callback observation needs a known receiver layout")
     }
-    val reply = callback.reply
     val returned = if (clauses.any { it.observesResult }) admissions.layoutOf(reply) else null
     val objects = CompletionObjectSignature(entries, returned, emptyMap(), selected)
-    val invocation = HeapCompletionInvocation(callback.program, callback.decoded, reply, reply, null)
-    val machine = linkedCompletionMachine(callback.system, callback.error, body.workUniverse,
-        CompletionLink(null, calls.tableAt(entered), calls.baseAt(entered)), runProof)
-    val entry = linkedHeapCompletionEntryLaw(kernel, entered, machine, invocation, objects, admissions, accessor, posts)
-    return CallbackHeapLaw(callback, objects, posts, callback.quantify(entry))
+    return CallbackExitSpec(objects, posts)
+}
+
+/** Body of the receipt under the selected worker, current registry and packet. */
+internal fun returnedInvocationEntry(
+    builder: ReturnedRunBuilder, entered: CoreContext, signature: LinkedCallbackReceiptSignature, call: ReturnedInvocation,
+): LymTerm {
+    val (system, error) = signature.indices
+    // The adapter joins growth at the invocation state. Its projection
+    // must also be resolved when replay supplies the complete proof.
+    builder.accessor(liveRegistryProjection)
+    val decoded = call.decode(bound(0), builder.accessor)
+    val reply = call.shape.resultAt(bound(0))
+    val (objects, posts) = callbackExitSpec(builder.kernel, entered, call.prefixSize, call.declaration,
+        decoded, reply, builder.admissions, builder.layouts, builder.record, call.positions)
+    val machine = linkedCompletionMachine(system, error, signature.levels.first(),
+        CompletionLink(null, signature.indices.last(), bound(1)), call.proof)
+    val invocation = HeapCompletionInvocation(LymTerm.App(bound(2), bound(0)), decoded, reply, reply, null)
+    return linkedHeapCompletionEntryLaw(builder.kernel, entered, machine, invocation, objects, builder.admissions, builder.accessor, posts)
+}
+
+/** Independently build the registered worker premise from the installed
+ * target. The factory adapter must transport this very law to the public view. */
+internal fun returnedWorkerLaw(
+    builder: ReturnedRunBuilder, scope: CoreContext, reference: LinkedCallReference, source: CheckedEffectInterface, terminating: Boolean,
+): LymTerm {
+    val proof = if (terminating) RunProof.Completion else RunProof.Exit
+    if (!source.contract.hasRunLaw(proof)) throw CoreKernelException("a returned callback needs an installed worker contract")
+    val levels = source.universeParameters.zip(reference.instance.universeArguments).toMap()
+    val claims = source.postconditions.mapNotNull(SirEffectPost::observedExit).onEach(builder.record).map {
+        it.copy(proposition = it.proposition.instantiateLevels(levels))
+    }
+    val paths = source.contract.entryReceivers()
+    val posts = CompletionCallPosts(claims, builder.layouts, source.contract.entryObservations, paths)
+    val returned = if (claims.any { it.observesResult }) builder.admissions.layoutOf(source.returnType) else null
+    val objects = CompletionObjectSignature(builder.admissions.parameters(source.arguments, source.contract), returned, emptyMap(), paths)
+    return linkedHeapCompletionLaw(builder.kernel, scope, reference, objects, builder.admissions, builder.accessor, posts, proof)
 }
 
 private fun linkedHeapCompletionLaw(

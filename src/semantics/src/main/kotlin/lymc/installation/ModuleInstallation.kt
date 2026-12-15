@@ -270,6 +270,7 @@ internal sealed interface EffectCallBinding {
     val publicNominalAdmissions: List<CheckedNominalAdmission>
     val hasNormalExitProof: Boolean get() = sourceInterface.noThrow
     val returnedClosureDepth: Int
+    val returnsContractedClosure: Boolean
     val returnsNormalClosure: Boolean get() = returnedClosureDepth > 0
     val returnedMeasuredField: CheckedFieldCallbackAdmission? get() = null
 }
@@ -289,6 +290,7 @@ internal class ImportedEffectCall(
     val callbackFieldAdmissions: List<CheckedFieldCallbackAdmission> = emptyList(),
     override val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
     override val callbackPolicies: Map<Int, CheckedAccessPolicy> = emptyMap(),
+    override val returnsContractedClosure: Boolean = false,
 ) : EffectCallBinding {
     override val mayEscape: Boolean get() = sourceInterface.errorBound != null
     override val fieldPostconditions = java.util.List.copyOf(fieldPostconditions)
@@ -296,7 +298,8 @@ internal class ImportedEffectCall(
 
     fun withPublicNominalAdmissions(admissions: List<CheckedNominalAdmission>): ImportedEffectCall =
         ImportedEffectCall(name, sourceInterface, nominalOwner, virtualMethod, accessPolicy, fieldPostconditions,
-            axioms, publication, constructorOwner, admissions, returnedClosureDepth, callbackFieldAdmissions, virtualAccessAdmissions, callbackPolicies)
+            axioms, publication, constructorOwner, admissions, returnedClosureDepth, callbackFieldAdmissions, virtualAccessAdmissions,
+            callbackPolicies, returnsContractedClosure)
 }
 
 internal class CheckedStaticEffectWorker(val points: CheckedEffectPoints, val proofReferences: Set<LName>)
@@ -332,8 +335,9 @@ internal class CheckedEffectProgram(
     val returnedClosure: CheckedReturnedClosure? = null,
     val measuredFieldNormal: CheckedMeasuredFieldNormal? = null,
     val measuredFieldCompletion: CheckedMeasuredFieldCompletion? = null,
-    val returnedClosureCompletion: CheckedReturnedClosureCompletion? = null,
+    val returnedClosureCompletion: ClosureCompletionCertificate? = null,
 ) : EffectCallBinding {
+    override val returnsContractedClosure get() = returnedClosureCompletion is ReturnedContractCertificate
     override val accessPolicy get() = dataAccess?.policy
     override val callbackPolicies get() = dataAccess?.callbackPolicies.orEmpty()
     override val virtualAccessAdmissions = dataAccess?.virtualAdmissions.orEmpty()
@@ -609,7 +613,7 @@ class CheckedModule private constructor(
             }
             PublishedEffectSignature(name, source.contract, program.nominalOwner, declarationAxioms(name),
                 program.virtualMethod, source.universeParameters, program.returnedClosureDepth,
-                program.fieldCallbackNormalAdmissions().map { it.path }, program.virtualAccessAdmissions)
+                program.fieldCallbackNormalAdmissions().map { it.path }, program.virtualAccessAdmissions, program.returnsContractedClosure)
         }
         val privateStorage = publishedClasses.filter { it.second.opaqueConstructor != null }
             .flatMapTo(hashSetOf()) { (layout, _) -> layout.generatedNames - layout.referenceNames }
@@ -1568,7 +1572,7 @@ class InstallationTransaction internal constructor(
             effectPrograms[name] = ImportedEffectCall(name, source, signature.nominalOwner, virtual,
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
                 returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,
-                virtualAccessAdmissions = signature.virtualAccessAdmissions,
+                virtualAccessAdmissions = signature.virtualAccessAdmissions, returnsContractedClosure = signature.returnsContractedClosure,
                 callbackPolicies = if (accessPolicy == null) emptyMap() else callbackPolicies)
             localNames.add(name)
         }
@@ -4108,7 +4112,7 @@ class InstallationTransaction internal constructor(
         if (returned == null && supplied?.normalExits?.returnedClosure != null) {
             throw CoreKernelException("program '${sir.name}' has mismatched returned callback evidence")
         }
-        val returnedCompletion = certifyReturnedClosureCompletion(kernel, linkedWorkers, returned?.first, certificateReferences, supplied)
+        val returnedCompletion = certifyReturnedClosureCompletion(kernel, linkedWorkers, source, returned?.first, certificateReferences, supplied)
         val purity = if (!sir.pure) null else certifyPurity(kernel, linkedWorkers, certificateReferences, supplied?.purity)
         val fieldPosts = mutableListOf<CheckedEffectFieldPost>()
         val valuePosts = mutableListOf<EffectValueCertificate>()
@@ -4255,10 +4259,26 @@ class InstallationTransaction internal constructor(
     }
 
     private fun certifyReturnedClosureCompletion(
-        proofKernel: LymKernel, worker: CheckedLinkedWorkers, returned: CheckedReturnedClosure?,
+        proofKernel: LymKernel, worker: CheckedLinkedWorkers, source: CheckedEffectInterface, returned: CheckedReturnedClosure?,
         compilerReferences: Set<LName>, supplied: EffectProofs?,
-    ): Pair<CheckedReturnedClosureCompletion, LymTerm>? {
+    ): Pair<ClosureCompletionCertificate, LymTerm>? {
         val saved = supplied?.normalExits?.returnedClosureCompletion
+        val name = worker.sir.name.child("\$returnedClosureCompletion")
+        if (returned?.depth == 1 && returned.measuredField == null &&
+            EffectCallbackType.shape(source.returnType)?.hasRunContract == true && worker.directlyReturnedCallback() != null) {
+            if (supplied != null && saved == null) throw CoreKernelException("program '${worker.sir.name}' is missing its returned contract proof")
+            val references = (compilerReferences + returnedRunReferences + effectCompletionReferences +
+                effectExitReferences + heapPostconditionReferences).toMutableSet()
+            val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add, ::findRecordAccessor)
+            val layouts = HeapObservationLayouts({ context, identity, type ->
+                findObservedField(context, identity, type)
+            }, ::observedIndexedObject, references::add, ::findRecordAccessor, admissions)
+            val goal = returnedRunGoal(proofKernel, worker, source, effectArgumentAccessor(references), admissions, layouts,
+                heapPostReferenceRecorder(references))
+            val certificate = installEffectCertificate(name, goal.context, goal.proposition, references, saved,
+                worker.sir.universeParameters, goal.prove)
+            return ReturnedContractCertificate(name, goal.requirements) to certificate.proof
+        }
         if (supplied != null && saved == null) return null
         val references = (compilerReferences + returnedClosureCompletionReferences + effectCompletionReferences +
             returned?.measuredField?.layoutReferences.orEmpty()).toMutableSet()
@@ -4269,7 +4289,6 @@ class InstallationTransaction internal constructor(
             if (saved != null) throw CoreKernelException("program '${worker.sir.name}' has mismatched returned callback completion evidence")
             return null
         }
-        val name = worker.sir.name.child("\$returnedClosureCompletion")
         val certificate = installEffectCertificate(name, goal.context, goal.proposition, references, saved,
             worker.sir.universeParameters, goal.prove)
         return CheckedReturnedClosureCompletion(name, goal.field, goal.model, goal.requirements, worker.sir.universeParameters) to certificate.proof
@@ -4379,7 +4398,7 @@ class InstallationTransaction internal constructor(
         val references = (compilerReferences + effectCompletionReferences +
             if (observesHeap) heapPostconditionReferences + completionFrameReferences else emptySet()).toMutableSet()
         val returnedCompletions = body.registeredCalls.keys.mapNotNull { call ->
-            (linkedWorkers.callee(call.target) as? CheckedEffectProgram)?.returnedClosureCompletion
+            (linkedWorkers.callee(call.target) as? CheckedEffectProgram)?.returnedClosureCompletion as? CheckedReturnedClosureCompletion
         }
         if (returnedCompletions.isNotEmpty()) {
             references.addAll(returnedClosureCompletionReferences + readNominalFieldInEqualHeap)

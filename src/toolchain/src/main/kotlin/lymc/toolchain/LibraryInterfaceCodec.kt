@@ -49,10 +49,11 @@ internal object LibraryInterfaceCodec {
                 requirements(signature.requirements)
                 writeBoolean(contract.guarantees.pure)
                 require(effect.returnedClosureDepth >= 0 && (!effect.returnsNormalClosure || contract.guarantees.noThrow))
-                // Preserve the existing single-reply encoding and append depth only for nested receipts.
+                // The run receipt for a single reply is independent of the nested-depth marker.
+                require(!effect.returnsContractedClosure || effect.returnedClosureDepth == 1)
                 when (effect.returnedClosureDepth) {
                     0 -> writeByte(if (contract.guarantees.noThrow) 1 else 0)
-                    1 -> writeByte(3)
+                    1 -> writeByte(if (effect.returnsContractedClosure) 11 else 3)
                     else -> {
                         writeByte(7)
                         writeInt(effect.returnedClosureDepth)
@@ -178,10 +179,10 @@ internal object LibraryInterfaceCodec {
                 val requirements = requirements()
                 val pure = flag()
                 val normalGuarantees = readUnsignedByte()
-                format(normalGuarantees in listOf(0, 1, 3, 7), "invalid public normal exit guarantees")
+                format(normalGuarantees in listOf(0, 1, 3, 7, 11), "invalid public normal exit guarantees")
                 val returnedClosureDepth = when (normalGuarantees) {
                     7 -> index().also { format(it > 1, "invalid public returned closure depth") }
-                    3 -> 1
+                    3, 11 -> 1
                     else -> 0
                 }
                 val noThrow = normalGuarantees != 0
@@ -203,7 +204,8 @@ internal object LibraryInterfaceCodec {
                 val contract = CallableContract.effect(type, signature, guarantees, access, postconditions,
                     exceptions = exceptions, entryObservations = entryObservations)
                 PublishedEffectSignature(name, contract, owner, axioms, virtualMethod, universeParameters = universes,
-                    returnedClosureDepth = returnedClosureDepth, virtualAccessAdmissions = virtualAccess)
+                    returnedClosureDepth = returnedClosureDepth, virtualAccessAdmissions = virtualAccess,
+                    returnsContractedClosure = normalGuarantees == 11)
             }
             val signatures = unique(values { name() to callableSignature() })
             val accessors = values { RecordFieldBinding(name(), name(), name(), flag()) }

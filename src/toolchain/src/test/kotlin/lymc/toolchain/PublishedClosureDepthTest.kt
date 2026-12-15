@@ -19,6 +19,47 @@ import org.junit.jupiter.api.io.TempDir
 class PublishedClosureDepthTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anIssuedContractRequiresAnActualContractOnItsPublicReturnType() {
+        val provider = root.resolve("api").createDirectories().resolve("Keep.lym")
+        provider.writeText("""
+            package api
+            import lym.core.*
+            public type Keep = fun(x: Nat): Nat #nothrow #ensures { result == x }
+            public fun keep(): Keep #nothrow = { x -> x }
+            public fun plain(): (fun(x: Nat): Nat #nothrow) #nothrow = { x -> 0 }
+        """.trimIndent())
+        val declared = provider.functionNames()
+        val archive = root.resolve("api.lymi")
+        val published = CompilationSession().use {
+            LogicLibraryInput(archive, it.publishInterface(listOf(provider), listOf(root), archive).sha256)
+        }
+        Files.delete(provider)
+        val contents = PublishedLogicLibrary.read(published).contents
+        val module = contents.modules.getValue("api")
+        val surface = assertNotNull(module.surface)
+        val effects = surface.effects.associateBy { it.name }
+        val checked = effects.getValue(declared("api.keep"))
+        val plain = effects.getValue(declared("api.plain"))
+        assertEquals(true, checked.returnsContractedClosure)
+        assertEquals(false, plain.returnsContractedClosure)
+        assertEquals(1, checked.returnedClosureDepth)
+        assertEquals(1, plain.returnedClosureDepth)
+        fun change(name: String, advertised: Boolean): LogicLibraryInput {
+            val changed = surface.effects.map {
+                if (it.name == declared(name)) it.copy(returnsContractedClosure = advertised) else it
+            }
+            val altered = PublishedModuleInterface(surface.core, changed, surface.signatures, surface.accessors,
+                surface.ghostParameters, surface.nominalClasses, surface.pureNominalOwners, surface.purePostconditions,
+                surface.constructorParameters)
+            val bytes = LogicLibraryCodec.encode(contents.copy(modules = mapOf("api" to module.copy(surface = altered))))
+            return LogicLibraryInput(Files.write(root.resolve("$name.lymi"), bytes), ArtifactIdentity.content(bytes).hex)
+        }
+        val forged = assertFailsWith<LogicInputError> {
+            CompilationSession(listOf(change("api.plain", true))).use { it.checkLibraryFor("api.plain") }
+        }
+        assertContains(forged.message.orEmpty(), "invalid returned callback contract")
+    }
+
     @Test fun importedNestedCallsNeedEachCheckedReply() {
         val provider = root.resolve("api").createDirectories().resolve("Pick.lym")
         provider.writeText("""

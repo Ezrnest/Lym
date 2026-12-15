@@ -13,17 +13,39 @@ import lymc.core.weaken
 import lymc.core.withoutInnerBinders
 import lymc.sir.EffectCallbackType
 
-private val completesReturningClosure = LName("lym.program.semantics.callable.LinkedWorkerCompletesReturningClosure")
-private val nativeFactoryCompletesReturningClosure = LName("lym.program.semantics.callable.linkedNativeFactoryCompletesReturningClosure")
-private val completedClosureSelection = LName("lym.program.semantics.callable.completedClosureSelection")
+internal val completesReturningClosure = LName("lym.program.semantics.callable.LinkedWorkerCompletesReturningClosure")
+internal val nativeFactoryCompletesReturningClosure = LName("lym.program.semantics.callable.linkedNativeFactoryCompletesReturningClosure")
+internal val completedClosureSelection = LName("lym.program.semantics.callable.completedClosureSelection")
 
 internal val returnedClosureCompletionReferences = measuredCallbackCompletionReferences + measuredFieldPostReferences +
     setOf(completesReturningClosure, nativeFactoryCompletesReturningClosure, completedClosureSelection)
 
+internal sealed interface ClosureCompletionCertificate {
+    val theorem: LName
+    val requirements: LinkedWorkerRequirements
+}
+
+internal data class ReturnedContractCertificate(
+    override val theorem: LName, override val requirements: LinkedWorkerRequirements,
+) : ClosureCompletionCertificate
+
+internal val EffectCallbackType.Shape.hasRunContract: Boolean
+    get() = bounds?.terminating == true || EffectCallbackType.hasPosts(errorType)
+
+private val callable = LName("lym.program.semantics.callable")
+internal val closureWorkerType = callable.child("LinkedClosureWorker")
+internal val selectedCompletion = callable.child("linkedSelectedClosureCompletionPost")
+internal val selectedExit = callable.child("linkedSelectedClosureExitPost")
+internal val linkedCompletedExit = callable.child("linkedCompletedExit")
+internal val linkedExitNormalValuePost = callable.child("linkedExitNormalValuePost")
+internal val returnedRunReferences = setOf(completesReturningClosure, nativeFactoryCompletesReturningClosure,
+    completedClosureSelection, closureWorkerType, selectedCompletion, selectedExit, linkedCompletedExit,
+    linkedExitNormalValuePost, callable.child("carryLinkedSelectedClosure")) + callbackNormalExitReferences
+
 internal data class CheckedReturnedClosureCompletion(
-    val theorem: LName, val field: CheckedFieldCallbackAdmission, val model: MeasuredFieldValueModel,
-    val requirements: LinkedWorkerRequirements, val universeParameters: List<Int>,
-)
+    override val theorem: LName, val field: CheckedFieldCallbackAdmission, val model: MeasuredFieldValueModel,
+    override val requirements: LinkedWorkerRequirements, val universeParameters: List<Int>,
+) : ClosureCompletionCertificate
 
 internal data class ReturnedClosureCompletionAt(
     val guard: LinkedMeasuredFieldGuarantee, val model: MeasuredFieldValueModel, val ready: LymTerm,

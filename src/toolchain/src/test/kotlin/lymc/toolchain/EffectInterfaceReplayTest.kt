@@ -355,6 +355,57 @@ class EffectInterfaceReplayTest {
         }.message.orEmpty(), "changes the registered function, factory or actual captures")
     }
 
+    @Test fun aReturnedContractIsReplayedAtItsActualCapturesAndCannotBeDropped() {
+        val source = file("signatures/Compose.lym", """
+            package signatures
+            import lym.core.*
+            public class Count(var n: Nat)
+            public type Op(c: Count) = fun(x: Nat): Nat #nothrow #terminating #ensures { c.n == Nat.Succ(old(c.n)) }
+            public type PairOp(c: Count) = fun(x: Nat): Nat #nothrow #terminating #ensures { c.n == Nat.Succ(Nat.Succ(old(c.n))) }
+            public fun compose(c: Count,f: Op<c>,g: Op<c>): PairOp<c> #nothrow #terminating = { x -> g(f(x)) }
+            public type Keep = fun(x: Nat): Nat #nothrow #ensures { result == x }
+            public type Take = fun(c: Count): Count #nothrow #terminating
+            public fun withEffects(c: Count): Keep #nothrow = { x -> c.n = x; x }
+            public fun touch(n: Nat): Take #nothrow = { c -> c.n = n; c }
+            public fun reordered(a: Count,b: Count,unused: Count): Keep #nothrow =
+                { x -> b.n = x; a.n = x; x }
+        """.trimIndent())
+        val declared = source.functionNames()
+        val factory = declared("signatures.compose")
+        val archive = root.resolve("signatures.snapshot")
+        val input = CompilationSession().use { session ->
+            LogicLibraryInput.localSnapshot(archive, session.writeLocalBuildSnapshot(listOf(source), listOf(root), archive))
+        }
+        Files.delete(source)
+        fun read(selected: LogicLibraryInput) = CompilationSession(listOf(selected)).use {
+            it.checkLibraryFor(factory.value).selectExport(factory.value).owner
+        }
+        val checked = read(input)
+        val signatures = checked.publicationInterface().effects.associateBy { it.name }
+        for (factoryName in listOf("compose", "withEffects", "touch", "reordered")) {
+            val name = declared("signatures.$factoryName")
+            assertTrue(signatures.getValue(name).returnsContractedClosure)
+            val proof = checked.replayDependencies(name)
+            assertContains(proof.certificates.keys, name.child("\$returnedClosureCompletion"))
+            assertEquals(emptySet(), proof.axioms)
+        }
+        val contents = PublishedLogicLibrary.read(input).contents
+        val module = contents.modules.getValue("signatures")
+        val changed = module.steps.map { step ->
+            if (step.candidate.replayName != factory) step else {
+                val proofs = assertNotNull(step.effectProofs)
+                val normal = assertNotNull(proofs.normalExits)
+                step.copy(effectProofs = EffectProofs(normal.copy(returnedClosureCompletion = null), proofs.dataAccess,
+                    proofs.postconditions, proofs.purity, proofs.publicObservation, proofs.termination, proofs.completionPoints, proofs.literalWorkers))
+            }
+        }
+        val incomplete = LogicLibraryCodec.encode(contents.copy(modules = mapOf("signatures" to module.copy(steps = changed))))
+        val path = Files.write(root.resolve("missing-contract.snapshot"), incomplete)
+        assertContains(assertFailsWith<LogicInputError> {
+            read(LogicLibraryInput.localSnapshot(path, ArtifactIdentity.content(incomplete).hex))
+        }.message.orEmpty(), "missing its returned contract proof")
+    }
+
     @Test fun aFactoryReusesTheReceiptsOfTheCallbacksItActuallyCaptures() {
         val source = file("provider/pipeline/Compose.lym", """
             package pipeline
