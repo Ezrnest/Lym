@@ -1,6 +1,7 @@
 package lymc.elab
 
 import lymc.core.CoreLevel
+import lymc.core.CoreLiteral
 import lymc.core.LName
 import lymc.core.LymEnvironment
 import lymc.core.LymTerm
@@ -84,6 +85,14 @@ internal class TelescopeInference(
             is LymTerm.Proj -> if (actual !is LymTerm.Proj ||
                 pattern.structureName != actual.structureName || pattern.fieldName != actual.fieldName) return false
             is LymTerm.App -> {
+                // Expose only the layer demanded by a rigid constructor pattern.
+                // The predecessor stays compact, even for an enormous index.
+                if (pattern.function is LymTerm.Const && actual is LymTerm.Literal) {
+                    val literal = actual.value as? CoreLiteral.NatValue ?: return false
+                    val layer = environment?.naturalConstructorForm(literal) as? LymTerm.App ?: return false
+                    if (pattern.function != layer.function) return false
+                    return match(pattern.argument, layer.argument, arity, depth, source = source)
+                }
                 if (actual !is LymTerm.App && boundPatterns == null) return false
                 val (formalHead, formalArguments) = applicationSpine(pattern)
                 if (boundPatterns != null && formalHead is LymTerm.BVar && formalHead.index >= depth) {
