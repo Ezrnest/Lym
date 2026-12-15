@@ -1313,6 +1313,28 @@ public theorem withLinkedCallbackFieldNormal<S: Type,E: Type,F: Type,A: Type a,B
     @exact(next(f,proof.left,proof.right))
 }
 
+// Forgetting a result predicate preserves the identifier, registration and
+// normal exits. Merely naming the handle at Nothing supplies none of these.
+public theorem linkedNonthrowingIdentityReceipt<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
+    table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,base: LinkedRegistry<S,E,table>,
+    f: ClosureHandle.{a,b}<A,B,F>,view: ClosureHandle.{a,b}<A,B,Nothing>>(
+    receipt: LinkedClosureNormalReceipt.{h,a,b}<S,E,F,A,B,table,base,f>,
+    same: view == nonthrowingHandleIdentity<F,A,B>(f)):
+    LinkedClosureNormalReceipt.{h,a,b}<S,E,Nothing,A,B,table,base,view> by proof {
+    @rewrite(same)
+    @destruct(receipt,Exists(raw,actual)) @destruct(actual,And(calls,checked)) @destruct(checked,And(registered,normal))
+    @exact(Exists(raw,And({ packet ->
+        eqTrans(callClosureIn.{h,a,b}<S,E,Nothing,A,B>(nonthrowingHandleIdentity<F,A,B>(f),packet),callClosureIn.{h,a,b}<S,E,F,A,B>(f,packet),
+            Computation.invoke.{max(max(a,b),h)}<S,E,A,B>(raw,packet),nonthrowingIdentityCallsSameIn.{h,a,b}<S,E,F,A,B>(f,packet),calls(packet))
+    },And(registered,{ packet -> {
+        val left = callClosureIn.{h,a,b}<S,E,Nothing,A,B>(nonthrowingHandleIdentity<F,A,B>(f),packet)
+        val right = callClosureIn.{h,a,b}<S,E,F,A,B>(f,packet)
+        val property = { program: Computation.{max(max(a,b),h)}<S,E,B(packet)> ->
+            LinkedWorkerNormalExits.{max(max(a,b),h)}<S,E,B(packet),table,base,program> }
+        transport(property,right,left,eqSym(left,right,nonthrowingIdentityCallsSameIn.{h,a,b}<S,E,F,A,B>(f,packet)),normal(packet))
+    } }))))
+}
+
 public theorem carryLinkedClosureNormalReceipt<S: Type,E: Type,F: Type,A: Type a,B: A -> Type b,
     table: List<PublishedCode.{max(max(a,b),h)}<S,E>>,earlier: LinkedRegistry<S,E,table>,later: LinkedRegistry<S,E,table>,
     f: ClosureHandle.{a,b}<A,B,F>>(

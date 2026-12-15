@@ -235,6 +235,13 @@ public theorem nonthrowingIdentityCallsSame<E: Type,A: Type u,B: A -> Type v>(f:
     when (f) { case ClosureHandle.registered(handle) => @exact(refl) }
 }
 
+public theorem nonthrowingIdentityCallsSameIn<S: Type,E: Type,F: Type,A: Type u,B: A -> Type v>(
+    f: ClosureHandle<A,B,F>,x: A):
+    callClosureIn.{h,u,v}<S,E,Nothing,A,B>(nonthrowingHandleIdentity<F,A,B>(f),x) ==
+    callClosureIn.{h,u,v}<S,E,F,A,B>(f,x) by proof {
+    when (f) { case ClosureHandle.registered(handle) => @exact(refl) }
+}
+
 public theorem observeClosureInvocationIn<S: Type,E: Type,F: Type,A: Type u,B: A -> Type v,R: Prop>(f: ClosureHandle.{u,v}<A,B,F>,x: A):
     ((fn: Fn.{0,max(max(u,v),h),max(max(u,v),h)}<S,A,B>) ->
         callClosureIn.{h,u,v}<S,E,F,A,B>(f,x) == Computation.invoke.{max(max(u,v),h)}<S,E,A,B>(fn,x) -> R) -> R by proof {
