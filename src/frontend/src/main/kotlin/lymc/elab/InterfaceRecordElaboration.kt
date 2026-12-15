@@ -16,6 +16,7 @@ import lymc.core.prop
 import lymc.core.sort
 import lymc.core.universeParam
 import lymc.core.weaken
+import lymc.frontend.SourceOperators
 import lymc.frontend.ast.FormalValMember
 import lymc.frontend.ast.FormalFunMember
 import lymc.frontend.ast.FormalInterfaceDecl
@@ -243,6 +244,12 @@ private fun elaborateObjectMember(
     is UnsupportedFormalMember -> throw LogicDiagnostic(member.span, "unsupported object member")
 }
 
+/** Only ordinary value operators may be backed by a dictionary field. */
+fun interfaceOperatorArity(canonicalName: String): Int? = (1..2).firstOrNull { arity ->
+    val token = SourceOperators.tokenForCanonicalName(canonicalName, arity)
+    token != null && token !in logicalOperatorTokens && token != "==" && token !in orderOperators
+}
+
 private fun checkInterfaceMethod(method: FunDecl, operatorAllowed: Boolean = false) {
     val modifiers = if (operatorAllowed) method.modifiers - FunModifier.OPERATOR else method.modifiers
     val totalSignature = modifiers.isEmpty() && !method.noThrow || method.isTotal &&
@@ -257,6 +264,7 @@ private fun checkInterfaceMethod(method: FunDecl, operatorAllowed: Boolean = fal
         if (spec.token in logicalOperatorTokens) {
             throw LogicDiagnostic(spec.span, "operator '${spec.token}' requires boolean or logical expression elaboration")
         }
+        if (spec.token.isBlank()) throw LogicDiagnostic(spec.span, "operator field requires a nonempty symbol")
     }
     if (!totalSignature || method.contracts.isNotEmpty() || method.reads != null || method.modifies != null ||
         method.throwsTypes != null || method.noThrowProof != null || method.hasDecreaseClause || method.noEscape.isNotEmpty() ||

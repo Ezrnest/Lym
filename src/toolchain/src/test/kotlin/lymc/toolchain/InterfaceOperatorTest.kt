@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import lymc.artifact.ArtifactIdentity
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 
@@ -139,6 +140,39 @@ internal class InterfaceOperatorTest : ReplayCacheFixture() {
         """)
         val compiled = compileClient(file)
         assertNotNull(compiled.effectExecutionEntry("ordered.run"))
+    }
+
+    @Test fun aRehashedLibraryCannotCallANonFunctionOrBypassComparisonReflection() {
+        val provider = source("ops/Add.lymx", """
+            package ops
+            public interface Add<A: Type> {
+                val zero: A
+                operator("-") fun negate(x: A): A
+                operator("+") fun plus(x: A, y: A): A
+            }
+        """)
+        val published = root.resolve("ops.lymlib")
+        val publication = clientSession().use { it.publishInterface(listOf(provider), roots, published, "ops") }
+        Files.delete(provider)
+        val contents = PublishedLogicLibrary.read(LogicLibraryInput(published, publication.sha256)).contents
+        val original = contents.modules.getValue("ops")
+        val pkg = original.packages.getValue("ops")
+        val file = pkg.files.single()
+        val client = source("use/Check.lymx", "package use\nimport ops.*")
+        for ((target, operator) in listOf("zero" to "plus", "negate" to "plus", "plus" to "valueEquals", "plus" to "and")) {
+            val declarations = file.declarations.map { group -> group.map { symbol ->
+                if (symbol.name == LName("ops.Add.$target")) symbol.copy(operatorName = operator) else symbol
+            } }
+            val changed = pkg.copy(files = listOf(file.copy(declarations = declarations)))
+            val module = original.copy(packages = mapOf("ops" to changed))
+            val library = root.resolve("changed.lymlib")
+            Files.write(library, LogicLibraryCodec.encode(contents.copy(modules = mapOf("ops" to module))))
+            val input = LogicLibraryInput(library, ArtifactIdentity.file(library).hex)
+            val failure = assertFailsWith<LogicInputError>("$target $operator") {
+                CompilationSession(listOf(input)).use { it.check(listOf(client), roots) }
+            }
+            assertContains(failure.message.orEmpty(), "invalid operator projection")
+        }
     }
 
     @Test fun fieldsCannotBypassReflectionOrDeclareAnExtraParameterList() {

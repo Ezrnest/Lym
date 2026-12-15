@@ -470,6 +470,10 @@ class CheckedModule private constructor(
         if (name in exports) effectPrograms[name]?.sourceInterface?.type
             ?: checked.environment.lookup(recordAccessors[name]?.accessor ?: name)?.type else null
 
+    /** A public field's checked identity, excluding its generated implementation name. */
+    fun recordProjectionOf(name: LName): RecordFieldBinding? =
+        recordAccessors[name]?.takeIf { name in exports && it.projection == name }
+
     /** Includes checked private and generated declarations needed to track ownership at publication. */
     fun ownsDeclaration(name: LName): Boolean {
         if (name in deploymentSupport) return false

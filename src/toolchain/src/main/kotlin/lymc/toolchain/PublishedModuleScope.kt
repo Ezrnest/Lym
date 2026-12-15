@@ -2,8 +2,10 @@ package lymc.toolchain
 
 import lymc.artifact.format
 import lymc.core.LName
+import lymc.core.LymTerm
 import lymc.core.UncheckedRecordClass
 import lymc.elab.checkInstanceType
+import lymc.elab.interfaceOperatorArity
 import lymc.elab.DeclarationCandidate
 import lymc.elab.DeclarationShape
 import lymc.elab.LogicDeclarationNames
@@ -143,6 +145,15 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, 
                 "constructor groups of '$constructor' differ from its checked telescope")
         }
         if (symbol.sourceShape == DeclarationShape.Parent) parents.add(symbol.name)
+        symbol.operatorName?.let { operator ->
+            val field = module.recordProjectionOf(symbol.name) ?: return@let
+            val arity = interfaceOperatorArity(operator)
+            val parameters = module.publicRecordArity(field.family)
+            val valid = !field.isGhost && symbol.member == null && symbol.sourceShape == null &&
+                parameters != null && parameters == symbol.implicitParameters && arity != null &&
+                module.typeOf(symbol.name).hasBinders(parameters + 1 + arity)
+            format(valid, "invalid operator projection '${symbol.name}'")
+        }
         val outputs = symbol.sourceShape as? DeclarationShape.Outputs
         if (outputs != null) {
             format(module.supportsDictionaryOutputs(symbol.name, outputs.positions),
@@ -193,6 +204,13 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, 
             "parameter names of '${symbol.name}' differ from its checked effect signature")
     }
     format(module.supportsRecordParents(parents), "invalid record parent roles in '${module.name}'")
+}
+
+/** Remaining binders after the written operands belong to the result type. */
+private fun LymTerm?.hasBinders(count: Int): Boolean {
+    var type = this
+    repeat(count) { type = (type as? LymTerm.Pi)?.codomain ?: return false }
+    return true
 }
 
 private fun DeclarationCandidate.memberNames(): Set<LName> = when (this) {

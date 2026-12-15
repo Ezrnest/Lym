@@ -100,6 +100,13 @@ object SourceOperators {
     fun canonicalNameForToken(token: String, arity: Int): String? =
         forToken(token, arity)?.canonicalName ?: customCanonicalName(token, arity)
 
+    internal fun tokenForCanonicalName(name: String, arity: Int): String? {
+        all.firstOrNull { it.arity == arity && it.canonicalName == name }?.let { return it.token }
+        val prefix = customCanonicalName("", arity)
+        if (!name.startsWith(prefix)) return null
+        return name.removePrefix(prefix).takeIf { it.isNotBlank() && it != "#" && it !in byToken }
+    }
+
     fun syntaxMetadataForSpec(spec: SourceOperatorSpec): SourceOperatorMetadata? {
         val fixity = spec.fixity ?: return null // Only built-ins, already present in the parser's table.
         return if (spec.token == "#") null else forTokenAndFixity(spec.token, fixity)
