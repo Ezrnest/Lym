@@ -1,6 +1,8 @@
 package lym.program.semantics
 
 import lym.core.*
+import lym.logic.Exists
+import lym.program.identity.Ref
 import lym.program.computation.CodeSpec
 import lym.program.computation.Computation
 import lym.program.computation.Exit
@@ -64,4 +66,26 @@ public theorem entryHeapRequestExitPost<S: Type,E: Type,T: Type h,R: Type h,tabl
         performExactExitPost.{h,h + 1}<S,K,spec,E,St,machine,T,R>(
             op,next,before,reply,withEntryHeap<S,E,table>(before,afterHeap),post,unique,actual,tail)
     })
+}
+
+// A finished run through inspect or update includes a reply. This exposes
+// its typed position for reasoning about that exit only. It cannot establish
+// completion, an allocation description or any nominal field permission.
+public theorem withProjectedRequestExit<S: Type,E: Type,T: Type h,R: Type h,W: Type h,table: List<PublishedCode.{h}<S,E>>>(
+    op: HeapOp.{h}<S,T>,next: T -> Computation.{h}<S,E,R>,before: EntryState.{h}<S,E,table>,
+    post: Exit.{h}<E,R> -> EntryState.{h}<S,E,table> -> Prop,r: Ref<S,W>,
+    located: requestLocation<S,T>(op,before.heap) -> validRef<S,W>(before.heap.world,r),
+    use: (at: RefAt<S,W,before.heap.world,r>) -> ExitPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),
+        E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),R,Computation.perform.{h}<S,E,T,R>(op,next),before,post)):
+    ExitPost.{h,h + 1}(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+        R,Computation.perform.{h}<S,E,T,R>(op,next),before,post) by proof {
+    @intro(ex) @intro(after) @intro(run)
+    @have(valid,validRef<S,W>(before.heap.world,r)) {
+        @exact(observePerformReply.{h,h + 1}<S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,entryMachine<S,E>(table),
+            T,R,op,next,before,ex,after,validRef<S,W>(before.heap.world,r)>(run,{ reply,middle,step ->
+            located(liveRequestLocation.{h}<S,CodeKey<S,E,table>,tableShape<S,E>(table),tableSite<S,E>(table),entryRegistration.{h}<S,E,table>,
+                T,op,before,reply,middle>(step)) }))
+    }
+    @destruct(valid,Exists(at,_))
+    @exact(use(at)(ex,after,run))
 }
