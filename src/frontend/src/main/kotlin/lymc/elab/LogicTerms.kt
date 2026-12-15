@@ -387,8 +387,12 @@ internal class LogicTerms(
         }
     }
 
-    fun contextProjection(context: CoreContext, source: LymTerm, target: LymTerm): NominalUpcast? =
-        nominalUpcast(context, source, target)
+    /** Test applicability without emitting the call. A known target may
+     * select a specific parent even if other roles have different indices. */
+    fun canProjectResult(scope: LogicScope, source: LymTerm, target: LymTerm, span: SourceSpan): Boolean =
+        nominalUpcast(scope.context, source, target) != null ||
+            inheritance.view(scope.extend(null, source), bound(0), target.weaken(1), span) != null
+
     private data class PropositionCondition(
         val term: LymTerm,
         val operands: List<Expr?> = emptyList(),
@@ -982,22 +986,21 @@ internal class LogicTerms(
     // A predicate such as { x: Int -> x == y } needs its Prop codomain before
     // elaborating ==. Only the annotated prefix contributes constraints here.
     // The full lambda, including its inputs, is still checked against the solved type.
-    private inline fun LogicArgument.withInputHints(source: Expr? = this.source, crossinline scope: () -> LogicScope): LogicArgument {
-        // A named input may be a local, an imported value or a projection. Resolve it
-        // in the caller's scope without invoking the operand builder (it may emit effects).
-        // Type syntax keeps dotted names together when checking indices and propositions.
-        val name = when (source) {
-            is Expr.TypeOperand -> (source.type as? TypeAst.Name)?.parts?.joinToString(".")
-            is Expr.Name, is Expr.Field -> logicName(source)
-            else -> null
-        }
-        if (name != null && source != null) return copy(inputHint = { formal, _, _ ->
-            val local = scope()
-            inheritance.inputHint(local, formal, source.span) {
-                local.local(name) ?: probeOperand { expr(source, local) }
-            }
+    private inline fun LogicArgument.withInputHints(
+        source: Expr? = this.source,
+        crossinline project: (RecordPath, LymTerm) -> LymTerm = { path, _ -> path.term },
+        crossinline scope: () -> LogicScope,
+    ): LogicArgument {
+        if (source == null) return this
+        if (source !is Expr.Lambda) return copy(inferView = { formal, term ->
+            // In particular, do not probe a call by elaborating its arguments
+            // twice. Both the logical and executable paths use this one value.
+            inheritance.inferView(scope(), formal, source.span, term)?.let { path ->
+                implicitConversions++
+                project(path, term)
+            } ?: term
         })
-        if (source !is Expr.Lambda || source.params.isEmpty() || source.params.first().type is TypeAst.Hole) return this
+        if (source.params.isEmpty() || source.params.first().type is TypeAst.Hole) return this
         return copy(inputHint = { formal, inference, arity ->
             var pattern = formal
             var local = scope()
@@ -1638,17 +1641,10 @@ internal class LogicTerms(
         if (evaluation == null) return if (path.derived == null) path.programValue(receiver)
             else programDerived(scope, path, receiver, field.span, expected)
 
-        // In an effect region each parent must be evaluated before its projection
-        // or a call on the parent. Every retained value extends the live scope.
-        fun added() = evaluation.scope().bindings.size - scope.bindings.size
-        var current = receiver
-        for ((index, step) in path.steps.withIndex()) {
-            val projected = step.weaken(added()).programValue(current)
-            if (index == path.steps.lastIndex && path.derived == null) return projected
-            current = evaluation.retain(projected, field.span)
-        }
-        val owner = RecordPath(current.term, derived = checkNotNull(path.derived))
-        return programDerived(evaluation.scope(), owner, current, field.span, expected?.weaken(added()))
+        val current = path.evaluate(receiver, evaluation, field.span, retainLast = path.derived != null)
+        val owner = RecordPath(current.term, derived = path.derived ?: return current)
+        val added = evaluation.scope().bindings.size - scope.bindings.size
+        return programDerived(evaluation.scope(), owner, current, field.span, expected?.weaken(added))
     }
 
     fun pairBindings(scope: LogicScope, statement: DestructureValStmt, type: LymTerm): List<Pair<String, ResolvedProjection>> {
@@ -1697,10 +1693,14 @@ internal class LogicTerms(
     private fun logicalView(scope: LogicScope, value: LymTerm, expected: LymTerm?, span: SourceSpan): LymTerm =
         parentView(scope, value, expected)?.term ?: recordView(scope, value, expected, span)?.term ?: value
 
-    fun programView(scope: LogicScope, value: PureValue, expected: LymTerm?, span: SourceSpan): PureValue? =
+    fun programView(
+        scope: LogicScope, value: PureValue, expected: LymTerm?, span: SourceSpan, evaluation: ProgramCallEvaluation? = null,
+    ): PureValue? =
         parentView(scope, value.term, expected)?.let { view ->
             PureValue(SirValue.NominalUpcast(value.sir, view.sourceType, view.targetType), view.term)
-        } ?: recordView(scope, value.term, expected, span)?.programValue(value)
+        } ?: recordView(scope, value.term, expected, span)?.let { path ->
+            if (evaluation == null) path.programValue(value) else path.evaluate(value, evaluation, span, retainLast = false)
+        }
 
     fun activateContextRule(scope: LogicScope, entry: ContextEntry): LogicScope {
         val rule = checkNotNull(entry.rule)
@@ -3767,7 +3767,7 @@ internal class LogicTerms(
     ): Pair<PureValue, LymTerm?>? {
         programStoredProperty(scope, field, receiver, receiverType, logicalReceiver, expected, evaluation)?.let { return it }
         val argument = ProgramOperand(field.target.span) { type ->
-            val view = programView(scope, receiver, type, field.target.span)
+            val view = programView(scope, receiver, type, field.target.span, evaluation)
             if (view == null) logicalReceiver else evaluation.retain(view, field.target.span)
         }
         val ordered = OrderedCall(evaluation, listOf(field.target), mapOf(0 to receiverType))
@@ -4457,7 +4457,16 @@ internal class LogicTerms(
                 }
                 save(value)
                 value.term
-            }.withInputHints(input.source, ::currentScope)
+            }.withInputHints(input.source, { path, term ->
+                val original = PureValue(checkNotNull(values[i]), term)
+                val projected = when {
+                    binder in ghosts -> PureValue(SirValue.Ghost(path.term), path.term)
+                    orderedCall == null -> path.programValue(original)
+                    else -> path.evaluate(original, orderedCall.evaluation, input.span, retainLast = true)
+                }
+                save(projected)
+                projected.term
+            }, ::currentScope)
         }
         // The entire explicit telescope can constrain inference. The declared call
         // still executes before the operands applied to its returned function.
@@ -4472,10 +4481,12 @@ internal class LogicTerms(
                 for (slot in callOperands.indices) {
                     val i = if (contextPlan == null) slot else contextPlan[slot] ?: continue
                     val authored = orderedCall.arguments[i]
-                    put(staticCount + slot) { type: LymTerm? ->
+                    put(staticCount + slot) { type: LymTerm?, formal: LymTerm ->
                         val local = currentScope()
-                        orderedCall.pretypedOperands[i]?.weaken(local.bindings.size - scope.bindings.size) ?:
+                        val actual = orderedCall.pretypedOperands[i]?.weaken(local.bindings.size - scope.bindings.size) ?:
                             orderedCall.evaluation.declaredResult(authored) ?: probeProgramOperand(authored, local, type, staticCount + slot in ghosts)
+                        if (type != null || actual == null) actual
+                        else inheritance.inputHint(local, formal, authored.span, actual) ?: actual
                     }
                 }
             }
@@ -4628,16 +4639,11 @@ internal class LogicTerms(
     private fun List<PureValue>.weakenOperands(added: Int): List<PureValue> =
         if (added == 0) this else map { it.weakenOperand(added) }
 
-    fun probeProgramOperand(authored: Expr, scope: LogicScope, expected: LymTerm?, ghost: Boolean = false): LymTerm? =
-        probeOperand {
-            val term = if (ghost) expr(authored, scope, expected) else programValue(authored, scope, expected, 0).term
-            kernel.infer(scope.context, term)
-        }
-
-    private inline fun probeOperand(probe: () -> LymTerm): LymTerm? {
+    fun probeProgramOperand(authored: Expr, scope: LogicScope, expected: LymTerm?, ghost: Boolean = false): LymTerm? {
         val before = elaborationUsage()
         return try {
-            probe()
+            val term = if (ghost) expr(authored, scope, expected) else programValue(authored, scope, expected, 0).term
+            kernel.infer(scope.context, term)
         } catch (pending: LogicPendingDeclaration) {
             throw pending
         } catch (_: LogicDiagnostic) {

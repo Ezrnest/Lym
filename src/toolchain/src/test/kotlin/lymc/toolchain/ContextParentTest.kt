@@ -40,6 +40,9 @@ internal class ContextParentTest : ReplayCacheFixture() {
             public interface Holder { val tag: Child<Nat> }
             public interface Both: Tag<Nat> as left, Tag<Nat> as right {}
             public val split: Both #transparent = Both.mk(Tag.mk<Nat>(5), Tag.mk<Nat>(8))
+            public fun conflict(): Both #transparent = split
+            public fun wrap<A: Type>(tag: Tag<A>): Child<A> #transparent =
+                Child.mk<A>(Wrapper.mk<A>(tag, tag))
             public interface Stamp<A: Type, t: Tag<A>> { val value: A }
             public fun stamped<A: Type>(t: Tag<A>, x: Stamp<A, t>): A #transparent = x.value
             public fun keyOf<A: Type>(t: Tag<A>): A #transparent = t.key
@@ -65,6 +68,13 @@ internal class ContextParentTest : ReplayCacheFixture() {
             public theorem named(): keyOf(numbered) == 5 by proof { @exact(refl) }
             public theorem inferred(): keyOf(numbered) == keyOf(numbered) by proof { @exact(refl) }
             public theorem path(h: Holder): keyOf(h.tag) == keyOf(h.tag) by proof { @exact(refl) }
+            public fun dependent(): Nat #transparent {
+                val value = stamped(fetch(), Stamp.mk<Nat, Tag.mk<Nat>(5)>(7))
+                return value
+            }
+            public theorem built(): keyOf(fetch()) == 5 by proof { @exact(refl) }
+            public theorem actual(): dependent() == 7 by proof { @exact(refl) }
+            public theorem many(): keyOf(wrap(wrap(fetch()))) == 5 by proof { @exact(refl) }
         """.trimIndent()
         clientSession(listOf(input)).use { session ->
             fun check(text: String): CheckedCompilation {
@@ -72,13 +82,17 @@ internal class ContextParentTest : ReplayCacheFixture() {
                 return session.check(listOf(path), roots)
             }
             val checked = check(program)
-            for (name in listOf("result", "projected", "named", "inferred", "path")) {
+            for (name in listOf("result", "projected", "named", "inferred", "path", "built", "actual", "many")) {
                 checked.selectExport("client.$name").owner.replay(LName("client.$name"))
             }
             val mismatch = assertFailsWith<LogicDiagnostic> { check(program.replace("Tag.mk<Nat>(5)", "Tag.mk<Nat>(8)")) }
             assertContains(mismatch.message.orEmpty(), "type mismatch")
-            val conflict = assertFailsWith<LogicDiagnostic> { check(program.replace("keyOf(h.tag)", "keyOf(split)")) }
-            for (part in listOf("ambiguous", "left", "right")) assertContains(conflict.message.orEmpty(), part)
+            val wrongIndex = program.replace("Tag.mk<Nat>(5)>(7)", "Tag.mk<Nat>(8)>(7)")
+            assertContains(assertFailsWith<LogicDiagnostic> { check(wrongIndex) }.message.orEmpty(), "type mismatch")
+            for (value in listOf("split", "conflict()")) {
+                val conflict = assertFailsWith<LogicDiagnostic> { check(program.replace("keyOf(h.tag)", "keyOf($value)")) }
+                for (part in listOf("ambiguous", "left", "right")) assertContains(conflict.message.orEmpty(), part)
+            }
         }
     }
 

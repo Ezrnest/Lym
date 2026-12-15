@@ -1791,23 +1791,6 @@ internal fun elaborateEffectBody(
             return kernel.isTypeDefEq(context, result, callback.weaken(formals.size).resultFor(formals))
         }
 
-        fun checkedView(value: CheckedLocal, expected: LymTerm, span: SourceSpan, binding: String? = null): CheckedLocal {
-            val view = terms.programView(scope, value.value(), expected, span)
-            if (view != null) return recordEvaluation(view, expected, span, binding)
-            return try {
-                kernel.checkTerm(scope.context, value.term, expected)
-                value
-            } catch (failure: CoreKernelException) {
-                adaptCallback(value, expected, span, binding)?.let { return it }
-                if (matchesBoundMethodAnnotation(value, expected, binding)) return value
-                if (!scope.hasContextBindings()) throw failure
-                val actual = kernel.infer(scope.context, value.term)
-                val convert = terms.resolveValueCoercion(scope, actual, expected, span, runtime = true, operand = value.term)
-                    ?: throw failure
-                convertValue(value, convert, expected, span, binding)
-            }
-        }
-
         fun observeEvaluation(value: CheckedLocal): CheckedEvaluation? {
             val definition = value.definition ?: return null
             val step = steps.lastOrNull() ?: return null
@@ -1844,6 +1827,24 @@ internal fun elaborateEffectBody(
             },
         )
 
+        fun checkedView(value: CheckedLocal, expected: LymTerm, span: SourceSpan, binding: String? = null): CheckedLocal {
+            val before = scope.bindings.size
+            val view = terms.programView(scope, value.value(), expected, span, callEvaluation)
+            if (view != null) return recordEvaluation(view, expected.weaken(scope.bindings.size - before), span, binding)
+            return try {
+                kernel.checkTerm(scope.context, value.term, expected)
+                value
+            } catch (failure: CoreKernelException) {
+                adaptCallback(value, expected, span, binding)?.let { return it }
+                if (matchesBoundMethodAnnotation(value, expected, binding)) return value
+                if (!scope.hasContextBindings()) throw failure
+                val actual = kernel.infer(scope.context, value.term)
+                val convert = terms.resolveValueCoercion(scope, actual, expected, span, runtime = true, operand = value.term)
+                    ?: throw failure
+                convertValue(value, convert, expected, span, binding)
+            }
+        }
+
         fun recordComputed(value: PureValue, expected: LymTerm?, depth: Int, span: SourceSpan, binding: String?): CheckedLocal {
             val hint = expected?.weaken(scope.bindings.size - depth)
             if (hint == null || terms.nominalExpectedType(scope, hint) != null) {
@@ -1854,7 +1855,10 @@ internal fun elaborateEffectBody(
             try {
                 kernel.checkTerm(scope.context, value.term, hint)
             } catch (failure: CoreKernelException) {
-                terms.programView(scope, value, hint, span)?.let { return emitEvaluation(it, hint, span, binding) }
+                val before = scope.bindings.size
+                terms.programView(scope, value, hint, span, callEvaluation)?.let {
+                    return recordEvaluation(it, hint.weaken(scope.bindings.size - before), span, binding)
+                }
                 if (!scope.hasContextBindings()) throw failure
                 val actual = kernel.infer(scope.context, value.term)
                 val conversion = terms.resolveValueCoercion(scope, actual, hint, span, runtime = true, operand = value.term)
@@ -2963,7 +2967,7 @@ internal fun elaborateEffectBody(
                     else -> invocation.returnType.instantiateArguments(actuals())
                 }
                 if (!kernel.isTypeDefEq(scope.context, result, expected) &&
-                    terms.contextProjection(scope.context, result, expected) == null) {
+                    !terms.canProjectResult(scope, result, expected, span)) {
                     terms.resolveValueCoercion(scope, result, expected, span, runtime = true)
                         ?: throw LogicDiagnostic(span, "type mismatch: effectful call to '${invocation.name}' does not return ${expected.render()}")
                 } else null

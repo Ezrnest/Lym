@@ -39,7 +39,9 @@
 
 给定一个接口值，若普通实参、结果或依赖类型索引所需的父记录类型已确定，定型器可以沿[可见的父角色](13-formal-declarations.md#继承成员与父记录)插入投影。直接满足预期类型的值原样使用。多条投影路径给出定义不等的值时，需要显式选择父记录。没有预期类型时，值保留自身类型。
 
-当泛型形参已经指明接口族时，定型器可以从具名实参的父记录推断类型参数。局部绑定、导入的值和以名字开头的字段路径都可以提供线索。普通调用、类型索引和命题中的调用共用这条规则。例如，给定 `readBase<A: Type>(b: Base<A>): A` 和 `c: Child<Nat>`，如果可见路径都指向同一类型 `Base<Nat>`，那么 `readBase(c)` 可以推断出 `A` 为 `Nat`。推断只取共同的父记录类型。检查调用时还须核对各路径的实际父值，并用选中的值检查后续的依赖实参。[跨库推断、遮蔽与歧义](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)
+当泛型形参已经指明接口族时，定型器可以从实参的父记录推断类型参数。实参可以是局部绑定、导入的值、字段路径或函数调用。普通调用、类型索引和命题中的调用共用这条规则。例如，给定 `readBase<A: Type>(b: Base<A>): A` 和 `c: Child<Nat>`，如果可见路径都指向同一类型 `Base<Nat>`，那么 `readBase(c)` 可以推断出 `A` 为 `Nat`。推断只取共同的父记录类型。检查调用时还须核对各路径的实际父值，并用选中的值检查后续的依赖实参。[跨库推断、遮蔽与歧义](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)
+
+有状态调用同样遵循源码中的求值顺序。例如 `apply({ x -> x }, next(cell))` 中，若 `apply` 要求 `A -> A` 和 `Base<A>`，`next` 返回 `Child<Nat>`，定型器可从返回类型推断 `A` 为 `Nat`。这一步只能使用不依赖本次返回值的父类型。执行时只调用一次 `next`，从实际结果逐层读取父记录，再交给 `apply`。[两层继承与计数器回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)
 
 以[环的声明](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)为例，设 `s: CommSemiring<A>`，`g: AddGroup<A>`。若泛型调用的预期类型尚未确定，可像第一行一样写出类型实参。
 

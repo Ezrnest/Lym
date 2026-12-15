@@ -132,6 +132,40 @@ class JvmScopedInstanceTest {
         }
     }
 
+    @Test fun inferringAParentFromAnEffectfulResultConsumesOneReply() {
+        val source = root.resolve("parent").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package parent
+            import lym.core.*
+            public interface Slot<A: Type> { val item: A }
+            public interface Middle<A: Type>: Slot<A> { val other: A }
+            public interface Extended<A: Type>: Middle<A> {}
+            private fun read<A: Type>(context slot: Slot<A>): A #total = slot.item
+            private fun apply<A: Type>(f: A -> A, slot: Slot<A>): A #total = f(slot.item)
+            private class Counter(var n: Nat)
+            private fun next(cell: Counter): Extended<Nat> #nothrow {
+                val value = cell.n
+                cell.n = Nat.Succ(value)
+                return Extended.mk<Nat>(Middle.mk<Nat>(Slot.mk<Nat>(value), cell.n))
+            }
+            public fun entry(n: Nat): Pair<Nat, Pair<Nat, Nat>> #nothrow {
+                val cell = Counter(n)
+                val first = read(next(cell))
+                val second = apply({ x -> x }, next(cell))
+                return Pair<Nat, Pair<Nat, Nat>>(first, Pair<Nat, Nat>(second, cell.n))
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("parent.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("parent.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("(0, (1, 2))", runtime.display(0))
+            assertEquals("(7, (8, 9))", runtime.display(7))
+        }
+    }
+
     @Test fun distinctRolesPreserveTheOrderAndIdentityOfBothValues() {
         val source = root.resolve("roles").createDirectories().resolve("Entry.lym")
         source.writeText("""
