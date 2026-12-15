@@ -887,37 +887,35 @@ private data class RecursiveCompletionHypothesis(
 /** One member of a measured group, interpreted in the shared handle and registry telescope.
  * The induction premise concerns the callee's packet and the heap where the call is reached. */
 internal class MeasuredPeer(
-    private val linked: CheckedLinkedWorkers, private val prefix: List<LymTerm>,
-    private val registry: CheckedLinkedWorkers.Registry, val family: LymTerm.Lam,
-    private val order: WorkerInduction, contract: CallableContract,
-    private val accessor: (LName) -> LName, private val heapAccessors: Map<LName, LName>,
-    private val admissions: NominalCompletionAdmissions,
+    private val group: MeasuredWorkerGroup, private val member: MeasuredWorkerGroup.Member,
+    contract: CallableContract, private val heapAccessors: Map<LName, LName>, private val admissions: NominalCompletionAdmissions,
 ) {
-    val name = linked.sir.name
-    private val initial = registry.scope
+    val name = member.name
+    private val linked = member.linked
+    private val family = member.family
+    private val accessor = group.accessor
+    private val registry = group.registry
+    private val initial = group.initial
     private val rank = linked.body.workUniverse
     private val machine = linkedCompletionMachine(linked.systemAt(initial), linked.errorAt(initial), rank,
         CompletionLink(null, initial.termAt(registry.tableSlot), initial.termAt(registry.baseSlot)))
     private val arguments = linked.body.arguments
     private val domain = family.domain
-    private val unpacked = arguments.unpack(bound(0), accessor)
-    val worker = LymTerm.Lam(domain, applyConstant(name, emptyList(), prefix.map { it.weaken(1) } + unpacked))
-    val measure = order.projection(linked.sir, domain, unpacked)
     private val entries = admissions.parameters(arguments, contract)
     private val inputs = RecursiveObjectInputs(entries, admissions, heapAccessors[liveHeapProjection])
     private val returned = admissions.layoutOf(linked.sir.returnType)
-    val levels = listOf(rank, if (entries.isEmpty()) level(0) else rank.succ(), order.level)
+    private val levels = listOf(rank, if (entries.isEmpty()) level(0) else rank.succ(), group.order.level)
     private val packetScope = initial.extend("packet", domain)
     private val stateScope = packetScope.extend("before", machine.stateType.weaken(1))
     private val atState = machine.map { it.weaken(2) }
     private val input = inputs.at(stateScope, atState, bound(0), arguments.decode(bound(1), accessor).values)
-    val ready = LymTerm.Lam(domain, LymTerm.Lam(machine.stateType.weaken(1), input.packet.type))
+    private val ready = LymTerm.Lam(domain, LymTerm.Lam(machine.stateType.weaken(1), input.packet.type))
 
     private fun demand(scope: CoreContext, result: LymTerm): CompletionDemand = returned?.let {
         CompletionDemand.ReturnedPosition(admissions.shape(scope, rank, it, result), heapAccessors.getValue(liveHeapProjection))
     } ?: CompletionDemand.Finish
 
-    val post: LymTerm = run {
+    private val post: LymTerm = run {
         val scope = stateScope.extend("prepared", input.packet.type)
         val result = family.weaken(3).applyKnownLambdas(listOf(bound(2)))
         val goal = demand(scope, result).post(machine.map { it.weaken(3) }, result)
@@ -926,43 +924,41 @@ internal class MeasuredPeer(
 
     private fun premise(caller: LName, scope: CoreContext, prior: LymTerm) = RecursiveCompletionHypothesis(
         scope.size, prior, inputs, scope.termAt(registry.baseSlot), post.weaken(scope.size - initial.size), null, returned) {
-        order.decrease(caller, name, it)
+        group.order.decrease(caller, name, it)
     }
 
     /** The step introduces the simultaneous claim at this packet's bound.
      * The final theorem obtains exactly that claim by applying the checked group induction. */
     fun goal(
-        kernel: LymKernel, scope: CoreContext, peers: List<MeasuredPeer>,
-        claimAt: (LymTerm, Int) -> ProofConjunction,
-        induction: LName? = null,
-    ): EffectCompletionGoal {
+        kernel: LymKernel, peers: List<MeasuredPeer>, induction: MeasuredWorkerGroup.Induction, atEntry: Boolean,
+    ): MeasuredProofGoal {
+        val scope = if (atEntry) group.selected else initial
         val offset = scope.size - initial.size
         val entered = scope.extend("packet", domain).extend("before", machine.stateType.weaken(offset + 1))
             .extend("grew", atState.readyAt(bound(0)).weaken(offset, 2))
             .extend("prepared", input.packet.type.weaken(1).weaken(offset, 3))
-        val size = LymTerm.App(measure, entered.termAt(scope.size))
-        val claims = if (induction == null) claimAt(size, entered.size - initial.size) else null
+        val claims = if (atEntry) null else induction.claimAt(LymTerm.App(member.measure, entered.termAt(scope.size)),
+            entered.size - initial.size)
         val inside = if (claims == null) entered else entered.extend("smaller", claims.type)
         val added = inside.size - initial.size
         val packet = inside.termAt(scope.size)
         val before = inside.termAt(scope.size + 1)
         val result = family.applyKnownLambdas(listOf(packet))
-        val computation = LymTerm.App(worker.weaken(added), packet)
+        val computation = LymTerm.App(member.worker.weaken(added), packet)
         val current = machine.map { it.weaken(added) }
         val target = demand(inside, result)
         val statement = current.completed(result, computation, before, target.takeUnless { it == CompletionDemand.Finish })
-        return EffectCompletionGoal(inside, statement) {
-            if (induction != null) {
-                val witness = order.witness(linked.sir, arguments.unpack(packet, accessor))
-                val readyCalls = applyConstant(induction, emptyList(), List(scope.size, inside::termAt) + size + witness)
+        return MeasuredProofGoal(inside, statement) {
+            if (claims == null) {
+                val readyCalls = induction.atEntry(member, inside, packet)
                 val stepArguments = List(initial.size, inside::termAt) + (scope.size until entered.size).map(inside::termAt)
                 applyConstant(stepName, emptyList(), stepArguments + readyCalls)
             } else {
-                val hypotheses = checkNotNull(claims).map { it.weaken(1) }.projections(bound(0))
+                val hypotheses = claims.map { it.weaken(1) }.projections(bound(0))
                 val calls = peers.mapIndexedNotNull { index, peer ->
                     if (peer.name !in linked.body.recursiveSlots) null else peer.name to peer.premise(name, inside, hypotheses[index])
                 }.toMap()
-                val operands = prefix.map { it.weaken(added) } + arguments.unpack(packet, accessor)
+                val operands = member.prefix.map { it.weaken(added) } + arguments.unpack(packet, accessor)
                 val code = linked.entry(0).specialize { it.instantiateArguments(operands) }
                 val objects = input.unpack(inside.termAt(scope.size + 3), accessor, addedBinders = 3)
                 val state = CompletionState(before, inside.termAt(scope.size + 2), objects = objects.values.toList())
@@ -973,6 +969,7 @@ internal class MeasuredPeer(
     }
 
     val stepName = name.child("\$terminationStep")
+    val law = MeasuredInvocationLaw(member, stepName, levels, listOf(ready, post))
 }
 
 private fun linkedCompletionLaw(
