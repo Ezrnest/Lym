@@ -1424,7 +1424,8 @@ internal fun elaborateEffectBody(
             is Expr.Index -> declaredResult(expression.getCall(), candidates)
             is Expr.Call -> candidates(expression).let { calls ->
                 if (calls.any { it !is EffectInvocation || it.telescope.typeParameters.isNotEmpty() ||
-                        it is EffectInvocation.Named && it.target.universeParameters.isNotEmpty() }) null
+                        it is EffectInvocation.Named && (it.target.universeParameters.isNotEmpty() ||
+                            terms.isGetter(it.name)) }) null
                 else calls.filterIsInstance<EffectInvocation>().map {
                     when (it) {
                         is EffectInvocation.Callback -> it.shapeAt(scope).let { shape ->
@@ -1449,11 +1450,7 @@ internal fun elaborateEffectBody(
             terms.virtualEffectMember(member, receiver, scope.context)?.let {
                 EffectInvocation.Virtual(it, member.target, call.args)
             } ?: terms.nominalEffectMember(member, receiver, scope.context, pendingCalls)?.let {
-                if (terms.isGetter(it.name)) {
-                    if (call.args.isEmpty()) throw LogicDiagnostic(member.span,
-                        "read computed property '${member.name}' without parentheses")
-                    null // Application consumes the selected value, not the getter worker.
-                } else EffectInvocation.Named(it, listOf(member.target) + call.args)
+                EffectInvocation.Named(it, listOf(member.target) + call.args)
             }
 
         fun callCandidates(expression: Expr): List<CallCandidate> {
@@ -3331,6 +3328,19 @@ internal fun elaborateEffectBody(
             selection: Expr.Field, expected: LymTerm?, binding: String?,
             bindReceiver: (EffectGroupPrefix, LymTerm, String?, SourceSpan) -> CheckedLocal,
         ): CheckedLocal {
+            when (val parent = terms.superCall(selection, scope)) {
+                is NominalSuperMethod.Effect -> {
+                    if (!terms.isGetter(parent.signature.name)) {
+                        throw LogicDiagnostic(selection.span, "super.${selection.name} needs a direct method call")
+                    }
+                    val read = Expr.Call(selection, emptyList(), selection.span)
+                    val owner = Expr.Name("this", selection.target.span)
+                    val getter = EffectInvocation.Named(parent.signature, listOf(owner), superMethod = parent)
+                    return invoke(read, listOf(getter), expected, binding)
+                }
+                is NominalSuperMethod.Pure -> return compute(selection, expected, binding)
+                null -> Unit
+            }
             val depth = scope.bindings.size
             val receiver = evaluateOperand(selection.target, null)
             val receiverType = kernel.whnf(scope.context, kernel.infer(scope.context, receiver.term))
@@ -3700,7 +3710,7 @@ internal fun elaborateEffectBody(
         }
 
         fun dependentMethod(selection: Expr.Field): EffectGroupPrefix? {
-            if (terms.isQualifiedValue(selection, scope)) return null
+            if (terms.isClassSuperCall(selection) || terms.isQualifiedValue(selection, scope)) return null
             fun target(type: LymTerm): EffectCallSignature? {
                 if (terms.virtualEffectMember(selection, type, scope.context) != null) return null
                 val signature = terms.nominalEffectMember(selection, type, scope.context, pendingCalls) ?: return null
@@ -3784,6 +3794,27 @@ internal fun elaborateEffectBody(
             return bindResolvedCallback(callback, binding, errorType, captures)
         }
 
+        // An invoked getter and a preceding argument group both produce a value before
+        // evaluating this group's operands. Use that exact reply, including its callback evidence.
+        fun applyReply(
+            call: Expr.Call, function: CheckedLocal, entered: Int, expected: LymTerm?, binding: String?,
+        ): CheckedLocal {
+            val type = kernel.whnf(scope.context, kernel.infer(scope.context, function.term))
+            val shape = EffectCallbackType.shape(type)
+            if (shape != null && shape.hasSupportedBound) {
+                val callback = EffectInvocation.Callback(EffectCallbackType.handle, function.operand,
+                    shape, scope.bindings.size, call.args)
+                return invoke(call, listOf(callback), expected?.weaken(scope.bindings.size - entered), binding)
+            }
+            if (call.callee is Expr.Field && call.args.isEmpty()) {
+                throw LogicDiagnostic(call.span, "read computed property '${call.callee.name}' without parentheses")
+            }
+            val value = terms.withinCall {
+                terms.applyEvaluatedFunction(call, function.pureArgument(), EffectCore.ambientBinders, callEvaluation)
+            }
+            return recordComputed(value, expected, entered, call.span, binding)
+        }
+
         fun atom(expression: Expr, expected: LymTerm? = null, binding: String? = null): CheckedLocal {
             if (expression is Expr.Index) return atom(expression.getCall(), expected, binding)
             if (expression is Expr.Name) scope.effectGroup(expression.value)?.let {
@@ -3840,27 +3871,21 @@ internal fun elaborateEffectBody(
                     terms.directDynamicCall(expression, EffectCore.ambientBinders, scope, callEvaluation)?.let { value ->
                         return recordComputed(value, expected, entered, expression.span, binding)
                     }
-                    // Finish each application before evaluating the next group's arguments.
-                    // The computed value, rather than the original declaration, determines the next call.
-                    val function = evaluateOperand(expression.callee, null)
-                    val type = kernel.whnf(scope.context, kernel.infer(scope.context, function.term))
-                    val shape = EffectCallbackType.shape(type)
-                    if (shape != null && shape.hasSupportedBound) {
-                        val callback = EffectInvocation.Callback(EffectCallbackType.handle, function.operand,
-                            shape, scope.bindings.size, expression.args)
-                        return invoke(expression, listOf(callback), expected?.weaken(scope.bindings.size - entered), binding)
-                    }
-                    val value = terms.withinCall {
-                        terms.applyEvaluatedFunction(expression, function.pureArgument(), EffectCore.ambientBinders, callEvaluation)
-                    }
-                    return recordComputed(value, expected, entered, expression.span, binding)
+                    return applyReply(expression, evaluateOperand(expression.callee, null), entered, expected, binding)
                 }
-                checkEvaluatedReceiver(expression)?.let { (call, invocation) ->
-                    return invoke(call, listOf(invocation), expected?.weaken(scope.bindings.size - entered), binding)
+                val selected = checkEvaluatedReceiver(expression)
+                val call = selected?.first ?: expression
+                val candidates = if (selected == null) callCandidates(call) else listOf(selected.second)
+                val method = candidates.singleOrNull() as? EffectInvocation.Named
+                if (method != null && terms.isGetter(method.name)) {
+                    val field = call.callee as? Expr.Field
+                        ?: throw LogicDiagnostic(call.span, "computed properties have no explicit type arguments")
+                    val read = Expr.Call(field, emptyList(), field.span)
+                    val getter = method.copy(arguments = listOf(method.arguments.first()))
+                    return applyReply(call, invoke(read, listOf(getter), null, null), entered, expected, binding)
                 }
-                val candidates = callCandidates(expression)
                 if (candidates.any { it is EffectInvocation }) {
-                    return invoke(expression, candidates, expected, binding)
+                    return invoke(call, candidates, expected?.weaken(scope.bindings.size - entered), binding)
                 }
                 val constructor = terms.nominalConstructorReference(expression, scope)
                 if (constructor != null) {
@@ -5567,6 +5592,9 @@ internal fun elaborateEffectBody(
                     val call = statement.value as? Expr.Call
                     if (call?.let { arraySlotRequest(it, statement.target) } == null) {
                         val target = statement.target
+                        if (terms.isClassSuperCall(target)) {
+                            throw LogicDiagnostic(target.span, "super member '${target.name}' is read-only")
+                        }
                         val receiver = evaluateOperand(target.target, null)
                         val member = checkedField(scope, receiver.term, target.name) ?: run {
                             val type = kernel.infer(scope.context, receiver.term)

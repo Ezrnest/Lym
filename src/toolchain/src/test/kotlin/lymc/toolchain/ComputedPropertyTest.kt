@@ -111,6 +111,47 @@ class ComputedPropertyTest {
         }
     }
 
+    @Test fun superclassGettersUseTheLexicalReceiverAndApplyOnlyTheirResult() {
+        val source = Files.createDirectories(root.resolve("api")).resolve("Base.lym")
+        val classes = """
+            package api
+            import lym.core.*
+            public type Next = fun(): Nat #nothrow
+            public type Step = fun(n: Nat): Nat #nothrow
+            public fun makeNext(): Next #nothrow #modifies {} = { -> 7 }
+            public fun makeStep(): Step #nothrow #modifies {} = { x -> Nat.Succ(x) }
+            public open class Base(var n: Nat) {
+                public val size: Nat get() #nothrow #reads {this} = this.n
+                public val zero: Nat get() #total = 0
+                public val identity: Nat -> Nat get() #total = { x: Nat -> x }
+                public val next: Next get() #nothrow = makeNext()
+                public val step: Step get() #nothrow = makeStep()
+                public fun current(): Nat #nothrow = this.size
+            }
+            public class Child(x: Nat): Base(x) {
+                public fun inherited(): Nat #nothrow = super.size
+                public fun pure(): Nat #total = super.zero
+                public fun callIdentity(n: Nat): Nat #total = super.identity(n)
+                public fun run(): Nat #nothrow = super.step(super.next())
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            fun check(extra: String): CheckedCompilation {
+                source.writeText(classes + "\n" + extra + "\n}\n")
+                return compiler.check(listOf(source), listOf(root))
+            }
+            val run = check("public fun again(): Nat #nothrow = this.step(this.next())").selectExport("api.Child.run")
+            val ends = assertNotNull(run.owner.effectProgramOf(run.name)).blocks.map { it.end }
+            assertEquals(listOf(LName("api.Base.step"), LName("api.Base.next")),
+                ends.filterIsInstance<SirEffectTerminator.Invoke>().map { it.target })
+            assertEquals(2, ends.filterIsInstance<SirEffectTerminator.InvokeCallback>().size)
+            for (bad in listOf("super.size()", "super.zero()", "super.current", "super.next(1)", "this.size()")) {
+                assertFailsWith<LogicDiagnostic>(bad) { check("public fun bad(): Nat #nothrow = $bad") }
+            }
+            val write = assertFailsWith<LogicDiagnostic> { check("public fun bad(): Unit { super.size = 0 }") }
+            assertContains(write.message.orEmpty(), "read-only")
+        }
+    }
+
     @Test fun boundedGettersCannotWriteOrAdvertiseWrites() {
         for (getter in listOf("var value: Nat get()", "val value: Nat get(x: Nat)", "ghost val value: Nat get()",
             "val value: Nat get() #modifies *", "val value: Nat get() #modifies {this}", "val n: Nat get()")) {
