@@ -1,7 +1,9 @@
 package lymc.elab
 
+import lymc.core.CorePrelude
 import lymc.core.LName
 import lymc.core.LymTerm
+import lymc.core.bound
 import lymc.core.usesOuterBinder
 import lymc.core.withoutInnerBinders
 import lymc.frontend.CallableSignatureScope
@@ -20,8 +22,9 @@ internal fun FunDecl.instanceAttachment(program: Program, scope: CallableSignatu
     fun invalid(reason: String): Nothing = throw LogicDiagnostic(span, "instance '$name' $reason")
     if (visibility != Visibility.PUBLIC || extensionMemberName != null || isGhost || tacticAnnotation != null ||
         decisionFor != null || intrinsic != null || parameterGroupSizes.isNotEmpty() ||
-        params.singleOrNull()?.isContext != true || params.single().isGhost) {
-        invalid("requires a public function with exactly one ordinary context parameter")
+        params.size !in 1..2 || !params.last().isContext || params.count { it.isContext } != 1 ||
+        params.any { it.isGhost }) {
+        invalid("requires a public function with exactly one ordinary context parameter and at most one leading Nat index")
     }
     val references = scope.references(program)
     fun head(type: TypeAst): LName {
@@ -37,7 +40,7 @@ internal fun FunDecl.instanceAttachment(program: Program, scope: CallableSignatu
             else -> "$owner.$spelling"
         })
     }
-    return BindingQuery.Instances(head(params.single().type), head(returnType))
+    return BindingQuery.Instances(head(params.last().type), head(returnType))
 }
 
 /** The same restrictions apply at explicit registration, source checking and module loading.
@@ -47,13 +50,18 @@ fun checkInstanceType(
     attachment: BindingQuery.Instances? = null, invalid: (String) -> Nothing,
 ): LName {
     if (signature == null || signature.phase != CallPhase.PROGRAM || signature.isValue ||
-        signature.requirements.isNotEmpty() || signature.ghostParameters.isNotEmpty() ||
-        signature.explicitParameterCount != signature.genericParameterCount + signature.contextParameters.size) {
-        invalid("requires a total function with only context parameters and no preconditions")
+        signature.requirements.isNotEmpty() || signature.ghostParameters.isNotEmpty()) {
+        invalid("requires a total function with no preconditions or ghost parameters")
     }
     val genericCount = signature.genericParameterCount
     val premiseCount = signature.contextParameters.size
     if (attachment != null && premiseCount != 1) invalid("requires exactly one source record")
+    val inferredCount = signature.explicitParameterCount - premiseCount
+    val hasIndex = inferredCount != genericCount
+    if (hasIndex && (attachment == null || inferredCount != genericCount + 1 ||
+            signature.contextParameters.singleOrNull() != inferredCount)) {
+        invalid("requires only context parameters or one leading Nat index on an attached instance")
+    }
     fun record(type: LymTerm): LName {
         val (head, arguments) = familyApplication(type)
         if (head == null || recordArity(head.name) != arguments.size) {
@@ -64,7 +72,10 @@ fun checkInstanceType(
     var rest = type
     repeat(signature.explicitParameterCount) { index ->
         val binder = rest as? LymTerm.Pi ?: invalid("requires a checked parameter telescope")
-        if (index >= genericCount) {
+        if (index in genericCount until inferredCount && binder.domain != LymTerm.Const(CorePrelude.NAT)) {
+            invalid("requires a Nat index before its context parameter")
+        }
+        if (index >= inferredCount) {
             val source = record(binder.domain)
             if (attachment != null && attachment.source != source) invalid("has an inconsistent source record")
         }
@@ -75,7 +86,8 @@ fun checkInstanceType(
     if (attachment != null && attachment.target != target) invalid("has an inconsistent result record")
     val hidden = outputs(target)
     val inputs = familyApplication(result).second.filterIndexed { index, _ -> index !in hidden }
-    if ((0 until genericCount).any { slot -> inputs.none { it.usesOuterBinder(slot) } }) {
+    if (hasIndex && bound(0) !in inputs) invalid("requires its Nat index directly in the result inputs")
+    if ((0 until inferredCount).any { slot -> inputs.none { it.usesOuterBinder(slot) } }) {
         invalid("must determine its generic arguments from the result inputs")
     }
     return target

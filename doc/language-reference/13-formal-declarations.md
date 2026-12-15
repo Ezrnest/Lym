@@ -191,7 +191,7 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 直接调用带 `context` 的定理也遵守上述规则。例如[折叠定理](../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)的首个参数是 `context ctx: Monoid<A>`。在[导入方](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)中，`withContext(NatAddition) { monoidFoldAppend(prefix) }` 与 `monoidFoldAppend(NatAddition, prefix)` 产生同一个证明项。结论中量化的后续参数仍由该证明项接受。
 
-对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑沿接口父记录投影或受检类的父视图转换取得的值，最后考虑本层显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
+对一个省略的槽，编译器由内到外找第一层具有适用候选的词法上下文。每层先考虑类型定义相等的值，再考虑沿接口父记录投影或受检类的父视图转换取得的值，最后考虑本层来源携带的和显式启用的实例构造函数。同层选定匹配方式后，只合并结果定义相等的候选。同层同等匹配的不同值构成歧义。父视图转换保留对象身份及来源值的词法层级。
 
 ### 13.8.2 Formal interface 与 formal object
 
@@ -329,7 +329,9 @@ public instance fun build(context s: Source): Target #transparent = Target.mk(s.
 public theorem use(context s: Source): read() == s.n by proof { @exact(refl) }
 ```
 
-自动构造函数只有一个普通的 `context` 值形参，来源必须是本包在同一模块定义的公开记录。它和显式启用的构造函数遵守相同的全函数、结果与泛型限制。导入来源记录即可使用其规则，包括通过别名导入。直接写函数名仍须令该名称可见。普通函数即使签名相同也须显式启用。[跨包、重查和拒绝示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/AttachedInstanceTest.kt)
+自动构造函数恰有一个普通的 `context` 值形参，来源必须是本包在同一模块定义的公开记录。它和显式启用的构造函数遵守相同的全函数、结果与泛型限制。导入来源记录即可使用其规则，包括通过别名导入。直接写函数名仍须令该名称可见。普通函数即使签名相同也须显式启用。[跨包、重查和拒绝示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/AttachedInstanceTest.kt)
+
+自动构造函数还可以在来源前接收一个普通参数 `n: Nat`。它必须直接出现在结果记录的非 `out` 参数位置。自动调用只从目标提取自然数字面量，既不反解表达式，也不把任意索引当作运行时数据。例如 `numeral<A: Type u>(n: Nat, context s: Arithmetic<A>): OfNat<A, n>` 在目标为 `OfNat<A, 2>` 时生成 `numeral(2, s)`。需要跨库执行时，使用这个普通参数传递数值。[跨库示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedNumeralTest.kt)
 
 `withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，其输入位置须包含所有泛型参数。匹配时先从所需记录的输入推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
 

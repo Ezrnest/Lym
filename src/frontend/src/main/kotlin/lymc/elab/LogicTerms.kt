@@ -363,7 +363,9 @@ internal class LogicTerms(
     private data class RecursiveUniverses(val levels: List<CoreLevel>, val span: SourceSpan)
     private data class ElaborationUsage(val parameters: Set<Int>, val recursiveCalls: Set<RecursiveUniverses>, val implicitConversions: Int)
     private data class OverloadMatch<T>(val finish: () -> T, val usage: ElaborationUsage, val commit: (() -> Unit)?)
-    private class CallTrial(val target: LName, var context: ContextOverloadRank = ContextOverloadRank())
+    private class CallTrial(val target: LName, var context: ContextOverloadRank = ContextOverloadRank()) {
+        var checkOperands: ((LogicScope, LexicalContextResolution.Selected) -> LogicDiagnostic?)? = null
+    }
     private class SelectedCallContinuation(val finish: () -> Any) : RuntimeException(null, null, false, false)
     private var callTrial: CallTrial? = null
 
@@ -1058,7 +1060,7 @@ internal class LogicTerms(
             val declaration = kernel.environment.lookup(binding.name) ?: throw LogicPendingDeclaration(binding.name, span)
             val signature = checkedCallable(binding.name)
                 ?: throw LogicDiagnostic(span, "missing checked instance function '${binding.name}'")
-            InstanceRule(declaration, signature, binding.functionShape, kernel, span, dictionaryOutputs)
+            InstanceRule(declaration, signature, binding.functionShape, kernel, span, dictionaryOutputs, query)
         }
     }
 
@@ -1075,9 +1077,12 @@ internal class LogicTerms(
 
     private val inheritance = RecordInheritance(kernel, ::parentBindings, ::findProjection, ::observeProjection)
 
-    fun contextLookup(span: SourceSpan, ghost: Boolean = false) = ContextLookup(kernel, dictionaryOutputs, span) { scope ->
+    private fun contextSearch(scope: LogicScope, span: SourceSpan, ghost: Boolean) =
         LexicalContextSearch(scope, kernel, span, grouping, { source, target -> nominalUpcast(scope.context, source, target) },
-            ghost, scope.instanceRules, dictionaryOutputs, onContext) { record -> parentBindings(record, span) }
+            ghost, scope.instanceRules, dictionaryOutputs, onContext, attached = ::attachedInstances) { record -> parentBindings(record, span) }
+
+    fun contextLookup(span: SourceSpan, ghost: Boolean = false) = ContextLookup(kernel, dictionaryOutputs, span) {
+        contextSearch(it, span, ghost)
     }
 
     private fun contextArgument(
@@ -1098,7 +1103,7 @@ internal class LogicTerms(
         val type = expected ?: throw LogicUnsolved(span, "cannot infer the type of the lexical context argument")
         val resolved = lookup.resolve(scope, type)
         val selected = resolved.requireCandidate(type, span)
-        val ambiguity = resolved.ambiguity(type, span)
+        val ambiguity = resolved.ambiguity(type, span) ?: trial?.checkOperands?.invoke(scope, selected)
         if (trial != null) trial.context = trial.context.withContext(selected, ambiguity)
         else if (ambiguity != null) throw ambiguity
         val evidence = selected.evidence
@@ -1266,16 +1271,66 @@ internal class LogicTerms(
             ast.span, current, result, explicitCall = true)
     }
 
+    /** A generic effect call may reveal its result only after its own inputs are
+     * known. Inspect a detached continuation, never commit it or leak its locals. */
+    private fun effectOperandHint(operand: Expr, scope: LogicScope, evaluation: ProgramCallEvaluation): LymTerm? {
+        evaluation.declaredResult(operand)?.let { return it }
+        probeProgramOperand(operand, scope, null, ghost = true)?.let { return it }
+        if (operand !is Expr.Call) return null
+        val before = elaborationUsage()
+        return try {
+            evaluation.trials.stage {
+                val value = evaluation.evaluate(operand, null)
+                val current = evaluation.scope()
+                kernel.infer(current.context, value.term).withoutInnerBinders(current.bindings.size - scope.bindings.size)
+            }.value
+        } catch (pending: LogicPendingDeclaration) {
+            throw pending
+        } catch (_: LogicDiagnostic) {
+            null
+        } finally {
+            restoreUsage(before)
+        }
+    }
+
+    private class LiteralInput(val type: LymTerm, val positionWithPeer: Int? = null)
+
     private fun literalOperandType(
         token: String, operands: List<Expr>, scope: LogicScope, expected: LymTerm?,
         evaluation: ProgramCallEvaluation?,
-    ): LymTerm? {
-        if (operands.none { integerLiteral(it) != null }) return null
-        val peer = operands.firstNotNullOfOrNull { operand ->
-            if (integerLiteral(operand) == null) evaluation?.declaredResult?.invoke(operand) ?: inferredType(operand, scope)
-            else null
+    ): LiteralInput? {
+        val position = operands.indexOfFirst { integerLiteral(it) != null }
+        if (position == -1) return null
+        if (operands.size == 2) {
+            val other = operands[1 - position]
+            if (integerLiteral(other) == null) {
+                val peer = if (evaluation == null) inferredType(other, scope)
+                    else effectOperandHint(other, scope, evaluation)
+                if (peer != null) return LiteralInput(peer, position)
+            }
         }
-        return peer ?: expected?.takeIf { token in setOf("+", "-", "*", "/", "%") } ?: CorePrelude.intType()
+        // An expected result can guide a literal, but is never evidence about the other operand.
+        return LiteralInput(expected?.takeIf { token in setOf("+", "-", "*", "/", "%") } ?: CorePrelude.intType())
+    }
+
+    private fun isBuiltinNumeric(scope: LogicScope, expected: LymTerm): Boolean {
+        val type = kernel.whnf(scope.context, expected)
+        return type == CorePrelude.intType() || type == LymTerm.Const(CorePrelude.NAT) ||
+            type == LymTerm.Const(sizeFamily) || type in fixedWidthLiteralTypes
+    }
+
+    private fun operatorInput(
+        name: LName, digit: Int, peer: LymTerm, scope: LogicScope, span: SourceSpan,
+    ): LymTerm? {
+        val signature = checkedCallable(name) ?: return null
+        val declaration = kernel.environment.lookup(name) ?: return null
+        return operatorLiteralInput(kernel, scope, declaration, signature, dictionaryOutputs, digit, peer) { goal ->
+            // Inference sees only available values and parent records. No builder is
+            // allowed to manufacture a missing operand type through a speculative call.
+            val ghost = signature.contextParameters.any { it in signature.ghostParameters }
+            LexicalContextSearch(scope, kernel, span, grouping, { _, _ -> null }, ghost, emptyList(),
+                onContext = onContext, kind = "literal input") { parentBindings(it, span) }.resolve(goal)
+        }
     }
 
     private fun <T : Any> operatorCall(
@@ -1296,9 +1351,23 @@ internal class LogicTerms(
         if (canonical != null) reads?.lookup(BindingQuery.Operator(canonical), candidates) else reads?.unsupported()
         observeLookup(token, span, candidates)
         val literalType = literalOperandType(token, operands, scope, expected, evaluation)
-        // The result may supply a numeric literal's context, but cannot select a declaration.
-        val result = overload(token, span, candidates, evaluation = evaluation, preserveLiteralRange = literalType != null) {
-            apply(it, literalType)
+        val result = overload(token, span, candidates, evaluation = evaluation, preserveLiteralRange = literalType != null) { name ->
+            val target = literalType?.positionWithPeer?.let { digit ->
+                operatorInput(name, digit, literalType.type, scope, span)
+            } ?: literalType?.type
+            if (target != null && !isBuiltinNumeric(scope, target)) {
+                callTrial?.checkOperands = { local, operation ->
+                    val type = target.weaken(local.bindings.size - scope.bindings.size)
+                    operands.firstNotNullOfOrNull { operand ->
+                        integerLiteral(operand)?.let { n ->
+                            val expected = appliedLiteralFamily(ofNatFamily,
+                                listOf(type, CorePrelude.natLiteral(n.abs())), local, operand.span)
+                            contextSearch(local, operand.span, ghost = false).linkedMismatch(operation, ofNatFamily, expected)
+                        }
+                    }
+                }
+            }
+            apply(name, target)
         }
         if (token == "==") {
             try {

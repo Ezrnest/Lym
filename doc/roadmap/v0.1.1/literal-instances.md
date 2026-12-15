@@ -8,20 +8,21 @@
 
 ## 声明和加载
 
-拟用以下写法。第一份接口属于 Prelude，构造函数属于半环的定义方。
+第一份接口属于 Prelude，构造函数属于半环的定义方。
 
 ```lym
 public interface OfNat<A: Type u, n: Nat> {
     val value: A
 }
 
-public instance fun semiringOfNat<A: Type u, n: Nat>(
-    context s: Semiring<A>
+public instance fun semiringOfNat<A: Type u>(
+    n: Nat, context s: Semiring<A>
 ): OfNat<A, n> #transparent =
     OfNat.mk(value = fromNat(s, n))
 ```
 
 - 自动规则由来源接口的定义方显式声明。首版以一个受检记录上下文为来源，结果也是受检记录。沿用[实例构造函数](../../language-reference/13-formal-declarations.md#实例构造函数)的纯全、无前置条件、输入决定泛型等约束。结果类型不能依赖实际来源值。函数体可以使用该值。
+- 若计算需要数字本身，来源前可以增加一个普通参数 `n: Nat`。它必须原样出现在结果记录的输入位置。编译器只从该位置取已知自然数字面量，例如目标 `OfNat<A, 2>` 对应调用 `semiringOfNat(2, s)`。这样分开发布的 JVM 函数直接接收数字，泛型索引的擦除规则保持不变。
 - 发布的接口保存规则身份及其与来源的关联。根据当前目标接口和可见来源按需查找。别名仍指向同一声明。普通值、普通转换函数和额外通配导入都不能自行登记规则。第三方可用 `withContext(instance f)` 显式启用自己的函数。
 - `context s` 或 `withContext(s)` 使派生能力在该值的词法层可用。经可见父角色取得的来源适用同一规则。用实际选定的来源构造结果，不能脱离它重新挑选另一份同类型字典。离开作用域恢复外层。规则不在进入作用域时求值。
 - 由内向外，每层依次尝试直接值、父投影、构造函数。同级候选按定义相等合并，仍有不同解释时报告路径，禁止按声明顺序挑选。显式选择整个结构可用 `withContext(first)`。保留现行循环检测、查找预算、阶段限制和可见性检查。对运算和数字有共同来源的表达式，若独立的数字解释与该来源冲突，应要求显式选择或转换。

@@ -114,7 +114,7 @@ internal class NaturalLiteralTest : ReplayCacheFixture() {
             public interface Add<A: Type> { fun plus(x: A, y: A): A }
             public operator("+", infixl) fun add<A: Type>(context a: Add<A>, x: A, y: A): A #total = a.plus(x, y)
             private fun fromAdd(context a: Add<Bool>): OfNat<Bool, 3> #total = OfNat.mk(a.plus(true, false))
-            private fun obtain(x: Bool): Bool #nothrow { return x }
+            private fun obtain<A: Type>(x: A): A #nothrow { return x }
             private fun combine(context a: Add<Bool>, context two: OfNat<Bool, 2>, x: Bool): Bool #nothrow {
                 val first = obtain(x) + 2
                 return withContext(instance fromAdd) { 3 + first }
