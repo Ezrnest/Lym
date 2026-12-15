@@ -1250,17 +1250,13 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #reads {this,this.contents,state.value} #modifies {storageData<A>(this.allocation),state.value}
         #ensures { this.unlocked }
         #ensures throws { old(this.unlocked) -> this.unlocked }
-        #ensures { this.length == old(this.length) }
         #ensures { old(this.dense) -> this.dense }
         #ensures throws { old(this.dense) -> this.dense }
-        #ensures { this.allocation == old(this.allocation) }
-        #ensures throws { this.allocation == old(this.allocation) }
         #ensures { committed(History<A,S>(old(this.at),old(state.value),plan),this.at,old(this.length).toNat) }
         #ensures { state.value == afterVisits(History<A,S>(old(this.at),old(state.value),plan),old(this.length).toNat) }
         #ensures throws { old(this.unlocked) -> old(this.dense) -> error == issue }
         #ensures throws { old(this.unlocked) -> old(this.dense) ->
-            interrupted(History<A,S>(old(this.at),old(state.value),plan),this.at,old(this.length),state.value) }
-        #ensures throws { this.length == old(this.length) } {
+            interrupted(History<A,S>(old(this.at),old(state.value),plan),this.at,old(this.length),state.value) } {
         val busy = this.busy
         if (busy) {
             val held = check { busy == true } by proof { @assumption() }
@@ -1325,11 +1321,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #reads {this.contents,this.length,state.value} #modifies {state.value}
         #ensures { state.value == foldValues(old(this.contents),old(state.value),step) }
         #ensures { occupied(old(this.length),old(this.at)) }
-        #ensures { state.value == visits<A,S>(old(this.at),old(state.value),step,old(this.length).toNat) }
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) } {
+        #ensures { state.value == visits<A,S>(old(this.at),old(state.value),step,old(this.length).toNat) } {
         val count = this.count
         val store = this.backing
         val slots = store.slots
@@ -1406,10 +1398,6 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         visit: fun(x: A): Unit #terminating #throws RuntimeException #reads {state.value} #modifies {state.value}
             #satisfies(visitContract<A,S>(plan,issue), state = state.value)): Unit #terminating #throws RuntimeException
         #reads {this.contents,this.length,state.value} #modifies {state.value}
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) }
         #ensures { state.value == foldValues(old(this.contents),old(state.value),plan.step) }
         #ensures { searchResult(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,Option.none<A>,state.value) }
         #ensures throws { old(this.dense) -> error == issue }
@@ -1497,12 +1485,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             #ensures { state.value == plan.step(old(state.value),x) }
             #ensures { result == plan.accept(old(state.value),x) }): Option<A> #terminating
         #reads {this.contents,this.length,state.value} #modifies {state.value}
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures { this.at == old(this.at) }
         #ensures throws { old(this.dense) -> False }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) }
         #ensures { searchResult(Search<A,S>(old(this.at),old(state.value),plan,target),old(this.length).toNat,result,state.value) } {
         val count = this.count
         val store = this.backing
@@ -1593,12 +1576,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             #ensures { state.value == plan.step(old(state.value),x) }
             #ensures { result == plan.accept(old(state.value),x) }): Option<A> #terminating
         #reads {this.contents,this.length,state.value} #modifies {state.value}
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures { this.at == old(this.at) }
         #ensures throws { old(this.dense) -> False }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) }
         #ensures { searchResult(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,result,state.value) } {
         return this.seekWith<S,plan>(state,true,test)
     }
@@ -1609,12 +1587,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             #ensures { state.value == plan.step(old(state.value),x) }
             #ensures { result == plan.accept(old(state.value),x) }): Bool #terminating
         #reads {this.contents,this.length,state.value} #modifies {state.value}
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures { this.at == old(this.at) }
         #ensures throws { old(this.dense) -> False }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) }
         #ensures { quantified(Search<A,S>(old(this.at),old(state.value),plan,true),old(this.length).toNat,result,state.value) } {
         ghost val h = Search<A,S>(this.at,state.value,plan,true)
         ghost val count = this.length
@@ -1633,12 +1606,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             #ensures { state.value == plan.step(old(state.value),x) }
             #ensures { result == plan.accept(old(state.value),x) }): Bool #terminating
         #reads {this.contents,this.length,state.value} #modifies {state.value}
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures { this.at == old(this.at) }
         #ensures throws { old(this.dense) -> False }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) }
         #ensures { quantified(Search<A,S>(old(this.at),old(state.value),plan,false),old(this.length).toNat,result,state.value) } {
         ghost val h = Search<A,S>(this.at,state.value,plan,false)
         ghost val count = this.length
@@ -1730,15 +1698,10 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     public fun sortTotal(o: Order<A>): Unit #terminating
         #reads {this,this.contents} #modifies {storageData<A>(this.allocation)}
         #ensures { this.unlocked }
-        #ensures { this.length == old(this.length) }
-        #ensures { this.limit == old(this.limit) }
-        #ensures { this.allocation == old(this.allocation) }
         #ensures { old(this.dense) -> this.dense }
         #ensures { sameFrom(old(storageData<A>(this.allocation).snapshot()),storageData<A>(this.allocation).snapshot(),old(this.length).toNat) }
         #ensures { SortedAs<A,o,old(this.contents),this.contents> }
-        #ensures throws { this.length == old(this.length) }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.allocation == old(this.allocation) } {
+        #ensures throws { this.contents == old(this.contents) } {
         val held = this.busy
         if (held) { throw RuntimeException("cannot modify a list during traversal") }
         val count = this.count

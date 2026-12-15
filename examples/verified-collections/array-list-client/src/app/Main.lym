@@ -462,6 +462,10 @@ private ghost fun matchPlan(needle: Nat): TestPlan<Nat,List<Nat>> #transparent =
 
 private fun locate(xs: ArrayList<Nat>,log: VisitState<List<Nat>>,needle: Nat): Option<Nat> #terminating
     #reads {xs.contents,xs.length,log.value} #modifies {log.value}
+    #ensures { xs.at == old(xs.at) }
+    #ensures { xs.length == old(xs.length) }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.contents == old(xs.contents) }
     #ensures { xs.contents == old(xs.contents) }
     #ensures throws { old(xs.dense) -> False }
     #ensures { searchResult(Search<Nat,List<Nat>>(old(xs.at),old(log.value),matchPlan(needle),true),
@@ -711,6 +715,8 @@ private fun descending(): Order<Nat> #total = Order<Nat>({ x,y -> natLeBool(y,x)
 
 private fun sortedAlias<A: Type>(xs: ArrayList<A>,o: Order<A>): Unit #terminating
     #reads {xs,xs.contents} #modifies {storageData<A>(xs.allocation)}
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.allocation == old(xs.allocation) }
     #ensures { sameFrom(old(storageData<A>(xs.allocation).snapshot()),storageData<A>(xs.allocation).snapshot(),old(xs.length).toNat) }
     #ensures { xs.length == old(xs.length) }
     #ensures { xs.limit == old(xs.limit) }
@@ -922,6 +928,8 @@ private theorem noSuccess(before: Size -> Option<Nat>,now: Size -> Option<Nat>,v
 
 private fun raiseThird(xs: ArrayList<Nat>,n: VisitState<Nat>,issue: RuntimeException): Unit #terminating
     #throws RuntimeException #reads {xs,xs.contents,n.value} #modifies {xs.contents,n.value}
+    #ensures { xs.allocation == old(xs.allocation) }
+    #ensures throws { xs.allocation == old(xs.allocation) }
     #ensures { xs.length == old(xs.length) }
     #ensures { old(xs.dense) -> xs.dense }
     #ensures { committed(History<Nat,Nat>(old(xs.at),old(n.value),increment()),xs.at,old(xs.length).toNat) }
