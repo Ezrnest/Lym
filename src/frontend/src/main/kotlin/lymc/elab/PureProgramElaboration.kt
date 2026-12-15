@@ -24,7 +24,6 @@ import lymc.frontend.ast.ProofStmt
 import lymc.frontend.ast.Requires
 import lymc.frontend.ast.Visibility
 import lymc.signature.NominalFieldName
-import lymc.signature.ParameterField
 import lymc.signature.RuntimeRequirementArgument
 import lymc.signature.RuntimeRequirementFailure
 import lymc.sir.EffectCallbackType
@@ -95,9 +94,7 @@ internal fun elaboratePureProgram(
         runtimeRequirementFailure(clause, prefix, terms, kernel.typeQueries(), nominalAllocation, exceptionClass)
     }, entryObservationCount = plan.observations.size), kernel.typeQueries())
     val bound = entry.requirements
-    val observedFields = entry.observations.map { observation ->
-        ParameterField(observation.parameter, (observation.projection as lymc.sir.SirHeapProjection.Field).field)
-    }
+    val observedFields = entry.observations.map { checkNotNull(it.field) }
     val scope = if (observedFields.isEmpty()) bound.scope else bound.scope.copy(entryFieldSlots =
         observedFields.mapIndexed { index, observed ->
             (declaration.typeParams.size + observed.parameter to observed.field) to parameters.bindings.size + index

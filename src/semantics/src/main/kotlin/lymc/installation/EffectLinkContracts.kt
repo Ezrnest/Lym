@@ -32,10 +32,10 @@ internal fun checkEffectLinkAccess(image: EffectDispatchImage, body: EffectLinkB
         throw CoreKernelException("standalone access checking for '${image.entry.sir.name}' needs its actual virtual receiver receipts")
     }
     val boundary = access.policy.boundary
-    val entry = EffectEntryProof(image, body, boundary.selectors)
+    val entry = EffectEntryProof(image, body, boundary.selectorTypesAt(body.inputs.generics, body.inputs.values))
     val context = entry.context
     val frozen = (boundary.selectors.size downTo 1).map(::bound)
-    val terms = boundary.at(rank.single(), image.system, entry.arguments.take(image.entry.sir.arguments.parameterTypes.size), frozen)
+    val terms = boundary.at(rank.single(), image.system, entry.inputs.values, frozen, entry.inputs.generics)
     val required = LymTerm.App(terms.pre, entry.heapAt(context))
     val facts = context.extend("entryFacts", required)
     fun onEntry(grant: LymTerm) = apply(callable.child("entryPlaces"),
@@ -49,20 +49,19 @@ internal fun checkEffectLinkAccess(image: EffectDispatchImage, body: EffectLinkB
     val proof = entry.fromRegistrations(facts, linking.child("entryDataInstallLinkedName"), listOf(reads, writes),
         groupRule = linking.child("entryDataInstallGroupMembers")) { placed ->
         val extra = placed.scope.size - context.size
-        val source = entry.arguments.map { it.weaken(extra) }
         val frozenHere = frozen.map { it.weaken(extra) }
         val slot = body.entrySlot
         val law = if (slot != null) {
             // The access law binds worker arguments individually, then entry
             // selectors. It packs the arguments for the invocation internally.
-            (source + frozenHere).fold(placed.contracts.access(slot), LymTerm::App)
+            (placed.operands.declarationOperands + frozenHere).fold(placed.contracts.access(slot), LymTerm::App)
         } else {
             check(access is CheckedEffectAccess.Worker)
-            val certificate = applyConstant(access.theorem, emptyList(), placed.workerArguments(source) + frozenHere)
+            val certificate = applyConstant(access.theorem, emptyList(), placed.workerArguments + frozenHere)
             val requirements = access.linked
             if (requirements == null) {
                 val local = AccessBoundaryTerms(terms.reads.weaken(extra), terms.writes.weaken(extra), terms.pre.weaken(extra))
-                linkPortableWorkerAccess(rank, placed.lawParameters, placed.worker(source), local, certificate, frozenHere.isNotEmpty())
+                linkPortableWorkerAccess(rank, placed.lawParameters, placed.worker, local, certificate, frozenHere.isNotEmpty())
             } else {
                 placed.premises(requirements, placed.contracts::access).fold(certificate, LymTerm::App)
             }
@@ -101,14 +100,13 @@ internal fun checkEffectLinkNormalExits(
                 for (row in rows) if (row.program.dataAccess != null) placed.contracts.checkAccess(row.index)
             }
         }
-        val source = entry.arguments.map { it.weaken(placed.scope.size - context.size) }
         val slot = body.entrySlot
         val law = if (slot != null) {
-            LymTerm.App(placed.contracts.normal(slot), image.entry.sir.arguments.pack(source, image::accessor))
+            LymTerm.App(placed.contracts.normal(slot), image.entry.sir.arguments.pack(placed.operands.declarationOperands, image::accessor))
         } else {
-            val certificate = applyConstant(normal.theorem, emptyList(), placed.workerArguments(source))
+            val certificate = applyConstant(normal.theorem, emptyList(), placed.workerArguments)
             when (normal) {
-                is CheckedEffectNormal.Portable -> linkPortableWorkerNormal(placed.lawParameters, placed.worker(source), certificate)
+                is CheckedEffectNormal.Portable -> linkPortableWorkerNormal(placed.lawParameters, placed.worker, certificate)
                 is CheckedEffectNormal.Linked -> placed.premises(normal.requirements, placed.contracts::normal).fold(certificate, LymTerm::App)
                 is CheckedEffectNormal.Group -> error("a conditional group certificate needs actual group deployment")
             }
@@ -126,9 +124,8 @@ internal fun checkEffectLinkPurity(image: EffectDispatchImage, body: EffectLinkB
     val parameters = entry.parametersAt(context)
     val proposition = apply(linking.child("EntryNameInstallRequests"), parameters + listOf(body.program.weaken(1), entry.beforeAt(context)))
     val proof = entry.fromRegistrations(context, linking.child("entryRequestsInstallLinkedName"), emptyList()) { placed ->
-        val source = entry.arguments.map { it.weaken(placed.scope.size - context.size) }
-        val worker = placed.worker(source)
-        val certificate = applyConstant(purity.theorem, emptyList(), placed.workerArguments(source))
+        val worker = placed.worker
+        val certificate = applyConstant(purity.theorem, emptyList(), placed.workerArguments)
         val requirements = purity.linked
         val law = if (requirements == null) {
             linkPortableWorkerRequests(placed.lawParameters, worker, certificate, rank.single())
@@ -149,10 +146,11 @@ internal fun checkLinkedFieldPostcondition(
 ): CheckedLinkedFieldPostcondition {
     val condition = certified.condition
     val old = condition.claim.kind == SirFieldPostKind.OLD
-    val entry = EffectEntryProof(image, body, if (old) listOf(condition.field.type) else emptyList())
+    val actual = condition.at(body.inputs.values, body.inputs.generics)
+    val entry = EffectEntryProof(image, body, if (old) listOf(actual.type) else emptyList())
     val context = entry.context
-    val terms = nominalFieldPostConditions(image.system, image.error, entry.resultAt(context), condition.at(entry.arguments),
-        if (old) bound(1) else null)
+    val terms = nominalFieldPostConditions(image.system, image.error, entry.resultAt(context),
+        actual.map { it.weaken(context.size - body.context.size) }, if (old) bound(1) else null)
     val required = LymTerm.App(terms.pre, entry.heapAt(context))
     val facts = context.extend("entryFacts", required)
     val post = terms.post.weaken(1)
@@ -162,13 +160,12 @@ internal fun checkLinkedFieldPostcondition(
         entry.linkedAt(facts), exit, LymTerm.Lam(exit, bound(0)), post, entry.beforeAt(facts)))
     val proof = entry.fromRegistrations(facts, linking.child("entryExitInstallLinkedName"), listOf(post)) { placed ->
         val extra = placed.scope.size - context.size
-        val source = entry.arguments.map { it.weaken(extra) }
         val oldValue = if (old) listOf(bound(extra + 1)) else emptyList()
-        val certificate = applyConstant(certified.theorem, emptyList(), placed.workerArguments(source) + oldValue)
+        val certificate = applyConstant(certified.theorem, emptyList(), placed.workerArguments + oldValue)
         val requirements = certified.linked
         val law = if (requirements == null) {
             val local = NominalFieldPostConditions(terms.pre.weaken(extra), terms.post.weaken(extra))
-            linkPortableFieldPost(placed.lawParameters, placed.worker(source), local, certificate)
+            linkPortableFieldPost(placed.lawParameters, placed.worker, local, certificate)
         } else {
             placed.premises(requirements.worker) { index ->
                 placed.contracts.fieldPosts(index, requirements)
@@ -189,7 +186,7 @@ private class EffectEntryProof(
     private val heapField = image.accessor(liveState.child("heap"))
     val stateType = apply(semantics.child("EntryState"), image.ambient + image.table)
     val context = selectors.fold(body.context) { scope, type -> scope.extend("frozen", type) }.extend("before", stateType)
-    val arguments = body.arguments.map { it.weaken(context.size - body.context.size) }
+    val inputs = body.inputs.map { it.weaken(context.size - body.context.size) }
 
     fun beforeAt(scope: CoreContext): LymTerm = bound(scope.size - context.size)
     fun heapAt(scope: CoreContext): LymTerm = apply(heapField, live + beforeAt(scope))
@@ -209,7 +206,9 @@ private class EffectEntryProof(
         val lawParameters = parametersAt(scope) + base
         private val replies = repliesAt(scope, issued)
         private val names = body.names(replies)
-        private val capabilities = image.capabilities(body.targets, names)
+        val operands = inputs.map { it.weaken(scope.size - context.size) }
+        val workerArguments by lazy { image.entryWorkerArguments(operands) { names.getValue(it.index) } }
+        val worker by lazy { applyConstant(image.entry.sir.name, emptyList(), workerArguments) }
         private val groups by lazy {
             buildMap {
                 for ((index, stage) in body.registrations.withIndex()) {
@@ -250,9 +249,6 @@ private class EffectEntryProof(
             }
         }
 
-        fun workerArguments(source: List<LymTerm>): List<LymTerm> =
-            image.workerArguments(image.entry, capabilities, body.loops.map { names.getValue(it.index) }, source)
-
         fun premises(requirements: LinkedWorkerRequirements, direct: (Int) -> LymTerm): List<LymTerm> {
             val targets = requirements.calls.map { it.target }
             val slots = targets.zip(body.targetSlots(targets)).toMap()
@@ -260,8 +256,6 @@ private class EffectEntryProof(
             return image.linkedPremises(image.entry, requirements, base, { direct(slots.getValue(it)) },
                 { selection(loops.getValue(it).index) }, returnedClosure = { contracts.returnedClosure(slots.getValue(it)) })
         }
-
-        fun worker(source: List<LymTerm>): LymTerm = applyConstant(image.entry.sir.name, emptyList(), workerArguments(source))
 
         fun selection(index: Int): LymTerm {
             val stage = body.stagesBySlot.getValue(index)

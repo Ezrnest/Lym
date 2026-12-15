@@ -17,7 +17,7 @@ Lym 已经能让程序进入证明。下面列出现有接口及其边界。
 | 带效果的程序运行后发生了什么？ | [提供方](../../../examples/program-contracts/user-proofs/provider/act/Entries.lymx)用 `ghost fun recordEntry` 在预期 `LinkedComputation` 的位置引用 `record(m,n)`。[证明作者](../../../examples/program-contracts/user-proofs/proof-author/laws/Updates.lymx)从 `EntryRuns` 证明登记信息在一次已完成的运行中得到保留。[第三方](../../../examples/program-contracts/user-proofs/client/thirdparty/Use.lymx)再使用该定理。此结论不保证运行终止。 |
 | 同一个函数值可以按更弱的接口使用吗？ | [FunctionContract](../../../prelude/lym/program/semantics/FunctionContract.lymx) 定义 `CallContract`、`FnSatisfies` 和 `refineFnContract`。精化定理保留实际函数句柄和机器，改变调用者可以依赖的保证。 |
 
-现行[逻辑入口](../../../src/semantics/src/main/kotlin/lymc/installation/EffectProgramLinking.kt)对带层级参数、静态参数、前提或入口观察的函数有限制，[安装过程](../../../src/semantics/src/main/kotlin/lymc/installation/ModuleInstallation.kt)也不会为任意虚派发生成直接入口。已有单项证书各有适用范围。v0.1.2 要为带前提、泛型、绑定接收者和入口观察的调用补齐公开满足证明。虚调用通过已核验的公开槽及其实现精化使用保证。
+[带参数和前提的程序入口](../../language-reference/10-contracts.md#带参数和前提的程序入口)已覆盖固定层级的泛型、静态值索引、非虚方法的接收者、入口字段观察和有序前提。提供方以 `EntryWpAt` 证明实际请求的访问、可推进性、终止和两类出口。独立客户使用同一次应用的公开定理，另交实现附件。两次调用的组合见 [`composeTerminatingCalls`](../../../prelude/lym/program/semantics/TotalContracts.lymx)。需要额外泛型登记或层级参数时仍有限制。虚调用通过已核验的公开槽及其实现精化使用保证。
 
 ## 从命题到完整契约
 

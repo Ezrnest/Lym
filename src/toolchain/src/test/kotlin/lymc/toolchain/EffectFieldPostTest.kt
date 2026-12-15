@@ -209,6 +209,196 @@ class EffectFieldPostTest {
         assertEquals(authored.lines().size, assertFailsWith<LogicDiagnostic> { check() }.span.start.line)
     }
 
+    @Test fun linkedRootRetainsTheErasedPrefixAndOrderedPremisesInThePublishedComputation() {
+        val provider = file("library/api/Checked.lym", """
+            package api
+            import lym.core.*
+            import lym.program.computation.Computation
+            import lym.program.linking.LinkedComputation
+            public fun select<A: Type,k: Nat>(x: A, y: A, n: Nat): A #nothrow #terminating #reads {} #modifies {}
+                #requires static { same: x == y }
+                #requires static { index: n == k } = x
+            public ghost fun entry<A: Type,k: Nat>(x: A, y: A, n: Nat, eq: x == y, slot: n == k):
+                LinkedComputation<Unit,Nothing,A> #transparent =
+                select<A,k>(n = n, y = y, x = x) using (index = slot, same = eq)
+            public theorem reply<A: Type>(x: A, n: Nat):
+                (entry<A,n>(x,x,n,eqRefl(x),eqRefl(n)).prepare)(0) == Computation.done<Unit,Nothing,A>(x) by proof {
+                @exact(refl)
+            }
+        """.trimIndent())
+        val archive = root.resolve("entries.lymlib")
+        val sources = listOf(provider)
+        val roots = listOf(root.resolve("library"))
+        val hash = CompilationSession().use { session ->
+            val selected = session.check(sources, roots).selectExport("api.select")
+            assertEquals(emptySet(), selected.owner.linkedEffectAccessOf(selected.name).axioms)
+            session.publish(sources, roots, archive)
+        }
+        Files.delete(provider)
+        val client = file("client/customer/Use.lymx", """
+            package customer
+            import api.*
+            import lym.core.*
+            import lym.program.linking.LinkedComputation
+            public ghost fun selected(x: Nat,n: Nat): LinkedComputation<Unit,Nothing,Nat> #transparent =
+                select<Nat,n>(x,x,n) using (same = eqRefl(x), index = eqRefl(n))
+            public theorem sameCall(x: Nat,n: Nat): selected(x,n) == entry<Nat,n>(x,x,n,eqRefl(x),eqRefl(n)) by proof {
+                @exact(refl)
+            }
+        """.trimIndent())
+        fun check() = CompilationSession(listOf(LogicLibraryInput(archive, hash))).use {
+            it.check(listOf(client), listOf(root.resolve("client")))
+        }
+        val claim = check().selectExport("customer.sameCall")
+        assertEquals(emptySet(), claim.owner.replayDependencies(claim.name).axioms)
+        val text = Files.readString(client)
+        for ((operand, changed) in listOf(
+            "select<Nat,n>(x,x,n)" to "select<Nat,n>(x,0,n)",
+            "select<Nat,n>" to "select<Nat,0>",
+            "index = eqRefl(n)" to "other = eqRefl(n)",
+            "entry<Nat,n>(x,x,n,eqRefl(x),eqRefl(n))" to "entry<Nat,n>(0,0,n,eqRefl(0),eqRefl(n))",
+        )) {
+            client.writeText(text.replace(operand, changed))
+            assertFailsWith<LogicDiagnostic>(changed) { check() }
+        }
+    }
+
+    @Test fun linkedEntryRequiresTheActualObservedReceiversBeforeAcceptingAnOrderedPremise() {
+        val provider = file("library/api/Move.lym", """
+            package api
+            import lym.core.*
+            import lym.program.computation.*
+            import lym.program.linking.LinkedComputation
+            import lym.program.semantics.NominalSlot
+            public class Box<A: Type>(var value: A)
+            public fun move<A: Type>(dst: Box<A>,src: Box<A>,prior: A,next: A): A
+                #nothrow #terminating #reads {dst.value,src.value} #modifies {dst.value}
+                #requires static { before: dst.value == prior }
+                #requires static { input: src.value == next } {
+                dst.value = next
+                return prior
+            }
+            public ghost fun location<A: Type>(b: Box<A>): NominalSlot<A> #transparent = b.value
+            public ghost fun written<A: Type>(p: LinkedComputation<Unit,Nothing,A>,b: Box<A>,x: A,r: A): Prop #transparent =
+                (p.prepare)(0) == Computation.perform<Unit,Nothing,Unit,A>(
+                    HeapOp.writeField<Unit,location(b).Packet>(location(b).number,location(b).key,location(b).encode(x)),
+                    { _: Unit -> Computation.done<Unit,Nothing,A>(r) })
+            public fun previous<A: Type>(dst: Box<A>,src: Box<A>,a: A,b: A): A #total
+                #requires static { before: dst.value == a }
+                #requires static { input: src.value == b }
+                #ensures { written<A>(move<A>(dst,src,a,b),dst,b,result) } by proof { @exact(refl) } = a
+        """.trimIndent())
+        val sources = listOf(provider)
+        val roots = listOf(root.resolve("library"))
+        val archive = root.resolve("move.lymlib")
+        val hash = CompilationSession().use { session ->
+            val selected = session.check(sources, roots).selectExport("api.move")
+            assertEquals(emptySet(), selected.owner.linkedEffectAccessOf(selected.name).axioms)
+            assertEquals(emptySet(), selected.owner.linkedEffectNormalExitsOf(selected.name).axioms)
+            session.publish(sources, roots, archive)
+        }
+        Files.delete(provider)
+        val text = """
+            package customer
+            import api.*
+            import lym.core.*
+            public fun witness<A: Type>(left: Box<A>,right: Box<A>,a: A,b: A): A #total
+                #requires static { y: right.value == b }
+                #requires static { x: left.value == a }
+                #ensures { written<A>(move<A>(left,right,a,b) using (input = y, before = x),left,b,result) } by proof {
+                    @exact(refl)
+                } = a
+        """.trimIndent()
+        val path = file("client/customer/Witness.lym", text)
+        fun check() = CompilationSession(listOf(LogicLibraryInput(archive, hash))).use {
+            it.check(listOf(path), listOf(root.resolve("client")))
+        }
+        val claim = check().selectExport("customer.witness")
+        assertEquals(emptySet(), claim.owner.replayDependencies(claim.name).axioms)
+        for ((operand, replacement) in listOf(
+            "move<A>(left,right,a,b)" to "move<A>(right,left,a,b)",
+            "left,right,a,b" to "left,right,b,a",
+            "left,right,a,b" to "left,right,a,b,a,b",
+            "input = y" to "input = x",
+            "left,b,result" to "right,b,result",
+            "left,b,result" to "left,a,result",
+        )) {
+            path.writeText(text.replace(operand, replacement))
+            assertFailsWith<LogicDiagnostic>(replacement) { check() }
+        }
+        path.writeText(text.replace("right.value == b", "b == b"))
+        assertContains(assertFailsWith<LogicDiagnostic> { check() }.message.orEmpty(), "no current observation")
+    }
+
+    @Test fun linkedRootDeploysItsCalleeBetweenTheGenericPrefixAndTheCheckedOperands() {
+        val path = file("library/api/Notify.lym", """
+            package api
+            import lym.core.*
+            import lym.program.linking.LinkedComputation
+            public class Meter(var count: Nat)
+            private fun mark(m: Meter,n: Nat): Unit #nothrow #reads {} #modifies {m.count} { m.count = n }
+            public fun send<A: Type,k: Nat>(m: Meter,x: A,n: Nat): A #nothrow #reads {} #modifies {m.count}
+                #requires static { same: n == k } {
+                mark(m,n)
+                return x
+            }
+            public ghost fun entry<A: Type>(m: Meter,x: A,n: Nat): LinkedComputation<Unit,Nothing,A> #transparent =
+                send<A,n>(m,x,n) using (same = eqRefl(n))
+        """.trimIndent())
+        val entry = CompilationSession().use { it.check(listOf(path), listOf(root.resolve("library"))) }.selectExport("api.send")
+        assertEquals(emptySet(), entry.owner.linkedEffectAccessOf(entry.name).axioms)
+        assertEquals(emptySet(), entry.owner.linkedEffectNormalExitsOf(entry.name).axioms)
+    }
+
+    @Test fun linkedCallsNeedEvidenceEvenWhenSourceCallsCanPerformARuntimeTest() {
+        val text = """
+            package api
+            import lym.core.*
+            import lym.program.linking.LinkedComputation
+            public fun restricted(x: Nat): Nat #throws RuntimeException #requires { zero: x == 0 } = x
+            public ghost fun checked(x: Nat,valid: x == 0): LinkedComputation<Unit,Nothing,Nat> #transparent =
+                restricted(x) using (zero = valid)
+        """.trimIndent()
+        val path = file("library/api/Test.lym", text)
+        fun check() = CompilationSession().use { it.check(listOf(path), listOf(root.resolve("library"))) }
+        check().selectExport("api.checked")
+        path.writeText(text.replace("Unit,Nothing,Nat", "Unit,RuntimeException,Nat"))
+        assertFailsWith<LogicDiagnostic> { check() }
+        path.writeText(text.replace("restricted(x) using (zero = valid)", "restricted(1)"))
+        assertFailsWith<LogicDiagnostic> { check() }
+    }
+
+    @Test fun linkedMethodKeepsItsReceiverAndInfersTheOwnerTypeBeforeCheckingThePremise() {
+        val source = """
+            package api
+            import lym.core.*
+            import lym.program.linking.LinkedComputation
+            public class Box<A: Type>(var value: A,var other: A) {
+                public fun replace(x: A,n: Nat): A #nothrow #requires static { enabled: n == 1 }
+                    #reads {} #modifies {this.value} #ensures { this.value == result }
+                    #ensures { this.other == old(this.other) } {
+                    this.value = x
+                    return x
+                }
+            }
+            public ghost fun update<A: Type>(b: Box<A>,x: A): LinkedComputation<Unit,Nothing,A> #transparent =
+                b.replace(x,1) using (enabled = eqRefl(1))
+            public theorem receiver(b: Box<Nat>, other: Box<Nat>, x: Nat):
+                update(b,x) == update(b,x) by proof { @exact(refl) }
+        """.trimIndent()
+        val path = file("library/api/Box.lym", source)
+        fun check() = CompilationSession().use { it.check(listOf(path), listOf(root.resolve("library"))) }
+        val method = check().selectExport("api.Box.replace")
+        assertEquals(emptySet(), method.owner.linkedEffectAccessOf(method.name).axioms)
+        val posts = method.owner.linkedEffectFieldPostconditionsOf(method.name)
+        assertEquals(2, posts.size)
+        assertTrue(posts.all { it.axioms.isEmpty() })
+        path.writeText(source.replace("== update(b,x)", "== update(other,x)"))
+        assertFailsWith<LogicDiagnostic> { check() }
+        path.writeText(source.replace("replace(x,1) using (enabled = eqRefl(1))", "replace(x,0)"))
+        assertFailsWith<LogicDiagnostic> { check() }
+    }
+
     @Test fun directLeafCallKeepsTheActualHeapPrefixAndRechecksTheOperand() {
         val sourceRoot = root.resolve("source")
         val source = """

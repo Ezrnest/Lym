@@ -262,7 +262,7 @@ internal fun checkedCallbackShape(
 
 /** Project only the authored binders, retaining the names from the independently checked worker. */
 private fun authoredEffectType(sir: SirEffectFunction, worker: CheckedEffectBody, arguments: EffectArgumentTelescope): LymTerm {
-    val domains = arguments.typeParameters.map(CoreBinding::type) + arguments.workerDomains
+    val domains = arguments.declarationDomains
     val authoredSlots = worker.typeSlots + (worker.context.size - worker.arguments.workerDomains.size until worker.context.size)
     val names = authoredSlots.map { slot -> checkNotNull(worker.context.lookup(worker.context.size - 1 - slot)).nameHint } +
         sir.virtualEntryRequirements.map(EffectRequirement::name)

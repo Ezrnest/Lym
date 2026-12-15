@@ -19,6 +19,7 @@ import lymc.core.weaken
 import lymc.signature.CallPhase
 import lymc.signature.CallRequirement
 import lymc.signature.CallableSignature
+import lymc.signature.ParameterField
 import lymc.signature.RuntimeDecisionArgument
 import lymc.signature.RuntimeRequirement
 import lymc.signature.RuntimeRequirementArgument
@@ -297,7 +298,14 @@ data class EffectRequirement(val name: String?, val proposition: LymTerm, val ru
 }
 
 /** A logical entry value. Its receiver slot belongs to the original authored value telescope. */
-data class EffectEntryObservation(val parameter: Int, val projection: SirHeapProjection, val type: LymTerm, val sort: CoreLevel)
+data class EffectEntryObservation(val parameter: Int, val projection: SirHeapProjection, val type: LymTerm, val sort: CoreLevel) {
+    val field: ParameterField? get() = (projection as? SirHeapProjection.Field)?.let { ParameterField(parameter, it.field) }
+}
+
+/** Hidden field operands belong to the checked entry, never to the list of authored arguments. */
+class LinkedEntrySignature internal constructor(val name: LName, observedFields: List<ParameterField>) {
+    val observedFields: List<ParameterField> = java.util.List.copyOf(observedFields)
+}
 
 /** Core packs proof-carrying calls using checked Prelude records. Runtime calls retain only data parameters. */
 class EffectArgumentTelescope private constructor(
@@ -608,6 +616,15 @@ class EffectArgumentTelescope private constructor(
     private val dataDomains = if (entryObservations.isEmpty()) parameterTypes else parameterTypes + entryObservations.map { it.type }
     private val dataSorts = if (entryObservations.isEmpty()) parameterSorts else parameterSorts + entryObservations.map { it.sort }
     val workerDomains: List<LymTerm> = java.util.List.copyOf(dataDomains + requirements.map { it.proposition })
+    /** The source declaration omits deployment evidence between the erased prefix and its operands. */
+    internal val declarationDomains: List<LymTerm>
+        get() = if (typeParameters.isEmpty()) workerDomains else typeParameters.map { it.type } + workerDomains
+
+    internal fun declarationOperands(inputs: List<LymTerm>): EffectCallPacketArguments {
+        require(inputs.size == typeParameters.size + workerDomains.size)
+        return decodeOperands(inputs.drop(typeParameters.size), inputs.take(typeParameters.size))
+    }
+
     internal val proofSlots: List<Int> get() = dataSorts.indices.filter { dataSorts[it].equivalentTo(level(0)) } +
         (dataDomains.size until workerDomains.size)
 

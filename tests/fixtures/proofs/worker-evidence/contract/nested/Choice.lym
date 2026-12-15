@@ -1,0 +1,112 @@
+package nested
+
+import lym.core.*
+import lym.logic.And
+import lym.program.computation.*
+import lym.program.linking.*
+import lym.program.semantics.*
+
+public class Flag(var failed: Bool)
+
+public fun caller<A: Type,k: Nat>(flag: Flag, item: A, n: Nat, fail: Bool, issue: RuntimeException): A
+    #terminating #throws RuntimeException #reads {} #modifies {flag.failed}
+    #requires static { slot: n == k }
+    #ensures { result == item }
+    #ensures throws { error == issue } {
+    flag.failed = fail
+    if (fail) { throw issue }
+    return item
+}
+
+public ghost fun entry<A: Type>(flag: Flag, item: A, n: Nat, fail: Bool, issue: RuntimeException):
+    LinkedComputation<Unit,RuntimeException,A> #transparent =
+    caller<A,n>(flag,item,n,fail,issue) using (slot = eqRefl(n))
+
+public ghost fun status(flag: Flag): NominalSlot<Bool> #transparent = flag.failed
+
+public ghost fun mark(flag: Flag,fail: Bool): HeapOp<Unit,Unit> #transparent =
+    HeapOp.writeField<Unit,status(flag).Packet>(status(flag).number,status(flag).key,status(flag).encode(fail))
+
+public ghost fun outcome<A: Type>(item: A, fail: Bool, issue: RuntimeException): Exit<RuntimeException,A> #transparent =
+    if (fail) Exit.failed<RuntimeException,A>(issue) else Exit.ok<RuntimeException,A>(item)
+
+public type Image = List<PublishedCode.{0}<Unit,RuntimeException>>
+private type Key(t: Image) = CodeKey<Unit,RuntimeException,t>
+public type State(t: Image) = EntryState<Unit,RuntimeException,t>
+private theorem uniqueMachine(t: Image): atomicUnique(entryMachine<Unit,RuntimeException>(t)) by proof {
+    @exact(liveAtomicUnique<Unit,Key<t>,tableShape<Unit,RuntimeException>(t),RuntimeException>(tableSite<Unit,RuntimeException>(t),
+        linkedBodies<Unit,RuntimeException,Key<t>>(tableEntry<Unit,RuntimeException>(t)),entryRegistration.{0}<Unit,RuntimeException,t>))
+}
+
+public inductive class Request(Reply: Type, instruction: HeapOp<Unit,Reply>): Type 1
+
+public ghost fun only<t: Image>(op: HeapOp<Unit,Unit>,s: State<t>): RequestPolicy.{0,1}<Unit,State<t>> #transparent =
+    { T: Type, request: HeapOp<Unit,T>, at: State<t> -> And<Request(T,request) == Request(Unit,op),at == s> }
+
+public ghost fun exact<A: Type,t: Image>(expected: Exit<RuntimeException,A>,s: State<t>):
+    (Exit<RuntimeException,A>,State<t>) -> Prop #transparent =
+    { ex: Exit<RuntimeException,A>,after: State<t> -> And<ex == expected,after == s> }
+
+// The only permitted request is this field write at the initial state.
+// Both exits retain its post-state, including the write before a throw.
+public ghost fun exactExit<A: Type>(program: LinkedComputation<Unit,RuntimeException,A>,op: HeapOp<Unit,Unit>,
+    expected: Exit<RuntimeException,A>): Prop #transparent =
+    (s: State<program.table>) -> (after: State<program.table>) ->
+    entryMachine<Unit,RuntimeException>(program.table).atomic(Unit,op,s,Unit.unit,after) ->
+    EntryWpAt(Unit,RuntimeException,A,program,s,
+        { c: Cursor<Unit,RuntimeException,State<program.table>,A> -> requestPermitted(only<program.table>(op,s),c) },
+        exact<A,program.table>(expected,after))
+
+private ghost fun finish<A: Type>(out: Exit<RuntimeException,A>): Computation<Unit,RuntimeException,A> #transparent =
+    when (out) {
+        case Exit.ok(value) => Computation.done<Unit,RuntimeException,A>(value)
+        case Exit.failed(issue) => Computation.raise<Unit,RuntimeException,A>(issue)
+    }
+
+private theorem atExit<A: Type,t: Image>(out: Exit<RuntimeException,A>,after: State<t>,policy: RequestPolicy.{0,1}<Unit,State<t>>):
+    Wp<Unit,Key<t>,tableShape<Unit,RuntimeException>(t),RuntimeException,State<t>,entryMachine<Unit,RuntimeException>(t),
+        A,finish(out),after,{ c: Cursor<Unit,RuntimeException,State<t>,A> -> requestPermitted(policy,c) },exact<A,t>(out,after)> by proof {
+    when (out) {
+        case Exit.failed(issue) => @exact({
+            val m = entryMachine<Unit,RuntimeException>(t)
+            val code = tableShape<Unit,RuntimeException>(t)
+            val failed = Exit.failed<RuntimeException,A>(issue)
+            val safe = raiseWlp<Unit,Key<t>,code,RuntimeException,State<t>,m,A,policy,exact<A,t>(failed,after)>(
+                issue,after,uniqueMachine(t),And(eqRefl(failed),eqRefl(after)))
+            And(safe,completedTerminates(uniqueMachine(t),Runs.raise<Unit,Key<t>,code,RuntimeException,State<t>,m,A>(issue,after)))
+        })
+        case Exit.ok(item) => @exact({
+            val m = entryMachine<Unit,RuntimeException>(t)
+            val code = tableShape<Unit,RuntimeException>(t)
+            val ok = Exit.ok<RuntimeException,A>(item)
+            val safe = doneWlp<Unit,Key<t>,code,RuntimeException,State<t>,m,A,policy,exact<A,t>(ok,after)>(
+                item,after,uniqueMachine(t),And(eqRefl(ok),eqRefl(after)))
+            And(safe,completedTerminates(uniqueMachine(t),Runs.done<Unit,Key<t>,code,RuntimeException,State<t>,m,A>(item,after)))
+        })
+    }
+}
+
+private theorem written<A: Type,t: Image>(op: HeapOp<Unit,Unit>,out: Exit<RuntimeException,A>,s: State<t>,after: State<t>,
+    step: entryMachine<Unit,RuntimeException>(t).atomic(Unit,op,s,Unit.unit,after)):
+    Wp<Unit,Key<t>,tableShape<Unit,RuntimeException>(t),RuntimeException,State<t>,entryMachine<Unit,RuntimeException>(t),
+        A,Computation.perform<Unit,RuntimeException,Unit,A>(op,{ _: Unit -> finish(out) }),s,
+        { c: Cursor<Unit,RuntimeException,State<t>,A> -> requestPermitted(only<t>(op,s),c) },exact<A,t>(out,after)> by proof {
+    @exact(performWp<Unit,Key<t>,tableShape<Unit,RuntimeException>(t),RuntimeException,State<t>,
+        entryMachine<Unit,RuntimeException>(t),A,Unit,only<t>(op,s),exact<A,t>(out,after)>(
+            op,{ _: Unit -> finish(out) },s,Unit.unit,after,step,uniqueMachine(t),
+            And(eqRefl(Request(Unit,op)),eqRefl(s)),atExit<A,t>(out,after,only<t>(op,s))))
+}
+
+public theorem actual<A: Type>(flag: Flag,item: A,n: Nat,fail: Bool,issue: RuntimeException):
+    exactExit(entry(flag,item,n,fail,issue),mark(flag,fail),outcome(item,fail,issue)) by proof {
+    when (fail) {
+        case true => {
+            @intro(s) @intro(after) @intro(step)
+            @exact(written<A,entry(flag,item,n,true,issue).table>(mark(flag,true),Exit.failed<RuntimeException,A>(issue),s,after,step))
+        }
+        case false => {
+            @intro(s) @intro(after) @intro(step)
+            @exact(written<A,entry(flag,item,n,false,issue).table>(mark(flag,false),Exit.ok<RuntimeException,A>(item),s,after,step))
+        }
+    }
+}

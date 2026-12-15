@@ -19,6 +19,7 @@ import lymc.signature.proofPlanName
 import lymc.signature.proofReferenceName
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.EffectCallSignature
+import lymc.sir.LinkedEntrySignature
 import lymc.sir.EffectEvaluationObservation
 import lymc.sir.EffectLiteralWorkerCandidate
 import lymc.sir.NominalObservationOperand
@@ -601,7 +602,7 @@ class SourceElaborator(
         purePostcondition: (LName) -> LName? = { null },
         indexedObject: (CoreContext, LymTerm) -> IndexedObjectOperand? = { _, _ -> null },
         referenceIdentity: (CoreContext, LymTerm, LymTerm) -> ReferenceIdentity? = { _, _, _ -> null },
-        linkedEntry: (LName, LymKernel) -> LName? = { _, _ -> null },
+        linkedEntry: (LName, LymKernel) -> LinkedEntrySignature? = { _, _ -> null },
         nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
         tacticImplementation: (LName) -> CheckedCoreImplementation? = { null },
         ruleGroup: (LName) -> List<LName>? = { null },

@@ -70,6 +70,7 @@ import lymc.sir.EffectLoopArguments
 import lymc.sir.EffectValueRefinement
 import lymc.sir.EffectRegionResult
 import lymc.sir.EffectCallSignature
+import lymc.sir.LinkedEntrySignature
 import lymc.sir.EffectArgumentTelescope
 import lymc.sir.NominalMemberKind
 import lymc.sir.NominalSuperMethod
@@ -1676,7 +1677,7 @@ class InstallationTransaction internal constructor(
     fun queryKernel(): LymKernel { ensureOpen(); return kernel.copy() }
 
     /** The source asks for the linked entry itself. Kernel installation rebuilds this definition on replay. */
-    fun queryLinkedEntry(name: LName, snapshot: LymKernel): LName? {
+    fun queryLinkedEntry(name: LName, snapshot: LymKernel): LinkedEntrySignature? {
         ensureOpen()
         val symbol = name.child("\$linkedEntry")
         val program = findEffectProgram(name) ?: return null
@@ -1692,7 +1693,7 @@ class InstallationTransaction internal constructor(
         if (expected == null || !snapshot.isTypeDefEq(CoreContext.empty, declared.type, expected)) {
             throw CoreKernelException("published linked entry '$name' disagrees with its effect signature")
         }
-        return symbol
+        return LinkedEntrySignature(symbol, program.sourceInterface.arguments.entryObservations.map { checkNotNull(it.field) })
     }
 
     private fun linkedEntryDefinition(name: LName, symbol: LName, scope: LymKernel): LogicalEffectEntry? {

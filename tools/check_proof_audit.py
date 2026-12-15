@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from threading import Lock
 
-from proof_attachments import ProofAudit
+from proof_attachments import ProofAudit, names
 from check_installed_toolchain import check_rejections
 from check_library_changes import (
     branch_reads_case, equation_case, family_case, parent_case, plan_reads_case, premise_case, replacement_case, rewrite_case,
@@ -225,8 +225,10 @@ def worker_case(checker, record, *, profile=False):
                      workers=[worker], paths=[entry])
 
 
-def implementation_case(folder, provider_path, client_path, target, rejections, provider_rejections=(), shared=()):
+def implementation_case(folder, provider_path, client_path, target, rejections, provider_rejections=(), *,
+                        shared=(), separate=(), published_request=False):
     project = IMPLEMENTATIONS / folder
+    proofs = [*shared, *separate]
 
     def verify(checker, record, *, profile=False):
         with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
@@ -235,22 +237,30 @@ def implementation_case(folder, provider_path, client_path, target, rejections, 
                 provider, owner = issuer.publish("nested", project, [provider_path])
                 check_rejections(checker, provider, issuer.directory, issuer.environment, audit.elapsed, provider_rejections)
                 worker = issuer.export_worker("nested.caller", provider, owner)
-                for proof in shared:
+                for proof in proofs:
                     issuer.export(proof, provider, owner)
                 shutil.rmtree(issuer.directory / "provider")
                 client = issuer.sources(project, "client", [client_path], issuer.libraries)
                 check_rejections(checker, client, issuer.directory, issuer.environment, audit.elapsed, rejections)
                 issuer.export(target, client)
             entry = f"dependency {target} -> nested.entry -> {worker}.$linkedEntry"
-            if shared:
-                opaque = [f"{worker}.$linkedEntry"]
-                audit.verify("clientOnly", target, pending=dict.fromkeys(shared, owner), required_workers=[worker],
-                             definitions=opaque, paths=[entry, *(f"dependency {target} -> {t}" for t in sorted(shared))])
-                audit.verify("proofOnly", target, shared, verified=shared, required_workers=[worker],
+            if proofs:
+                opaque = [] if published_request else [f"{worker}.$linkedEntry"]
+                audit.verify("clientOnly", target, pending=dict.fromkeys(proofs, owner), required_workers=[worker],
+                             definitions=opaque, paths=sorted([entry, *(f"dependency {target} -> {t}" for t in proofs)]))
+                audit.verify("proofOnly", target, proofs, verified=proofs, required_workers=[worker],
                              definitions=opaque, paths=[entry])
-                audit.verify("both", target, shared, verified=shared, required_workers=[worker], workers=[worker], paths=[entry])
-            audit.reject("missingImplementation", target, shared, f"unverified worker implementations: [{worker}]")
-            audit.verify("completeEvidence", target, verified=shared, required_workers=[worker], workers=[worker], paths=[entry])
+            if shared:
+                audit.verify("both", target, proofs, verified=proofs, required_workers=[worker], workers=[worker], paths=[entry])
+            if separate:
+                audit.verify("workerOnly", target, verified=shared, pending=dict.fromkeys(separate, owner),
+                             required_workers=[worker], workers=[worker],
+                             paths=sorted([entry, *(f"dependency {target} -> {t}" for t in separate)]))
+                audit.reject("missingProof", target, (), f"unverified external theorems: {names(separate)}",
+                             workers=[worker])
+            audit.reject("missingImplementation", target, proofs, f"unverified worker implementations: [{worker}]")
+            audit.verify("completeEvidence", target, separate, verified=proofs, required_workers=[worker], workers=[worker],
+                         paths=[entry])
     return verify
 
 
@@ -736,6 +746,11 @@ def example(*args, **kwargs):
     return lambda checker, record, profile=False: check_case(checker, record, *args, profile=profile, **kwargs)
 
 
+CONTRACT_CLAIM = """checked(flag: Flag,x: Nat,n: Nat,fail: Bool,issue: RuntimeException):
+    And<observed(flag,x,n,fail,issue) == entry(flag,x,n,fail,issue),
+        exactExit(observed(flag,x,n,fail,issue),mark(flag,fail),outcome(x,fail,issue))>"""
+
+
 CASES = {
     "materials": materials_case,
     "importedFamily": imported_family_case,
@@ -752,6 +767,20 @@ CASES = {
         ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
         ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),
     ]),
+    "contract": implementation_case("contract", "nested/Choice.lym", "used/Choice.lymx", "used.checked", [
+        ("otherReceiver", CONTRACT_CLAIM, CONTRACT_CLAIM.replace("checked(", "checked(other: Flag,").replace(
+            "mark(flag,fail)", "mark(other,fail)"), ["type mismatch"]),
+        ("otherIssue", CONTRACT_CLAIM, CONTRACT_CLAIM.replace("checked(", "checked(other: RuntimeException,").replace(
+            "outcome(x,fail,issue)", "outcome(x,fail,other)"), ["type mismatch"]),
+        ("otherItem", "caller<Nat,n>(flag,x,n,fail,issue)", "caller<Nat,n>(flag,0,n,fail,issue)", ["type mismatch"]),
+        ("wrongWrite", "mark(flag,fail)", "mark(flag,!fail)", ["type mismatch"]),
+        ("otherIndex", "caller<Nat,n>", "caller<Nat,0>", ["type mismatch"]),
+        ("otherExit", "outcome(x,fail,issue)", "outcome(x,!fail,issue)", ["type mismatch"]),
+    ], provider_rejections=[
+        ("wrongPrecondition", "caller<A,n>", "caller<A,0>", ["type mismatch"]),
+        ("wrongState", "flag.failed = fail", "flag.failed = !fail", ["type mismatch"]),
+        ("wrongBranch", "if (fail) { throw issue }", "if (!fail) { throw issue }", ["type mismatch"]),
+    ], separate=["nested.actual"], published_request=True),
     "members": implementation_case("members", "nested/Members.lym", "used/Members.lym", "used.inspect", [
         ("privateField", "box.read()", "box.left", ["left"]),
         ("differentBase", "alias).prepare)(base)", "alias).prepare)(Nat.Succ(base))", ["type mismatch"]),

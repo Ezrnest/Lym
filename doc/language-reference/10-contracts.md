@@ -830,3 +830,21 @@ public theorem sameEntryAndGrowth(first: Meter,second: Meter,n: Nat,same: first 
 ```
 
 这些结论绑定实际公开计算。改用同签名的 `clearEntry` 时，客户须为新的命题取得证据。 [独立证明项目](../../examples/program-contracts/README.md#第三方为已发布的工作体证明定理)
+
+### 带参数和前提的程序入口
+
+当预期类型是 `LinkedComputation` 时，逻辑项可以引用已有受检入口的程序。入口绑定实际泛型参数、静态值索引、接收者和各实参，随后按声明顺序取得入口观察和前提证明。可以用 `using` 按名交证。以下[提供方](../../tests/fixtures/proofs/worker-evidence/contract/nested/Choice.lym)把静态索引取为实际参数 `n`，并给出该次应用所需的等式。
+
+```lym source=../../tests/fixtures/proofs/worker-evidence/contract/nested/Choice.lym
+public ghost fun entry<A: Type>(flag: Flag, item: A, n: Nat, fail: Bool, issue: RuntimeException):
+    LinkedComputation<Unit,RuntimeException,A> #transparent =
+    caller<A,n>(flag,item,n,fail,issue) using (slot = eqRefl(n))
+```
+
+- 对有运行判定的前提，逻辑引用同样须给出证据。此处取得通过入口判定后的计算。判定失败发生在进入这段计算之前，仍须在外层调用中核对。计算的错误类型由实际工作体和登记表决定。
+- 前提观察可变字段时，必须在已有该接收者和该字段的当前观察的作用域中引用。例如，全函数在静态前提中观察两个对象的字段，就可以在后件中使用这两项观察。检查器按接收者和字段选取隐藏实参，不能在普通参数列表里另填值。[入口观察与实际写入](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectFieldPostTest.kt)
+- 跨库引用需要提供方在发布接口中保留这一计算入口。公开名称和签名相同仍不足以替换其实现附件。当前直接入口适用于固定层级的调用，支持带泛型的直接工作体和非虚方法。需要对泛型工作体本身登记递归组或循环、额外的泛型派发表项或虚派发时，不能直接使用这个入口。
+
+[总正确性](../../prelude/lym/program/semantics/EntrySafety.lymx)用 `EntryWpAt` 同时约束同一入口和初态下的请求、可推进性、终止及两类出口。[组合定理](../../prelude/lym/program/semantics/TotalContracts.lymx)中的 `performWp` 使用实际请求、应答和后态。上例的 `actual` 假设这次字段写入在入口状态可完成，只允许这次写入，并证明正常返回原值和抛出原异常时都保留写入后的状态。[独立客户](../../tests/fixtures/proofs/worker-evidence/contract/used/Choice.lymx)将该结论用于自然数实例。改变写入位置、返回值或异常对象均不能沿用原证据。
+
+两次调用顺序组合时，`composeTerminatingCalls` 要求两个实际句柄各自满足契约。第一次成功后，须根据实际返回值和后态证明第二次调用的准入、访问范围和终止要求。第一次抛出异常时，组合直接采用这次异常和它的后态，不要求第二次调用能够执行。

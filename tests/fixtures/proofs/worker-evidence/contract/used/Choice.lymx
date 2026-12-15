@@ -1,0 +1,16 @@
+package used
+
+import lym.core.*
+import lym.logic.And
+import lym.program.linking.LinkedComputation
+import nested.*
+
+public ghost fun observed(flag: Flag,x: Nat,n: Nat,fail: Bool,issue: RuntimeException):
+    LinkedComputation<Unit,RuntimeException,Nat> #transparent =
+    caller<Nat,n>(flag,x,n,fail,issue) using (slot = eqRefl(n))
+
+public theorem checked(flag: Flag,x: Nat,n: Nat,fail: Bool,issue: RuntimeException):
+    And<observed(flag,x,n,fail,issue) == entry(flag,x,n,fail,issue),
+        exactExit(observed(flag,x,n,fail,issue),mark(flag,fail),outcome(x,fail,issue))> by proof {
+    @exact(And(eqRefl(entry(flag,x,n,fail,issue)),actual(flag,x,n,fail,issue)))
+}

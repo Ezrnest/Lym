@@ -21,6 +21,7 @@ import lymc.sir.AdaptedEffectCallback
 import lymc.sir.EffectBoundMethod
 import lymc.sir.EffectCallInstance
 import lymc.sir.EffectCallOperands
+import lymc.sir.EffectCallPacketArguments
 import lymc.sir.EffectCore
 import lymc.sir.RegisteredEffectCallback
 import lymc.sir.SirEffectFunction
@@ -40,21 +41,33 @@ private val factorySelectionsAtCode = callable.child("linkedFactorySelectionsAtC
 // errors between rows, independently of the public bound on escaping errors.
 private val CheckedEffectProgram.linkedError get() = sir.coreErrorType ?: LymTerm.Const(CorePrelude.NOTHING)
 
-internal fun CheckedEffectProgram.logicalEntryType(): LymTerm? = logicalEntryType(sourceInterface, linkedError)
+internal fun CheckedEffectProgram.logicalEntryType(): LymTerm? {
+    // Registration of a recursive group or a loop must close its code over
+    // the static prefix. A direct root receives that prefix from its caller.
+    if (sir.arguments.typeParameters.isNotEmpty() && (recursiveGroup != null || partialLoops.isNotEmpty())) return null
+    return logicalEntryType(sourceInterface, linkedError)
+}
 
 private fun logicalEntryType(source: CheckedEffectInterface, error: LymTerm): LymTerm? {
     val arguments = source.arguments
-    if (source.universeParameters.isNotEmpty() || arguments.typeParameters.isNotEmpty() ||
-        arguments.requirements.isNotEmpty() || arguments.entryObservations.isNotEmpty()) return null
-    val result = applyConstant(linkedComputationFamily, rank, listOf(CorePrelude.unitType(), error, source.returnType))
-    return arguments.workerDomains.foldRight(result, LymTerm::Pi)
+    if (source.universeParameters.isNotEmpty() || arguments.entryObservations.any { it.field == null }) return null
+    // Use the signed domains, including their source names for named arguments.
+    // Replace only the codomain after the last hidden premise.
+    var type = source.type
+    val prefix = List(arguments.declarationDomains.size) {
+        val binder = type as LymTerm.Pi
+        type = binder.codomain
+        binder
+    }
+    val result = applyConstant(linkedComputationFamily, rank, listOf(CorePrelude.unitType(), error, type))
+    return prefix.foldRight(result) { binder, tail -> LymTerm.Pi(binder.nameHint, binder.domain, tail) }
 }
 
 /** Only the signed computation supplies the table's error type in a thin
  * interface. The full domain, result and ambient arguments are checked again. */
 internal fun ImportedEffectCall.logicalEntryType(declared: LymTerm, exception: (LName) -> Boolean): LymTerm? {
     var result = declared
-    repeat(sourceInterface.arguments.workerDomains.size) {
+    repeat(sourceInterface.arguments.declarationDomains.size) {
         result = (result as? LymTerm.Pi)?.codomain ?: return null
     }
     val (head, arguments) = result.constantApplication() ?: return null
@@ -266,7 +279,7 @@ internal class EffectDispatchImage(
     fun run(arguments: List<LymTerm>, visibleNames: Set<LName>): ComputationExecution {
         val context = CoreContext.empty
         val inputs = java.util.List.copyOf(arguments)
-        val domains = entry.sir.arguments.workerDomains
+        val domains = entry.sir.arguments.declarationDomains
         if (inputs.size != domains.size) reject("wrong number of source arguments and precondition proofs")
         val inputChecker = publication.copy()
         for ((position, argument) in inputs.withIndex()) {
@@ -286,7 +299,7 @@ internal class EffectDispatchImage(
     }
 
     fun openBody(): EffectLinkBody {
-        val context = entry.sir.arguments.workerDomains.fold(CoreContext.empty) { scope, domain ->
+        val context = entry.sir.arguments.declarationDomains.fold(CoreContext.empty) { scope, domain ->
             scope.extend("argument", domain)
         }
         return body((context.size - 1 downTo 0).map(::bound), context)
@@ -297,7 +310,7 @@ internal class EffectDispatchImage(
         imports: LymEnvironment = publication.environment,
     ): LogicalEffectEntry {
         val body = openBody()
-        val domains = entry.sir.arguments.workerDomains
+        val domains = entry.sir.arguments.declarationDomains
         // A separately pinned worker supplies code, never a new public computation equation.
         val request = if (external.isNotEmpty()) null else initialRequest(body)?.let { linked(body.result, it) }?.takeUnless { reflected ->
             termDependencies(reflected, null).any { it == entry.sir.name || findProgram(it) != null }
@@ -328,7 +341,8 @@ internal class EffectDispatchImage(
     }
 
     private fun body(arguments: List<LymTerm>, context: CoreContext = CoreContext.empty): EffectLinkBody {
-        val result = entry.sir.returnType.instantiateArguments(arguments.take(entry.sir.parameterTypes.size))
+        val inputsAtEntry = entry.sir.arguments.declarationOperands(arguments)
+        val result = entry.sir.returnType.instantiateArguments(inputsAtEntry.generics + inputsAtEntry.values)
         val issued = mutableMapOf<Int, IssuedRow>()
         fun registeredAt(row: EffectDeploymentRow, depth: Int): LymTerm {
             val ready = issued.getValue(row.index)
@@ -357,13 +371,12 @@ internal class EffectDispatchImage(
             }
         }
         val depth = prepared.size
-        val inputs = arguments.map { it.weaken(depth) }
+        val inputs = inputsAtEntry.map { it.weaken(depth) }
         var program = if (entryRecursion == null) {
-            worker(entry.sir, targets,
-                targets.map { registeredAt(it, depth) } + tickets(entry) + entryLoops.map { registeredAt(it, depth) }, inputs)
+            applyWorker(entry.sir, entryWorkerArguments(inputs) { registeredAt(it, depth) })
         } else {
             val row = entryRecursion
-            val packed = entry.sir.arguments.pack(inputs, ::accessor)
+            val packed = entry.sir.arguments.pack(inputs.declarationOperands, ::accessor)
             applyConstant(EffectCore.callRegistered, rank, ambient +
                 listOf(row.signature.argument, row.signature.family, row.code, registeredAt(row, depth), packed))
         }
@@ -387,7 +400,7 @@ internal class EffectDispatchImage(
             }
             program = linking(install, *(imageArguments + operands).toTypedArray())
         }
-        return EffectLinkBody(context, arguments, result, program, registrations.asReversed(), targets, entryLoops, entryRecursion?.index, issued)
+        return EffectLinkBody(context, inputsAtEntry, result, program, registrations.asReversed(), targets, entryLoops, entryRecursion?.index, issued)
     }
 
     private fun prepareGroup(
@@ -442,12 +455,13 @@ internal class EffectDispatchImage(
     fun accessor(projection: LName): LName = findAccessor(projection)
         ?: reject("missing checked '$projection' projection")
 
-    fun capabilities(indices: List<Int>, names: Map<Int, LymTerm>): List<LymTerm> =
-        indices.flatMap { index -> capability(rows[index] as EffectNamedRow, names.getValue(index)) }
-
-    fun workerArguments(
-        program: CheckedEffectProgram, capabilities: List<LymTerm>, loops: List<LymTerm>, args: List<LymTerm>,
-    ): List<LymTerm> = workerArguments(program.sir, capabilities + tickets(program) + loops, args)
+    /** The entry and its deployed laws see the same erased prefix, captures, observations and proofs. */
+    fun entryWorkerArguments(
+        inputs: EffectCallPacketArguments, registered: (EffectDeploymentRow) -> LymTerm,
+    ): List<LymTerm> {
+        val captures = targets.map(registered) + tickets(entry) + entryLoops.map(registered)
+        return workerPrefix(entry.sir, targets, captures, inputs.generics) + inputs.declarationOperands
+    }
 
     fun linkedPremises(
         program: CheckedEffectProgram, requirements: LinkedWorkerRequirements, base: LymTerm,
@@ -666,10 +680,6 @@ internal class EffectDispatchImage(
         return EffectDeployment.Group(members + loops, dependencies, methods.keys.toList(), callbacks.keys.toList(), adapters, fields, environment)
     }
 
-    private fun worker(
-        program: SirEffectFunction, dependencies: List<EffectNamedRow>, captures: List<LymTerm>, args: List<LymTerm>,
-    ): LymTerm = applyWorker(program, workerPrefix(program, dependencies, captures) + args)
-
     private fun applyWorker(program: SirEffectFunction, arguments: List<LymTerm>): LymTerm {
         val head = LymTerm.Const(program.name)
         val closed = if (program.staticCalls.isEmpty()) head else closedStaticWorkers.getOrPut(program.name) {
@@ -686,16 +696,14 @@ internal class EffectDispatchImage(
         return arguments.fold(closed, LymTerm::App)
     }
 
-    private fun workerPrefix(program: SirEffectFunction, dependencies: List<EffectNamedRow>, captures: List<LymTerm>): List<LymTerm> {
-        val capabilities = dependencies.zip(captures).flatMap { (row, captured) -> capability(row, captured) }
-        return workerArguments(program, capabilities + captures.drop(dependencies.size), emptyList())
-    }
-
-    private fun workerArguments(
-        program: SirEffectFunction, captures: List<LymTerm>, args: List<LymTerm>,
+    private fun workerPrefix(
+        program: SirEffectFunction, dependencies: List<EffectNamedRow>, captures: List<LymTerm>,
+        generics: List<LymTerm> = emptyList(),
     ): List<LymTerm> {
+        if (generics.size != program.arguments.typeParameters.size) reject("unbound static arguments for '${program.name}'")
         val types = if (program.coreErrorType == null) ambient else listOf(system)
-        return types + captures + args
+        val capabilities = dependencies.zip(captures).flatMap { (row, captured) -> capability(row, captured) }
+        return types + generics + capabilities + captures.drop(dependencies.size)
     }
 
     private fun registeredName(argument: LymTerm, family: LymTerm, code: LymTerm): LymTerm =
@@ -708,12 +716,10 @@ internal class EffectDispatchImage(
 }
 
 internal class EffectLinkBody(
-    val context: CoreContext, val arguments: List<LymTerm>, val result: LymTerm, val program: LymTerm,
+    val context: CoreContext, val inputs: EffectCallPacketArguments, val result: LymTerm, val program: LymTerm,
     val registrations: List<EffectRegistration>, private val calls: List<EffectNamedRow>, val loops: List<EffectGroupLoop>,
     val entrySlot: Int?, private val issuedRows: Map<Int, IssuedRow>,
 ) {
-    val targets: List<Int> = calls.map { it.index }
-
     val stagesBySlot: Map<Int, Int> = buildMap {
         registrations.forEachIndexed { index, stage ->
             when (stage) {

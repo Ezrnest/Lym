@@ -30,6 +30,7 @@ import lymc.signature.ScopedCallRequirement
 import lymc.signature.preludeName
 import lymc.signature.proofPlanName
 import lymc.sir.EffectCallSignature
+import lymc.sir.LinkedEntrySignature
 import lymc.sir.CallbackBounds
 import lymc.sir.CallbackGuards
 import lymc.sir.CallbackHeapContract
@@ -365,7 +366,7 @@ internal class LogicTerms(
     private val nominalAllocation: (CoreContext, LymTerm) -> NominalAllocationOperand? = { _, _ -> null },
     private val nominalArraySlot: (CoreContext, NominalFieldName?, LymTerm) -> NominalArraySlotOperand? = { _, _, _ -> null },
     private val superMethod: ((CoreContext, LymTerm, String) -> NominalSuperMethod?)? = null,
-    private val linkedEntry: (LName) -> LName? = { null },
+    private val linkedEntry: (LName) -> LinkedEntrySignature? = { null },
     private val nominalLayoutEvidence: (CoreContext, LymTerm) -> LymTerm? = { _, _ -> null },
     private val parameterGroups: Map<LName, ApplicationGroups>,
     private val sourceBindings: Map<LName, LogicNameBinding>,
@@ -2262,19 +2263,14 @@ internal class LogicTerms(
             return applyChecked(kernel, scope.context, ref, generics + operands)
         }
         val callable = operatorProjection ?: checkedCallable(global)
-        if (callable?.phase == CallPhase.EFFECTFUL) {
-            if (expected?.let { nominalTypeHead(kernel.whnf(scope.context, it))?.name } ==
+        val linked = if (callable?.phase == CallPhase.EFFECTFUL) {
+            if (postcondition || expected?.let { nominalTypeHead(kernel.whnf(scope.context, it))?.name } !=
                 LName("lym.program.linking.LinkedComputation")) {
-                rejectNamedArguments(labels, where)
-                rejectUsing(using)
-                val symbol = linkedEntry(global)
-                    ?: throw LogicDiagnostic(where, "no checked linked computation is published for '$name'")
-                return LogicApplication(kernel, universeParams, scope.context, checkNotNull(kernel.environment.lookup(symbol)),
-                    levels?.map(::levelTerm), generics + operands, where).solve(expected)
+                throw LogicDiagnostic(where, "effectful function '$name' needs a checked computation call")
             }
-            throw LogicDiagnostic(where, "effectful function '$name' needs a checked computation call")
-        }
-        val source = kernel.environment.lookup(global) ?: run {
+            linkedEntry(global) ?: throw LogicDiagnostic(where, "no checked linked computation is published for '$name'")
+        } else null
+        val source = kernel.environment.lookup(linked?.name ?: global) ?: run {
             if (ruleGroup(global) != null) {
                 throw LogicDiagnostic(where, "rule group '$name' is not a term; use @solve or pass it to a tactic")
             }
@@ -2285,10 +2281,10 @@ internal class LogicTerms(
                 ?: throw LogicDiagnostic(where, "'$global' has no checked success postcondition")
             checkNotNull(kernel.environment.lookup(certificate))
         } else source
-        val guarded = hasParameterGroups(global) && callable?.requirements?.any { it.runtime != null } == true
+        val guarded = linked == null && hasParameterGroups(global) && callable?.requirements?.any { it.runtime != null } == true
         if (guarded && valueCall) checkGroup(name, parameterGroups.getValue(global), operands.size, where)
         val signature = callable?.takeIf {
-            !guarded && (postcondition || it.requirements.isNotEmpty() || (valueCall && it.contextParameters.isNotEmpty()))
+            !guarded && (linked != null || postcondition || it.requirements.isNotEmpty() || (valueCall && it.contextParameters.isNotEmpty()))
         }
         val count = signature?.genericParameterCount ?: implicitParameters[global] ?: implicitParameters[resolved] ?: 0
         var inputGroups: FunctionGrouping.Inputs? = null
@@ -2303,11 +2299,12 @@ internal class LogicTerms(
             val requirements = signature?.requirements.orEmpty()
             fun premises() = requirementArguments(name, requirements, using, scope, where)
             val universeArguments = levels?.map(::levelTerm)
-            if (signature != null && signature.observedFields.isNotEmpty()) {
+            val observedFields = linked?.observedFields ?: signature?.observedFields.orEmpty()
+            if (observedFields.isNotEmpty()) {
                 val checked = LogicApplication(kernel, universeParams, scope.context, decl, universeArguments, prefix, where)
-                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredBinders = signature.observedFields.size + requirements.size)
+                    .resolvePrefix(expected.takeIf { remaining.isEmpty() }, deferredBinders = observedFields.size + requirements.size)
                 fun finish(): LymTerm {
-                    val observations = signature.observedFields.map { path ->
+                    val observations = observedFields.map { path ->
                         val field = path.field
                         LogicArgument(where) {
                             scope.entryField(checked.arguments[count + path.parameter], field)
