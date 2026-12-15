@@ -255,13 +255,42 @@ private fun abort(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: Runtim
         throw issue
     } })
 
+// An arbitrary initial log is allowed. Only the public walk contract
+// is needed to count visits after any number of updates.
+private theorem recordedCount(xs: List<Entry<Nat,Nat>>):
+    (start: List<Nat>) -> listSize(walk(xs,start,record(false)).first) == plus(listSize(xs),listSize(start)) by proof {
+    @induct(xs) {
+        case List.nil => { @intro(start) @exact(refl) }
+        case List.cons(x,tail) with ih => {
+            @intro(start)
+            @exact(eqTrans(listSize(walk(tail,List.cons(x.key,start),record(false)).first),
+                plus(listSize(tail),Nat.Succ(listSize(start))),Nat.Succ(plus(listSize(tail),listSize(start))),
+                ih(List.cons(x.key,start)),plusSuccRight(listSize(tail),listSize(start))))
+        }
+    }
+}
+
 private fun traceAll(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: RuntimeException):
     Unit #throws RuntimeException #terminating #reads {tree,log.value} #modifies {log.value}
     #ensures { tree.entries == old(tree.entries) }
-    #ensures { walk(old(tree.entries),old(log.value),record(false)) == (log.value,false) } =
+    #ensures { walk(old(tree.entries),old(log.value),record(false)) == (log.value,false) }
+    #ensures { listSize(log.value) == plus(listSize(old(tree.entries)),listSize(old(log.value))) } {
+    ghost val before = tree.entries
+    ghost val start = log.value
     tree.forEachWith<List<Nat>,record(false)>(log,issue,{ x -> {
         log.value = List.cons<Nat>(x.key,log.value)
     } })
+    ghost val after = log.value
+    val walked = check { walk(before,start,record(false)) == (after,false) } by proof { @assumption() }
+    check { listSize(after) == plus(listSize(before),listSize(start)) } by proof {
+        @have(count,listSize(walk(before,start,record(false)).first) == plus(listSize(before),listSize(start))) {
+            @exact(recordedCount(before,start))
+        }
+        @rewriteBack(count)
+        @rewrite(walked)
+        @exact(refl)
+    }
+}
 
 private ghost fun two(): List<Entry<Nat,Nat>> #transparent =
     [Entry<Nat,Nat>(1,10),Entry<Nat,Nat>(2,22)]
@@ -338,8 +367,10 @@ private fun journal(): List<List<Nat>> #nothrow = try {
     tree.put(0,0)
     tree.put(3,30)
     log.value = List.nil<Nat>
-    traceAll(alias,log,issue);
-    [noKeys,[caught],first,keys,loggedFirst(),log.value]
+    traceAll(alias,log,issue)
+    val changed = log.value
+    traceAll(tree,log,issue);
+    [noKeys,[caught],first,keys,loggedFirst(),changed,log.value]
 } catch { case err: RuntimeException => [[99]] }
 
 private ghost fun recordTest(stop: Nat): VisitPlan<Comparison<Nat>,List<Nat>> #transparent =

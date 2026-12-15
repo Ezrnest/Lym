@@ -139,16 +139,32 @@ public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
         #ensures throws { this.entries == old(this.entries) } {
         val s = this.state
         var p = agenda(s)
+        ghost val total = listSize(indexRows(s))
+        val start = check { cursorBound(s,p) } by proof { @exact(startTraversal(s)) }
+        check { traversalCost(s,p) } by proof { @exact(prefixCost(s,p,start)) }
         while (true)
+            #invariant { cursorBound(s,p) }
             #invariant { this.entries == indexRows(s) }
             #decreases { listSize(pendingRows(p)) } {
             ghost val before = pendingRows(p)
+            val prior = check { cursorBound(s,p) } by proof { @assumption() }
             when (advance(p)) {
-                case Option.none => { return Unit.unit }
+                case end: Option.none => {
+                    val got = check { advance(p) == end } by proof { @assumption() }
+                    val finished = check { end == Option.none<Pair<Entry<K,V>,Agenda<Entry<K,V>>>> } by proof { @assumption() }
+                    check { pushed(p) == total } by proof {
+                        @exact(traversalEnd(s,p,end,got,finished,prior))
+                    }
+                    return Unit.unit
+                }
                 case hit: Option.some(pair) => {
                     val x = pair.first
                     val got = check { advance(p) == hit } by proof { @assumption() }
                     val has = check { hit == Option.some(pair) } by proof { @assumption() }
+                    val next = check { cursorBound(s,pair.second) } by proof {
+                        @exact(traversalStep(s,p,hit,pair,got,has,prior))
+                    }
+                    check { traversalCost(s,pair.second) } by proof { @exact(prefixCost(s,pair.second,next)) }
                     val edge = check { List.cons(pair.first,pendingRows(pair.second)) == before } by proof {
                         @exact(nextEntry(p,hit,pair,got,has))
                     }
@@ -179,17 +195,25 @@ public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
         ghost val initial = state.value
         ghost val all = walk(indexRows(s),initial,plan)
         var p = agenda(s)
+        ghost val total = listSize(indexRows(s))
+        val start = check { cursorBound(s,p) } by proof { @exact(startTraversal(s)) }
+        check { traversalCost(s,p) } by proof { @exact(prefixCost(s,p,start)) }
         while (true)
+            #invariant { cursorBound(s,p) }
             #invariant { this.entries == indexRows(s) }
             #invariant { all == walk(pendingRows(p),state.value,plan) }
             #decreases { listSize(pendingRows(p)) } {
             ghost val before = pendingRows(p)
+            val prior = check { cursorBound(s,p) } by proof { @assumption() }
             ghost val prev = state.value
             val progress = check { all == walk(before,prev,plan) } by proof { @assumption() }
             when (advance(p)) {
                 case end: Option.none => {
                     val got = check { advance(p) == end } by proof { @assumption() }
                     val finished = check { end == Option.none<Pair<Entry<K,V>,Agenda<Entry<K,V>>>> } by proof { @assumption() }
+                    check { pushed(p) == total } by proof {
+                        @exact(traversalEnd(s,p,end,got,finished,prior))
+                    }
                     val done = check { List.nil<Entry<K,V>> == before } by proof { @exact(noMore(p,end,got,finished)) }
                     check { all == (prev,false) } by proof {
                         @rewrite(progress) @rewriteBack(done) @exact(refl)
@@ -199,6 +223,10 @@ public class TreeMap<K: Type,V: Type>(private var state: IndexState<K,V>) {
                 case hit: Option.some(pair) => {
                     val got = check { advance(p) == hit } by proof { @assumption() }
                     val has = check { hit == Option.some(pair) } by proof { @assumption() }
+                    val next = check { cursorBound(s,pair.second) } by proof {
+                        @exact(traversalStep(s,p,hit,pair,got,has,prior))
+                    }
+                    check { traversalCost(s,pair.second) } by proof { @exact(prefixCost(s,pair.second,next)) }
                     val edge = check { List.cons(pair.first,pendingRows(pair.second)) == before } by proof {
                         @exact(nextEntry(p,hit,pair,got,has))
                     }

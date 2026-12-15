@@ -660,24 +660,107 @@ private inductive class Trail<A: Type,xs: List<A>>: Type {
 }
 
 internal inductive class Agenda<A: Type>: Type {
-    private case carry(ghost rows: List<A>,data: Trail<A,rows>): Agenda<A>
+    private case carry(ghost rows: List<A>,ghost paid: Nat,data: Trail<A,rows>): Agenda<A>
 }
 
 internal ghost fun pendingRows<A>(p: Agenda<A>): List<A> #transparent = p.rows
+internal ghost fun pushed<A>(p: Agenda<A>): Nat #transparent = p.paid
+
+private fun push<A: Type,h: Nat,f: Rows<A>>(x: A,r: Page<A,h,f>,rest: Agenda<A>): Agenda<A> #transparent =
+    Agenda.carry<A>(List.cons(x,f(rest.rows)),Succ(rest.paid),Trail.pending(x,r,rest.data))
+
+private fun pushTwo<A: Type,h: Nat,b: Rows<A>,c: Rows<A>>(x: A,m: Page<A,h,b>,y: A,r: Page<A,h,c>,
+    rest: Agenda<A>): Agenda<A> #transparent =
+    Agenda.carry<A>(List.cons(x,b(List.cons(y,c(rest.rows)))),Succ(Succ(rest.paid)),
+        Trail.pending(x,m,Trail.pending(y,r,rest.data)))
 
 private fun descend<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>,rest: Agenda<A>):
     Trail<A,f(rest.rows)> #transparent = when (t) {
     case Page.leaf => rest.data
-    case Page.two(n,a,b,l,x,r) => descend(l,Agenda.carry<A>(List.cons(x,b(rest.rows)),Trail.pending(x,r,rest.data)))
-    case Page.three(n,a,b,c,l,x,m,y,r) =>
-        descend(l,Agenda.carry<A>(List.cons(x,b(List.cons(y,c(rest.rows)))),
-            Trail.pending(x,m,Trail.pending(y,r,rest.data))))
+    case Page.two(n,a,b,l,x,r) => descend(l,push(x,r,rest))
+    case Page.three(n,a,b,c,l,x,m,y,r) => descend(l,pushTwo(x,m,y,r,rest))
 }
 
-private fun pop<A: Type,xs: List<A>>(t: Trail<A,xs>): Option<Pair<A,Agenda<A>>> #transparent = when (t) {
+// A descent pushes only the entries on the left spine. The cost uses
+// the actual input page, including its red child on a three-way split.
+private ghost fun pushes<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>): Nat #transparent = when (t) {
+    case Page.leaf => 0
+    case Page.two(n,a,b,l,x,r) => Succ(pushes(l))
+    case Page.three(n,a,b,c,l,x,m,y,r) => Succ(Succ(pushes(l)))
+}
+
+// The entries already on the stack are paid for. Exactly the untouched
+// right subtrees still need to be descended into.
+private ghost fun waiting<A: Type,xs: List<A>>(t: Trail<A,xs>): Nat #transparent = when (t) {
+    case Trail.empty => 0
+    case Trail.pending(n,f,ys,x,r,rest) => plus(count(unpack(r)),waiting(rest))
+}
+
+private ghost fun frames<A: Type,xs: List<A>>(t: Trail<A,xs>): Nat #transparent = when (t) {
+    case Trail.empty => 0
+    case Trail.pending(n,f,ys,x,r,rest) => Succ(frames(rest))
+}
+
+private type Debit(depth: Nat,base: Nat,charged: Nat,waitingAfter: Nat,size: Nat,waitingBefore: Nat) =
+    And<depth == plus(charged,base),plus(charged,waitingAfter) == plus(size,waitingBefore)>
+
+// Moving a separator from its page to the stack leaves its right
+// subtree uncharged. This step is used twice for a two-key page.
+private theorem pushFrame(depth: Nat,base: Nat,charged: Nat,after: Nat,l: Nat,r: Nat,before: Nat,
+    lower: Debit(depth,Succ(base),charged,after,l,plus(r,before))):
+    Debit(depth,base,Succ(charged),after,plus(l,Succ(r)),before) by proof {
+    @have(growth,depth == plus(Succ(charged),base)) {
+        @rewrite(lower.left)
+        @rewrite(plusSuccRight(charged,base))
+        @exact(refl)
+    }
+    @have(balance,plus(Succ(charged),after) == plus(plus(l,Succ(r)),before)) {
+        @rewrite(lower.right)
+        @rewrite(plusSuccRight(l,r))
+        @rewrite(plusAssoc(l,r,before))
+        @exact(refl)
+    }
+    @exact(And(growth,balance))
+}
+
+// One induction counts actual new stack entries and debits precisely
+// those entries from the work left in subtrees.
+private theorem descentCost<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>):
+    (rest: Agenda<A>) -> Debit(frames(descend(t,rest)),frames(rest.data),pushes(t),
+        waiting(descend(t,rest)),count(unpack(t)),waiting(rest.data)) by proof {
+    @induct(t) {
+        case Page.leaf => { @intro(rest) @exact(And(eqRefl(frames(rest.data)),eqRefl(waiting(rest.data)))) }
+        case Page.two(n,a,b,l,x,r) with il,ir => {
+            @intro(rest)
+            @exact({
+                val pending = push(x,r,rest)
+                val stack = descend(l,pending)
+                pushFrame(frames(stack),frames(rest.data),pushes(l),waiting(stack),
+                    count(unpack(l)),count(unpack(r)),waiting(rest.data),il(pending))
+            })
+        }
+        case Page.three(n,a,b,c,l,x,m,y,r) with il,im,ir => {
+            @intro(rest)
+            @exact({
+                val pending = pushTwo(x,m,y,r,rest)
+                val stack = descend(l,pending)
+                val left = count(unpack(l))
+                val middle = count(unpack(m))
+                val right = count(unpack(r))
+                val inner = pushFrame(frames(stack),Succ(frames(rest.data)),pushes(l),waiting(stack),
+                    left,middle,plus(right,waiting(rest.data)),il(pending))
+                pushFrame(frames(stack),frames(rest.data),Succ(pushes(l)),waiting(stack),
+                    plus(left,Succ(middle)),right,waiting(rest.data),inner)
+            })
+        }
+    }
+}
+
+private fun pop<A: Type,xs: List<A>>(t: Trail<A,xs>,ghost paid: Nat): Option<Pair<A,Agenda<A>>> #transparent = when (t) {
     case Trail.empty => Option.none<Pair<A,Agenda<A>>>
     case Trail.pending(n,f,ys,x,r,rest) =>
-        Option.some<Pair<A,Agenda<A>>>((x,Agenda.carry<A>(f(ys),descend(r,Agenda.carry<A>(ys,rest)))))
+        Option.some<Pair<A,Agenda<A>>>((x,Agenda.carry<A>(f(ys),plus(paid,pushes(r)),
+            descend(r,Agenda.carry<A>(ys,paid,rest)))))
 }
 
 internal ghost fun withHead<A>(item: Option<Pair<A,Agenda<A>>>): List<A> #transparent = when (item) {
@@ -685,7 +768,7 @@ internal ghost fun withHead<A>(item: Option<Pair<A,Agenda<A>>>): List<A> #transp
     case Option.some(p) => List.cons(p.first,pendingRows(p.second))
 }
 
-private theorem popCorrect<A: Type,xs: List<A>>(t: Trail<A,xs>): withHead(pop(t)) == xs by proof {
+private theorem popCorrect<A: Type,xs: List<A>>(t: Trail<A,xs>,paid: Nat): withHead(pop(t,paid)) == xs by proof {
     @induct(t) {
         case Trail.empty => @exact(refl)
         case Trail.pending(n,f,ys,x,r,rest) with ih => @exact(refl)
@@ -693,8 +776,8 @@ private theorem popCorrect<A: Type,xs: List<A>>(t: Trail<A,xs>): withHead(pop(t)
 }
 
 internal fun advance<A>(p: Agenda<A>): Option<Pair<A,Agenda<A>>>
-    #ensures { withHead(result) == pendingRows(p) } by proof { @exact(popCorrect(p.data)) }
-= pop(p.data)
+    #ensures { withHead(result) == pendingRows(p) } by proof { @exact(popCorrect(p.data,p.paid)) }
+= pop(p.data,p.paid)
 
 internal theorem nextEntry<A>(p: Agenda<A>,seen: Option<Pair<A,Agenda<A>>>,pair: Pair<A,Agenda<A>>,
     evaluated: advance(p) == seen, hit: seen == Option.some(pair)):
@@ -702,7 +785,7 @@ internal theorem nextEntry<A>(p: Agenda<A>,seen: Option<Pair<A,Agenda<A>>>,pair:
     @have(all,withHead(Option.some(pair)) == pendingRows(p)) {
         @rewriteBack(hit)
         @rewriteBack(evaluated)
-        @exact(popCorrect(p.data))
+        @exact(popCorrect(p.data,p.paid))
     }
     @exact(all)
 }
@@ -713,15 +796,188 @@ internal theorem noMore<A>(p: Agenda<A>,seen: Option<Pair<A,Agenda<A>>>,
     @have(all,withHead(Option.none<Pair<A,Agenda<A>>>) == pendingRows(p)) {
         @rewriteBack(ended)
         @rewriteBack(evaluated)
-        @exact(popCorrect(p.data))
+        @exact(popCorrect(p.data,p.paid))
     }
     @exact(all)
 }
 
 internal fun agenda<K,V>(s: IndexState<K,V>): Agenda<Entry<K,V>>
     #ensures { pendingRows(result) == indexRows(s) } by proof { @exact(refl) } =
-    Agenda.carry<Entry<K,V>>(indexRows(s),
-        descend(s.data.page,Agenda.carry<Entry<K,V>>(List.nil<Entry<K,V>>,Trail.empty<Entry<K,V>>)))
+    Agenda.carry<Entry<K,V>>(indexRows(s),pushes(s.data.page),
+        descend(s.data.page,Agenda.carry<Entry<K,V>>(List.nil<Entry<K,V>>,0,Trail.empty<Entry<K,V>>)))
+
+private ghost fun budget<A>(p: Agenda<A>): Nat #transparent = plus(p.paid,waiting(p.data))
+
+private ghost fun afterPop<A>(out: Option<Pair<A,Agenda<A>>>,paid: Nat): Nat #transparent = when (out) {
+    case Option.none => paid
+    case Option.some(pair) => budget(pair.second)
+}
+
+private theorem popCost<A: Type,xs: List<A>>(t: Trail<A,xs>,paid: Nat):
+    afterPop(pop(t,paid),paid) == plus(paid,waiting(t)) by proof {
+    @induct(t) {
+        case Trail.empty => { @rewrite(plusZeroRight(paid)) @exact(refl) }
+        case Trail.pending(n,f,ys,x,r,rest) with ih => {
+            @rewrite(plusAssoc(paid,pushes(r),waiting(descend(r,Agenda.carry<A>(ys,paid,rest)))))
+            @rewrite(descentCost(r,Agenda.carry<A>(ys,paid,rest)).right)
+            @exact(refl)
+        }
+    }
+}
+
+private theorem opened<K,V>(s: IndexState<K,V>):
+    budget(agenda(s)) == listSize(indexRows(s)) by proof {
+    @exact({
+        val root = s.data.page
+        val countRoot = count(unpack(root))
+        val charge = descentCost(root,Agenda.carry<Entry<K,V>>(List.nil<Entry<K,V>>,0,Trail.empty<Entry<K,V>>))
+        eqTrans(budget(agenda(s)),plus(countRoot,0),listSize(indexRows(s)),
+            charge.right,eqTrans(plus(countRoot,0),countRoot,listSize(indexRows(s)),plusZeroRight(countRoot),installedCount(s)))
+    })
+}
+
+private theorem advanced<A>(p: Agenda<A>,seen: Option<Pair<A,Agenda<A>>>,pair: Pair<A,Agenda<A>>,
+    evaluated: advance(p) == seen, hit: seen == Option.some(pair)):
+    budget(pair.second) == budget(p) by proof {
+    @have(cost,afterPop(Option.some(pair),p.paid) == budget(p)) {
+        @rewriteBack(hit)
+        @rewriteBack(evaluated)
+        @exact(popCost(p.data,p.paid))
+    }
+    @exact(cost)
+}
+
+private theorem chargedPrefix<A>(p: Agenda<A>,total: Nat,record: budget(p) == total):
+    natLe(pushed(p),total) by proof {
+    @rewriteBack(record)
+    @exact(natLePlusPrefix(p.paid,waiting(p.data)))
+}
+
+private theorem chargedAll<A>(p: Agenda<A>,seen: Option<Pair<A,Agenda<A>>>,
+    evaluated: advance(p) == seen,ended: seen == Option.none<Pair<A,Agenda<A>>>):
+    pushed(p) == budget(p) by proof {
+    @have(cost,afterPop(Option.none<Pair<A,Agenda<A>>>,p.paid) == budget(p)) {
+        @rewriteBack(ended)
+        @rewriteBack(evaluated)
+        @exact(popCost(p.data,p.paid))
+    }
+    @exact(cost)
+}
+
+// A stack frame can be replaced by a descent into its right subtree.
+// Reserve at most two entries per black level above the surviving tail.
+private ghost fun needed(h: Nat,base: Nat): Nat #transparent = plus(base,plus(h,h))
+
+private ghost fun reserved<A: Type,xs: List<A>>(t: Trail<A,xs>,limit: Nat): Prop #transparent = when (t) {
+    case Trail.empty => True
+    case Trail.pending(n,f,ys,x,r,rest) => And<natLe(needed(n,frames(rest)),limit),reserved(rest,limit)>
+}
+
+private type Fits<A: Type,xs: List<A>>(t: Trail<A,xs>,limit: Nat) =
+    And<natLe(frames(t),limit),reserved(t,limit)>
+
+private theorem spaceForTwo(h: Nat,base: Nat,limit: Nat,bound: natLe(needed(Succ(h),base),limit)):
+    natLe(Succ(Succ(needed(h,base))),limit) by proof {
+    @have(two,needed(Succ(h),base) == Succ(Succ(needed(h,base)))) {
+        @rewrite(plusSuccRight(Succ(h),h))
+        @rewrite(plusSuccRight(base,Succ(plus(h,h))))
+        @rewrite(plusSuccRight(base,plus(h,h)))
+        @exact(refl)
+    }
+    @rewriteBack(two)
+    @exact(bound)
+}
+
+private theorem descentSpace<A: Type,h: Nat,f: Rows<A>>(t: Page<A,h,f>):
+    (rest: Agenda<A>) -> (limit: Nat) -> reserved(rest.data,limit) ->
+        natLe(needed(h,frames(rest.data)),limit) -> Fits<A,f(rest.rows)>(descend(t,rest),limit) by proof {
+    @induct(t) {
+        case Page.leaf => {
+            @intro(rest) @intro(limit) @intro(saved) @intro(room)
+            @have(base,natLe(frames(rest.data),limit)) {
+                @rewriteBack(plusZeroRight(frames(rest.data)))
+                @exact(room)
+            }
+            @exact(And(base,saved))
+        }
+        case Page.two(n,a,b,l,x,r) with il,ir => {
+            @intro(rest) @intro(limit) @intro(saved) @intro(room)
+            @exact({
+                val slots = needed(n,frames(rest.data))
+                val two = spaceForTwo(n,frames(rest.data),limit,room)
+                val one = natLeOfSucc(Succ(slots),limit,two)
+                val here = natLeOfSucc(slots,limit,one)
+                il(push(x,r,rest),limit,And(here,saved),one)
+            })
+        }
+        case Page.three(n,a,b,c,l,x,m,y,r) with il,im,ir => {
+            @intro(rest) @intro(limit) @intro(saved) @intro(room)
+            @exact({
+                val slots = needed(n,frames(rest.data))
+                val two = spaceForTwo(n,frames(rest.data),limit,room)
+                val one = natLeOfSucc(Succ(slots),limit,two)
+                val here = natLeOfSucc(slots,limit,one)
+                il(pushTwo(x,m,y,r,rest),limit,And(one,And(here,saved)),two)
+            })
+        }
+    }
+}
+
+private ghost fun remainingSpace<A>(out: Option<Pair<A,Agenda<A>>>,limit: Nat): Prop #transparent = when (out) {
+    case Option.none => True
+    case Option.some(pair) => Fits<A,pair.second.rows>(pair.second.data,limit)
+}
+
+private theorem popSpace<A: Type,xs: List<A>>(t: Trail<A,xs>,paid: Nat,limit: Nat):
+    reserved(t,limit) -> remainingSpace(pop(t,paid),limit) by proof {
+    @induct(t) {
+        case Trail.empty => { @intro(saved) @exact(True.intro) }
+        case Trail.pending(n,f,ys,x,r,rest) with ih => {
+            @intro(saved)
+            @exact(descentSpace(r,Agenda.carry<A>(ys,paid,rest),limit,saved.right,saved.left))
+        }
+    }
+}
+
+internal ghost fun cursorBound<K,V>(s: IndexState<K,V>,p: Agenda<Entry<K,V>>): Prop #transparent =
+    And<budget(p) == listSize(indexRows(s)),Fits<Entry<K,V>,p.rows>(p.data,plus(s.data.h,s.data.h))>
+
+internal theorem startTraversal<K,V>(s: IndexState<K,V>): cursorBound(s,agenda(s)) by proof {
+    @exact({
+        val rest = Agenda.carry<Entry<K,V>>(List.nil<Entry<K,V>>,0,Trail.empty<Entry<K,V>>)
+        val limit = plus(s.data.h,s.data.h)
+        And(opened(s),descentSpace(s.data.page,rest,limit,True.intro,natLeReflexive(limit)))
+    })
+}
+
+internal theorem traversalStep<K,V>(s: IndexState<K,V>,p: Agenda<Entry<K,V>>,
+    seen: Option<Pair<Entry<K,V>,Agenda<Entry<K,V>>>>,pair: Pair<Entry<K,V>,Agenda<Entry<K,V>>>,
+    evaluated: advance(p) == seen, hit: seen == Option.some(pair),prior: cursorBound(s,p)):
+    cursorBound(s,pair.second) by proof {
+    @have(fit,remainingSpace(Option.some(pair),plus(s.data.h,s.data.h))) {
+        @rewriteBack(hit)
+        @rewriteBack(evaluated)
+        @exact(popSpace(p.data,p.paid,plus(s.data.h,s.data.h),prior.right.right))
+    }
+    @exact(And(eqTrans(budget(pair.second),budget(p),listSize(indexRows(s)),
+        advanced(p,seen,pair,evaluated,hit),prior.left),fit))
+}
+
+internal ghost fun traversalCost<K,V>(s: IndexState<K,V>,p: Agenda<Entry<K,V>>): Prop #transparent =
+    And<natLe(pushed(p),listSize(indexRows(s))),
+        And<natLe(powerOfTwo(s.data.h),Succ(listSize(indexRows(s)))),natLe(frames(p.data),plus(s.data.h,s.data.h))>>
+
+internal theorem prefixCost<K,V>(s: IndexState<K,V>,p: Agenda<Entry<K,V>>,prior: cursorBound(s,p)):
+    traversalCost(s,p) by proof {
+    @exact(And(chargedPrefix(p,listSize(indexRows(s)),prior.left),And(installedHeight(s).left,prior.right.left)))
+}
+
+internal theorem traversalEnd<K,V>(s: IndexState<K,V>,p: Agenda<Entry<K,V>>,
+    seen: Option<Pair<Entry<K,V>,Agenda<Entry<K,V>>>>,evaluated: advance(p) == seen,
+    ended: seen == Option.none<Pair<Entry<K,V>,Agenda<Entry<K,V>>>>,prior: cursorBound(s,p)):
+    pushed(p) == listSize(indexRows(s)) by proof {
+    @exact(eqTrans(pushed(p),budget(p),listSize(indexRows(s)),chargedAll(p,seen,evaluated,ended),prior.left))
+}
 
 public inductive class Comparison<K: Type>(before: Order<K>,left: K,right: K): Type
 
