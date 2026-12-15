@@ -11,8 +11,8 @@ import lym.program.semantics.*
 
 public inductive class AllocationEffect<before: Heap.{0}<Unit>,after: Heap.{0}<Unit>,number: Nat,d: ObjectDescription.{0,0},v: ObjectValue<d>>(
     fresh: number == listSize(before.world.entries),
-    frame: (P: Type) -> (id: Nat) -> (key: ObjectFieldKey) -> Preserves(P,before,after,id,key),
-    initialized: (P: Type) -> (key: ObjectFieldKey) -> (field: RegisteredObjectField<d,nominalFieldView<P>(key)>) ->
+    frame: (P: Type, id: Nat, key: ObjectFieldKey) -> Preserves(P,before,after,id,key),
+    initialized: (P: Type, key: ObjectFieldKey, field: RegisteredObjectField<d,nominalFieldView<P>(key)>) ->
         held(after,number,key,registeredObjectFieldLens(field).read(v.body))
 ): Prop
 
@@ -27,7 +27,8 @@ public theorem allocationEffect(h: Heap.{0}<Unit>,a: Heap.{0}<Unit>,d: ObjectDes
         val actual = HeapStep.allocate<Unit,ObjectValue<d>>(h,AllocationOrigin.nominal(d),obj)
         val agreed = heapStepUnique(step)(fresh,end,actual)
         val saved = AllocationEffect<h,end,fresh.id,d,obj>(eqRefl(fresh.id),
-            { P,id,key,v,old -> keepNominalFieldAcrossAllocation<Unit,P,ObjectValue<d>>(h,id,key,v,AllocationOrigin.nominal(d),obj,old) },
+            { P,id,key -> { v,old ->
+                keepNominalFieldAcrossAllocation<Unit,P,ObjectValue<d>>(h,id,key,v,AllocationOrigin.nominal(d),obj,old) } },
             { P,key,field -> initializedNominalField<Unit,P>(h,d,obj,key,field) })
         val atHeap = transport({ b: Heap.{0}<Unit> -> AllocationEffect<h,b,fresh.id,d,obj> },
             end,a,eqSym(a,end,agreed.right),saved)

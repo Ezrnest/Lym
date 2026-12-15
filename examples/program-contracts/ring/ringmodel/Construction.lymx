@@ -39,8 +39,8 @@ private ghost fun pureResult<S: Type,A: Type h>(r: Parsed<S,A>): Option<A> #tran
 
 private ghost fun allocation<S: Type,A: Type h,T: Type h>(origin: AllocationOrigin<T>):
     T -> (Ref<S,T> -> Parsed<S,A>) -> Parsed<S,A> #transparent = when (origin) {
-    case AllocationOrigin.plain(X) => { v,k -> Parsed.absent<S,A> }
-    case AllocationOrigin.nominal(d) => { v,k -> Parsed.found<S,A>(AllocationBody<S,A>(d,v,{ r -> pureResult(k(r)) })) }
+    case AllocationOrigin.plain(X) => { v -> { k -> Parsed.absent<S,A> } }
+    case AllocationOrigin.nominal(d) => { v -> { k -> Parsed.found<S,A>(AllocationBody<S,A>(d,v,{ r -> pureResult(k(r)) })) } }
 }
 
 private ghost fun inspectOp<S: Type,A: Type h,T: Type h>(op: HeapOp<S,T>): (T -> Parsed<S,A>) -> Parsed<S,A> #transparent = when (op) {

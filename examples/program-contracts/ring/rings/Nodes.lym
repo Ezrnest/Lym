@@ -133,8 +133,9 @@ public type Receipt(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,b: Heap.
     Inserted(Option<Node>,Forward(),Backward(),Datum(),fields(),x,y,rest,v,b,specObject(x.id,y.id,v).description,specObject(x.id,y.id,v).initial,
         { ref: Ref<Unit,ObjectValue<specObject(x.id,y.id,v).description>> -> Option.some<Node>(nodeAt(ref.id)) },result,end)
 
-public ghost fun ringPost(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,b: Heap.{0}<Unit>,result: Option<Node>,end: Heap.{0}<Unit>): Prop #transparent = Receipt(x,y,rest,v,b,result,end)
-public ghost fun ringFail(e: Nothing,s: Heap.{0}<Unit>): Prop #transparent = False
+public ghost fun ringPost(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,b: Heap.{0}<Unit>):
+    Option<Node> -> Heap.{0}<Unit> -> Prop #transparent = { result -> { end -> Receipt(x,y,rest,v,b,result,end) } }
+public ghost fun ringFail(e: Nothing): Heap.{0}<Unit> -> Prop #transparent = { s -> False }
 public ghost fun readQuestion(x: Row<Nat>,y: Row<Nat>,rest: List<Row<Nat>>,v: Nat,size: Nat,b: Heap.{0}<Unit>): HeapQuestion.{0}<Unit> #transparent =
     fromSome(firstHeapQuestion((inserting(nodeAt(x.id),v).prepare)(size),ringPost(x,y,rest,v,b),ringFail))(True.intro)
 public ghost fun identical(a: Node,b: Node): Bool #transparent = sameRef(a,b)
