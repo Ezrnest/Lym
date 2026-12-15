@@ -749,7 +749,8 @@ class PureRuntimeFunction private constructor(
             val projection = projectionOf(value, scope)
             checkNotNull(projection.receiverType.record).fields[projection.slot].type
         }
-        is SirValue.Call -> arrayLength(value, scope)?.type ?: runtimeCall(value, scope).resultType
+        is SirValue.Call -> if (forwardedOperand(value, scope) != null) checkedType(value, scope)
+            else arrayLength(value, scope)?.type ?: runtimeCall(value, scope).resultType
         is SirValue.RecursorCall -> emptyEliminationType(value, scope) ?: indexedRecursionOf(value, scope)?.worker?.resultType
             ?: reject(name, "explicit eliminator '${value.name}' needs a checked runtime lowering")
         is SirValue.Let -> {
@@ -936,6 +937,15 @@ class PureRuntimeFunction private constructor(
         return matchApplications.putIfAbsent(site, applied) ?: applied
     }
 
+    /** A checked proof elimination may forward data only at matching concrete call-site layouts. */
+    fun forwardedOperand(call: SirValue.Call, scope: RuntimeValueScope): SirValue? {
+        val operand = source.body.runtimeCalls[RuntimeValueSite(call, scope.bindings)]?.forwardedOperand ?: return null
+        if (typeOf(operand, scope) != checkedType(call, scope)) {
+            reject(name, "proof elimination in '${call.name}' changes the runtime layout of its forwarded argument")
+        }
+        return operand
+    }
+
     /** A call whose published binding explicitly provides native array length. */
     fun arrayLength(call: SirValue.Call, scope: RuntimeValueScope = valueScope): RuntimeArrayLength? {
         val binding = arrayBinding(call, scope, ArrayOperation.LENGTH) ?: return null
@@ -1101,6 +1111,7 @@ class PureRuntimeFunction private constructor(
                 checkValueSources(value.right, scope, pending)
             }
             is SirValue.Call -> {
+                forwardedOperand(value, scope)?.let { return checkValueSources(it, scope, pending) }
                 arrayLength(value, scope)?.let { return checkValueSources(it.receiver, scope, pending) }
                 arrayTabulation(value, scope)?.let {
                     checkValueSources(it.length, scope, pending)
