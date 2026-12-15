@@ -474,6 +474,36 @@ class EffectAccessTest {
         assertContains(error.message.orEmpty(), "cannot prove the requested read/write permission")
     }
 
+    @Test fun anIntermediateSnapshotNeedsAPreservingCallEvenWithoutAnExitClaim() {
+        val program = """
+            package api
+            import lym.collections.array.*
+            import lym.core.*
+
+            public fun visit(xs: MutableArray<Nat,3>): Unit #nothrow #terminating #reads {} #modifies {} { val ys = MutableArray<Nat,3>(fill(3,0)) }
+
+            public fun observe(xs: MutableArray<Nat,3>): Unit #nothrow #terminating {
+                ghost val before = xs.snapshot()
+                visit(xs)
+                ghost val after = xs.snapshot()
+                check { after == before } by proof { @assumption() }
+            }
+        """.trimIndent()
+        val source = file("provider/api/Freeze.lym", program)
+        fun checkSource() = CompilationSession().use { it.check(listOf(source), listOf(root.resolve("provider"))) }
+        val entry = checkSource().selectExport("api.observe")
+        assertTrue(entry.owner.replayDependencies(entry.name).axioms.isEmpty())
+        for (invalid in listOf(
+            program.replace("#modifies {}", "#modifies {xs}"),
+            program.replace("#modifies {}", "#modifies {xs}").replace(
+                "val ys = MutableArray<Nat,3>(fill(3,0))", "xs.setIndexed(Index<3>(1,True.intro),19)"),
+        )) {
+            source.writeText(invalid)
+            val failure = assertFailsWith<LogicDiagnostic> { checkSource() }
+            assertContains(failure.message.orEmpty(), "prove the heap assertion")
+        }
+    }
+
     @Test fun onlyAnActualAllocationCanExtendTheCallersPermissions() {
         val program = """
             package api

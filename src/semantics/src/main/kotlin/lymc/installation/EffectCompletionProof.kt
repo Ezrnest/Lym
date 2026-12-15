@@ -511,7 +511,8 @@ private fun linkedCompletionGoal(
     fun SirHeapPost.readsExit() = observations.any { it.phase == SirHeapPhase.EXIT }
     // Even a procedure with no postcondition may need its callback
     // to preserve a snapshot for the next iteration.
-    val needsFrames = body.proofPoints.hasHeapInvariant || heapPosts?.first?.any { it.value.readsExit() } == true
+    val needsFrames = body.proofPoints.hasHeapInvariant || body.proofPoints.hasFrozenReads ||
+        heapPosts?.first?.any { it.value.readsExit() } == true
     val frameAccess = if (!observingCalls) emptySet() else targets.filterTo(linkedSetOf()) { target ->
         val callee = linkedWorkers.callee(target.target)
         if (!needsFrames && posts[target]?.claims?.any { it.readsExit() } != true) return@filterTo false
@@ -1430,9 +1431,10 @@ private fun openCompletionSlots(
 
 private data class ProofHeapValue(
     val value: LymTerm, val rewrite: ObservedHeapEquality? = null, val images: Map<List<LName>, ProofHeapValue> = emptyMap(),
+    val reader: HeapObservationReader,
 ) {
     fun map(transform: (LymTerm) -> LymTerm): ProofHeapValue =
-        ProofHeapValue(transform(value), rewrite?.map(transform), images.mapValues { it.value.map(transform) })
+        ProofHeapValue(transform(value), rewrite?.map(transform), images.mapValues { it.value.map(transform) }, reader.map(transform))
 }
 
 private data class LoopHeapInvariant(val predicate: CheckedProofHeapPredicate, val frozen: Map<Int, ProofHeapValue>) {
@@ -1982,7 +1984,7 @@ private class EffectCompletionProof(
         val rank = machine.levels.first()
         val facts by lazy(LazyThreadSafetyMode.NONE) { ExitObservationProofs(kernel, scope, state.facts, includeLocalProofs = true) }
         return ProofHeapValue(reader.observe(rank, heap, actual.position),
-            reader.afterWrites(kernel, scope, rank, heap, actual, state.projectionChanges) { facts })
+            reader.afterWrites(kernel, scope, rank, heap, actual, state.projectionChanges) { facts }, reader = reader)
     }
 
     /** Establish the field equality independently, before choosing a dependent
@@ -1995,10 +1997,10 @@ private class EffectCompletionProof(
         // A called postcondition can supply witnesses for the precise exit
         // field. Keep that value to consume its dependent facts directly.
         if (paths.all { path -> knownPosition(scope, state, selectProofHeapReader(scope, machine, field.value, path).place) != null }) {
-            return ProofHeapValue(field.value)
+            return field.copy(rewrite = null)
         }
         kernel.checkTerm(scope, update.proof, CorePrelude.eqType(update.type, field.value, update.value, machine.levels.first().succ()))
-        return ProofHeapValue(update.value)
+        return field.copy(value = update.value, rewrite = null)
     }
 
     private fun proofHeapValues(
@@ -3356,6 +3358,14 @@ private class EffectCompletionProof(
             reader.afterWrites(kernel, scope, universe, entryHeap, owner, before.projectionChanges) { known }?.value
                 ?: reader.observe(universe, entryHeap, owner.position)
         }) { heap, packet -> loopHeapContract(scope, machine, heap, packet) }.toMutableList()
+        // An intermediate assertion may compare a saved field or indexed
+        // image with the heap after this call, even if the final contract
+        // only mentions its entry value. Frame the original place, never
+        // an array obtained by re-evaluating the qualifier on the new heap.
+        for (frozen in before.frozen.values) {
+            readers.add(frozen.reader)
+            frozen.images.values.mapTo(readers) { it.reader }
+        }
         if (posts != null && observation != null) {
             for (input in posts.claims.flatMap { it.observations }.distinct()) {
                 if (input.phase != SirHeapPhase.EXIT) continue

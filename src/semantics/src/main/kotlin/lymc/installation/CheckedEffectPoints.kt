@@ -506,6 +506,9 @@ internal class CheckedEffectPoints(
     private val staticFacts = IdentityHashMap(staticFacts)
 
     val hasHeapProof: Boolean get() = proofDirectives.isNotEmpty() || hasHeapInvariant
+    val hasFrozenReads: Boolean get() = proofDirectives.values.any { group ->
+        group.any { it is CheckedEffectProofDirective.Freeze }
+    }
 
     val onlyValueAssertions: Boolean get() = !hasHeapInvariant && proofDirectives.isNotEmpty() &&
         proofDirectives.values.all { group -> group.all {
