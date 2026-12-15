@@ -4,6 +4,9 @@ import lym.core.*
 import lym.program.linking.LinkedComputation
 import laws.Ticket
 
+public class Desk(val number: Nat)
+public theorem assigned(t: Desk): t == t by proof { @exact(refl) }
+
 public theorem chosen(): Ticket.standard == Ticket.standard by proof { @exact(refl) }
 
 private fun stamp(ticket: Ticket, n: Nat): Nat #total = Nat.Succ(n)

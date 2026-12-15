@@ -1581,7 +1581,21 @@ class ProofAuditTest {
         val direct = export("gate.chosen", inputs)
         val prepared = export("gate.prepared", inputs)
         val plain = export("gate.plain", inputs)
+        val assigned = export("gate.assigned", inputs)
         val pin = ProofAttachment.read(ProofInput(prepared.file, prepared.digest)).publication.hex
+        fun gate(proof: Proof): PublishedLogicModule {
+            val attachment = ProofAttachment.read(ProofInput(proof.file, proof.digest))
+            assertEquals(pin, attachment.publication.hex)
+            return attachment.interfaces.auditLibraries(proof.file).single { it.publication.hex == pin }
+                .contents.modules.getValue("gate")
+        }
+        for (proof in listOf(plain, direct)) {
+            val surface = assertNotNull(gate(proof).surface)
+            assertEquals(proof.target, assertIs<CoreInterfaceEntry.Signature>(surface.core.single()).name.value)
+            assertTrue(surface.effects.isEmpty() && surface.workerIdentities.isEmpty() && surface.nominalClasses.isEmpty())
+        }
+        assertEquals(LName("gate.Desk"), assertNotNull(gate(assigned).surface).nominalClasses.single().name)
+        assertEquals(1, assertNotNull(gate(prepared).surface).workerIdentities.size)
         val file = root.resolve("inspect.lymworker")
         maintain(listOf("export-worker", "gate.inspect", "--output", file.toString(), "--publication", pin) + inputs)
         val worker = listOf("--with-worker", file.toString(), ArtifactIdentity.file(file).hex)
@@ -1592,6 +1606,7 @@ class ProofAuditTest {
         assertContains(other, "packageAxioms=[$axiom]")
         assertContains(other, "axioms=[]")
         assertContains(verify(plain, law, expected = 1), "unrelated proof")
+        assertContains(verify(assigned, complete = true), "axioms=[]")
         assertContains(verify(prepared, law, expected = 1), "unrelated proof")
         for ((target, extra) in listOf(direct to emptyList(), prepared to worker)) {
             val check = listOf("verify-proof", target.target, target.file.toString(), target.digest) + extra

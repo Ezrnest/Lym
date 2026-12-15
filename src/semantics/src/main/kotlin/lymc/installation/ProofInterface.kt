@@ -14,8 +14,12 @@ class ProofInterface internal constructor(val surface: PublishedModuleInterface,
  * imported signatures and worker entries may need additional declarations later. */
 internal fun LymEnvironment.selectProofInterface(
     surface: PublishedModuleInterface, target: LName, evidence: List<EvidenceDeclaration>,
+    layouts: Map<LName, CheckedNominalClass>,
 ): ProofInterface? {
-    if (surface.effects.isNotEmpty() || surface.nominalClasses.isNotEmpty()) return null
+    // A worker can introduce additional requirements only once it is submitted.
+    // Keep its complete module if the proof reaches any of its local entries.
+    val effects = surface.effects.mapTo(hashSetOf()) { it.name }
+    val generated = surface.nominalClasses.flatMapTo(hashSetOf()) { layouts.getValue(it.name).generatedNames }
     val entries = mutableMapOf<LName, CoreInterfaceEntry>()
     val pending = ArrayDeque<LName>()
     pending.add(target)
@@ -39,20 +43,25 @@ internal fun LymEnvironment.selectProofInterface(
     val accessors = surface.accessors.groupBy { it.family }
     val kept = linkedSetOf<LName>()
     while (pending.isNotEmpty()) {
-        val entry = entries[pending.removeFirst()] ?: continue
-        if (!kept.add(entry.providedName())) continue
+        val symbol = pending.removeFirst()
+        if (symbol in generated || symbol in effects || linkedEntryOwner(symbol) in effects ||
+            symbol in surface.pureNominalOwners) return null
+        val entry = entries[symbol] ?: continue
+        if (entry is CoreInterfaceEntry.Regenerate) return null
+        val name = entry.providedName()
+        if (!kept.add(name)) continue
         pending.addAll(interfaceReferences(entry))
         if (entry is CoreInterfaceEntry.Inductives) {
             for (member in entry.block.inductives) {
                 for (field in accessors[member.name].orEmpty()) pending.add(field.accessor)
             }
         }
-        surface.signatures[entry.providedName()]?.let { signature ->
+        surface.signatures[name]?.let { signature ->
             pending.addAll(signature.interfaceReferences())
-            surface.purePostconditions[entry.providedName()]?.let(pending::add)
+            surface.purePostconditions[name]?.let(pending::add)
         }
     }
-    if (kept.size == surface.core.size && surface.ruleGroups.isEmpty()) return null
+    if (kept.size == surface.core.size && surface.ruleGroups.isEmpty() && effects.isEmpty()) return null
     val names = entries.filterValues { it.providedName() in kept }.keys
     val selected = PublishedModuleInterface(
         core = surface.core.filter { it.providedName() in kept },

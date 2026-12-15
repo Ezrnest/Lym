@@ -165,7 +165,7 @@ def imported_family_case(checker, record, *, profile=False):
     """Reaching a public family needs every constructor type, even inside a worker."""
     project = TESTS / "installed-toolchain/proof-materials"
     axiom, law = "lym.logic.extensionality.propExt", "laws.exchange"
-    chosen, prepared, plain = "gate.chosen", "gate.prepared", "gate.plain"
+    chosen, prepared, plain, assigned = "gate.chosen", "gate.prepared", "gate.plain", "gate.assigned"
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
         audit = ProofAudit(checker, record, Path(directory), profile=profile)
         with audit.issue() as issuer:
@@ -173,10 +173,12 @@ def imported_family_case(checker, record, *, profile=False):
             issuer.export(law, inputs, pin)
             shutil.rmtree(issuer.directory / "lemmas")
             gate, owner = issuer.publish("gate", project, ["gate/Check.lym"], dependencies=issuer.libraries)
-            for name in (chosen, prepared, plain):
+            for name in (chosen, prepared, plain, assigned):
                 issuer.export(name, gate, owner)
             worker = issuer.export_worker("gate.inspect", gate, owner)
-        audit.verify("unrelated", plain, package=[axiom])
+        audit.verify("unrelated", plain, package=[axiom],
+                     declarations={(owner, "gate"): (1, [plain]), (pin, "laws"): (7, [])})
+        audit.verify("reference", assigned, package=[axiom])
         audit.reject("unrelatedLaw", plain, [law], "unrelated proof")
         audit.reject("premature", prepared, [law], "unrelated proof")
         for stage, name, workers in [("direct", chosen, []), ("body", prepared, [worker])]:

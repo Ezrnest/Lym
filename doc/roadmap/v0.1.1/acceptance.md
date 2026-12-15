@@ -247,6 +247,19 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 与 `externalWorker`、`privateProofs` 合跑 `--profile --jobs 3` 共 30.54 秒。`laws.exchange` 附件 6,830 字节，工作体 8,176 字节。两种目标缺少该定理时均拒绝完整复核，补齐后分别用时 1.85 和 1.66 秒。报告均沿 `laws.Ticket → laws.Ticket.custom → laws.exchange` 到达实际公理 `propExt`，仅由签发方报告的公理清单为空。
 
+### 混合模块的声明选取
+
+在同一份[客户源码](../../../tests/installed-toolchain/proof-materials/gate/Check.lym)中加入对象类型 `Desk` 和反身等式 `assigned`。四个目标按同一个发布摘要导出。安装版 `--case importedFamily` 与 `layouts`、`separateDeployment` 合跑 `--profile --jobs 3` 共 34.98 秒。
+
+| 目标 | 模块内保留的材料 | 整份附件字节 | 完整复核秒数 |
+| --- | --- | ---: | ---: |
+| `gate.plain` | 目标签名 | 8,416 | 1.85 |
+| `gate.chosen` | 目标签名，引用外部 `Ticket` | 8,414 | 1.66 |
+| `gate.assigned` | 用到对象布局，保留完整模块 | 10,804 | 1.82 |
+| `gate.prepared` | 用到本地计算入口，保留完整模块 | 10,964 | 1.76 |
+
+四份附件都带有完整的 `laws` 逻辑模块。`plain` 对其中七条核心声明的引用清单为空。`chosen` 和 `prepared` 仍须补交 `laws.exchange`，后者另需工作体。此次 `laws.exchange` 自身附件 5,799 字节，定义方毋须再带上未引用的 `Ticket`。
+
 ### 私有归纳类型与普通证明
 
 `--case privateProofs` 将[提供方](../../../tests/installed-toolchain/private-proofs/laws/Seal.lymx)和[客户](../../../tests/installed-toolchain/private-proofs/client/Seal.lymx)分别检查。客户 `used` 对自然数后继应用 `returned`，`higher` 对类型构造器 `List` 应用同一定理。原始接口只提供定理签名。移走源码和接口后，两个目标各自仅待补 `laws.returned`。加入同一份补证，检查器重新建立记录、类型别名、递归类型与互归纳关系，再检查引理和原公开定理。两个目标均通过 `--complete`，没有公理依赖。
