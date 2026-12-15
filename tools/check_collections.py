@@ -374,6 +374,10 @@ def check_collection(name, compiler, launcher, directory, rejections):
     releases = home / "extensions/LymStdlib"
     releases.mkdir(parents=True)
     release = releases / version
+    # Compile the private audit before starting the competing JVM compilers.
+    # It checks the source directly and has its own 30-second limit.
+    provider = provider_path(name, EXAMPLES / name)
+    check_representation(name, compiler, launcher, provider, directory, env)
     # Publishers never see each other's source roots, release descriptors
     # or caches. Wait for all source directories to close before linking.
     with ThreadPoolExecutor(max_workers=3) as workers:
@@ -384,9 +388,6 @@ def check_collection(name, compiler, launcher, directory, rejections):
         }
         descriptor, identity = jobs.pop("original").result()
         replacements = {variant: job.result() for variant, job in jobs.items()}
-        provider = provider_path(name, EXAMPLES / name)
-        representation = workers.submit(check_representation, name, compiler, launcher,
-                                        provider, directory, env)
         cache = workers.submit(check_cache, name, compiler, directory, locations, descriptor, identity)
         mutations = workers.submit(reject_invalid_law, name, compiler, directory, env)
         client = shutil.copytree(EXAMPLES / f"{name}-client", directory / "consumer")
@@ -397,7 +398,6 @@ def check_collection(name, compiler, launcher, directory, rejections):
         expected = json.loads((TESTS / name / "Expected.json").read_text(encoding="utf-8"))
         executed = execute(launcher, program, client, consumer, expected)
         print(f"{name} client compiled in {compiled:.2f}s and ran {len(expected)} cases in {executed:.2f}s", flush=True)
-        representation.result()
         mutations.result()
 
         compatible = locations["compatible"] / replacements["compatible"][0]["jvm"]

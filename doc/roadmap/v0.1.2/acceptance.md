@@ -4,6 +4,75 @@
 
 [工具链清单](../../../lym-toolchain.properties)和配套 LymStdlib 使用 0.1.2。本页记录本地 alpha 候选的实测结果，未创建发行标签或对外发布。工具链随附 Prelude，安装冒烟测试使用 `0.1.0-fixture`，两个容器的[独立验收](../../../examples/verified-collections/README.md)各有隔离的库。与数学库共同使用时，项目只选择一份 LymStdlib 0.1.2。
 
+## 运算符与计算属性合入后的候选
+
+工具链源码为 `22dee8860`，独立的 LymStdlib 为 `d93314b`。以下结果覆盖本地构建及安装版，未生成新的联合发行压缩包。下文[解压后的运行检查](#解压后的运行检查)仍对应早期候选。各组检查有并行运行的时段，耗时用于说明本轮成本。
+
+### 源码检查和 JVM 行为
+
+- [字面量回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/OperatorApplicationTest.kt)核对 `c.size == 0`、`0 < select(c).size` 和前缀、中缀、后缀运算中的程序调用。试探另一侧的类型时，调用与局部绑定留在试探分支。实际生成的程序只按源码次序调用一次。把 `Size` 与类型不匹配的操作数比较仍会失败。
+- [属性回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ComputedPropertyTest.kt)区分 `super.size`、`super.size()` 和显式传接收者的 `Base.size(c)`。函数值属性先读取，再调用。程序回调须持有[本次返回的证据](../../language-reference/09-state-heap-snapshots.md#只读计算属性)。[JVM 客户](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/SuperMethodJvmTest.kt)先从子类读取，再经父类引用写入同一对象，第二次读取走到回调，得到 `(0, 7)`。
+- 使用 Valhalla JDK 28 预览版，运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue -x :assemble`，仅省去发行归档。51 个任务重新执行，用时 314.68 秒。1,766 项测试全部通过，含 286 项 JVM 集成测试和 805 项工具链测试，零失败、零错误、零跳过。
+- 安装版检查器在 10.90 秒内复核 355 份随附源码，4,505 项声明各有一份 Core 证据，构造性 Prelude 的受信公理清单为空。重编译后在 512 MiB 堆上限下用[独立冷查](../../../tools/measure_cold_prelude.py)复核，用时 11.04 秒，峰值驻留量约 704 MiB。两份完整报告逐项一致，源码清单 SHA-256 为 `4e5906df943ddaa0b7b09105ecd50909da1f9625677c1d2f0cd37d954d8b7a70`。
+- [增量字段检查](../../../tests/installed-toolchain/program-contracts/incremental-fields/check.py)用时 48.60 秒。替换提供方实现后，客户复用证明，执行结果由 `[9, 5]` 变成 `[8, 5]`。放宽写权限或改接别名时，缓存恢复与冷查均拒绝。
+- [程序契约的十个发布项目](../../../tests/installed-toolchain/program-contracts/README.md)启用 `--maintenance` 和 `--rejections`，分三批并行运行，各用时 334.41、354.24 和 352.32 秒。13 次证明重放和 13 次 JVM 执行通过，38 个源码反例命中预期诊断。缺少第三方证明包的客户也被拒绝。
+
+### 跨库证明与资源复核
+
+在重编译后的安装版检查器上运行[独立审计](../../../tools/check_proof_audit.py)。下列六组覆盖[三组数学项目](../v0.1.1/acceptance.md#三组数学项目)和[用户定义的搜索策略](../v0.1.1/acceptance.md#用户自定义启发式求解器)。逐组核对客户单独交付及补齐提供方证据后的依赖与信任清单，并在同一会话中重查、新进程中恢复。共记录 39 份附件、107 个进程的资源，整组用时 248.90 秒。
+
+```sh
+checker=src/toolchain/build/install/lymc-checker/bin/lymc
+python3 tools/check_proof_audit.py "$checker" build/reports/installed-toolchain/math.json \
+  --jobs 2 --profile --case polynomial --case subgroup --case multiset \
+  --case finiteSets --case category --case heuristic
+```
+
+会话时间包含首次检查与同进程复查。恢复时间单列。峰值驻留量取各组测得的单个子进程最大值，含堆外内存。
+
+| 项目 | 客户源码字节 | 会话（秒） | 恢复（秒） | 峰值（MiB） |
+| --- | ---: | ---: | ---: | ---: |
+| 多项式 | 4,799 | 2.37 | 2.13 | 495.0 |
+| 子群 | 1,887 | 2.72 | 2.43 | 455.9 |
+| 多重集 | 323 | 2.62 | 2.32 | 472.3 |
+| 有限集 | 5,566 | 2.07 | 1.75 | 469.9 |
+| 范畴与函子 | 5,921 | 2.71 | 2.24 | 451.7 |
+| 搜索策略 | 682 | 2.66 | 2.49 | 313.4 |
+
+另用同一检查器核对 16 组工作体与契约附件和 10 组[依赖替换](../v0.1.1/acceptance.md#依赖变化与增量复验)。26 组全部通过，用时 460.24 秒。为控制多个短进程并行时的编译开销，这组使用 JVM 第一层编译，仅用于核验结果。
+
+```sh
+JAVA_OPTS="-Xmx512m -XX:TieredStopAtLevel=1" python3 tools/check_proof_audit.py "$checker" \
+  build/reports/installed-toolchain/contracts-and-changes.json --jobs 3 \
+  --case worker --case externalWorker --case linkedWorker --case specializedDeployment \
+  --case layouts --case totalCalls --case contract --case members --case groups \
+  --case measured --case mutualMatch --case indexedMatch --case relay --case exceptions \
+  --case peers --case helpers --case changes --case familyReads --case branchReads \
+  --case ringReads --case planReads --case solve --case rewrite --case equations \
+  --case parents --case premises
+```
+
+### 容器独立客户
+
+[列表验收](../../../tools/check_collections.py)整组用时 242.73 秒。主库冷发布 84.46 秒，独立客户编译与链接 29.67 秒，29 组运行用时 0.13 秒。兼容替换时客户的 143 个类文件保持不变。弱化后件会使旧客户重链失败，缓存复查同样拒绝。37 个错误客户及两个库端改动全部命中预期诊断，包括经别名读取列表大小时缺少读权限的[反例](../../../tests/installed-toolchain/collections/array-list/RejectedVisitRead.lym)。尾插 65,537 次时扩容 18 次，搬移 131,071 项，初始化 262,143 个槽。
+
+[红黑树验收](../../../tools/check_collections.py)分次完成了下列检查。前两次与多个编译进程并行时，[双向链接树的内部检查](../../../tests/installed-toolchain/collections/tree-map/Audit.lym)均超过 30 秒。脚本现先检查内部表示，再启动三个独立发布进程。保持原时限和断言，内部检查编译用时 21.06 秒，运行用时 0.14 秒，结果为 `[14400, 2, 4, 1]`。
+
+- 主库、兼容实现和弱契约实现分别用时 28.19、27.56 和 28.25 秒。前两份逻辑接口摘要相同。客户编译与链接用时 7.88 秒，10 组运行用时 0.14 秒。缓存复查拒绝弱契约，换回兼容实现后通过。
+- 前两次运行均拒绝了全部 8 个库端改动。另行复核的 14 个错误客户均被拒绝。[成本探针](../../../tests/installed-toolchain/collections/tree-map/Costs.java)编译、插桩和执行分别用时 0.41、0.17 和 3.36 秒。16,384 个键按升序和固定乱序插入后，主实现单次查询最多分别读 14 和 11 个不同的页，双向链接树最多分别读 26 和 17 个不同的节点。
+
+### 本次配套标准库
+
+LymStdlib 按[全库冷查命令](#配套标准库)发布 280 份源码，其中 27 份容器源码与工具链示例逐字节一致。发布用时 84.43 秒，整组用时 776.41 秒。7 个隔离客户项目、33 次编译运行和 105 个反例均通过。输出目录在全部检查通过后才由同一文件系统内的临时目录改名生成，已有目录不会被覆盖。
+
+本次全库检查使用工具链重编译前保存的增量构建。重编译前后使用同一份源码，`toolchain-0.1.2.jar` 字节有差异。重编译后的检查器和编译器均安装了上述已验收的库，逐文件核对安装结果。逻辑接口 SHA-256 为 `dbe7896fe1cbad29a7e4fd05be39aea43734211e104588f181be944c8dc922ac`，JVM 库 SHA-256 为 `92c1f6dfd2a5fb2bf4961490c6dfc934712c95924a7178367dc0e75209e279de`。
+
+在隔离的用户目录用重编译后的工具重新检查、编译链接并执行 `examples/collections`，分别用时 1.64、3.74 和 0.11 秒。客户只选中上述接口，受信公理清单为空。删除树中绑定后，`index.size == 0 && numbers.size == 2` 成立。原列表和取回的别名都可见扩容后的内容，先前快照保持不变，结果为 `[[6], [6, 24], [6, 24], [2, 0]]`。
+
+### 本轮未完成的复核
+
+全量回归共用的 900 秒预算到期时，调整顺序后的树验收仍在复查库端改动。本轮没有完成 TreeMap 的旧客户 JVM 重链检查，包括字节摘要不匹配、兼容替换时客户类文件不变和拒绝弱契约。也未重跑[独立跨库快排](../../../tests/installed-toolchain/program-contracts/quicksort/check.py)。下文两项的历史结果只适用于当时的构建。新发行包的生成和解压检查留到打包时进行。
+
 ## 早期本地候选
 
 工具链取自 `803a9a24d`，含 v0.1.1 的 `9fcfc102c`。配套 LymStdlib 取自独立仓库的 `f5cdfeb`，含该库 v0.1.1 的 `b46de67`。采用 Valhalla JDK 28 预览版。运行记录区分证明重放、执行、指令计数和阶段耗时。本版不运行参考执行器。

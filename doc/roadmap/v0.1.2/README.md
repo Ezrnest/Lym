@@ -65,7 +65,7 @@
 | [依赖存储](../../../examples/program-contracts/replacement/cells/Store.lym)与[回调](../../../examples/program-contracts/composition/actions/Once.lym) | 在替换前后分别抛出异常，`finally` 选中最后一次装入的容量和数组。回调核对一次调用的实参、正常或异常后态。另以无异常回调验证句柄不逃逸 |
 | [复用程序契约](custom-contracts.md) | 用 `EntryWpAt` 核对泛型程序的入口前提、实际请求和两个出口。用 `composeTerminatingCalls` 在第一次调用的真实后堆上组合下一次调用，第一次抛出时直接交回原异常 |
 | [两个容器的独立验收](../../../examples/verified-collections/README.md) | 补充树主实现的等契约替换，检查原客户类文件不变。列表对照现场遍历和快照遍历。两个库各自检查削弱契约、错误客户及缓存失效 |
-| [同一候选的验收](acceptance.md) | 工具链随附 Prelude。独立的 [LymStdlib 0.1.2](acceptance.md#配套标准库) 将数学、文本、程序协议、列表和红黑树一起发布。客户仅选一个版本，在树中保存可扩容列表并检查别名。安装测试的隔离夹具另有自己的版本号 |
+| [合入后的候选验收](acceptance.md#运算符与计算属性合入后的候选) | 工具链随附 Prelude。独立的 [LymStdlib 0.1.2](acceptance.md#本次配套标准库) 将数学、文本、程序协议、列表和红黑树一起发布。客户仅选一个版本，在树中保存可扩容列表并检查别名。安装测试的隔离夹具另有自己的版本号。[未完成的复核](acceptance.md#本轮未完成的复核)单列 |
 
 ### 首轮联合验收
 
