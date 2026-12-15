@@ -4,7 +4,6 @@ import lym.core.*
 import lym.logic.*
 import lym.math.nat.order.*
 import lym.math.nat.plus
-import lym.math.nat.plusComm
 import lym.math.nat.plusZeroRight
 import lym.math.nat.plusSuccRight
 import lym.collections.array.*
@@ -13,24 +12,6 @@ import lym.collections.listAppendNilRight
 import lym.collections.listAppendAssoc
 import lym.collections.listSize
 import lym.collections.listSizeAppend
-
-// The two loops count the unprocessed entries down and the next index up.
-// These facts justify both actual accesses before either one takes place.
-internal theorem pendingIndex(total: Nat,i: Nat,k: Nat,same: plus(Nat.Succ(k),i) == total):
-    Lt<i,total> by proof {
-    @rewriteBack(same)
-    @have(less, natLe(i,plus(k,i))) {
-        @rewrite(plusComm(k,i))
-        @exact(natLePlusPrefix(i,k))
-    }
-    @exact(leSuccMono(i,plus(k,i),less))
-}
-
-internal theorem advanceIndex(total: Nat,i: Nat,k: Nat,same: plus(Nat.Succ(k),i) == total):
-    plus(k,Nat.Succ(i)) == total by proof {
-    @rewrite(plusSuccRight(k,i))
-    @exact(same)
-}
 
 internal theorem appendRoom(start: Nat,count: Nat,limit: Nat,i: Nat,live: Lt<i,count>,room: natLe(plus(start,count),limit)):
     Lt<plus(start,i),limit> by proof {
@@ -98,10 +79,6 @@ internal theorem extendIntact<A: Type,n: Size>(src: Array<Option<A>,n>,now: Arra
     @exact(prior(j)(live))
 }
 
-internal theorem joinEnd<A: Type,n: Size,m: Size>(src: Array<Option<A>,n>,dst: Array<Option<A>,m>,xs: List<A>,start: Nat,
-    count: Nat,i: Nat,same: plus(Nat.Zero,i) == count,
-    prior: prefixValues(dst,plus(start,i)) == listAppend(xs,prefixValues(src,i))):
-    prefixValues(dst,plus(start,count)) == listAppend(xs,prefixValues(src,count)) by proof {
-    @rewriteBack(same)
-    @exact(prior)
-}
+// Keep the initial length fixed while the copied prefix grows from zero to count.
+internal ghost fun joinedPrefix<A: Type,n: Size>(src: Array<Option<A>,n>,dst: Array<Option<A>,n>,count: Size,k: Nat): Prop #transparent =
+    prefixValues(dst,plus(count.toNat,k)) == listAppend(prefixValues(src,count.toNat),prefixValues(src,k))

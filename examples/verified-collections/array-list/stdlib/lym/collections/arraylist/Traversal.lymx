@@ -5,11 +5,20 @@ import lym.logic.*
 import lym.math.nat.order.*
 import lym.math.nat.plus
 import lym.math.nat.plusComm
+import lym.math.nat.plusSuccRight
+import lym.math.nat.plusZeroRight
 import lym.math.nat.compare.*
 import lym.logic.decidable.*
 import lym.collections.isSome
 import lym.collections.SizeRange
 import lym.program.iteration.sizeRangeEnd
+
+internal theorem nextPosition(i: Size): i + 1 == Size(Nat.Succ(i.toNat)) by proof {
+    @have(one, plus(i.toNat,1) == Nat.Succ(i.toNat)) {
+        @rewrite(plusSuccRight(i.toNat,0)) @rewrite(plusZeroRight(i.toNat)) @exact(refl)
+    }
+    @exact(congrArg({ t: Nat -> Size(t) },plus(i.toNat,1),Nat.Succ(i.toNat),one))
+}
 
 internal theorem positionAtEnd(i: Size,end: Size,bound: natLe(i.toNat,end.toNat),stopped: sizeLess(i,end) == false):
     i.toNat == end.toNat by proof {

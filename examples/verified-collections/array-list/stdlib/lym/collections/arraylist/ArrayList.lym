@@ -304,26 +304,19 @@ private fun duplicate<A: Type,n: Size>(dst: MutableArray<Option<A>,n>,count: Siz
         listAppend(prefixValues(old(dst.snapshot()),count.toNat),prefixValues(old(dst.snapshot()),count.toNat)) } {
     ghost val before = dst.snapshot()
     ghost val xs = prefixValues(before,count.toNat)
-    check { prefixValues(before,plus(count.toNat,Nat.Zero)) == listAppend(xs,prefixValues(before,Nat.Zero)) } by proof {
+    check { joinedPrefix(before,before,count,Nat.Zero) } by proof {
         @exact(joinEmpty(before,before,count.toNat))
     }
     check { intact(before,before,count.toNat) } by proof { @intro(j) @intro(live) @exact(refl) }
-    check { Nat.Zero == count.toNat -> prefixValues(before,plus(count.toNat,count.toNat)) ==
-        listAppend(xs,prefixValues(before,count.toNat)) } by proof {
-        @intro(end)
-        @exact(joinEnd(before,before,xs,count.toNat,count.toNat,Nat.Zero,end,joinEmpty(before,before,count.toNat)))
-    }
     for (i in count.indices) progress (_, p) yield (q, live)
         #invariant { natLe(p.toNat,count.toNat) }
         #invariant { intact(before,dst.snapshot(),count.toNat) }
-        #invariant { prefixValues(dst.snapshot(),plus(count.toNat,p.toNat)) == listAppend(xs,prefixValues(before,p.toNat)) }
-        #invariant { p.toNat == count.toNat -> prefixValues(dst.snapshot(),plus(count.toNat,count.toNat)) ==
-            listAppend(xs,prefixValues(before,count.toNat)) }
+        #invariant { joinedPrefix(before,dst.snapshot(),count,p.toNat) }
         #exits { p.toNat == count.toNat } by proof { @apply(positionAtEnd(p,count)) @assumption() @assumption() } {
         val within = check { Lt<i.toNat,count.toNat> } by proof { @exact(natLeBoolTrue(Nat.Succ(i.toNat),count.toNat,live)) }
         ghost val target = dst.snapshot()
         val kept = check { intact(before,target,count.toNat) } by proof { @assumption() }
-        val built = check { prefixValues(target,plus(count.toNat,i.toNat)) == listAppend(xs,prefixValues(before,i.toNat)) } by proof { @assumption() }
+        val built = check { joinedPrefix(before,target,count,i.toNat) } by proof { @assumption() }
         val left = check { Lt<i.toNat,n.toNat> } by proof {
             @exact(natLeTransitive(q.toNat,count.toNat,n.toNat,within,fits))
         }
@@ -342,15 +335,11 @@ private fun duplicate<A: Type,n: Size>(dst: MutableArray<Option<A>,n>,count: Siz
         check { intact(before,target.updatedIndexed(to,v),count.toNat) } by proof {
             @exact(extendIntact(before,target,count.toNat,i.toNat,right,v,kept))
         }
-        val extended = check { prefixValues(target.updatedIndexed(to,v),plus(count.toNat,q.toNat)) ==
-            listAppend(xs,prefixValues(before,q.toNat)) } by proof {
+        check { joinedPrefix(before,target.updatedIndexed(to,v),count,q.toNat) } by proof {
             @exact(extendJoin(before,target,xs,count.toNat,i.toNat,right,v,seen,built))
         }
-        check { q.toNat == count.toNat -> prefixValues(target.updatedIndexed(to,v),plus(count.toNat,count.toNat)) ==
-            listAppend(xs,prefixValues(before,count.toNat)) } by proof {
-            @intro(end) @exact(joinEnd(before,target.updatedIndexed(to,v),xs,count.toNat,count.toNat,q.toNat,end,extended))
-        }
     }
+    check { joinedPrefix(before,dst.snapshot(),count,count.toNat) } by proof { @assumption() }
 }
 
 public ghost fun updateSig<A: Type>(): Signature.{0} #transparent =
@@ -1949,6 +1938,7 @@ public class ArrayView<A: Type>(val owner: ArrayList<A>, val start: Size, val en
         #ensures throws { this.owner.length == old(this.owner.length) }
         #ensures throws { this.owner.contents == old(this.owner.contents) } {
         val items = this.owner
+        ghost val original = items.at
         val n = this.length()
         if (i < n) {
             val fit = check { sizeLess(i,n) == true } by proof { @assumption() }
@@ -1956,7 +1946,12 @@ public class ArrayView<A: Type>(val owner: ArrayList<A>, val start: Size, val en
                     inWindow(this.start,this.end,this.start+i) } by proof {
                 @exact(checkedWindow(this.start,this.end,i,n,fit))
             }
+            ghost val before = items.at
+            val same = check { original == before } by proof { @assumption() }
             items.set(this.start + i,item)
+            ghost val after = items.at
+            val frame = check { preservesOther<A>(before,after,this.start+i) } by proof { @assumption() }
+            check { preservesOther<A>(original,after,this.start+i) } by proof { @rewrite(same) @exact(frame) }
         } else { throw RuntimeException("index outside window") }
     }
 }
