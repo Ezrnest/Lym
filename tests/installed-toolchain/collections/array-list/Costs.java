@@ -88,7 +88,18 @@ public final class Costs {
         slots(ys);
     }
 
-    private static void visits(int n) {
+    // The meter instruments the published collection only. Work done inside
+    // the test callbacks (including boxed accumulators) is outside the count.
+    private record Instructions(int newObjects, int integerValueOf, int intValue) {}
+    private record Traversals(Instructions forEach, Instructions foldTotal) {}
+
+    private static Instructions measured(String operation, int n) {
+        System.out.printf("array-list n=%d %s reads=%d BigInteger calls=%d NEW=%d Integer.valueOf=%d intValue=%d%n",
+                n, operation, reads, bigIntegerCalls, newObjects, integerValueOfCalls, intValueCalls);
+        return new Instructions(newObjects, integerValueOfCalls, intValueCalls);
+    }
+
+    private static Traversals visits(int n) {
         var xs = $Fns.withCapacity(n);
         for (int i = 0; i < n; i++) $Fns.add(xs, i);
         var state = new VisitState<Object>(0);
@@ -108,7 +119,7 @@ public final class Costs {
         });
         require(seen[0] == n && reads == n && writes == 0 && arrays == 0 && listCells == 0, "read-only visits");
         require(bigIntegerCalls == 0 && backingReads == 1, "unexpected arithmetic or repeated storage lookup in forEach");
-        System.out.printf("array-list n=%d forEach reads=%d BigInteger calls=%d%n", n, reads, bigIntegerCalls);
+        var each = measured("forEach", n);
         reset();
         seen[0] = 0;
         var folded = $Fns.foldTotal(xs, 7, acc -> item -> {
@@ -119,7 +130,7 @@ public final class Costs {
         require((int) folded == n + 7 && seen[0] == n && reads == n && writes == 0, "fold result or cost");
         require(arrays == 0 && bulkCopies == 0 && wrappers == 0 && listCells == 0, "fold copied the source");
         require(bigIntegerCalls == 0 && backingReads == 1, "unexpected arithmetic or repeated storage lookup in foldTotal");
-        System.out.printf("array-list n=%d foldTotal reads=%d BigInteger calls=%d%n", n, reads, bigIntegerCalls);
+        return new Traversals(each, measured("foldTotal", n));
     }
 
     private static void search(int n, int stop) {
@@ -347,7 +358,13 @@ public final class Costs {
     public static void main(String[] args) {
         for (int n : new int[]{0, 1, 2, 3, 17, 257, 4096, 4097, 65537}) append(n);
         for (int n : new int[]{0, 1, 257, 4097}) appendRanges(n);
-        for (int n : new int[]{0, 1, 257, 4097}) visits(n);
+        // Permit fixed setup work, but compare each instruction and method separately.
+        var empty = visits(0);
+        for (int n : new int[]{1, 257, 4097}) {
+            var actual = visits(n);
+            if (!actual.equals(empty)) throw new AssertionError(
+                    "traversal costs depend on length: n=0 " + empty + ", n=" + n + " " + actual);
+        }
         for (int n : new int[]{0, 1, 2, 17, 257}) for (int order = 0; order < 3; order++) sort(n, order);
         for (int n : new int[]{0, 1, 257, 4097}) {
             collect(n);

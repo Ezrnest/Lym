@@ -23,6 +23,7 @@ import static java.lang.constant.ConstantDescs.*;
 public final class Meter {
     public static int arrays, slots, initialized, reads, writes, bulkCopies, wrappers, cells, rotations;
     public static int nodeReads, nodeWrites, listCells, backingReads, frames, bigIntegerCalls;
+    public static int newObjects, integerValueOfCalls, intValueCalls;
     static final IdentityHashMap<Object, Boolean> visited = new IdentityHashMap<>();
     private static final IdentityHashMap<Object, BitSet> filled = new IdentityHashMap<>();
     private static final ClassDesc SELF = ClassDesc.of("audit.Meter");
@@ -35,6 +36,7 @@ public final class Meter {
     public static void reset() {
         arrays = slots = initialized = reads = writes = bulkCopies = wrappers = cells = rotations = 0;
         nodeReads = nodeWrites = listCells = backingReads = frames = bigIntegerCalls = 0;
+        newObjects = integerValueOfCalls = intValueCalls = 0;
         visited.clear();
         filled.clear();
     }
@@ -74,6 +76,9 @@ public final class Meter {
     public static void newNode() { cells++; }
     public static void cons() { listCells++; }
     public static void bigIntegerCall() { bigIntegerCalls++; }
+    public static void newObject() { newObjects++; }
+    public static void integerValueOf() { integerValueOfCalls++; }
+    public static void intValue() { intValueCalls++; }
     public static void push() { frames++; }
     public static void rotate() { rotations++; }
     public static void readNode(Object target) { nodeReads++; visited.put(target, true); }
@@ -84,7 +89,8 @@ public final class Meter {
             " init=" + initialized + " reads=" + reads + " writes=" + writes + " copies=" + bulkCopies +
             " wrappers=" + wrappers + " nodes=" + cells + " rotations=" + rotations +
             " visited=" + visited.size() + " loads=" + nodeReads + " stores=" + nodeWrites + " cons=" + listCells +
-            " frames=" + frames + " BigInteger calls=" + bigIntegerCalls);
+            " frames=" + frames + " backing reads=" + backingReads + " BigInteger calls=" + bigIntegerCalls +
+            " NEW=" + newObjects + " Integer.valueOf=" + integerValueOfCalls + " intValue=" + intValueCalls);
     }
 
     private static void count(CodeBuilder code, String what) {
@@ -110,6 +116,11 @@ public final class Meter {
             String owner = call.owner().asInternalName();
             String name = call.name().stringValue();
             if (owner.equals("java/math/BigInteger")) count(code, "bigIntegerCall");
+            // Count boxing calls even when Integer.valueOf returns a cached object.
+            if (owner.equals("java/lang/Integer") && name.equals("valueOf") && call.type().equalsString("(I)Ljava/lang/Integer;"))
+                count(code, "integerValueOf");
+            // Unboxing may be dispatched through Number or a concrete numeric class.
+            if (name.equals("intValue") && call.type().equalsString("()I")) count(code, "intValue");
             if (owner.equals("java/lang/reflect/Array")) {
                 if (name.equals("get")) count(code, "read");
                 if (name.equals("set")) {
@@ -122,6 +133,7 @@ public final class Meter {
             if (owner.startsWith("lym/collections/") && name.equals("rotate")) count(code, "rotate");
         }
         if (element instanceof NewObjectInstruction allocation) {
+            count(code, "newObject");
             String type = allocation.className().asInternalName();
             if (type.equals(node) || pages.contains(type)) count(code, "newNode");
             if (type.equals("lym/core/Option$some")) count(code, "box");
