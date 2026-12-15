@@ -231,6 +231,8 @@ private val pairConstructor = pairFamily.child("intro")
 private val pairFirst = pairFamily.child("first")
 private val pairSecond = pairFamily.child("second")
 private val coercionFamily = LName("lym.core.Coercion")
+private val ofNatFamily = LName("lym.core.OfNat")
+private val ofNatValue = ofNatFamily.child("value")
 private val pairProjections = listOf(pairFirst, pairSecond)
 private val sigmaFamily = EffectCallbackType.packet
 private val closureHandle = EffectCallbackType.handle
@@ -257,6 +259,7 @@ internal val pullResultFamily = LName("lym.program.iteration.PullResult")
 val implicitCoreReferences: Set<LName> = java.util.Set.of(
     CorePrelude.EQ, CorePrelude.EQ_REFL, CorePrelude.EQ_REC,
     trueConstructor, falseConstructor, CorePrelude.UNIT, unitConstructor, sizeConstructor,
+    ofNatFamily, ofNatValue,
     pairFamily, pairConstructor, pairFirst, pairSecond, listFamily, emptyListConstructor, listConstructor,
     sigmaFamily, sigmaFamily.child("first"), sigmaFamily.child("second"), closureHandle, CorePrelude.NOTHING,
     EffectCallbackType.runtimeError.name, CorePrelude.RESULT,
@@ -1086,11 +1089,12 @@ internal class LogicTerms(
         val evidence = selected.evidence
         inputs?.context(slot, evidence.shape, span)
         if (ghost) return PureValue(SirValue.Ghost(evidence.term), evidence.term)
-        if (evaluation == null) return evidence.materialize()
-        return evidence.materialize({ evaluation.scope().bindings.size - scope.bindings.size }) {
-            evaluation.retain(it, span)
-        }
+        return evidence.valueAt(scope, span, evaluation)
     }
+
+    private fun ContextEvidence.valueAt(scope: LogicScope, span: SourceSpan, evaluation: ProgramCallEvaluation?): PureValue =
+        if (evaluation == null) materialize() else
+            materialize({ evaluation.scope().bindings.size - scope.bindings.size }) { evaluation.retain(it, span) }
 
     private fun findDefaultDecision(proposition: LymTerm, expected: LymTerm, scope: LogicScope, span: SourceSpan): DefaultDecision? {
         val (predicateHead, arguments) = familyApplication(proposition)
@@ -1180,9 +1184,9 @@ internal class LogicTerms(
         }
     }
 
-    private fun appliedLiteralFamily(family: LName, types: List<LymTerm>, scope: LogicScope, span: SourceSpan): LymTerm =
+    private fun appliedLiteralFamily(family: LName, arguments: List<LymTerm>, scope: LogicScope, span: SourceSpan): LymTerm =
         LogicApplication(kernel, universeParams, scope.context, literalFamily(family, span).declaration, null,
-            types.map { type -> LogicArgument(span) { type } }, span).solveSaturated(null).term()
+            arguments.map { argument -> LogicArgument(span) { argument } }, span).solveSaturated(null).term()
 
     private fun <T> listLiteral(
         ast: Expr.ListLiteral,
@@ -1296,8 +1300,7 @@ internal class LogicTerms(
         token: String, operands: List<Expr>, span: SourceSpan, scope: LogicScope, expected: LymTerm?,
     ): LymTerm = operatorCall(token, operands, span, scope, expected, { it }) { name, literalType ->
         val arguments = operands.map { ast ->
-            val literal = integerLiteral(ast)
-            if (literal == null) operand(ast, scope) else LogicArgument(ast.span, ast) { integer(literal, ast.span, scope, literalType).term }
+            if (integerLiteral(ast) == null) operand(ast, scope) else LogicArgument(ast.span, ast) { expr(ast, scope, literalType) }
         }
         namedApplication(name, token, null, emptyList(), arguments, scope, span, null, valueCall = true)
     }
@@ -1309,7 +1312,15 @@ internal class LogicTerms(
         val literals = operands.map(::integerLiteral)
         val arguments = operands.zip(literals).map { (ast, literal) ->
             if (literal == null) programOperand(ast, scope, genericCount)
-            else ProgramOperand(ast.span) { integer(literal, ast.span, scope, literalType) }
+            else ProgramOperand(ast.span) {
+                val current = evaluation?.scope?.invoke() ?: scope
+                val type = literalType?.weaken(current.bindings.size - scope.bindings.size)
+                // A user interpretation can involve calls or projections. Evaluate these at
+                // the operand's position before passing its value to an ordered operation.
+                builtInInteger(literal, ast.span, current, type)
+                    ?: evaluation?.evaluate?.invoke(ast, type)
+                    ?: programValue(ast, current, type, genericCount)
+            }
         }
         val ordered = evaluation?.let {
             val literalTypes = buildMap {
@@ -2818,10 +2829,10 @@ internal class LogicTerms(
                 callEvaluation?.declaredResult) { element, type ->
                 callEvaluation?.evaluateField?.invoke(element, type) ?: programValue(element, scope, type, genericCount)
             }
-            is Expr.IntLiteral -> integer(ast.value, ast.span, scope, expected)
+            is Expr.IntLiteral -> integer(ast.value, ast.span, scope, expected, callEvaluation)
             is Expr.Unary -> ast.shortCircuitConditional()?.let {
                 programConditional(it, scope, CorePrelude.boolType(), genericCount, tailPosition, negation = true)
-            } ?: integerLiteral(ast)?.let { integer(it, ast.span, scope, expected) }
+            } ?: integerLiteral(ast)?.let { builtInInteger(it, ast.span, scope, expected) }
                 ?: programOperator(ast.op, listOf(ast.expr), ast.span, scope, expected, genericCount, callEvaluation)
             is Expr.Binary -> ast.shortCircuitConditional()?.let conditionalValue@{ conditional ->
                 val bool = CorePrelude.boolType()
@@ -4376,7 +4387,32 @@ internal class LogicTerms(
         })
     }
 
-    private fun integer(value: BigInteger, span: SourceSpan, scope: LogicScope, expected: LymTerm?): PureValue {
+    private fun integer(
+        value: BigInteger, span: SourceSpan, scope: LogicScope, expected: LymTerm?, evaluation: ProgramCallEvaluation? = null,
+    ): PureValue {
+        builtInInteger(value, span, scope, expected)?.let { return it }
+        val target = appliedLiteralFamily(ofNatFamily, listOf(checkNotNull(expected), CorePrelude.natLiteral(value)), scope, span)
+        val resolution = contextLookup(span).resolve(scope, target)
+        resolution.ambiguity(target, span)?.let { throw it }
+        val selected = resolution.requireCandidate(span) {
+            "${target.renderDiagnostic()} (integer literals require a built-in integer type or an OfNat instance)"
+        }
+        // The literal introduces this Prelude accessor even if the source imports only
+        // the provider of an instance, just as a destructuring introduces Pair.first.
+        val accessor = checkedAccessor(ofNatValue)
+            ?: throw LogicDiagnostic(span, "integer literal requires the checked OfNat.value field")
+        val (family, arguments) = familyApplication(target)
+        val projection = ResolvedProjection(accessor, checkNotNull(family).levels, arguments)
+        observeProjection("value", span, projection)
+        checkRuntimeField(projection.field, span)
+        val instance = selected.evidence.valueAt(scope, span, evaluation)
+        val current = evaluation?.scope?.invoke() ?: scope
+        return projection.weaken(current.bindings.size - scope.bindings.size).programValue(instance)
+    }
+
+    // Fold the sign only for built-ins (including the minimum signed word). Other
+    // types elaborate the prefix operator on the unsigned literal, including -0.
+    private fun builtInInteger(value: BigInteger, span: SourceSpan, scope: LogicScope, expected: LymTerm?): PureValue? {
         if (expected == null) throw LogicUnsolved(span, "integer literal needs a supported expected type")
         val type = kernel.whnf(scope.context, expected)
         if (type == CorePrelude.intType()) return exactIntegerLiteral(value, span, scope)
@@ -4390,7 +4426,8 @@ internal class LogicTerms(
             return programNamedApplication(fixedWidthWrappingFunctions.getValue(kind), "integer literal", null,
                 listOf(ProgramOperand(span) { exact }), span, scope, type, explicitCall = true)
         }
-        if (value.signum() < 0 || type != LymTerm.Const(CorePrelude.NAT) && type != LymTerm.Const(sizeFamily)) {
+        if (type != LymTerm.Const(CorePrelude.NAT) && type != LymTerm.Const(sizeFamily)) return null
+        if (value.signum() < 0) {
             throw LogicDiagnostic(span, "integer literals require Int, a fixed-width integer, or a non-negative Nat or Size")
         }
         val natural = SirValue.Natural(value)
@@ -4464,6 +4501,7 @@ internal class LogicTerms(
             if (nestedEquality(value) || integerLiteral(value) != null) null else inferredType(value, scope)
         val hint = operandType(ast.left) ?: operandType(ast.right)
             ?: prop().takeIf { nestedEquality(ast.left) || nestedEquality(ast.right) }
+            ?: CorePrelude.intType().takeIf { integerLiteral(ast.left) != null && integerLiteral(ast.right) != null }
         val left = expr(ast.left, scope, hint)
         val right = expr(ast.right, scope, kernel.infer(scope.context, left))
         return equality(left, right, scope)
@@ -4503,7 +4541,7 @@ internal class LogicTerms(
         is Expr.Sort -> typeTerm(ast.sort, scope)
         is Expr.TypeOperand -> typeTerm(ast.type, scope, expected)
         is Expr.Unary -> ast.shortCircuitConditional()?.let { elimination.conditional(it, scope, CorePrelude.boolType()) }
-            ?: integerLiteral(ast)?.let { integer(it, ast.span, scope, expected).term }
+            ?: integerLiteral(ast)?.let { builtInInteger(it, ast.span, scope, expected)?.term }
             ?: logicalOperator(ast.op, listOf(ast.expr), ast.span, scope, expected)
         is Expr.Binary if ast.op == "->" -> {
             val domain = proposition(ast.left, scope)

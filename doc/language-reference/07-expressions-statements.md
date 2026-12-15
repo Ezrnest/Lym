@@ -94,11 +94,24 @@ false
 unit
 ```
 
-日常十进制数字按期望 `Nat` 或 `Int` 类型解释；无约束时默认为 `Int`，`Nat` 不接受负数。列表字面量展开为普通源码构造器，元素类型可来自标注、参数或返回类型。
+十进制整数字面量先从标注、实参位置、预期结果或相等式的另一侧取得目标类型。已绑定的类型参数也可以是目标。没有其他约束的局部数字默认取 `Int`，`1 == 0` 也按 `Int` 解释。可用的数字实例不会反过来决定目标类型。
+
+目标为 `Int`、`Nat`、`Size` 或定宽整数时，使用该类型的内建表示和范围检查。`Nat` 与 `Size` 只接受非负值。其他目标类型 `A` 上的非负字面量 `n` 通过[词法查找](13-formal-declarations.md#1385-字典实参的解析)取得 [`OfNat<A, n>`](../../prelude/lym/core/OfNat.lymx) 的 `value` 字段。同层同级存在多种定义不等的解释时，须显式选择，例如用 `withContext(first)` 开启内层作用域。一般的 `n: Nat` 变量仍保留原类型。
+
+```lym
+import lym.core.OfNat
+universe u
+
+public fun unitValue<A: Type u>(context one: OfNat<A, 1>): A #transparent = 1
+public theorem unitLaw<A: Type u>(context one: OfNat<A, 1>):
+    unitValue(one) == one.value by proof { @exact(refl) }
+```
+
+目标为泛型 `A` 时，`-2` 先取 `OfNat<A, 2>` 的值，再应用可见的前缀运算符 `-`。这条规则也适用于 `-0`。内建整数把负号与数字一起检查，因此 `-2147483648` 可以直接写在 `Int32` 位置。[程序与定理回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)
 
 定宽整数的类型标注、参数或运算的另一侧可以约束字面量类型。导入 `lym.core.*` 后，`fun step(x: Int32): Int32 = x + 1` 中的 `1` 使用 32 位表示。超出目标范围的字面量在检查时报告，已定型的值使用显式转换。普通定宽运算同宽回绕，显式受检接口处理溢出。 [核心定宽整数](../stdlib/numbers.md#核心定宽整数)
 
-没有外部预期类型时，先用同组元素中已知的普通类型约束数字与空列表，再应用数字默认类型。例如 `n: Nat` 使 `[1, n]` 与 `[n, 1]` 都具有 `List<Nat>`；只有数字的 `[1, 2]` 默认为 `List<Int>`。结构相同的嵌套列表和二元字面量逐层收集约束，所以 `[[[]], [[1, n]]]` 可推断为 `List<List<List<Nat>>>`，`[(1, n), (n, 1)]` 可推断为 `List<Pair<Nat, Nat>>`。每个元素仍按所得类型检查，不在已定型的 `Int` 和 `Nat` 值之间隐式转换。
+列表字面量展开为普通源码构造器。没有外部预期类型时，先用同组元素中已知的普通类型约束数字与空列表，再应用数字默认类型。例如 `n: Nat` 使 `[1, n]` 与 `[n, 1]` 都具有 `List<Nat>`。只有数字的 `[1, 2]` 默认为 `List<Int>`。结构相同的嵌套列表和二元字面量逐层收集约束，所以 `[[[]], [[1, n]]]` 可推断为 `List<List<List<Nat>>>`，`[(1, n), (n, 1)]` 可推断为 `List<Pair<Nat, Nat>>`。每个元素仍按所得类型检查，不在已定型的 `Int` 和 `Nat` 值之间隐式转换。
 
 局部初始化器的推断适用于纯函数和效果函数，也用于解构的右侧。调用的其他实参可以为字面量提供类型约束。类型推断不执行这些实参，实际求值仍按源码顺序进行。
 

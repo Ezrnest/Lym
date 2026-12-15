@@ -1,0 +1,8 @@
+package lym.core
+
+universe u
+
+// Each natural literal requests its own interpretation at the expected type.
+public interface OfNat<A: Type u, n: Nat> {
+    val value: A
+}

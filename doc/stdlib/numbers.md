@@ -6,6 +6,8 @@
 
 数字字面量在预期 `Nat` 的位置降低为非负的紧凑核心值，在预期 `Int` 或缺省整数位置使用带符号整数字面量。`Nat` 值与同值的 `Zero`、`Succ` 构造器项定义相等。需要分支时，消去器只观察当前一层，正数分支得到紧凑的前驱。项目运行的 `Nat` 实参和候选结果使用同一表示，显式认证由 kernel 检查最终等式。
 
+泛型位置可以按具体数字要求 [`OfNat<A, n>`](../../prelude/lym/core/OfNat.lymx)。例如函数只用到 `0` 时，`context zero: OfNat<A, 0>` 就足够。解释由函数体定型时的[词法上下文](../language-reference/07-expressions-statements.md#71-字面量)决定，调用者传入的相应实例提供实际值。
+
 `Nat` 的 `+`、`-`、`*`、`/`、`%` 从 `lym.math.nat` 导入，顺序比较从 `lym.math.nat.order` 导入，数值等号从 `lym.math.nat.compare` 导入。`Int` 的对应运算符从 `lym.math.int` 导入。`-` 的前缀形式适用于 `Int`，`Nat` 的二元减法截断到零。 [表达式规则](../language-reference/07-expressions-statements.md#日常比较与布尔值)
 
 `lym.math.nat.division` 提供截断减法与正除数的 `natDivRem`。商余结果携带 `n = d*q + r` 及 `r < d` 的证明。源码定理连接余数为零与整除，并给出模同余的乘法相容性及规范余数唯一性。 商余（LymStdlib 的 `lym/math/nat/division/DivRem.lymx`） · 模同余（LymStdlib 的 `lym/math/nat/division/Modular.lymx`）
