@@ -55,6 +55,51 @@ public ghost fun afterGuards(active: Bool,outer: Nat,inner: Nat,after: Nat): Nat
 public ghost fun totalGuards(active: Bool,outer: Nat,inner: Nat,start: Nat): Nat #transparent =
     afterGuards(active,outer,inner,innerGuards(active,inner,start))
 
+// Match the remaining count before changing the heap. Each cleanup
+// receives exactly one pending exit and proves its own completed state.
+private fun activePasses(cell: Book, tests: Book, n: Nat): Unit #terminating #nothrow
+    #requires static { apart : sameRef(cell,tests) == false }
+    #reads {cell.closed,tests.closed} #modifies {cell.closed,tests.closed}
+    #ensures {cell.closed == advanceCount(n,Nat.Succ(old(cell.closed)))}
+    #ensures {tests.closed == advanceCount(n,Nat.Succ(old(tests.closed)))} {
+    var inner = n
+    ghost val firstCount = cell.closed
+    ghost val firstGuard = tests.closed
+    ghost val goal = advanceCount(n,Nat.Succ(firstCount))
+    ghost val guards = advanceCount(n,Nat.Succ(firstGuard))
+    while (true) #decreases {inner}
+        #invariant { (sameRef(cell,tests) == false) ∧ (advanceCount(inner,Nat.Succ(cell.closed)) == goal) }
+        #invariant { advanceCount(inner,Nat.Succ(tests.closed)) == guards } {
+        when (inner) {
+            case Nat.Zero => {
+                check { (Nat.Succ(cell.closed) == goal) ∧ (Nat.Succ(tests.closed) == guards) }
+                guardPass(tests,true)
+                try { break } finally { cell.closed = Nat.Succ(cell.closed) }
+            }
+            case Nat.Succ(rest) => {
+                check { Lt<rest,inner> } by proof { @exact(ltSucc(rest)) }
+                check { advanceCount(rest,Nat.Succ(Nat.Succ(cell.closed))) == goal }
+                check { advanceCount(rest,Nat.Succ(Nat.Succ(tests.closed))) == guards }
+                guardPass(tests,true)
+                try { continue } finally { inner = rest; cell.closed = Nat.Succ(cell.closed) }
+            }
+        }
+    }
+}
+
+// The flag is immutable. A disabled loop still tests the guard once,
+// and every enabled pass tests it once, including the final break.
+private fun runInner(cell: Book, tests: Book, enabled: Bool, n: Nat): Unit #terminating #nothrow
+    #requires static { apart : sameRef(cell,tests) == false }
+    #reads {cell.closed,tests.closed} #modifies {cell.closed,tests.closed}
+    #ensures {cell.closed == afterInnerCleanups(enabled,n,old(cell.closed))}
+    #ensures {tests.closed == innerGuards(enabled,n,old(tests.closed))} {
+    when (enabled) {
+        case true => { activePasses(cell,tests,n) }
+        case false => { guardPass(tests,false); return }
+    }
+}
+
 public fun nested(cell: Book, tests: Book, enabled: Bool, outerCount: Nat, innerCount: Nat): Nat #terminating #nothrow
     #requires static { apart : sameRef(cell,tests) == false }
     #ensures {cell.closed == cleanedCount(enabled,outerCount,innerCount,old(cell.closed))}
@@ -64,35 +109,28 @@ public fun nested(cell: Book, tests: Book, enabled: Bool, outerCount: Nat, inner
     ghost val startingTests = tests.closed
     ghost val allTests = totalGuards(enabled,outerCount,innerCount,startingTests)
     ghost val target = cleanedCount(enabled,outerCount,innerCount,current)
-    while (true) #decreases {outer} #invariant {cell.closed == current}
+    while (true) #decreases {outer} #invariant { (sameRef(cell,tests) == false) ∧ (cell.closed == current) }
         #invariant { cleanedCount(enabled,outer,innerCount,cell.closed) == target }
         #invariant { totalGuards(enabled,outer,innerCount,tests.closed) == allTests } {
-        var inner = innerCount
-        var inside = cell.closed
-        while (guardPass(tests,enabled)) #decreases {inner} #invariant {cell.closed == inside}
-            #invariant { afterOuterCleanup(enabled,outer,innerCount,afterInnerCleanups(enabled,inner,cell.closed)) == target }
-            #invariant { afterGuards(enabled,outer,innerCount,innerGuards(enabled,inner,tests.closed)) == allTests } {
-            try {
-                when (inner) {
-                    case Nat.Zero => { break }
-                    case Nat.Succ(rest) => {
-                        check { Lt<rest,inner> } by proof { @exact(ltSucc(rest)) }
-                        inner = rest
-                        continue
-                    }
-                }
-            } finally { inside = Nat.Succ(inside); cell.closed = inside }
-        }
-        try {
-            when (outer) {
-                case Nat.Zero => { break }
-                case Nat.Succ(rest) => {
-                    check { Lt<rest,outer> } by proof { @exact(ltSucc(rest)) }
-                    outer = rest
-                    continue
-                }
+        when (outer) {
+            case Nat.Zero => {
+                check { Nat.Succ(afterInnerCleanups(enabled,innerCount,cell.closed)) == target }
+                check { innerGuards(enabled,innerCount,tests.closed) == allTests }
+                runInner(cell,tests,enabled,innerCount)
+                check { tests.closed == allTests }
+                check { Nat.Succ(cell.closed) == target }
+                try { break } finally { current = Nat.Succ(cell.closed); cell.closed = current }
             }
-        } finally { current = Nat.Succ(cell.closed); cell.closed = current }
+            case Nat.Succ(rest) => {
+                check { Lt<rest,outer> } by proof { @exact(ltSucc(rest)) }
+                check { cleanedCount(enabled,rest,innerCount,Nat.Succ(afterInnerCleanups(enabled,innerCount,cell.closed))) == target }
+                check { totalGuards(enabled,rest,innerCount,innerGuards(enabled,innerCount,tests.closed)) == allTests }
+                runInner(cell,tests,enabled,innerCount)
+                check { totalGuards(enabled,rest,innerCount,tests.closed) == allTests }
+                check { cleanedCount(enabled,rest,innerCount,Nat.Succ(cell.closed)) == target }
+                try { continue } finally { outer = rest; current = Nat.Succ(cell.closed); cell.closed = current }
+            }
+        }
     }
     return cell.closed
 }
