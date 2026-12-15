@@ -27,7 +27,10 @@ public final class Meter {
     private static final IdentityHashMap<Object, BitSet> filled = new IdentityHashMap<>();
     private static final ClassDesc SELF = ClassDesc.of("audit.Meter");
     private static String node, frame;
-    private static final String PAGE = "lym/collections/treemap/Page$pRanked$";
+    // The private file suffix is an implementation detail. Count only cases
+    // of the actual Page interface in this publication.
+    private static final String PAGE_PREFIX = "lym/collections/treemap/Page$";
+    private static final java.util.Set<String> pages = new java.util.HashSet<>();
 
     public static void reset() {
         arrays = slots = initialized = reads = writes = bulkCopies = wrappers = cells = rotations = 0;
@@ -118,7 +121,7 @@ public final class Meter {
         }
         if (element instanceof NewObjectInstruction allocation) {
             String type = allocation.className().asInternalName();
-            if (type.equals(node) || type.startsWith(PAGE)) count(code, "newNode");
+            if (type.equals(node) || pages.contains(type)) count(code, "newNode");
             if (type.equals("lym/core/Option$some")) count(code, "box");
             if (type.equals(frame)) count(code, "push");
             if (type.equals("lym/core/List$cons")) count(code, "cons");
@@ -127,7 +130,7 @@ public final class Meter {
                 access.owner().asInternalName().equals("lym/collections/arraylist/ArrayList") &&
                 access.name().equalsString("f0")) count(code, "backingRead");
         if (element instanceof FieldInstruction access &&
-                (access.owner().asInternalName().equals(node) || access.owner().asInternalName().startsWith(PAGE))) {
+                (access.owner().asInternalName().equals(node) || pages.contains(access.owner().asInternalName()))) {
             if (access.opcode() == Opcode.GETFIELD) {
                 code.dup().invokestatic(SELF, "readNode", MethodTypeDesc.of(CD_void, CD_Object));
             }
@@ -143,9 +146,16 @@ public final class Meter {
             var classes = jar.stream().filter(e -> e.getName().startsWith("lym/collections/") &&
                 e.getName().endsWith(".class")).toList();
             require(!classes.isEmpty(), "missing implementation");
+            String page = null;
+            String pendingPage = null;
             for (var entry : classes) {
                 var model = codec.parse(jar.getInputStream(entry).readAllBytes());
-                if (model.thisClass().asInternalName().startsWith(PAGE)) {
+                for (var parent : model.interfaces()) {
+                    String name = parent.asInternalName();
+                    if (!name.startsWith(PAGE_PREFIX)) continue;
+                    require(page == null || page.equals(name), "ambiguous page interface");
+                    page = name;
+                    pages.add(model.thisClass().asInternalName());
                     require(model.fields().stream().allMatch(f -> f.flags().has(java.lang.reflect.AccessFlag.FINAL)),
                             "mutable page field");
                 }
@@ -154,16 +164,20 @@ public final class Meter {
                 // The walker's pending case stores one entry, the right
                 // subtree, and another trail. Its generated number is private.
                 if (fields.size() == 3 && fields.get(0).equals("Ljava/lang/Object;") &&
-                        fields.get(1).equals("Llym/collections/treemap/Page$pRanked;") &&
+                        fields.get(1).startsWith("L" + PAGE_PREFIX) &&
                         model.interfaces().stream().anyMatch(i -> fields.get(2).equals("L" + i.asInternalName() + ";"))) {
                     require(frame == null, "ambiguous traversal frame");
                     frame = model.thisClass().asInternalName();
+                    pendingPage = fields.get(1);
                 }
                 if (fields.equals(java.util.List.of("Ljava/lang/Object;", "Ljava/lang/Object;", "Z",
                         "Llym/core/Option;", "Llym/core/Option;", "Llym/core/Option;"))) {
                     require(node == null, "ambiguous node layout");
                     node = model.thisClass().asInternalName();
                 }
+            }
+            if (node != null || page != null || frame != null) {
+                require(page != null && ("L" + page + ";").equals(pendingPage), "missing page or traversal frame");
             }
             for (var entry : classes) {
                 var model = codec.parse(jar.getInputStream(entry).readAllBytes());
