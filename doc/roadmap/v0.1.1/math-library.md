@@ -36,10 +36,10 @@ universe u
 public fun affine<A: Type u>(context s: Semiring<A>, x: A): A #transparent = 2 * x + 1
 ```
 
-- 由运算字典确定两个数字的目标类型 `A`。`semiringOfNat(2, s)` 接收普通自然数实参，直接调用 `fromNat(s, 2)` 构造结果。半环解释通过折半和倍加共享中间值。一般的 `n: Nat` 仍须显式映射，也可在局部启用 [`Coercion<Nat, A>`](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)。
+- 由运算字典确定两个数字的目标类型 `A`。派生的 `s.ofNat(2)` 使用 `s.fromNat(2)` 构造结果。两遍尾递归先折半收集各位，再共享中间值做倍加。一般的 `n: Nat` 可用 `s.fromNat(n)` 显式映射，也可在局部启用 [`Coercion<Nat, A>`](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)。
 - `Zero<A>`、`One<A>` 分别是 `OfNat<A, 0>` 和 `OfNat<A, 1>` 的别名。只需取零或一的函数可使用这些约束。半环保留原来的两个普通字段，从它派生的零和一分别与 `s.zero`、`s.one` 定义相等。
 - `1 == 0` 缺少载体信息，仍按 `Int` 解释。域的非平凡性使用 `Not<one == zero>`。同一载体可以有多种不同结构，客户用内层 `withContext` 选择其中一个，不能用输出类型消除同层歧义。
-- 泛型系数的计算和 `@ring` 构造证明共用 `binaryNumeral`。策略检查构造出来的原项与目标中的数字定义相等。正规形仍按单位项展开系数。[运行与证明范围](acceptance.md#泛型数字与跨库派生)
+- `@ring` 核对数字与所选半环的解释是否定义相等，每个单项式只存一个自然数系数。加法合并同类项，乘法直接相乘系数。[大数计算和证明](literal-instances.md#计算和证明)
 
 ### 迁移前的基线和独立用例
 

@@ -364,7 +364,7 @@ public theorem use(context s: Source): read() == s.n by proof { @exact(refl) }
 
 自动构造函数的泛型参数由已选来源的完整类型和结果记录的输入位置共同确定。例如，`Reader<C, out A>` 只按 `C` 查找。若有 `Source<C, A>` 到 `Reader<C, A>` 的自动构造函数，编译器可以从已选来源得到 `A`。同一层若有 `Source<Nat, Bool>` 与 `Source<Nat, Nat>`，即使调用处要求返回 `Nat`，仍须显式选择来源。只出现在结果的 `out` 位置的参数不能据此推断。[联合推断与跨包校验](../../src/toolchain/src/test/kotlin/lymc/toolchain/InstanceInputTest.kt)
 
-自动构造函数还可以在来源前接收一个普通参数 `n: Nat`。它必须直接出现在结果记录的非 `out` 参数位置。自动调用只从目标提取自然数字面量，既不反解表达式，也不把任意索引当作运行时数据。例如 `numeral<A: Type u>(n: Nat, context s: Arithmetic<A>): OfNat<A, n>` 在目标为 `OfNat<A, 2>` 时生成 `numeral(2, s)`。需要跨库执行时，使用这个普通参数传递数值。[跨库示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedNumeralTest.kt)
+自动构造函数还可以在来源前接收一个普通参数 `n: Nat`。它必须直接出现在结果记录的非 `out` 参数位置。自动调用只从目标提取自然数字面量，既不反解表达式，也不把任意索引当作运行时数据。例如在接口内写 `instance fun ofNat(n: Nat): OfNat<A, n> = OfNat.mk(value = fromNat(n))`，其中 `fromNat` 是同一接口的方法。目标 `OfNat<A, 2>` 和已选接收者 `s` 对应 `s.ofNat(2)`。跨库执行时用普通形参传递 `2`。这些方法名由库作者选择。[跨库示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedNumeralTest.kt)
 
 `withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，其输入位置须包含所有泛型参数。匹配时先从所需记录的输入推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
 

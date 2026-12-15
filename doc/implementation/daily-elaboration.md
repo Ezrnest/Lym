@@ -6,7 +6,7 @@
 
 十进制字面量在已知 `Nat` 位置生成紧凑的自然数，与同值的 `Zero` / `Succ` 构造项定义相等。在 `Int` 位置和缺省整数位置使用精确的带符号值。等式先确定操作数类型，再按该类型解释两侧的数字。
 
-[`LogicTerms`](../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) 对其他已知目标 `A` 和非负数字 `n` 构造 `lym.core.OfNat<A, n>`。普通词法查找选定实例后，程序和命题都读取其受检的 `value` 投影。效果区域按操作数顺序保留实例构造调用和投影所需的中间值。非内建类型上的负号交给前缀运算符处理。[跨库和效果程序回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)
+[`LogicTerms`](../../src/frontend/src/main/kotlin/lymc/elab/LogicTerms.kt) 对其他已知目标 `A` 和非负数字 `n` 构造 `lym.core.OfNat<A, n>`。[十进制读取器](../../src/frontend/src/main/kotlin/lymc/frontend/DecimalInteger.kt)为值和类型位置产生精确整数，长记号按位数分治合并。索引保留原拼写和已读出的值。普通词法查找选定实例后，程序和命题都读取其受检的 `value` 投影。效果区域按操作数顺序保留实例构造调用和投影所需的中间值。非内建类型上的负号交给前缀运算符处理。[跨库和效果程序回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/NaturalLiteralTest.kt)
 
 [二元运算的字面量输入](../../src/frontend/src/main/kotlin/lymc/elab/LiteralOperatorInputs.kt)先对齐操作数和字典输入的参数位置。给定另一侧的类型，只向可见值和父角色询问缺少的输入。这个步骤跳过输出，不枚举构造函数。没有异构输入信息时沿用同型操作数提示，再由完整调用校验。效果表达式可以试探实参类型，试探结束后丢弃临时绑定。
 

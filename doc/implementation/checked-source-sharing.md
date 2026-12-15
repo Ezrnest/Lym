@@ -20,6 +20,16 @@ compiler 另外向 `CheckedCoreProgram` 传递 bind hint 到 use hint 的对应�
 
 `CheckedSourceSharingTest` 通过原生调用接口替换测试程序的 producer，在代表性入口核对其调用参数的顺序和次数。各入口另经 checked 求值并复核结果证书和空 trust summary，覆盖重复引用、未使用绑定、Pair、闭包、回调、泛型实例化、分支、值块、赋值、遍历快照及结构或固定索引递归中的多层别名。
 
+## 内核替换中的共享
+
+[作用域变换](../../src/kernel/src/main/kotlin/lymc/core/CoreOps.kt)在一次遍历中按输入对象和绑定深度复用已重建的子项。即使函数体很短，一次代入也可能把同一个延迟计算复制到两个位置。例如按位倍加的 `add(half, half)` 需要在多次代入和层级实例化后仍保留两处 `half` 之间的共享。不同绑定深度分别变换，结果不跨调用复用。共享只影响重复工作。归约、类型检查和资源计量继续使用原有规则。
+
+[替换测试](../../src/kernel/src/test/kotlin/lymc/core/CoreTelescopeSubstitutionTest.kt)区分同层和跨层引用。[弱头归约测试](../../src/kernel/src/test/kotlin/lymc/core/LymKernelWhnfSharingTest.kt)用非数值的共享调用链检查计算量和错误结论的拒绝。
+
+## 比较记录中的计算结果
+
+例如检查多项式证明时，只需要比较两个记录的正规形字段。逐一比较两个记录的实参还会展开原式中的半环计算。内核保留已有的结构和闭包判等。若仍然无法判定，且两个饱和字段访问都能从单构造子的具体记录直接选择字段，就让原来的弱头归约先计算两次投影。这个选择只决定比较顺序。投影结果仍须定义相等，开放接收者仍可使用通常的应用比较。[投影识别](../../src/kernel/src/main/kotlin/lymc/core/ClosureConversion.kt) · [定义相等](../../src/kernel/src/main/kotlin/lymc/core/LymKernel.kt)
+
 ## v0.1.0 纯全程序的局部绑定
 
 在新的受检纯全程序路径中，外层 Core let 和 SIR let 共同记录严格求值边界。数据局部引用保留 SIR 的词法槽位，并在 Core 中表达为 `let _ : A = #slot in rhs`。引用携带实际生产者的 binder，类型检查按现有 ζ 规则归约至该生产者的初始化项。安装器从相应的 Core 外层 let 取得类型和初始化项，按当前词法深度重建并逐项核对这一引用。即使有两个相同的初始化项，引用也须使用正确的词法槽位。
