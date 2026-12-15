@@ -60,7 +60,15 @@ public fun applyMatrix<A: Type u, r: Nat, c: Nat>(context s: Semiring<A>, m: Mat
     withContext(instance matrixVecMul) { m * x }
 ```
 
-`Map<K, V>` 用可判定相等比较键。将布尔比较转换成这种判定时，调用者提供比较结果与键相等双向等价的定理。已证明插入后查找该键返回新值，其他键的查找结果保持不变。`Set<K>` 以 `Map<K, Unit>` 实现，插入次序可以不同。[外延有限集](#有限集与判定)的商构造仍由单独的验收项目覆盖。
+`Map<K, V>` 用可判定相等比较键。将布尔比较转换成这种判定时，调用者提供比较结果与键相等双向等价的定理。已证明插入后查找该键返回新值，其他键的查找结果保持不变。`Set<K>` 以 `Map<K, Unit>` 实现，插入次序可以不同。[外延有限集](#有限集与判定)另用商构造，具有不同的相等关系。
+
+### 线性代数与范畴
+
+`Fin<n>` 给出合法坐标。向量和矩阵都有按坐标的外延定理。已证明转置交换两个坐标、两次转置还原原矩阵。矩阵乘法 `matMul(s, c, m, n)` 对任意半环成立，`c` 是右矩阵的列数。内维为零时无法从空的右矩阵读出这个值，显式参数使构造结果仍有正确的宽度。乘积作用在列向量上等于依次作用。把单位矩阵的各行作为输入向量，可以反过来从作用相等推出矩阵相等，进而证明矩阵乘法的单位律与结合律。方阵继承系数的半环或环结构，`2` 表示两倍单位矩阵。二元域已有一对二阶方阵不交换的具体证明。
+
+`Semimodule<R, V, s>` 以实际半环为索引。标量在左，标量和向量允许不同的层级。在环和域上分别得到模与向量空间。线性映射保持加法和数乘，保持零与负元可以导出。向量和矩阵有逐项的半模结构。矩阵乘向量保持左数乘的证明要求标量可交换。子模上的运算复用环境空间的运算，成员证据在运行时擦除。线性映射的核是子模，映射限制到核上恒为零。
+
+`Category` 分别给出对象和态射层级。矩阵范畴以自然数为对象，`x` 到 `y` 的态射为 `Matrix<A, y, x>`。在交换半环上，转置将矩阵乘积的因子次序反转，给出到对偶范畴的函子。函子、自然变换及其复合不要求额外公理。构造函子范畴时显式提供从逐点相等到分量函数相等的证据。[独立客户和信任摘要](acceptance.md#线性代数范畴与有限集)
 
 ### 迁移前的基线和独立用例
 
@@ -137,6 +145,10 @@ public fun applyMatrix<A: Type u, r: Nat, c: Nat>(context s: Semiring<A>, m: Mat
 [独立审计](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)移走两端源码和三个库后，`client.cancelInside` 需要 `subgroup.memberExt`。`client.imageAdd` 先报告缺 `hom.mapSubAdd`，补入后才出现 `subgroup.memberExt`。只提交第二份附件会被拒为无关证明。两份一起提交时，任一顺序均通过完整复核，无额外公理。[安装版复核](acceptance.md#代数层级子群与多项式策略)另在独立进程中核对两条链。
 
 ## 有限集与判定
+
+LymStdlib `5575b2a` 在 `lym.collections.multiset` 中将列表按相邻交换取商。定义 `ofList`、`card` 和 `has` 时分别使用商构造、长度不变性和可判定命题的双向蕴含，无需公理。`SwapQuotient<A>` 提供交换产生等值代表元的证明。由此可将拼接提升为加法，构造交换幺半群 `multisetMonoid`，并用 `cardHom` 复用幺半群同态的定理。
+
+`lym.collections.finset.Finset<A>` 要求每个代表列表无重复。该类型不包含比较器或任何外延性假设。将成员与无重复命题提升到商时用 `PropositionExtensionality` 将等价变为相等。插入复用 `DecidableEq<A>`，已证明成员关系、重复插入不变、新元素使基数增加一和两次插入的交换律。[客户的实际假设](acceptance.md#线性代数范畴与有限集)与下述独立验收项目分别核对。
 
 [有限集](../../../tests/installed-toolchain/finite/finite/Predicates.lymx)由按排列取商的多重集和无重复证明组成。[外延性](../../../tests/installed-toolchain/finite/finite/Extensionality.lymx)只要求两个方向的成员包含。将等元素移到表头的存在性用于命题内的归纳，运行代码无从提取代表列表。
 
