@@ -3365,8 +3365,9 @@ class InstallationTransaction internal constructor(
         check(pending.workers.map { it.sir.name } == candidates.map { it.sir.name })
         val references = pending.references
         val admissions = NominalCompletionAdmissions(kernel, ::findNominalClass, false, references::add)
-        val group = MeasuredGroupCompletion(kernel, pending.workers, effectArgumentAccessor(references), admissions)
-        fun install(name: LName, goal: EffectCompletionGoal, supplied: LymTerm? = null): LymTerm {
+        val workers = MeasuredWorkerGroup(pending.workers, effectArgumentAccessor(references))
+        val group = MeasuredGroupCompletion(kernel, workers, admissions)
+        fun install(name: LName, goal: MeasuredProofGoal, supplied: LymTerm? = null): LymTerm {
             val certificate = installEffectCertificate(name, goal.context, goal.proposition, references, supplied, prove = goal.prove)
             references.add(name)
             return certificate.proof
@@ -3374,7 +3375,7 @@ class InstallationTransaction internal constructor(
         val steps = group.members.mapIndexed { i, member ->
             install(member.stepName, group.step(member), candidates[i].supplied?.termination)
         }
-        install(group.inductionName, group.induction())
+        install(group.induction.name, group.induction.goal())
         group.members.mapIndexed { i, member ->
             install(member.name.child("\$termination"), group.completion(member))
             val saved = proofs[i]
