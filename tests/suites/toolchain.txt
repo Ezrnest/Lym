@@ -1,0 +1,9 @@
+fixtures/proofs/**/*.lym
+fixtures/proofs/**/*.lymx
+fixtures/language/checked-well-founded-recursion.lym
+fixtures/language/packages/fixture/quotient/**/*.lymx
+fixtures/language/packages/fixture/vector/**/*.lymx
+fixtures/program-contracts/surface/*.lym
+fixtures/program-contracts/factories/**/*.lym
+examples/program-contracts/user-proofs/**/*.lym
+examples/program-contracts/user-proofs/**/*.lymx

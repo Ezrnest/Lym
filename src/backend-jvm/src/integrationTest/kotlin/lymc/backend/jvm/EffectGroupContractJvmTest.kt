@@ -13,6 +13,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import lymc.backend.jvm.application.LibrarySnapshot
 import lymc.erasure.lowerEffectToMir
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import org.jetbrains.org.objectweb.asm.Type
@@ -110,7 +111,7 @@ class EffectGroupContractJvmTest {
     }
 
     @Test fun anIssuedPipelineKeepsBothExitLawsAndHandsTheActualReplyToTheSecondStage() {
-        val example = Path.of("../../examples/program-contracts/composition")
+        val example = testResource("examples/program-contracts/composition")
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("pipeline").createDirectories().resolve("Compose.lym")
         val body = example.resolve("pipeline/Compose.lym").readText()
@@ -157,7 +158,7 @@ class EffectGroupContractJvmTest {
     @Test fun anAbstractStateProtocolAndItsLemmaAreStaticWhileEachCallChoosesItsIndex() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("protocols").createDirectories().resolve("Protocol.lym")
-        Files.copy(Path.of("../../tests/fixtures/program-contracts/surface/IndexedProtocol.lym"), provider)
+        Files.copy(testResource("fixtures/program-contracts/surface/IndexedProtocol.lym"), provider)
         val (logic, library, functions) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("contracts.jar"),
             listOf("protocols.apply", "protocols.relay")) { assertTrue(it.trustedAxioms.isEmpty()) }
         Files.delete(provider)
@@ -569,7 +570,7 @@ class EffectGroupContractJvmTest {
     @Test fun publishedEffectsSelectTheSameAccessBoundsWithoutRuntimeArguments() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("bounds").createDirectories().resolve("Library.lym")
-        Files.copy(Path.of("../../tests/fixtures/program-contracts/surface/EffectBounds.lym"), provider)
+        Files.copy(testResource("fixtures/program-contracts/surface/EffectBounds.lym"), provider)
         val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("bounds.jar"),
             listOf("bounds.transferCell", "bounds.apply", "bounds.same", "bounds.nothing", "bounds.observe", "bounds.raise"))
         Files.delete(provider)
@@ -622,7 +623,7 @@ class EffectGroupContractJvmTest {
     @Test fun publishedEntryFragmentsKeepTheOrderAndTheFailureOfTheSelectedView() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("guards").createDirectories().resolve("Library.lym")
-        Files.copy(Path.of("../../tests/fixtures/program-contracts/surface/EntryFragments.lym"), provider)
+        Files.copy(testResource("fixtures/program-contracts/surface/EntryFragments.lym"), provider)
         val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("guards.jar"),
             listOf("guards.guarded", "guards.same", "guards.run", "guards.known", "guards.tick", "guards.apply"))
         Files.delete(provider)

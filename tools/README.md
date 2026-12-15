@@ -6,7 +6,7 @@
 
 层级、定义等价和 Prop 消去用 `./gradlew :kernel:test`，词法和语法用 `./gradlew :frontend:test`。分别在 `semantics`、`compiler` 和 `toolchain` 的 `test` 任务中验证安装事务、中端和检查器入口。`./gradlew :foundationTest` 直接读取 v0.1.0 的生产源码，检查项目之间和项目内包之间的依赖方向。`src/reference` 留存参考执行和单次运行认证的源码及测试，v0.1.0 的 Gradle 构建和验收不装配这个项目。
 
-根工程的 `:check` 运行依赖边界测试与七个子项目的测试。用 `./gradlew :模块:test --tests <类或方法>` 定向复验；JVM 跨模块源码回归属于 `:backend-jvm:integrationTest`。运行器独立核对链接索引和归档内容，跨库用例分别发布提供方与调用方。 共享源码夹具和独立验收脚本见[测试目录](../tests/README.md)。
+根工程的 `:check` 运行依赖边界测试与七个子项目的测试。用 `./gradlew :模块:test --tests <类或方法>` 定向复验；JVM 跨模块源码回归属于 `:backend-jvm:integrationTest`。运行器独立核对链接索引和归档内容，跨库用例分别发布提供方与调用方。共享源码和示例的选取规则见[测试资源清单](../tests/README.md#共享资源按测试任务选取)。
 
 模块恢复和发布事务分成两个测试类，可用 `./gradlew :toolchain:test --tests '*ModuleReplayCache*'` 一起选择。只检查客户模块的用例可以共享已核验的构造性 Prelude。工作区引导、缓存首次发布、恢复和损坏检查使用各自独立的输入。两组都在单个用例内独立创建缓存目录和认证密钥。[缓存回归](../src/toolchain/src/test/kotlin/lymc/toolchain/ModuleReplayCacheTest.kt)
 
@@ -14,7 +14,7 @@
 
 v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue`，整轮墙钟上限为 15 分钟。安装版检查将检查器和 JVM 编译器随附的 Prelude 清单及源码与发行输入核对，再由内部维护入口关闭工件复用，重新检查实际随附的源码并核对 Core 证据与信任摘要。完整 Prelude 与单独发行的 LymStdlib 按发行方案验收。 [性能与资源验收](../doc/implementation/performance-validation.md)
 
-`./gradlew checkInstalledToolchain` 核对安装库内容和实际入口，属于 `releaseCheck`。它在临时目录重放泛型恒等函数的后件，发布库的薄接口与 JVM JAR，移走提供方源码，再按证明选定客户入口、编译并独立链接。独立运行器核对结果中的 `(7, false)` 和原样传入的字符串列表。
+`./gradlew checkInstalledToolchain` 核对安装库内容和实际入口，属于 `releaseCheck`。Gradle 先按[安装版清单](../tests/suites/installed.txt)准备共享源码，再将资源目录传给验收脚本。脚本核对发行 JAR 内的全部 Lym 源码与两份 Prelude 清单，拒绝误入发行包的测试源码。随后在临时目录重放泛型恒等函数的后件，发布库的薄接口与 JVM JAR，移走提供方源码，再按证明选定客户入口、编译并独立链接。独立运行器核对结果中的 `(7, false)` 和原样传入的字符串列表。
 
 [集合库独立验收](../examples/verified-collections/README.md)使用安装版 `lymc` 和 `lym`。运行 `python3 tools/check_collections.py array-list` 或 `python3 tools/check_collections.py tree-map`，检查移除源码后的链接、私有实现替换、摘要错配、相同 JVM 签名下的契约变化和缓存失效。两项验收在隔离目录里各建一套示例扩展。每个集合的三份提供方并行冷发布，分别使用独立源码和缓存。完整发布、客户构建和整份客户检查遵守[完整输入的 180 秒预算](../doc/implementation/performance-validation.md)，脚本另报整组墙钟时间。安装版冒烟测试仍保留每条命令 30 秒的上限。脚本使用 JDK 28 的 `javac` 和 `java` 在发布物的临时副本上[核对运行成本](../examples/verified-collections/README.md#运行成本)，分别报告探针编译、字节码变换和执行时间。
 
@@ -51,7 +51,7 @@ src/toolchain/build/install/lymc-checker/libexec/lym-maintenance replay demo.sam
 ```sh
 checker=src/toolchain/build/install/lymc-checker
 maintenance="$checker/libexec/lym-maintenance"
-fixtures=tests/installed-toolchain/formalization
+fixtures=tests/fixtures/proofs/formalization
 provider="$fixtures/provider/trees/Tree.lymx"
 receipt=$("$checker/bin/lymc" publish --module trees --source-root "$fixtures/provider" --output Trees.lymlib "$provider")
 library_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
@@ -95,37 +95,37 @@ provider=examples/program-contracts/user-proofs/provider
 
 ### 单独验收安装版证明附件
 
-通过 `--case edges` 复核[沿函数字段下降](../tests/installed-toolchain/recursion/edges/Descend.lymx)的逻辑定义和它与库递归的一致性。通过 `--case recursion --case series` 分别检查[库递归的展开方程](../tests/installed-toolchain/recursion/stride/Countdown.lymx)和[带依赖返回的关系递归](../tests/installed-toolchain/recursion/step/Series.lymx)。客户独立核对结果，另需提供方补交被透明计算引用的私有下降证明。`--case trail` 对[按距离更新的游标](../tests/installed-toolchain/recursion/route/Trail.lymx)验证全函数度量、一般展开方程、单步递归及具体结果，核对客户证明内含的同包定理。`--case blocks` 分别发布索引序列和[按两段长度之和递归的函数](../tests/installed-toolchain/recursion/fill/Blocks.lymx)，移走提供方源码再核对两段的长度、次序和空段。
+通过 `--case edges` 复核[沿函数字段下降](../tests/fixtures/proofs/recursion/edges/Descend.lymx)的逻辑定义和它与库递归的一致性。通过 `--case recursion --case series` 分别检查[库递归的展开方程](../tests/fixtures/proofs/recursion/stride/Countdown.lymx)和[带依赖返回的关系递归](../tests/fixtures/proofs/recursion/step/Series.lymx)。客户独立核对结果，另需提供方补交被透明计算引用的私有下降证明。`--case trail` 对[按距离更新的游标](../tests/fixtures/proofs/recursion/route/Trail.lymx)验证全函数度量、一般展开方程、单步递归及具体结果，核对客户证明内含的同包定理。`--case blocks` 分别发布索引序列和[按两段长度之和递归的函数](../tests/fixtures/proofs/recursion/fill/Blocks.lymx)，移走提供方源码再核对两段的长度、次序和空段。
 
-脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/installed-toolchain/heuristic)、[局部规则组与条件简化](../tests/installed-toolchain/simplification)、[符号层级与声明身份](../tests/installed-toolchain/levels)、[树高与行列索引归纳](../tests/installed-toolchain/indexed)、[良基递归](../tests/installed-toolchain/recursion)、[多项式正规化](../tests/installed-toolchain/polynomial)、[有限集](../tests/installed-toolchain/finite)、[第三方工作体](../examples/program-contracts/user-proofs)、[私有类、方法、递归组与归纳族](../tests/installed-toolchain/worker-evidence)和[子群与函子范畴](../tests/installed-toolchain/structures)等项目。项目及附件清单以本次报告为准。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
+脚本在临时目录签发 Fold、Tree、多重集、[双规则包搜索、评分调度、预算重试](../tests/fixtures/proofs/heuristic)、[局部规则组与条件简化](../tests/fixtures/proofs/simplification)、[符号层级与声明身份](../tests/fixtures/proofs/levels)、[树高与行列索引归纳](../tests/fixtures/proofs/indexed)、[良基递归](../tests/fixtures/proofs/recursion)、[多项式正规化](../tests/fixtures/proofs/polynomial)、[有限集](../tests/fixtures/proofs/finite)、[第三方工作体](../examples/program-contracts/user-proofs)、[私有类、方法、递归组与归纳族](../tests/fixtures/proofs/worker-evidence)和[子群与函子范畴](../tests/fixtures/proofs/structures)等项目。项目及附件清单以本次报告为准。导出提供方证明时固定对应的发布摘要。核验前删除临时生成目录，包括双方源码、完整库和本次会话的缓存。每次核验运行独立进程。可加 `--jobs 2` 或 `--jobs 3` 并行检查。可重复使用 `--case` 选择项目。例如用 `--case subgroup --case category` 复查两组跨包结构。报告中的 `scope.cases` 给出本次选择，`complete` 只表示所选项目均已通过。
 
 通过 `--case materials` 核对[按模块裁剪的证明材料](../doc/roadmap/v0.1.1/acceptance.md#按模块裁剪证明材料)。脚本比较客户、提供方和另一版提供方所需的逻辑接口，逐条补证，并检查相同的局部内容不能替代另一版发布的补证。
 
 通过 `--case relocation` 在两个目录独立签发同一份逻辑接口、普通定理附件和工作体附件，逐项核对摘要，再用第二次的附件复核第一次的客户。[文件身份与迁移范围](../doc/implementation/declaration-lookup.md#私有声明的文件身份)
 
-通过 `--case privateProofs` 核对使用[私有归纳类型](../tests/installed-toolchain/private-proofs)的定理。提供方的记录、别名、递归函数和互归纳证明只在复核该定理时安装。两个客户目标先各自报告待补定理，再用同一份补证通过完整检查。
+通过 `--case privateProofs` 核对使用[私有归纳类型](../tests/fixtures/proofs/private-proofs)的定理。提供方的记录、别名、递归函数和互归纳证明只在复核该定理时安装。两个客户目标先各自报告待补定理，再用同一份补证通过完整检查。
 
-通过 `--case importedFamily` 核对[导入的归纳族](../tests/installed-toolchain/proof-materials/laws/Ticket.lymx)。普通证明和工作体都只构造 `standard`，两者都须核对 `custom` 参数类型依赖的定理。未引用该族的同包证明作为对照。
+通过 `--case importedFamily` 核对[导入的归纳族](../tests/fixtures/proofs/proof-materials/laws/Ticket.lymx)。普通证明和工作体都只构造 `standard`，两者都须核对 `custom` 参数类型依赖的定理。未引用该族的同包证明作为对照。
 
-通过 `--case changes` 固定[客户源码](../tests/installed-toolchain/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改未调用的策略入口、改变私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
+通过 `--case changes` 固定[客户源码](../tests/fixtures/proofs/heuristic/client/Pick.lymx)，依次扩大规则组、增加未启用组、只改未调用的策略入口、改变私有选择顺序和改为拒绝候选。每组报告都含 `first`、`repeat` 和 `replaced`，并用另两个进程对照原缓存（`.restore`）与空缓存（`.clean`）。[结果与重检范围](../doc/roadmap/v0.1.1/acceptance.md#规则库和策略替换)
 
-通过 `--case ringReads` 在[六条半环等式](../tests/installed-toolchain/polynomial/client/Basic.lymx)和[手写证明](../tests/installed-toolchain/polynomial/client/Checked.lymx)所在的同一模块中替换纯 Lym 策略包，连续检查未调用入口、较小深度、零深度和恢复原库。移走生成材料后，给平方展开式补齐三份证明。[回放范围与拒绝位置](../doc/roadmap/v0.1.1/acceptance.md#多项式策略的替换)
+通过 `--case ringReads` 在[六条半环等式](../tests/fixtures/proofs/polynomial/client/Basic.lymx)和[手写证明](../tests/fixtures/proofs/polynomial/client/Checked.lymx)所在的同一模块中替换纯 Lym 策略包，连续检查未调用入口、较小深度、零深度和恢复原库。移走生成材料后，给平方展开式补齐三份证明。[回放范围与拒绝位置](../doc/roadmap/v0.1.1/acceptance.md#多项式策略的替换)
 
-通过 `--case planReads` 在[局部证明](../tests/installed-toolchain/library-changes/client/Local.lymx)中核对[策略参数和尾随证明块](../doc/roadmap/v0.1.1/acceptance.md#局部证据与策略配置)，分别复核两次发布所用的不同引理。
+通过 `--case planReads` 在[局部证明](../tests/fixtures/proofs/library-changes/client/Local.lymx)中核对[策略参数和尾随证明块](../doc/roadmap/v0.1.1/acceptance.md#局部证据与策略配置)，分别复核两次发布所用的不同引理。
 
-通过 `--case branchReads` 对[原始混合容器客户](../tests/installed-toolchain/formalization/client/branching/Shapes.lymx)替换归纳库和策略库，分别核对四条定理和一个逻辑函数的[检查记录](../doc/roadmap/v0.1.1/acceptance.md#嵌套证明块的声明依赖)。
+通过 `--case branchReads` 对[原始混合容器客户](../tests/fixtures/proofs/formalization/client/branching/Shapes.lymx)替换归纳库和策略库，分别核对四条定理和一个逻辑函数的[检查记录](../doc/roadmap/v0.1.1/acceptance.md#嵌套证明块的声明依赖)。
 
-通过 `--case familyReads` 在[同一客户](../tests/installed-toolchain/library-changes/client/Paths.lymx)上替换互归纳库，分别增加独立记录、修改另一族的构造器和撤销消去权限，核对[三条证明及失败位置](../doc/roadmap/v0.1.1/acceptance.md#互归纳声明的替换)。
+通过 `--case familyReads` 在[同一客户](../tests/fixtures/proofs/library-changes/client/Paths.lymx)上替换互归纳库，分别增加独立记录、修改另一族的构造器和撤销消去权限，核对[三条证明及失败位置](../doc/roadmap/v0.1.1/acceptance.md#互归纳声明的替换)。
 
-通过 `--case solve` 固定[显式搜索客户](../tests/installed-toolchain/heuristic/client/Solve.lymx)，只替换两个规则包之一。检查未启用组、失配候选签名、成员顺序、撤去和补回唯一匹配项对三条证明的影响。[搜索与重查](../doc/roadmap/v0.1.1/acceptance.md#显式搜索的候选依赖)
+通过 `--case solve` 固定[显式搜索客户](../tests/fixtures/proofs/heuristic/client/Solve.lymx)，只替换两个规则包之一。检查未启用组、失配候选签名、成员顺序、撤去和补回唯一匹配项对三条证明的影响。[搜索与重查](../doc/roadmap/v0.1.1/acceptance.md#显式搜索的候选依赖)
 
-通过 `--case parents --case premises` 分别改动父角色、共享运算和自动取得的子群前提。逐个[客户](../tests/installed-toolchain/library-changes/client)固定源码和其余依赖，先加入无关声明，再对照省略与显式传参。核对[哪些声明应回放](../doc/roadmap/v0.1.1/acceptance.md#字典查找的声明依赖)，并验证原发布的证明附件。[诊断与重检范围](../doc/roadmap/v0.1.1/acceptance.md#父角色和子群前提的替换)
+通过 `--case parents --case premises` 分别改动父角色、共享运算和自动取得的子群前提。逐个[客户](../tests/fixtures/proofs/library-changes/client)固定源码和其余依赖，先加入无关声明，再对照省略与显式传参。核对[哪些声明应回放](../doc/roadmap/v0.1.1/acceptance.md#字典查找的声明依赖)，并验证原发布的证明附件。[诊断与重检范围](../doc/roadmap/v0.1.1/acceptance.md#父角色和子群前提的替换)
 
-通过 `--case rewrite` 对照[按组简化、正反改写和逻辑自反性](../tests/installed-toolchain/library-changes/client/Keep.lymx)。改变规则顺序，以及重命名或撤掉逻辑辅助定理的重导出。[可见性与重查](../doc/roadmap/v0.1.1/acceptance.md#改写规则和隐式辅助定理)
+通过 `--case rewrite` 对照[按组简化、正反改写和逻辑自反性](../tests/fixtures/proofs/library-changes/client/Keep.lymx)。改变规则顺序，以及重命名或撤掉逻辑辅助定理的重导出。[可见性与重查](../doc/roadmap/v0.1.1/acceptance.md#改写规则和隐式辅助定理)
 
-通过 `--case equations` 区分[不涉及名字、仅用签名和实际展开方程](../tests/installed-toolchain/library-changes/client/Image.lymx)的三条证明。替换提供方，比较两版间的重检次数、所选重载和错误位置，再用同一外部定理的两版证明分别补证。[检查结果](../doc/roadmap/v0.1.1/acceptance.md#透明方程和普通函数重载)
+通过 `--case equations` 区分[不涉及名字、仅用签名和实际展开方程](../tests/fixtures/proofs/library-changes/client/Image.lymx)的三条证明。替换提供方，比较两版间的重检次数、所选重载和错误位置，再用同一外部定理的两版证明分别补证。[检查结果](../doc/roadmap/v0.1.1/acceptance.md#透明方程和普通函数重载)
 
-`contexts` 在[同一客户](../tests/installed-toolchain/structures/client/Context.lymx)中改变可见的父角色和额外规则。报告的 `searches` 逐组保存 `contextTrace` 和合计工作量。`--profile` 对每种成功导入另用空缓存。最小导入用 `clientWork`、`session` 和 `restore`，其他范围以组名为前缀，例如 `twoRoles.clientWork`。[结果与计数](../doc/roadmap/v0.1.1/acceptance.md#导入范围与实例查找)
+`contexts` 在[同一客户](../tests/fixtures/proofs/structures/client/Context.lymx)中改变可见的父角色和额外规则。报告的 `searches` 逐组保存 `contextTrace` 和合计工作量。`--profile` 对每种成功导入另用空缓存。最小导入用 `clientWork`、`session` 和 `restore`，其他范围以组名为前缀，例如 `twoRoles.clientWork`。[结果与计数](../doc/roadmap/v0.1.1/acceptance.md#导入范围与实例查找)
 
 `subgroup` 依次发布环、子群与同态，核对错误群、缺少封闭性、候选冲突和三类转换的失败，再按客户的实际依赖逐层补证。`category` 分开核对两条结合律。`functorComplete` 的包公理包含 `funExt`，实际使用的公理为空。`transComplete` 的实际依赖通过 `client.transExt` 到达 `funExt`。[用例和检查](check_structure_proofs.py)
 
@@ -133,13 +133,13 @@ provider=examples/program-contracts/user-proofs/provider
 
 `layouts` 用 `nested.caller` 调用 `nested.leaf`，实际构造两个嵌套的私有对象。公开类 `Cell` 从固定的接口重建。客户不能显式导入私有类，将接收者改成未证明相等的对象也会失败。
 
-`indexedMatch` 检查[带索引的消息](../tests/installed-toolchain/worker-evidence/indexed-match)在工作体中的完整匹配。更改主体索引、写回另一个字段、删去仍可到达的分支或交换客户实参都会失败。
+`indexedMatch` 检查[带索引的消息](../tests/fixtures/proofs/worker-evidence/indexed-match)在工作体中的完整匹配。更改主体索引、写回另一个字段、删去仍可到达的分支或交换客户实参都会失败。
 
-`indexCoverage` 核对[队列](../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym)省略的三个构造器。另有修改构造器结果索引、删除可达分支、改写字段和调换客户实参的反例。[独立复核与执行结果](../doc/roadmap/v0.1.1/acceptance.md#带索引队列的分支覆盖)
+`indexCoverage` 核对[队列](../tests/fixtures/proofs/worker-evidence/indexed-coverage/nested/Queue.lym)省略的三个构造器。另有修改构造器结果索引、删除可达分支、改写字段和调换客户实参的反例。[独立复核与执行结果](../doc/roadmap/v0.1.1/acceptance.md#带索引队列的分支覆盖)
 
-`mutualMatch` 检查[效果匹配](../tests/installed-toolchain/worker-evidence/mutual-match)，独立核验跨族嵌套分支、读写范围和写回后件。漏掉构造器、改动写回值或客户调换两个条件都应失败。[安装版与执行结果](../doc/roadmap/v0.1.1/acceptance.md#有状态的互归纳匹配)
+`mutualMatch` 检查[效果匹配](../tests/fixtures/proofs/worker-evidence/mutual-match)，独立核验跨族嵌套分支、读写范围和写回后件。漏掉构造器、改动写回值或客户调换两个条件都应失败。[安装版与执行结果](../doc/roadmap/v0.1.1/acceptance.md#有状态的互归纳匹配)
 
-`relations` 检查[游标](../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)的关系递归。客户证明只涉及准备步骤，另交实现后独立核验调用前提、下降、可达性、读写范围和退出后件。[安装版与执行结果](../doc/roadmap/v0.1.1/acceptance.md#有状态游标的关系递归)
+`relations` 检查[游标](../tests/fixtures/proofs/worker-evidence/relations/nested/Route.lym)的关系递归。客户证明只涉及准备步骤，另交实现后独立核验调用前提、下降、可达性、读写范围和退出后件。[安装版与执行结果](../doc/roadmap/v0.1.1/acceptance.md#有状态游标的关系递归)
 
 `exceptions` 检查[递归的异常出口和处理器](../doc/roadmap/v0.1.1/acceptance.md#递归的异常出口和处理器)。客户直接使用已发布的计算入口。把计算入口的异常类型与公开契约混用、改变调用实参或写错任一出口的字段都必须失败。
 
@@ -154,7 +154,7 @@ provider=examples/program-contracts/user-proofs/provider
 `separateDeployment` 用[相同程序分三次发布](../doc/roadmap/v0.1.1/acceptance.md#分别发布的直接调用)。在源码中构造调用外部程序的计算入口时，给 `lymc check`、`lymc publish`、`lym-maintenance export-worker` 和 `lym-maintenance export-proof` 同时传入依赖库和它们实际用到的实现。每份附件用一次 `--with-worker FILE SHA256`。例如，已有 `origin.lymlib` 及其 `origin.advance` 实现时，下面的命令发布中间层。两个摘要取自相应文件的 `sha256` 回执。
 
 ```sh
-src=tests/installed-toolchain/worker-evidence/deployment
+src=tests/fixtures/proofs/worker-evidence/deployment
 lymc publish --module middle --source-root "$src" --output middle.lymlib \
   --library origin.lymlib "$origin_sha" --with-worker advance.lymworker "$advance_sha" \
   "$src/middle/Repeat.lym"
@@ -162,9 +162,9 @@ lymc publish --module middle --source-root "$src" --output middle.lymlib \
 
 导出中间层的实现时沿用以上选择，并用 `--publication` 指定中间层的发布摘要。外层源码需要同时选择底层和中间层的库与实现。只引用公开入口的客户证明照常选择库，不传实现。重复、无关或发布身份不符的实现会被拒绝。带实现的源码检查不复用或写出普通源码模块缓存。
 
-`privateDeployment` 在三个独立发布中复核[使用私有记录、类型别名和递归类型的工作体](../tests/installed-toolchain/worker-evidence/private-types/origin/Advance.lym)。底层声明随底层实现检查，中间层与客户都不能直接导入。复核还覆盖漏交中间实现、漏交底层实现和倒序提交。[检查记录](../doc/roadmap/v0.1.1/acceptance.md#跨发布调用中的私有归纳类型)
+`privateDeployment` 在三个独立发布中复核[使用私有记录、类型别名和递归类型的工作体](../tests/fixtures/proofs/worker-evidence/private-types/origin/Advance.lym)。底层声明随底层实现检查，中间层与客户都不能直接导入。复核还覆盖漏交中间实现、漏交底层实现和倒序提交。[检查记录](../doc/roadmap/v0.1.1/acceptance.md#跨发布调用中的私有归纳类型)
 
-`specializedDeployment` 进一步要求外部实现能在两个层级实例化[同一个私有全函数](../tests/installed-toolchain/worker-evidence/specialized/origin/Advance.lym)，并检查工作体的静态证据。先补齐实现时，仍须列出 `laws.exchange` 所属的发布。补入这条定理后，报告才沿私有引理列出实际使用的 `propExt`。详见[复核记录](../doc/roadmap/v0.1.1/acceptance.md#跨发布调用中的私有泛型函数和证明)。
+`specializedDeployment` 进一步要求外部实现能在两个层级实例化[同一个私有全函数](../tests/fixtures/proofs/worker-evidence/specialized/origin/Advance.lym)，并检查工作体的静态证据。先补齐实现时，仍须列出 `laws.exchange` 所属的发布。补入这条定理后，报告才沿私有引理列出实际使用的 `propExt`。详见[复核记录](../doc/roadmap/v0.1.1/acceptance.md#跨发布调用中的私有泛型函数和证明)。
 
 `polynomial` 分别发布策略与代数库，检查十二次 `@ring` 调用及四个反例。`sharedParents`、`inheritedParent` 和 `roundTrip` 单独核对共享父路径、自动取得加法字典和从父结构重建原值的证明。抽象与自然数客户的平方展开式都只需补入 `algebra.agree`、`algebra.normalizedAdd`、`algebra.normalizedMul`。每次补入一份时核对剩余依赖和已复核引理，共享的插入排序引理在最终报告中只出现一次。
 
@@ -172,9 +172,9 @@ lymc publish --module middle --source-root "$src" --output middle.lymlib \
 
 `indexed` 对照显式消去器、手写归纳、生成计划、外层归纳中的调用和依赖参数泛化后的分支。五个目标都须只补入 `balanced.join`，固定高度为零的对照 `fixed` 单独通过。脚本还核对两次运行中实际进入的构造器及三处错误证明。
 
-`shapes` 对[同一棵树中的多种字段](../tests/installed-toolchain/formalization/provider/shapes/Tree.lymx)检查受检的嵌套遍历。验证两种列表形容器的动机和归约次序，核对每次改写的位置。手写归纳使用已发布定理，策略直接使用透明方程，独立复核分别检查其依赖。
+`shapes` 对[同一棵树中的多种字段](../tests/fixtures/proofs/formalization/provider/shapes/Tree.lymx)检查受检的嵌套遍历。验证两种列表形容器的动机和归约次序，核对每次改写的位置。手写归纳使用已发布定理，策略直接使用透明方程，独立复核分别检查其依赖。
 
-`grid` 和 `frames` 分别检查行列、阶段与帧头。通过 `--case transfers` 复核[传输方向与帧头](../tests/installed-toolchain/indexed/client/Transfer.lymx)共同确定的长度。逐项放开方向、帧头、阶段后，检查实际的归纳分支和独立证明依赖。`--case history` 检查[递归映射历史](../tests/installed-toolchain/indexed/client/History.lymx)时三个索引一起改变，分别复核计数不变和实际载荷次序。
+`grid` 和 `frames` 分别检查行列、阶段与帧头。通过 `--case transfers` 复核[传输方向与帧头](../tests/fixtures/proofs/indexed/client/Transfer.lymx)共同确定的长度。逐项放开方向、帧头、阶段后，检查实际的归纳分支和独立证明依赖。`--case history` 检查[递归映射历史](../tests/fixtures/proofs/indexed/client/History.lymx)时三个索引一起改变，分别复核计数不变和实际载荷次序。
 
 `simplification` 记录两组规则在客户中的实际顺序。禁用前提所需的组或更换局部假设时检查相应失败。`clientOnly`、`After_boxes.remove`、`withProvider` 分别核对补入零份、一份和两份证据时的待证定理和发布摘要。
 
@@ -182,9 +182,9 @@ Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典�
 
 `heuristic` 分别发布策略、见证为 0 的规则包与见证为 1 的规则包。[搜索检查](check_tactic_traces.py)在两个独立进程中使用 `--tactic-trace`，对照实际查询的规则、回退前后的目标和三项消耗。报告中 `tacticTrace` 保留策略记录，`searchSeconds` 另列两次耗时。客户的 `client.reconsider` 只有后一种证据。`clientOnly` 应仅缺 `one.atOne`，`withProvider` 补入该证明后须完整通过。
 
-`schedule` 对照[评分函数和调度策略](../tests/installed-toolchain/heuristic/planner/Schedule.lymx)使用相同前提时的分支顺序。分别记录从根重放和共用前缀时的引入与查询次数。对照重放与保存分支的开销，用同一客户缓存分别检查默认预算和 100 个执行单位的预算。`client.replayFirst`、`client.savedFirst`、`client.longSaved` 访问两组后回到第一组，独立复核各自只需补充 `zero.atZero`。
+`schedule` 对照[评分函数和调度策略](../tests/fixtures/proofs/heuristic/planner/Schedule.lymx)使用相同前提时的分支顺序。分别记录从根重放和共用前缀时的引入与查询次数。对照重放与保存分支的开销，用同一客户缓存分别检查默认预算和 100 个执行单位的预算。`client.replayFirst`、`client.savedFirst`、`client.longSaved` 访问两组后回到第一组，独立复核各自只需补充 `zero.atZero`。
 
-`retry` 在[同一搜索](../tests/installed-toolchain/heuristic/client/Budget.lymx)中轮流限制一项子额度，核对中断前已经发生分支切换，重试从原始目标开始，开销累计。另在外层执行额度恰好足够和差一个单位时检查，`parentFailure` 记录后者的耗尽位置和恢复的分支。`client.limitExecution` 的证书须在补入 `one.atOne` 后完整通过。
+`retry` 在[同一搜索](../tests/fixtures/proofs/heuristic/client/Budget.lymx)中轮流限制一项子额度，核对中断前已经发生分支切换，重试从原始目标开始，开销累计。另在外层执行额度恰好足够和差一个单位时检查，`parentFailure` 记录后者的耗尽位置和恢复的分支。`client.limitExecution` 的证书须在补入 `one.atOne` 后完整通过。
 
 报告中的 `multiset` 使用同一次[多重集发布](../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)导出的 `cardOfList` 和 `swapAdjacent`。前者用商归约证明 `card(ofList(xs)) == length(xs)`，后者由[独立客户](../tests/fixtures/language/packages/fixture/quotient/client/Swap.lymx)引用。三次核验的 `packageAxioms` 均只含 `lym.quotient.quotSound`。脚本分别核对以下结果。
 
@@ -205,11 +205,11 @@ python tools/check_proof_audit.py src/toolchain/build/install/lymc-checker/bin/l
 
 `--case unitRules` 分别发布规则查询策略和范畴单位律。客户用同一组规则检查符号层级推断、重写、化简和前提选择。移走生成输入后逐份核对实际使用的定理，并拒绝同组无关附件。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#规则应用与层级)
 
-`--case images` 从[多个函数组成的条件](../tests/installed-toolchain/heuristic/stages/Image.lymx)逐项确定函数和原始见证。检查选中的规则位置、剩余目标、未能匹配的相近项和实际证明依赖。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#从复合条件逐层推断函数)
+`--case images` 从[多个函数组成的条件](../tests/fixtures/proofs/heuristic/stages/Image.lymx)逐项确定函数和原始见证。检查选中的规则位置、剩余目标、未能匹配的相近项和实际证明依赖。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#从复合条件逐层推断函数)
 
-`--case repeated` 从两个位置重复使用的谓词取回一对依赖见证。核对[策略](../tests/installed-toolchain/heuristic/decide/Single.lymx)只选中符合目标的第二条规则，随后只需一个证明前提。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#从重复条件取回见证)
+`--case repeated` 从两个位置重复使用的谓词取回一对依赖见证。核对[策略](../tests/fixtures/proofs/heuristic/decide/Single.lymx)只选中符合目标的第二条规则，随后只需一个证明前提。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#从重复条件取回见证)
 
-`--case witnesses` 独立发布选择两层存在见证的规则和[源码策略](../tests/installed-toolchain/heuristic/decide/Pairs.lymx)，检查规则预览、实参依赖与错误见证回退。四条客户证明各自只需补入 `dependent.choose`。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#依赖的两层见证)
+`--case witnesses` 独立发布选择两层存在见证的规则和[源码策略](../tests/fixtures/proofs/heuristic/decide/Pairs.lymx)，检查规则预览、实参依赖与错误见证回退。四条客户证明各自只需补入 `dependent.choose`。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#依赖的两层见证)
 
 ### 复核阶段的资源与会话
 

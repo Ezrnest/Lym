@@ -77,6 +77,7 @@ import lymc.mir.MirValue
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirValue
 import lymc.sir.effectTerminators
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.LogicLibraryInput
 import lymc.translation.validation.CheckedEffectMir
@@ -2600,7 +2601,7 @@ class JvmEffectValidationTest {
     }
 
     @Test fun loopEdgesKeepTheExactOrderedStateInBothTranslations() {
-        val fixture = Path.of("../../tests/fixtures/program-contracts/measured-linked-loop").toAbsolutePath().normalize()
+        val fixture = testResource("fixtures/program-contracts/measured-linked-loop")
         val providerRoot = root.resolve("provider")
         val providerSource = Files.copy(fixture.resolve("provider/model/Model.lym"),
             Files.createDirectories(providerRoot.resolve("model")).resolve("Model.lym"))
@@ -2770,7 +2771,7 @@ class JvmEffectValidationTest {
     }
 
     @Test fun relationalRecursionCatchesTheSameErrorAndPreservesEarlierWrites() {
-        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/exceptions/nested/Recover.lym")
+        val fixture = testResource("fixtures/proofs/worker-evidence/exceptions/nested/Recover.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
         val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         Files.delete(source)
@@ -2788,7 +2789,7 @@ class JvmEffectValidationTest {
     }
 
     @Test fun relationalRecursionRebuildsTheCursorAndWritesEveryReachedState() {
-        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym")
+        val fixture = testResource("fixtures/proofs/worker-evidence/relations/nested/Route.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
         val walk = FixtureFunctions(source)["nested.walk"]
         val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
@@ -2810,7 +2811,7 @@ class JvmEffectValidationTest {
     }
 
     @Test fun relationalPeersMoveTheCursorBetweenSlotsAndShareOneMeter() {
-        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/relay/nested/Relay.lym")
+        val fixture = testResource("fixtures/proofs/worker-evidence/relay/nested/Relay.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
         val symbols = FixtureFunctions(source)
         val left = symbols["nested.left"]
@@ -2837,7 +2838,7 @@ class JvmEffectValidationTest {
     }
 
     @Test fun measuredPeersPreserveEveryReturnedIndexAndTheSharedCounter() {
-        val fixture = Path.of("../../tests/fixtures/program-contracts/surface/MeasuredHeapPeers.lym")
+        val fixture = testResource("fixtures/program-contracts/surface/MeasuredHeapPeers.lym")
         val source = Files.copy(fixture, root.resolve("ranked").createDirectories().resolve(fixture.fileName))
         val symbols = FixtureFunctions(source)
         val left = symbols["ranked.left"]

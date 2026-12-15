@@ -24,18 +24,19 @@ from check_tactic_traces import (check_conversation, check_dependent, check_fram
 
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
-FORMALIZATION = TESTS / "installed-toolchain/formalization"
-HEURISTIC = TESTS / "installed-toolchain/heuristic"
-SIMPLIFICATION = TESTS / "installed-toolchain/simplification"
-INDEXED = TESTS / "installed-toolchain/indexed"
-LEVELS = TESTS / "installed-toolchain/levels"
-RECURSION = TESTS / "installed-toolchain/recursion"
-POLYNOMIAL = TESTS / "installed-toolchain/polynomial"
-PRIVATE_PROOFS = TESTS / "installed-toolchain/private-proofs"
-FINITE = TESTS / "installed-toolchain/finite"
+PROOFS = TESTS / "fixtures/proofs"
+FORMALIZATION = PROOFS / "formalization"
+HEURISTIC = PROOFS / "heuristic"
+SIMPLIFICATION = PROOFS / "simplification"
+INDEXED = PROOFS / "indexed"
+LEVELS = PROOFS / "levels"
+RECURSION = PROOFS / "recursion"
+POLYNOMIAL = PROOFS / "polynomial"
+PRIVATE_PROOFS = PROOFS / "private-proofs"
+FINITE = PROOFS / "finite"
 PACKAGES = TESTS / "fixtures/language/packages"
 WORKERS = TESTS.parent / "examples/program-contracts/user-proofs"
-IMPLEMENTATIONS = TESTS / "installed-toolchain/worker-evidence"
+IMPLEMENTATIONS = PROOFS / "worker-evidence"
 
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
@@ -94,7 +95,7 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
 
 def materials_case(checker, record, *, profile=False):
     """Issue a three-module chain with a disconnected branch in each of two releases."""
-    project = TESTS / "installed-toolchain/proof-materials"
+    project = PROOFS / "proof-materials"
     goal, late, early, leaf = "customer.commute", "second.shifted", "first.invert", "basis.flip"
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
         audit = ProofAudit(checker, record, Path(directory), profile=profile)
@@ -164,7 +165,7 @@ def materials_case(checker, record, *, profile=False):
 
 def imported_family_case(checker, record, *, profile=False):
     """Reaching a public family needs every constructor type, even inside a worker."""
-    project = TESTS / "installed-toolchain/proof-materials"
+    project = PROOFS / "proof-materials"
     axiom, law = "lym.logic.extensionality.propExt", "laws.exchange"
     chosen, prepared, plain, assigned = "gate.chosen", "gate.prepared", "gate.plain", "gate.assigned"
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:

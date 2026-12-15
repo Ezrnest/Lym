@@ -24,7 +24,7 @@
 
 **已有实现。** [内核比较](../../../src/kernel/src/main/kotlin/lymc/core/CoreLevelComparison.kt)处理已定型的 `succ`、`max`、`imax`。只有界不足以决定比较时，才区分相关变量为零和为正的情形。`imax(u,v+1) = max(u,v+1)` 对所有赋值成立，`imax(u,v) = max(u,v)` 在 `u=1,v=0` 时不成立。有限赋值用于[交叉回归](../../../src/kernel/src/test/kotlin/lymc/core/CoreLevelComparisonTest.kt)，判定依据见[内核规范](../../kernel-rule-spec.md)。[前端推断](../../../src/frontend/src/main/kotlin/lymc/elab/TelescopeInference.kt)对刚性族实例保留等式，对允许累积的排序保留上下界，用户也可以显式传入层级。
 
-**四层级跨包回归。** [FunctorUniverseInterfaceTest](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt) 发布[范畴、函子与自然变换](../../../tests/installed-toolchain/structures/category/Category.lymx)。移走提供方源码后，客户通过别名调用 `componentAt`，由变换的实际类型取得四个层级，用 `refl` 对照显式调用并重放。按 `(uC,vC,uD,vD)` 依次取 `(0,0,0,0)`、`(0,0,1,1)` 和 `(0,3,2,1)`。最后一组的函子位于 `Type 3`，固定两函子后的自然变换位于 `Type 1`。改小目标范畴的态射层级或压低返回类型的上界均应失败。
+**四层级跨包回归。** [FunctorUniverseInterfaceTest](../../../src/toolchain/src/test/kotlin/lymc/toolchain/FunctorUniverseInterfaceTest.kt) 发布[范畴、函子与自然变换](../../../tests/fixtures/proofs/structures/category/Category.lymx)。移走提供方源码后，客户通过别名调用 `componentAt`，由变换的实际类型取得四个层级，用 `refl` 对照显式调用并重放。按 `(uC,vC,uD,vD)` 依次取 `(0,0,0,0)`、`(0,0,1,1)` 和 `(0,3,2,1)`。最后一组的函子位于 `Type 3`，固定两函子后的自然变换位于 `Type 1`。改小目标范畴的态射层级或压低返回类型的上界均应失败。
 
 **最大值已知时的推断。** 同一归纳族的层级实参要求相等。`identityAt` 只给出 `max(?u,?v) = 2`，显式写 `.{1, 2}` 可以核验，省略时须拒绝猜测。`wideObjects` 用范畴的对象层级给出该等式、用态射层级给出 `?u = 1`，`wideArrows` 交换两个约束的位置。两种顺序都应推出 `?v = 2`。如果已知的 `?u` 本身为二，`?v` 仍不唯一。
 
@@ -34,9 +34,9 @@
 
 **联合上界。** 若 `x ≤ w`，`y ≤ z`，且 `max(x,y) = max(w,z)`，把调用方的 `w` 置零，则 `x` 为零，`y` 必须达到 `z`。层级表达式对每个变量单调，因此 `y ≥ z` 对任意 `w` 成立。结合上界可得 `y = z`，对称得到 `x = w`。推断只消去能使某个上界为零的变量。比如 `x ≤ imax(w,z)` 时只需置零 `z`。`imax(x,y) = a` 还要求 `y` 与 `a` 的零点一致。若 `a` 可以为零，它要求为零的每个变量都是 `y` 的下界。这由层级表达式的结构得到，`max` 支配两侧，`imax` 总是支配右侧。见[两个范畴调用的复核](acceptance.md#联合层级约束)。
 
-[范畴客户](../../../tests/installed-toolchain/structures/client/FunctorCategory.lymx)用不公开计算方程的 `guardedTarget` 核对显式与推断实参。令 `t = imax(w + 1,w)`，`imax(w,?v) = t` 唯一确定 `?v = t`。反过来 `imax(?v,w) = t` 既能取 `?v = t` 又能取 `?v = w + 1`。结果中的投影或可展开别名不能再按操作数的位置猜出后一个实例。[回调凭据](../../../prelude/lym/program/semantics/callable/ScopedClosure.lymx)中仅凭 `max(h,u)` 和 `u` 也不能还原 `h`，两个凭据定义的调用均显式传入 `.{h,u}`。
+[范畴客户](../../../tests/fixtures/proofs/structures/client/FunctorCategory.lymx)用不公开计算方程的 `guardedTarget` 核对显式与推断实参。令 `t = imax(w + 1,w)`，`imax(w,?v) = t` 唯一确定 `?v = t`。反过来 `imax(?v,w) = t` 既能取 `?v = t` 又能取 `?v = w + 1`。结果中的投影或可展开别名不能再按操作数的位置猜出后一个实例。[回调凭据](../../../prelude/lym/program/semantics/callable/ScopedClosure.lymx)中仅凭 `max(h,u)` 和 `u` 也不能还原 `h`，两个凭据定义的调用均显式传入 `.{h,u}`。
 
-[单位律规则](../../../tests/installed-toolchain/structures/category/Units.lymx)把同样的约束放到证明中。`removeLeft` 的范畴要求 `max(u,v)` 和 `u`，`removeRight` 要求 `u` 和 `imax(v,u)`。[客户](../../../tests/installed-toolchain/structures/client/Units.lymx)从复合态射中推断这个范畴和端点。规则匹配在当前写法上约束所选的声明实例，展开后可另试。`max(w, max(w + 1, z))` 与 `max(w + 1, z)` 等价，可以在复合内部重写。`imax(v, w) = imax(w + 1, w)` 仍不足以选定 `v`。另见[规则应用与层级](acceptance.md#规则应用与层级)。
+[单位律规则](../../../tests/fixtures/proofs/structures/category/Units.lymx)把同样的约束放到证明中。`removeLeft` 的范畴要求 `max(u,v)` 和 `u`，`removeRight` 要求 `u` 和 `imax(v,u)`。[客户](../../../tests/fixtures/proofs/structures/client/Units.lymx)从复合态射中推断这个范畴和端点。规则匹配在当前写法上约束所选的声明实例，展开后可另试。`max(w, max(w + 1, z))` 与 `max(w + 1, z)` 等价，可以在复合内部重写。`imax(v, w) = imax(w + 1, w)` 仍不足以选定 `v`。另见[规则应用与层级](acceptance.md#规则应用与层级)。
 
 **后继层级。** 对 `?v + 1 = max(1, u + 1)`，[前端回归](../../../src/frontend/src/test/kotlin/lymc/elab/TelescopeInferenceTest.kt)从实际层级取得候选前驱 `u`，再核对加一后在所有赋值下都与原式相等。同一核对用于归纳族匹配、上下界传播和实参的最小层级推断。`max(1, u)` 虽然恒正，却不能直接取 `u` 为前驱。
 
@@ -46,9 +46,9 @@
 
 ## 函子复合与函子范畴
 
-[提供方](../../../tests/installed-toolchain/structures/category/Category.lymx)把左右单位律和结合律放在 `Category` 的证明字段中。`composeFunctor(G, F)` 依次用 `F` 和 `G` 各自的规律证明保持恒等与复合。自然变换的恒等分量取目标范畴的恒等态射。复合的自然性由 `pasteSquares` 沿公共边拼接两个交换方块得到。
+[提供方](../../../tests/fixtures/proofs/structures/category/Category.lymx)把左右单位律和结合律放在 `Category` 的证明字段中。`composeFunctor(G, F)` 依次用 `F` 和 `G` 各自的规律证明保持恒等与复合。自然变换的恒等分量取目标范畴的恒等态射。复合的自然性由 `pasteSquares` 沿公共边拼接两个交换方块得到。
 
-[客户](../../../tests/installed-toolchain/structures/client/FunctorCategory.lymx)只导入发布接口，检查以下等式并重放证明。
+[客户](../../../tests/fixtures/proofs/structures/client/FunctorCategory.lymx)只导入发布接口，检查以下等式并重放证明。
 
 | 目标 | 证明和显式公理依赖 |
 | --- | --- |
@@ -64,13 +64,13 @@
 | --- | --- | --- |
 | 互归纳 | 源码 `mutual` 中各族共享统一参数，各有索引。各自的 `rec` 共享动机和构造器分支。`when` 以及生成的 `cases` 只要求覆盖当前族。[有状态的匹配](acceptance.md#有状态的互归纳匹配)可逐层拆解分支字段，也可对[带索引的主体](acceptance.md#带索引消息的有状态匹配)做完整匹配，或按[索引前提](acceptance.md#带索引队列的分支覆盖)排除不可能的构造器。[跨包测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/MutualInductiveTest.kt)核对实际索引、可见性和重放 | [手写和生成归纳](acceptance.md#多动机归纳)均能限制主族的索引，回到主族时保留索引等式。[对话与消息](acceptance.md#对话与消息的互归纳)已检验三个相依索引、两族的递归方程和取出依赖字段。删除不可达分支必须有矛盾证据 |
 | 嵌套递归字段 | 独立无索引族的字段形如 `C<I<P>>`，`P` 和层级原样传入。若 `C` 是单参数、无索引、可大消去的空与头尾两构造器容器，内核可额外生成 `I.nestedRec`。按实际形状检查，构造器次序可变。[容器规则](../../../src/kernel/src/main/kotlin/lymc/core/CoreNestedSpine.kt) | [混合容器](#混合容器的归纳假设)验证两种遍历和四种普通字段可在同一族中共存。增加遍历形状前需核对动机、归约和类型保持 |
-| 源码归纳 | 手写 `@induct` 从目标取得主族动机，从归纳假设标注取得伴随动机。[树例](../../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)在节点取得整列假设，在非空列表分支分别取得孩子和尾部的假设 | [生成计划](acceptance.md#多动机归纳)已有单族 `ProofAction.induction` 和多动机 `ProofAction.inductionWith`，错误动机与误用外层树的假设被拒绝。后续检验复合索引和多层嵌套 |
+| 源码归纳 | 手写 `@induct` 从目标取得主族动机，从归纳假设标注取得伴随动机。[树例](../../../tests/fixtures/proofs/formalization/provider/trees/Tree.lymx)在节点取得整列假设，在非空列表分支分别取得孩子和尾部的假设 | [生成计划](acceptance.md#多动机归纳)已有单族 `ProofAction.induction` 和多动机 `ProofAction.inductionWith`，错误动机与误用外层树的假设被拒绝。后续检验复合索引和多层嵌套 |
 
 [固定索引](../../implementation/dependent-constructor-indices.md)的单族实例已覆盖复合后继和紧凑自然数字面量。值匹配可以抽象索引的整个字段，手写和生成归纳都要求对省去的分支给出矛盾证据。重复字段不产生额外等式。[行列实例](acceptance.md#多索引与重复变量)还核对两维的前驱、一个自由维度与重复变量。生成等式要求两端在新上下文中同型。[后续参数](../../implementation/dependent-constructor-indices.md#后续参数)按依赖次序在分支内重新量化。[依赖索引](../../implementation/dependent-constructor-indices.md#后一索引依赖前一索引)可使用已引入的等式搬运后一索引，也可在新的参数上重新实例化显式构造器。[三层和四层依赖](../../implementation/dependent-constructor-indices.md#多层依赖)在逐项搬运无法成型时，先检查完整载体的等式。[分支中的编号](../../implementation/dependent-constructor-indices.md#分支中的编号)不同也能按构造器区分方向。若多个索引记录了同一长度，还要[核对每个位置](../../implementation/dependent-constructor-indices.md#多个位置共同确定的字段)在分支中给出的值。
 
 ### 混合容器的归纳假设
 
-[树](../../../tests/installed-toolchain/formalization/provider/shapes/Tree.lymx)的 `join` 节点同时保存一个 `List<Tree<A>>` 和一个 `Chain<Tree<A>>`。给定树的命题 `P(t)`，两类容器分别需要 `Q(xs)` 和 `R(ys)`。节点分支取得 `Q(xs)`、`R(ys)`，空分支分别证明各自的空容器命题，头尾分支用 `P(head)` 和本容器的尾部假设证明整个容器的命题。`Chain` 在声明时把非空构造器放在前面，嵌套消去器仍约定每组先空后非空。实际归约调用 `Chain.rec` 时按它的声明次序传参。[客户证明](acceptance.md#同一棵树中的不同容器)同时检验这两种次序。
+[树](../../../tests/fixtures/proofs/formalization/provider/shapes/Tree.lymx)的 `join` 节点同时保存一个 `List<Tree<A>>` 和一个 `Chain<Tree<A>>`。给定树的命题 `P(t)`，两类容器分别需要 `Q(xs)` 和 `R(ys)`。节点分支取得 `Q(xs)`、`R(ys)`，空分支分别证明各自的空容器命题，头尾分支用 `P(head)` 和本容器的尾部假设证明整个容器的命题。`Chain` 在声明时把非空构造器放在前面，嵌套消去器仍约定每组先空后非空。实际归约调用 `Chain.rec` 时按它的声明次序传参。[客户证明](acceptance.md#同一棵树中的不同容器)同时检验这两种次序。
 
 下列四种字段已经可以拆解。对它们做 `@induct` 时没有孩子假设。表中列出若扩充嵌套消去器必须另行论证的规则，`Q` 只指相应容器上的动机。
 
@@ -87,7 +87,7 @@
 
 ## 计算方程与终止性
 
-[树的独立客户](../../../tests/installed-toolchain/formalization/client/customer/TreeProofs.lymx)区分三种证据。`treeMap` 和 `treeSize` 是透明的 `ghost fun`，下表检验逻辑计算。运行时可执行性还需独立的实现和运行记录。
+[树的独立客户](../../../tests/fixtures/proofs/formalization/client/customer/TreeProofs.lymx)区分三种证据。`treeMap` 和 `treeSize` 是透明的 `ghost fun`，下表检验逻辑计算。运行时可执行性还需独立的实现和运行记录。
 
 | 客户目标 | 核验方式 |
 | --- | --- |

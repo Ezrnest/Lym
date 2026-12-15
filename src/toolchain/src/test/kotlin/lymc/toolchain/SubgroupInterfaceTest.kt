@@ -3,6 +3,7 @@ package lymc.toolchain
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -10,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class SubgroupInterfaceTest {
@@ -17,11 +19,10 @@ class SubgroupInterfaceTest {
 
     @Test fun closureFollowsTheChosenGroupAndMembershipAcrossPublications() {
         val producer = root.resolve("producer")
-        fun resource(name: String) = checkNotNull(javaClass.getResource("/$name.lymx")).readText()
-        fun publish(name: String, dependencies: List<LogicLibraryInput>): LogicLibraryInput {
+        fun publish(group: String, name: String, dependencies: List<LogicLibraryInput>): LogicLibraryInput {
             val file = producer.resolve("$name.lymx")
             file.parent.createDirectories()
-            file.writeText(resource(name))
+            Files.copy(testResource("fixtures/proofs/$group/$name.lymx"), file)
             val module = name.substringBefore('/')
             val archive = root.resolve("$module.lymlib")
             val result = CompilationSession(dependencies).use {
@@ -34,13 +35,13 @@ class SubgroupInterfaceTest {
             Files.delete(file)
             return LogicLibraryInput(archive, result.sha256)
         }
-        val algebra = publish("algebra/Ring", emptyList())
-        val subgroup = publish("subgroup/Subgroup", listOf(algebra))
-        val hom = publish("hom/Hom", listOf(algebra, subgroup))
+        val algebra = publish("polynomial", "algebra/Ring", emptyList())
+        val subgroup = publish("structures", "subgroup/Subgroup", listOf(algebra))
+        val hom = publish("structures", "hom/Hom", listOf(algebra, subgroup))
 
         val clientRoot = root.resolve("consumer")
         val file = clientRoot.resolve("client").createDirectories().resolve("Subgroup.lymx")
-        val source = resource("client/Subgroup")
+        val source = testResource("fixtures/proofs/structures/client/Subgroup.lymx").readText()
         CompilationSession(listOf(algebra, subgroup, hom)).use { compiler ->
             fun check(text: String): CheckedCompilation {
                 file.writeText(text)

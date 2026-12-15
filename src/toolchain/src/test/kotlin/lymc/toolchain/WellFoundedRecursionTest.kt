@@ -1,7 +1,6 @@
 package lymc.toolchain
 
 import java.nio.file.Files
-import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -10,14 +9,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 
 internal class WellFoundedRecursionTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
-    private val fixtures = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests/installed-toolchain/recursion") }.first { Files.isDirectory(it) }
+    private val fixtures = testResource("fixtures/proofs/recursion")
 
     @Test fun surfaceRecursionChecksTheOriginalProgramAndItsPublicComputation() {
-        val example = fixtures.parent.parent.resolve("fixtures/language/checked-well-founded-recursion.lym")
+        val example = testResource("fixtures/language/checked-well-founded-recursion.lym")
         val text = example.readText()
         val file = source("examples/wellfounded/Entry.lym", text)
         CompilationSession().use { session ->

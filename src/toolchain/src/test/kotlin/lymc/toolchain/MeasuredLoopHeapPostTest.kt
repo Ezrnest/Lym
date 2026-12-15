@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class MeasuredLoopHeapPostTest {
@@ -128,7 +129,7 @@ class MeasuredLoopHeapPostTest {
     }
 
     @Test fun replaysTheSnapshotAndFieldClaimsOfTheSameMeasuredLoopExit() {
-        val fixture = Path.of("../../tests/fixtures/program-contracts/surface").toAbsolutePath().normalize()
+        val fixture = testResource("fixtures/program-contracts/surface")
         val dir = Files.createDirectories(root.resolve("summed"))
         val laws = Files.copy(fixture.resolve("SumMappedLaws.lym"), dir.resolve("SumMappedLaws.lym"))
         val source = Files.copy(fixture.resolve("SumMapped.lym"), dir.resolve("SumMapped.lym"))

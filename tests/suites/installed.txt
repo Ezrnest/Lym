@@ -1,0 +1,6 @@
+fixtures/proofs/formalization/provider/algebra/**
+fixtures/proofs/formalization/provider/strategies/**
+fixtures/proofs/formalization/provider/trees/**
+fixtures/proofs/formalization/client/customer/**
+fixtures/proofs/finite/**
+fixtures/language/packages/fixture/quotient/Multiset.lymx

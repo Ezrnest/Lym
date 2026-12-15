@@ -3,6 +3,7 @@ package lymc.toolchain
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -10,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class SharedParentProjectionTest {
@@ -18,7 +20,7 @@ class SharedParentProjectionTest {
     @Test fun transparentViewsShareOneAbstractParentAcrossAPublishedInterface() {
         val producerRoot = root.resolve("producer")
         val provider = producerRoot.resolve("algebra").createDirectories().resolve("Views.lymx")
-        provider.writeText(checkNotNull(javaClass.getResource("/algebra/Ring.lymx")).readText())
+        provider.writeText(testResource("fixtures/proofs/polynomial/algebra/Ring.lymx").readText())
         val archive = root.resolve("views.lymlib")
         val input = CompilationSession().use { session ->
             val published = session.publishInterface(listOf(provider), listOf(producerRoot), archive)
@@ -28,7 +30,7 @@ class SharedParentProjectionTest {
 
         val consumerRoot = root.resolve("consumer")
         val consumer = consumerRoot.resolve("client").createDirectories().resolve("Diamond.lymx")
-        val client = checkNotNull(javaClass.getResource("/client/Ring.lymx")).readText()
+        val client = testResource("fixtures/proofs/polynomial/client/Ring.lymx").readText()
         CompilationSession(listOf(input)).use { session ->
             fun check(source: String): CheckedCompilation {
                 consumer.writeText(source)

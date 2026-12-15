@@ -245,11 +245,11 @@ fun first<A: Type u, n: Nat>(xs: Vec<A, Nat.Succ(n)>): A = when (xs) {
 }
 ```
 
-构造器的索引参数也占一个模式位置，以上 `k` 是尾部长度。相同规则适用于复合字段。[等高二叉树的客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)从高度为 `Succ(Succ(n))` 的树取出高度为 `Succ(n)` 的左子树，分支中的左子树高度是模式绑定的 `k`。
+构造器的索引参数也占一个模式位置，以上 `k` 是尾部长度。相同规则适用于复合字段。[等高二叉树的客户](../../tests/fixtures/proofs/indexed/client/Mirror.lymx)从高度为 `Succ(Succ(n))` 的树取出高度为 `Succ(n)` 的左子树，分支中的左子树高度是模式绑定的 `k`。
 
-多个索引可以共同限制分支。例如 [`Mark<A, n, n>`](../../tests/installed-toolchain/indexed/client/Grid.lymx) 的行和列相等。可以省去一维为零、另一维为后继的两个构造器。改为独立的 `Mark<A, r, c>` 时，这两个分支都要覆盖。即使知道行列相等，也不能直接把分支中的两个前驱当成同一个局部变量。
+多个索引可以共同限制分支。例如 [`Mark<A, n, n>`](../../tests/fixtures/proofs/indexed/client/Grid.lymx) 的行和列相等。可以省去一维为零、另一维为后继的两个构造器。改为独立的 `Mark<A, r, c>` 时，这两个分支都要覆盖。即使知道行列相等，也不能直接把分支中的两个前驱当成同一个局部变量。
 
-后一索引的类型可以依赖前一索引。例如 `p : Packed<Tag.on, Code.hot>` 中，若第二个索引属于 `Code<Tag.on>`，则同一标签下只接收 `Code.cold` 的构造器也可排除。检查器先[沿标签等式转换索引](../implementation/dependent-constructor-indices.md#后一索引依赖前一索引)，再核对第二个等式。只知道标签而不知道具体代码时，这两个分支都要检查。返回类型也能引用后一索引中的字段。[双载荷帧](../../tests/installed-toolchain/indexed/client/Frame.lymx)的帧头记录两个长度，取第二项时返回类型保留第二个长度。若帧头和[传输方向](../../tests/installed-toolchain/indexed/frame/Transfer.lymx)重复出现这个长度，只有各处在分支中定义相等时，才能用它确定[返回值的长度](../implementation/dependent-constructor-indices.md#多个位置共同确定的字段)。
+后一索引的类型可以依赖前一索引。例如 `p : Packed<Tag.on, Code.hot>` 中，若第二个索引属于 `Code<Tag.on>`，则同一标签下只接收 `Code.cold` 的构造器也可排除。检查器先[沿标签等式转换索引](../implementation/dependent-constructor-indices.md#后一索引依赖前一索引)，再核对第二个等式。只知道标签而不知道具体代码时，这两个分支都要检查。返回类型也能引用后一索引中的字段。[双载荷帧](../../tests/fixtures/proofs/indexed/client/Frame.lymx)的帧头记录两个长度，取第二项时返回类型保留第二个长度。若帧头和[传输方向](../../tests/fixtures/proofs/indexed/frame/Transfer.lymx)重复出现这个长度，只有各处在分支中定义相等时，才能用它确定[返回值的长度](../implementation/dependent-constructor-indices.md#多个位置共同确定的字段)。
 
 一个索引还可同时依赖前面多个索引。检查器可以同时要求[索引类型和索引值的等式](../implementation/dependent-constructor-indices.md#多层依赖)，两者在原输入处都须能用自反性证明。若分支里的编号与外部编号不同，仍可使用[同一索引族的构造器互斥性](../implementation/dependent-constructor-indices.md#分支中的编号)排除冲突的分支。
 
@@ -374,7 +374,7 @@ val prepend: (Nat, List<Nat>) -> List<Nat> = List.cons
 
 对于单构造器记录 `Box<A>(value: A)`，`Box.intro` 表示构造器，`Box` 仍可用作类型名。没有字段的构造器给出值。写空括号不能省略所需字段。含 `ghost` 字段的构造器在运行程序中仍须直接调用，构造器的可见性与直接调用相同。
 
-函数的返回类型可以依赖字段。[历史记录的客户](../../tests/installed-toolchain/indexed/client/History.lymx)用 `(i: Nat, Nat) -> Piece<Nat, i>` 保存 `Piece.at`，并用反身性核对它与 `Piece.at<Nat>` 的等式。[提供方](../../tests/installed-toolchain/indexed/frame/History.lymx)直接写 `public val tagPiece #transparent = Piece.at<Nat>`，客户导入后仍须写 `tagPiece(6, x)`。省略类型标注、用另一个 `val` 保存、换名导出都保留这组参数。逻辑项保留构造器本身，运行时由闭包把实参按原来的字段顺序交给它。
+函数的返回类型可以依赖字段。[历史记录的客户](../../tests/fixtures/proofs/indexed/client/History.lymx)用 `(i: Nat, Nat) -> Piece<Nat, i>` 保存 `Piece.at`，并用反身性核对它与 `Piece.at<Nat>` 的等式。[提供方](../../tests/fixtures/proofs/indexed/frame/History.lymx)直接写 `public val tagPiece #transparent = Piece.at<Nat>`，客户导入后仍须写 `tagPiece(6, x)`。省略类型标注、用另一个 `val` 保存、换名导出都保留这组参数。逻辑项保留构造器本身，运行时由闭包把实参按原来的字段顺序交给它。
 
 ### 具名实参与类型推断
 

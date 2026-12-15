@@ -12,14 +12,13 @@ import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.frontend.TacticLimits
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class OpenTermTacticTest {
     @TempDir lateinit var root: Path
 
-    private val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests/installed-toolchain/formalization") }
-        .first { Files.isDirectory(it) }
+    private val fixture = testResource("fixtures/proofs/formalization")
 
     @Test fun anIndependentStrategyUsesOnlyTheCustomersVisibleFieldsAndActualTypes() {
         val producer = root.resolve("producer")

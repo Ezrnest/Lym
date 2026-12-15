@@ -12,9 +12,9 @@ import kotlin.test.assertTrue
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.frontend.TacticLimits
+import lymc.testing.testResource
 
-internal val heuristicFixtures: Path = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-    .map { it.resolve("tests/installed-toolchain/heuristic") }.first { Files.isDirectory(it) }
+internal val heuristicFixtures: Path = testResource("fixtures/proofs/heuristic")
 
 internal abstract class RuleQueryFixture : ReplayCacheFixture() {
     protected val roots get() = listOf(root.resolve("sources"))
@@ -67,7 +67,7 @@ internal class RuleQueryTest : RuleQueryFixture() {
     }
 
     @Test fun ruleOccurrencesConstrainUniversesThroughTheCategoryAndItsMorphisms() {
-        fun resource(path: String) = source(path, checkNotNull(javaClass.getResource("/$path")).readText())
+        fun resource(path: String) = source(path, testResource("fixtures/proofs/structures/$path").readText())
         val search = publish("search/Select.lymx")
         val files = listOf(resource("category/Category.lymx"), resource("category/Units.lymx"))
         val archive = root.resolve("category.lymlib")

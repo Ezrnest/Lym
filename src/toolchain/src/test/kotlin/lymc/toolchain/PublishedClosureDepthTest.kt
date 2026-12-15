@@ -15,6 +15,7 @@ import lymc.elab.LogicDiagnostic
 import lymc.installation.EffectProofs
 import lymc.installation.PublishedModuleInterface
 import lymc.signature.preludeName
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class PublishedClosureDepthTest {
@@ -185,7 +186,7 @@ class PublishedClosureDepthTest {
 
     @Test fun forwardedFactoriesPublishOnlyTheRemainingLayersAndReplayAtTheActualReturn() {
         val provider = root.resolve("factories").createDirectories().resolve("Layers.lym")
-        val definitions = Files.readString(Path.of("../../tests/fixtures/program-contracts/factories/provider/factories/Layers.lym"))
+        val definitions = Files.readString(testResource("fixtures/program-contracts/factories/provider/factories/Layers.lym"))
         provider.writeText(definitions + "\n" + """
             public fun call(a: Cell,b: Cell,n: Nat): Nat #nothrow {
                 val select = selectFor(a,b)

@@ -3,6 +3,7 @@ package lymc.toolchain
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -10,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class FunctorUniverseInterfaceTest {
@@ -18,7 +20,7 @@ class FunctorUniverseInterfaceTest {
     @Test fun importedComponentsKeepFourIndependentUniverseArguments() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("category").createDirectories().resolve("Types.lymx")
-        provider.writeText(checkNotNull(javaClass.getResource("/category/Category.lymx")).readText())
+        provider.writeText(testResource("fixtures/proofs/structures/category/Category.lymx").readText())
         val archive = root.resolve("category.lymi")
         val input = CompilationSession().use { publisher ->
             val published = publisher.publishInterface(listOf(provider), listOf(providerRoot), archive)
@@ -162,7 +164,7 @@ class FunctorUniverseInterfaceTest {
             rejectCall("bad(C: Category.{0, 3}, D: Category.{2, 1}, F: Functor<C, D>, G: Functor<C, D>, " +
                 "a: NatTrans<C, D, F, G>): NatTrans<C, D, F, G> = NatTrans<C, D, F, G>(a.component)")
 
-            val category = checkNotNull(javaClass.getResource("/client/FunctorCategory.lymx")).readText()
+            val category = testResource("fixtures/proofs/structures/client/FunctorCategory.lymx").readText()
             client.writeText(category)
             val laws = session.check(listOf(client), listOf(clientRoot)).modules.single()
             val constructive = listOf(

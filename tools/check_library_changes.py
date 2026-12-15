@@ -9,7 +9,7 @@ from pathlib import Path
 from proof_attachments import ProofAudit, digest_of, isolated_environment
 
 
-FIXTURES = Path(__file__).resolve().parents[1] / "tests/installed-toolchain"
+FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures/proofs"
 HEURISTIC = FIXTURES / "heuristic"
 CASES_ROOT = FIXTURES / "library-changes"
 RING = "algebra/Ring.lymx"

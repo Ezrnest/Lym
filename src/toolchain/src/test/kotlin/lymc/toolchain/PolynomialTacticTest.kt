@@ -1,6 +1,7 @@
 package lymc.toolchain
 
 import java.nio.file.Files
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -9,10 +10,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 
 internal class PolynomialTacticTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
-    private fun text(name: String) = checkNotNull(javaClass.getResource("/$name.lymx")).readText()
+    private fun text(name: String) = testResource("fixtures/proofs/polynomial/$name.lymx").readText()
 
     private fun publish(owner: String, sources: Map<String, String>): LogicLibraryInput {
         val files = sources.map { (file, body) -> source("$owner/$file.lymx", body) }

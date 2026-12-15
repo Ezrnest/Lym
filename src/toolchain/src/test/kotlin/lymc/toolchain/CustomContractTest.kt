@@ -12,6 +12,7 @@ import kotlin.test.assertNotNull
 import lymc.elab.DeclarationCandidate
 import lymc.elab.LogicDiagnostic
 import lymc.signature.CallableSignature
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class CustomContractTest {
@@ -59,7 +60,7 @@ class CustomContractTest {
 
     @Test fun runtimeSourcesOfProjectedArgumentsAgreeWithHandwrittenGuardsAfterReplay() {
         val file = root.resolve("guards").createDirectories().resolve("Guards.lym")
-        Files.copy(Path.of("../../tests/fixtures/program-contracts/surface/EntryFragments.lym"), file)
+        Files.copy(testResource("fixtures/program-contracts/surface/EntryFragments.lym"), file)
         val snapshot = root.resolve("guards.snapshot")
         CompilationSession().use { session ->
             val digest = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)

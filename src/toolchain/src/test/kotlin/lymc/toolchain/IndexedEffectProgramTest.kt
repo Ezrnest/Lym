@@ -26,13 +26,14 @@ import lymc.sir.SirEffectFunction
 import lymc.sir.SirEffectTerminator
 import lymc.sir.SirValue
 import lymc.sir.effectTerminators
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class IndexedEffectProgramTest {
     @TempDir lateinit var root: Path
 
     @Test fun bracketCallsPackOnlyProvenIndicesAndRetainTheGuardOnUnprovenInputs() {
-        val sources = Path.of("../../tests/fixtures/program-contracts/surface")
+        val sources = testResource("fixtures/program-contracts/surface")
         val fixture = root.resolve("readback").createDirectories().resolve("SlotReadBack.lym")
         Files.copy(sources.resolve(fixture.fileName), fixture)
         val file = root.resolve("brackets").createDirectories().resolve("Store.lym")
@@ -299,7 +300,7 @@ class IndexedEffectProgramTest {
     }
 
     @Test fun indexedResultsAndObservedMeasuresSurvivePeerReplayTogether() {
-        val fixture = Path.of("../../tests/fixtures/program-contracts/surface/MeasuredPeerReturns.lym")
+        val fixture = testResource("fixtures/program-contracts/surface/MeasuredPeerReturns.lym")
         val source = Files.copy(fixture, root.resolve("twophase").createDirectories().resolve(fixture.fileName))
         val original = Files.readString(source)
         val library = root.resolve("dependent.lymlib")
@@ -356,7 +357,7 @@ class IndexedEffectProgramTest {
     }
 
     @Test fun anOmittedEmptyArmNeedsTheFirstIndexToBeDisjoint() {
-        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym")
+        val fixture = testResource("fixtures/proofs/worker-evidence/indexed-match/nested/Receive.lym")
         val source = root.resolve("nested").createDirectories().resolve(fixture.fileName)
         val complete = Files.readString(fixture)
         val omitted = complete.replace("case Message.empty => 0", "")
@@ -373,7 +374,7 @@ class IndexedEffectProgramTest {
     }
 
     @Test fun aRehashedWorkerCannotMoveAnotherConstructorIntoTheExcludedCases() {
-        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym")
+        val fixture = testResource("fixtures/proofs/worker-evidence/indexed-coverage/nested/Queue.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
         val archive = root.resolve("queue.lymlib")
         val identity = CompilationSession().use { it.writeLocalBuildSnapshot(listOf(source), listOf(root), archive) }

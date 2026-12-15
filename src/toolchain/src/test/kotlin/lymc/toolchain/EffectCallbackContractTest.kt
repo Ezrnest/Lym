@@ -19,6 +19,7 @@ import lymc.sir.SirEffectTerminator
 import lymc.sir.SirFunction
 import lymc.sir.SirValue
 import lymc.sir.effectTerminators
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class EffectCallbackContractTest {
@@ -100,7 +101,7 @@ class EffectCallbackContractTest {
     }
 
     @Test fun assertionsUseTheActualCallbackReplyAndCarryOnlyCheckedLocalEvidence() {
-        val surface = Path.of("../../tests/fixtures/program-contracts/surface")
+        val surface = testResource("fixtures/program-contracts/surface")
         val file = root.resolve("opencheck").createDirectories().resolve("Open.lym")
         val source = Files.readString(surface.resolve("OpenCallbackCheck.lym"))
         val archive = root.resolve("open.snapshot")

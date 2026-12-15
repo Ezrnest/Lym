@@ -1,6 +1,6 @@
 # 固定索引的返回族与分支可达性
 
-[等高二叉树](../../tests/installed-toolchain/indexed/balanced/Tree.lymx)的叶子高度为 `Zero`。两棵高度同为 `k` 的树合成一个高度为 `Succ(k)` 的分叉。[客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)的 `innerLeft` 接收高度为 `Succ(Succ(n))` 的树，只写分叉分支，取出高度为 `Succ(n)` 的左子树。前端需要同时解释返回类型为何随分支变化，以及为何可以省去叶子。
+[等高二叉树](../../tests/fixtures/proofs/indexed/balanced/Tree.lymx)的叶子高度为 `Zero`。两棵高度同为 `k` 的树合成一个高度为 `Succ(k)` 的分叉。[客户](../../tests/fixtures/proofs/indexed/client/Mirror.lymx)的 `innerLeft` 接收高度为 `Succ(Succ(n))` 的树，只写分叉分支，取出高度为 `Succ(n)` 的左子树。前端需要同时解释返回类型为何随分支变化，以及为何可以省去叶子。
 
 ## 从预期类型得到返回族
 
@@ -16,7 +16,7 @@
 
 ## 多个索引
 
-[带行列的标记](../../tests/installed-toolchain/indexed/grid/Mark.lymx)有原点、两条坐标轴和内部四种构造器。[客户](../../tests/installed-toolchain/indexed/client/Grid.lymx)分别使用独立变量、固定后继和重复变量做索引。
+[带行列的标记](../../tests/fixtures/proofs/indexed/grid/Mark.lymx)有原点、两条坐标轴和内部四种构造器。[客户](../../tests/fixtures/proofs/indexed/client/Grid.lymx)分别使用独立变量、固定后继和重复变量做索引。
 
 | 已知的行和列 | 新的等式前提 | 仍需检查 |
 | --- | --- | --- |
@@ -53,13 +53,13 @@
 
 ### 多个位置共同确定的字段
 
-[传输方向](../../tests/installed-toolchain/indexed/frame/Transfer.lymx)的构造器 `Direction.receive(i,j)` 属于 `Direction<Stage.active, Header.pair(i,j)>`。在[接收函数](../../tests/installed-toolchain/indexed/client/Transfer.lymx)中，`right` 同时出现在帧头和方向。把这些位置按原来的项分组，等消去器引入分支的全部字段后，再从被匹配值的实际类型读取每处的值。只有同组各值的类型和值分别定义相等，才能同时用它们确定返回长度。数据分支的帧头和方向给出的第二个长度均为 `j`，返回类型因此为 `Piece<A,j>`。
+[传输方向](../../tests/fixtures/proofs/indexed/frame/Transfer.lymx)的构造器 `Direction.receive(i,j)` 属于 `Direction<Stage.active, Header.pair(i,j)>`。在[接收函数](../../tests/fixtures/proofs/indexed/client/Transfer.lymx)中，`right` 同时出现在帧头和方向。把这些位置按原来的项分组，等消去器引入分支的全部字段后，再从被匹配值的实际类型读取每处的值。只有同组各值的类型和值分别定义相等，才能同时用它们确定返回长度。数据分支的帧头和方向给出的第二个长度均为 `j`，返回类型因此为 `Piece<A,j>`。
 
 若把左右两个长度都写成 `n`，同组中的 `i,j` 仍是独立参数。检查器撤去整组替换，并重新检查剩下的字段。若没有其他位置需要分析该构造器，就不再引入对应的消去器。这样即使分支中的索引仍是任意键，返回外部给定的 `Piece<A,n>` 也能成立。[前端回归](../../src/frontend/src/test/kotlin/lymc/elab/IndexedEliminationTest.kt)分别覆盖可展开的恒等函数、两个独立位置和仍然未知的键。
 
 ## 索引本身也有索引
 
-[帧](../../tests/installed-toolchain/indexed/frame/Frame.lymx)的阶段 `s` 决定帧头类型 `Header<s>`。在 [second](../../tests/installed-toolchain/indexed/client/Frame.lymx) 中，具体帧头为 `Header.pair(left, right)`，返回类型是 `Piece<A, right>`。帧头的消去器需要同时绑定阶段和帧头。先传入统一参数，按消去器的实际签名引入新索引和新帧头，再把剩余的参数及返回类型一起抽象。消去器应用于原阶段和帧头后，数据分支可以在自己的两个字段 `i,j` 上计算返回类型 `Piece<A, j>`。
+[帧](../../tests/fixtures/proofs/indexed/frame/Frame.lymx)的阶段 `s` 决定帧头类型 `Header<s>`。在 [second](../../tests/fixtures/proofs/indexed/client/Frame.lymx) 中，具体帧头为 `Header.pair(left, right)`，返回类型是 `Piece<A, right>`。帧头的消去器需要同时绑定阶段和帧头。先传入统一参数，按消去器的实际签名引入新索引和新帧头，再把剩余的参数及返回类型一起抽象。消去器应用于原阶段和帧头后，数据分支可以在自己的两个字段 `i,j` 上计算返回类型 `Piece<A, j>`。
 
 同一机制处理 `p == Frame.end<A>`。右端只属于完成帧。在给定完成帧头的分支，消去器已经确定阶段，其他分支仍须通过原索引上的矛盾证据关闭。选择返回族时先考虑独立出现的字段，再尝试直接替换。若还需要保留无字段的构造器，则先让带索引的构造器细化前面的索引，最后才尝试所有构造器。每个结果都核对原输入处的类型。 [安装版复核](../roadmap/v0.1.1/acceptance.md#阶段帧头与返回字段)
 
@@ -69,13 +69,13 @@
 
 若后面的参数依赖被匹配值或可单独泛化的索引，按声明顺序收集这些参数，并继续跟踪依赖它们的参数。普通匹配直接把这些类型转到返回族的上下文。固定索引匹配先在原上下文中形成整个函数类型，再把各个参数的类型和最后的结果一起特化。这样，`w : W(i,j,p)`、`D : W(i,j,p) -> Type v`、`x : D(w)` 中的 `w` 仍指向同一份分支参数。
 
-分支先取得构造器字段和递归假设，再取得索引等式，最后取得依赖参数。手写证明在分支内按顺序用 `@intro` 引入依赖参数，不能使用外层旧证据。生成动作与值分支自动恢复这些参数。应用消去器时，核心项和程序表示按相同顺序传入等式证据和原局部参数。`if` 的条件等式也先于依赖参数。见[程序、手写和生成证明的客户](../../tests/installed-toolchain/indexed/client/Grid.lymx)。
+分支先取得构造器字段和递归假设，再取得索引等式，最后取得依赖参数。手写证明在分支内按顺序用 `@intro` 引入依赖参数，不能使用外层旧证据。生成动作与值分支自动恢复这些参数。应用消去器时，核心项和程序表示按相同顺序传入等式证据和原局部参数。`if` 的条件等式也先于依赖参数。见[程序、手写和生成证明的客户](../../tests/fixtures/proofs/indexed/client/Grid.lymx)。
 
 当布尔条件的两个分支都是布尔字面量，且目标就是 `Bool` 时，分支不需要后续局部参数。保留条件等式即可。这样 `!b` 在增加一个 `h : b == true` 或一项依赖 `b` 的数据后仍计算为同一个核心项。普通条件分支可以继续使用依赖证据。[布尔表达式与局部证据回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/BooleanReflectionTest.kt)
 
 ## 互归纳中的伴随动机
 
-[对话](../../tests/installed-toolchain/indexed/frame/Conversation.lymx)的追加分支有一个递归字段 `entry : Message<A, Stage.active, Header.pair(i, j), Direction.receive(i, j)>`。从[客户](../../tests/installed-toolchain/indexed/client/Conversation.lymx)写出的 `mapMessage(keep<A>, entry) == entry` 得到伴随动机，须同时把消息及其类型里的三个索引换成新参数。
+[对话](../../tests/fixtures/proofs/indexed/frame/Conversation.lymx)的追加分支有一个递归字段 `entry : Message<A, Stage.active, Header.pair(i, j), Direction.receive(i, j)>`。从[客户](../../tests/fixtures/proofs/indexed/client/Conversation.lymx)写出的 `mapMessage(keep<A>, entry) == entry` 得到伴随动机，须同时把消息及其类型里的三个索引换成新参数。
 
 [归纳检查](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt)先尝试只抽象字段和可泛化的索引变量，保留已经成立的动机。若仍引用其他字段或类型不符，按完整的索引表达式一次替换最外层匹配。相同表达式占据多个位置时不任取一处。新参数下移除本分支的字段须确认没有残留引用，标注内的量词仍绑定原变量。随后在新的参数上下文中检查命题，生成分支时还须核对归纳假设与原标注定义相等。这个过程不增加消去规则。[绑定器测试](../../src/kernel/src/test/kotlin/lymc/core/CoreTelescopeSubstitutionTest.kt) · [重复索引及捕获反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedTacticTest.kt)
 

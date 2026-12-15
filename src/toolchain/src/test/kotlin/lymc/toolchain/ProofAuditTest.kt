@@ -33,16 +33,13 @@ import lymc.installation.EvidenceDeclaration
 import lymc.sir.EffectMeasure
 import lymc.sir.NominalClassRecipe
 import lymc.sir.SirEffectFunction
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class ProofAuditTest {
     @TempDir lateinit var root: Path
 
-    private val tests = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests") }
-        .first { Files.isDirectory(it.resolve("installed-toolchain/formalization")) }
-
-    private fun source(relative: String, from: Path = tests.resolve("installed-toolchain/formalization/$relative")): Path {
+    private fun source(relative: String, from: Path = testResource("fixtures/proofs/formalization/$relative")): Path {
         val destination = root.resolve(relative)
         Files.createDirectories(destination.parent)
         return Files.copy(from, destination)
@@ -128,7 +125,7 @@ class ProofAuditTest {
     }
 
     private fun checkSeparateReleases(origin: String) {
-        val fixtures = tests.resolve("installed-toolchain/worker-evidence")
+        val fixtures = testResource("fixtures/proofs/worker-evidence")
         val libraries = mutableListOf<String>()
         val selected = mutableMapOf<String, WorkerAttachment>()
         fun command(args: List<String>, expected: Int = 0): String {
@@ -254,7 +251,7 @@ class ProofAuditTest {
     }
 
     @Test fun workerEvidenceRebuildsDirectCallsAcrossPublishedModulesInOneCodeTable() {
-        val fixtures = tests.resolve("installed-toolchain/worker-evidence")
+        val fixtures = testResource("fixtures/proofs/worker-evidence")
         val origin = source("provider/origin/Advance.lym", fixtures.resolve("linked/origin/Advance.lym"))
         val middle = source("provider/middle/Repeat.lym", fixtures.resolve("deployment/middle/Repeat.lym"))
         val outer = source("provider/outer/Direct.lym", fixtures.resolve("deployment/outer/Direct.lym"))
@@ -314,7 +311,7 @@ class ProofAuditTest {
     }
 
     @Test fun workerEvidenceBindsTheActualEntryItsAccessLawAndThePinnedPublication() {
-        fun fixture(relative: String) = source(relative, tests.parent.resolve("examples/program-contracts/user-proofs/$relative"))
+        fun fixture(relative: String) = source(relative, testResource("examples/program-contracts/user-proofs/$relative"))
         val meter = fixture("provider/act/Meter.lym")
         val sources = listOf(meter, fixture("provider/act/Entries.lymx"))
         val inputs = providerInputs("act", sources)
@@ -535,7 +532,7 @@ class ProofAuditTest {
     }
 
     private inner class WorkerFixture(folder: String, provider: String, customer: String, theorem: String) {
-        private val fixtures = tests.resolve("installed-toolchain/worker-evidence/$folder")
+        private val fixtures = testResource("fixtures/proofs/worker-evidence/$folder")
         private val source = source("provider/nested/$provider", fixtures.resolve("nested/$provider"))
         val original = Files.readString(source)
         private val library = root.resolve("nested.lymlib")
@@ -951,11 +948,8 @@ class ProofAuditTest {
         assertContains(failure.message.orEmpty(), "trailing core-term bytes")
     }
 
-    private fun mathSource(side: String, name: String): Path {
-        val file = root.resolve("$side/$name.lymx")
-        Files.createDirectories(file.parent)
-        return Files.writeString(file, checkNotNull(javaClass.getResource("/$name.lymx")).readText())
-    }
+    private fun mathSource(group: String, side: String, name: String): Path =
+        source("$side/$name.lymx", testResource("fixtures/proofs/$group/$name.lymx"))
 
     @Test fun proofProjectionRetainsOriginalAxiomsAndOnlyRequiredRecordBundles() {
         val file = Files.createDirectories(root.resolve("provider/laws")).resolve("Records.lymx")
@@ -993,7 +987,7 @@ class ProofAuditTest {
     }
 
     @Test fun moduleProjectionsRetainTransitiveImportsAndReconstructOnlyPinnedSupplements() {
-        val fixture = tests.resolve("installed-toolchain/proof-materials")
+        val fixture = testResource("fixtures/proofs/proof-materials")
         val files = mutableListOf<Path>()
         fun sources(side: String, vararg names: String): List<Path> = names.map { name ->
             source("$side/$name.lymx", fixture.resolve("$name.lymx")).also { files.add(it) }
@@ -1082,7 +1076,7 @@ class ProofAuditTest {
         val library = root.resolve("strategies.lymlib")
         val digest = publish("strategies", listOf(strategy), library)
         Files.delete(strategy)
-        val client = mathSource("client", "client/Retry")
+        val client = source("client/client/Retry.lymx", testResource("client/Retry.lymx"))
         val proof = export("client.restored", clientInputs(client, library, digest))
         Files.delete(client)
         Files.delete(library)
@@ -1144,7 +1138,7 @@ class ProofAuditTest {
     }
 
     @Test fun generatedMutualAndNestedInductionsNeedOnlyTheirPublishedComputationRules() {
-        val formal = tests.resolve("installed-toolchain/formalization")
+        val formal = testResource("fixtures/proofs/formalization")
         val issuer = IndependentLibraries(formal.resolve("provider"), formal.resolve("client"))
         issuer.issue("companions/Induct.lymx")
         issuer.issue("trees/Tree.lymx")
@@ -1160,7 +1154,7 @@ class ProofAuditTest {
     }
 
     @Test fun indexedEliminationSurvivesRemovalOfTheStrategyAndTheOriginalPackages() {
-        val issuer = IndependentLibraries(tests.resolve("installed-toolchain/indexed"))
+        val issuer = IndependentLibraries(testResource("fixtures/proofs/indexed"))
         issuer.issue("induction/Index.lymx")
         val join = checkNotNull(issuer.issue("balanced/Tree.lymx", "balanced.join"))
         val proofs = issuer.customers("client/Mirror.lymx", "generated", "handwritten", "explicit", "nested", "generalized", "fixed")
@@ -1176,7 +1170,7 @@ class ProofAuditTest {
     }
 
     @Test fun conditionalSimplificationReplaysBothTheRewriteAndItsPremise() {
-        val issuer = IndependentLibraries(tests.resolve("installed-toolchain/simplification"))
+        val issuer = IndependentLibraries(testResource("fixtures/proofs/simplification"))
         issuer.issue("strategy/Simplify.lymx")
         val fixed = checkNotNull(issuer.issue("guard/Fixed.lymx", "guard.fixed"))
         val box = checkNotNull(issuer.issue("boxes/Rules.lymx", "boxes.remove"))
@@ -1198,9 +1192,9 @@ class ProofAuditTest {
     @Test fun derivedSubgroupEvidenceFollowsTheMembershipProofs() {
         val libraries = mutableListOf<LogicLibraryInput>()
         fun imports() = libraries.flatMap { listOf("--library", it.file.toString(), it.sha256) }
-        fun publishPackage(resource: String, theorem: String? = null): Proof? {
+        fun publishPackage(group: String, resource: String, theorem: String? = null): Proof? {
             val module = resource.substringBefore('/')
-            val file = mathSource("provider", resource)
+            val file = mathSource(group, "provider", resource)
             val library = root.resolve("$module.lymlib")
             val digest = CompilationSession(libraries.toList()).use {
                 it.publishInterface(listOf(file), listOf(root.resolve("provider")), library, module).sha256
@@ -1211,10 +1205,10 @@ class ProofAuditTest {
             Files.delete(file)
             return proof
         }
-        publishPackage("algebra/Ring")
-        val ext = checkNotNull(publishPackage("subgroup/Subgroup", "memberExt"))
-        val map = checkNotNull(publishPackage("hom/Hom", "mapSubAdd"))
-        val client = mathSource("client", "client/Subgroup")
+        publishPackage("polynomial", "algebra/Ring")
+        val ext = checkNotNull(publishPackage("structures", "subgroup/Subgroup", "memberExt"))
+        val map = checkNotNull(publishPackage("structures", "hom/Hom", "mapSubAdd"))
+        val client = mathSource("structures", "client", "client/Subgroup")
         val inputs = listOf("--source-root", root.resolve("client").toString(), client.toString()) + imports()
         val cancel = export("client.cancelInside", inputs)
         val add = export("client.imageAdd", inputs)
@@ -1231,14 +1225,16 @@ class ProofAuditTest {
     }
 
     @Test fun polynomialCertificatesRequireTheActualFactorsAndTheSameSemiring() {
-        val sources = listOf("Ring", "SortedFold", "Polynomial", "Certificates").map { mathSource("provider", "algebra/$it") }
+        val sources = listOf("Ring", "SortedFold", "Polynomial", "Certificates").map {
+            mathSource("polynomial", "provider", "algebra/$it")
+        }
         val library = root.resolve("algebra.lymlib")
         val digest = publish("algebra", sources, library)
         val inputs = providerInputs("algebra", sources) + listOf("--publication", digest)
         val (agree, add, multiply) = listOf("agree", "normalizedAdd", "normalizedMul").map { export("algebra.$it", inputs) }
         sources.forEach(Files::delete)
 
-        val client = mathSource("client", "client/Checked")
+        val client = mathSource("polynomial", "client", "client/Checked")
         val square = export("client.checkedSquare", clientInputs(client, library, digest))
         CompilationSession(listOf(LogicLibraryInput(library, digest))).use { session ->
             val header = Files.readString(client).substringBefore("public theorem")
@@ -1258,11 +1254,11 @@ class ProofAuditTest {
             """)
         }
         Files.delete(client)
-        val strategy = mathSource("provider", "strategy/Ring")
+        val strategy = mathSource("polynomial", "provider", "strategy/Ring")
         val archive = root.resolve("strategy.lymlib")
         val identity = publish("strategy", listOf(strategy), archive)
         Files.delete(strategy)
-        val basic = mathSource("client", "client/Basic")
+        val basic = mathSource("polynomial", "client", "client/Basic")
         val automated = export("client.automatedSquare",
             clientInputs(basic, library, digest) + listOf("--library", archive.toString(), identity))
         Files.delete(basic)
@@ -1280,14 +1276,14 @@ class ProofAuditTest {
     }
 
     @Test fun abstractRingLawsSurviveRemovalOfThePublishedInterfaceAndSources() {
-        val definitions = mathSource("provider", "algebra/Ring")
+        val definitions = mathSource("polynomial", "provider", "algebra/Ring")
         val sources = listOf(definitions)
         val library = root.resolve("ring.lymlib")
         val digest = publish("algebra", sources, library)
         val law = export("algebra.unitLaw", providerInputs("algebra", sources) + listOf("--publication", digest))
         Files.delete(definitions)
 
-        val client = mathSource("client", "client/Ring")
+        val client = mathSource("polynomial", "client", "client/Ring")
         val inputs = clientInputs(client, library, digest)
         val reuse = export("client.reuse", inputs)
         val inverse = export("client.multiplyInverse", inputs)
@@ -1395,7 +1391,7 @@ class ProofAuditTest {
     }
 
     @Test fun multisetComputationNeedsTheStabilityProofAndOnlyExchangeUsesQuotSound() {
-        val fixtures = tests.resolve("fixtures/language/packages/fixture/quotient")
+        val fixtures = testResource("fixtures/language/packages/fixture/quotient")
         val multiset = source("provider/fixture/quotient/Multiset.lymx", fixtures.resolve("Multiset.lymx"))
         val sources = listOf(multiset)
         val module = "fixture.quotient"
@@ -1449,7 +1445,7 @@ class ProofAuditTest {
     }
 
     @Test fun transparentFunctionsCanRequestTheirPublishedSupportWithoutExportingThePrivateNames() {
-        val fixtures = tests.resolve("fixtures/language/packages/fixture/quotient")
+        val fixtures = testResource("fixtures/language/packages/fixture/quotient")
         val module = "fixture.quotient"
         val provider = source("provider/fixture/quotient/Multiset.lymx", fixtures.resolve("Multiset.lymx"))
         val sources = listOf(provider)
@@ -1517,7 +1513,7 @@ class ProofAuditTest {
     }
 
     @Test fun privateRecursorsAndMutualFamiliesAreRebuiltFromTheSelectedProofOnly() {
-        val fixtures = tests.resolve("installed-toolchain/private-proofs")
+        val fixtures = testResource("fixtures/proofs/private-proofs")
         val provider = source("provider/laws/Seal.lymx", fixtures.resolve("laws/Seal.lymx"))
         val library = root.resolve("laws.lymlib")
         val publication = publish("laws", listOf(provider), library)
@@ -1623,7 +1619,7 @@ class ProofAuditTest {
     }
 
     @Test fun importedConstructorTelescopesRemainDependenciesOfProofsAndWorkers() {
-        val project = tests.resolve("installed-toolchain/proof-materials")
+        val project = testResource("fixtures/proofs/proof-materials")
         val provider = source("provider/laws/Ticket.lymx", project.resolve("laws/Ticket.lymx"))
         val client = source("client/gate/Check.lym", project.resolve("gate/Check.lym"))
         val library = root.resolve("laws.lymlib")
@@ -1682,7 +1678,7 @@ class ProofAuditTest {
     }
 
     @Test fun exportRechecksTheEncodedProofWithoutPrivateAccessToOpaquePublicEquations() {
-        val provider = source("provider/laws/Keep.lymx", tests.resolve("installed-toolchain/library-changes/laws/Keep.lymx"))
+        val provider = source("provider/laws/Keep.lymx", testResource("fixtures/proofs/library-changes/laws/Keep.lymx"))
         val text = Files.readString(provider) + """
 
             public theorem stable(n: Nat): keep(n) == keep(n) by proof { @exact(refl) }

@@ -35,11 +35,11 @@ theorem keep<A: Type>(x: A): x == x by proof {
 
 规则匹配把同一声明的实际层级和已知实参的类型一起用于[层级推断](16-elaboration.md)。例如形参的类型为 `Category.{max(u, v), u}`，目标中出现 `C: Category.{2, 1}`，则可确定 `u = 1`、`v = 2`。若 `C: Category.{2, 2}`，第二个层级没有唯一解，须给出具体实例。手写应用、规则组预览、搜索和按规则重写遵循同一要求。重写允许等价的层级表达式，仍须核对实际端点及整个替换证明。
 
-如果待推断的函数 `P` 在绑定器下写成 `P(i, x)`，其中 `i` 和 `x` 是该处引入的不同变量，匹配器可以从目标中的对应表达式抽象出 `P`。例如目标写作 `lookup(i, x) == value`，推断出的条件可以引用客户已有的 `lookup` 和 `value`。若规则只写 `P(i)`，就不能把新引入的 `x` 带到外层。独立变量可以调换次序，依赖类型所需的变量须在前。此推断不处理对任意表达式求逆。[两层存在量词的规则](../../tests/installed-toolchain/heuristic/dependent/Select.lymx) · [客户](../../tests/installed-toolchain/heuristic/client/Dependent.lymx)
+如果待推断的函数 `P` 在绑定器下写成 `P(i, x)`，其中 `i` 和 `x` 是该处引入的不同变量，匹配器可以从目标中的对应表达式抽象出 `P`。例如目标写作 `lookup(i, x) == value`，推断出的条件可以引用客户已有的 `lookup` 和 `value`。若规则只写 `P(i)`，就不能把新引入的 `x` 带到外层。独立变量可以调换次序，依赖类型所需的变量须在前。此推断不处理对任意表达式求逆。[两层存在量词的规则](../../tests/fixtures/proofs/heuristic/dependent/Select.lymx) · [客户](../../tests/fixtures/proofs/heuristic/client/Dependent.lymx)
 
-同一个函数还可以作用于待定实参。以 `And<P(a, b), Exists<A, { i: A -> Exists<B(i), { j: B(i) -> P(i, j) }> }>>` 为例，目标在存在量词内写 `lookup(i, j) == value`，第一项写 `lookup(k, item) == value`。匹配器先由绑定变量抽象出 `P`，再由第一项确定 `a = k` 和 `b = item`。两个位置必须使用同一条件，`item` 的类型须与 `B(k)` 相符。若目标另有一个位置直接给出完整的匿名函数，优先使用这个函数。函数体未用到的参数不能由该处确定，仍须从其他位置推断或作为子目标补齐。[重复条件的规则](../../tests/installed-toolchain/heuristic/verified/Certify.lymx) · [按预览选择规则](../../tests/installed-toolchain/heuristic/decide/Single.lymx)
+同一个函数还可以作用于待定实参。以 `And<P(a, b), Exists<A, { i: A -> Exists<B(i), { j: B(i) -> P(i, j) }> }>>` 为例，目标在存在量词内写 `lookup(i, j) == value`，第一项写 `lookup(k, item) == value`。匹配器先由绑定变量抽象出 `P`，再由第一项确定 `a = k` 和 `b = item`。两个位置必须使用同一条件，`item` 的类型须与 `B(k)` 相符。若目标另有一个位置直接给出完整的匿名函数，优先使用这个函数。函数体未用到的参数不能由该处确定，仍须从其他位置推断或作为子目标补齐。[重复条件的规则](../../tests/fixtures/proofs/heuristic/verified/Certify.lymx) · [按预览选择规则](../../tests/fixtures/proofs/heuristic/decide/Single.lymx)
 
-多个函数可以相互约束。例如[复合规则](../../tests/installed-toolchain/heuristic/stages/Image.lymx)的结论含 `P(f(g(a)))`，还分别给出对 `P(k)`、`P(f(j))`、`P(f(g(i)))` 的存在量词。若目标先确定 `P`，匹配器可以据此取回 `f(j)` 对应的表达式，再依次确定 `f`、`g` 和 `a`。它优先使用不依赖其他未定函数的对应关系。每轮重试至少要新确定一个函数。没有新约束时停止，不能凭空选取参数。手写应用、规则预览、搜索和按规则重写遵循同一原则。[独立客户](../../tests/installed-toolchain/heuristic/client/Image.lymx)
+多个函数可以相互约束。例如[复合规则](../../tests/fixtures/proofs/heuristic/stages/Image.lymx)的结论含 `P(f(g(a)))`，还分别给出对 `P(k)`、`P(f(j))`、`P(f(g(i)))` 的存在量词。若目标先确定 `P`，匹配器可以据此取回 `f(j)` 对应的表达式，再依次确定 `f`、`g` 和 `a`。它优先使用不依赖其他未定函数的对应关系。每轮重试至少要新确定一个函数。没有新约束时停止，不能凭空选取参数。手写应用、规则预览、搜索和按规则重写遵循同一原则。[独立客户](../../tests/fixtures/proofs/heuristic/client/Image.lymx)
 
 `@solve()` 只查找当前局部证据。列出规则时，搜索仍优先匹配局部证据。规则组在参数所在位置按声明顺序展开。单独指定、通过别名或通过多个组引入同一定理时，保留首次出现的位置。只导入规则组不会自动启用它。局部同名绑定遮蔽导入的组名。
 
@@ -67,7 +67,7 @@ theorem keep<A: Type>(x: A): x == x by proof {
 
 `@rewrite`、`@rewriteBack` 和 `@simpOnly` 也接受逻辑等价 `Iff<P, Q>`。在支持的逻辑位置，重写通过两个方向的蕴含构造证据。仅有逻辑等价无法推出命题等式 `P == Q`。 [重写与化简规则](../implementation/checked-rewrite-simp.md)
 
-`@simpOnly` 在参数所在位置展开组，按首次出现的位置去重。改写规则中尚未确定的命题前提可以用当前局部证据和本次列出的规则证明。普通值、类型和层级仍要从匹配中确定。若前提没有证据，先尝试其他规则，整轮无进展且仍缺证据时报告失败。单步 `@rewrite` 和 `@rewriteBack` 仍要求显式补足这类前提。[条件化简用例](../../tests/installed-toolchain/simplification/client/Simplify.lymx)
+`@simpOnly` 在参数所在位置展开组，按首次出现的位置去重。改写规则中尚未确定的命题前提可以用当前局部证据和本次列出的规则证明。普通值、类型和层级仍要从匹配中确定。若前提没有证据，先尝试其他规则，整轮无进展且仍缺证据时报告失败。单步 `@rewrite` 和 `@rewriteBack` 仍要求显式补足这类前提。[条件化简用例](../../tests/fixtures/proofs/simplification/client/Simplify.lymx)
 
 ## 11.3 归纳与分情况
 
@@ -91,9 +91,9 @@ public theorem plusZeroRight(value: Nat): plus(value, Zero) == value by proof {
 
 归纳中需要随递归调用变化的参数应在目标中显式量化。固定索引或依赖计算的证明项可能需要显式等式、投影和上下文转换。分支字段保留原依赖类型，索引等式、沿等式的转换和归纳假设都须形成合法核心项。
 
-当 `@induct` 省略与固定索引冲突的分支时，返回族可以带有索引等式前提。此时子对象的归纳假设也带有这些前提。只知道整棵树的高度是 `Succ(Succ(n))`，无法断言其子树也具有相同高度。[示例中的 `atFork`](../../tests/installed-toolchain/indexed/client/Mirror.lymx)直接使用任意高度的分叉步骤。若要对子树递归使用命题，通常应对所有高度先证明它，再取特例。
+当 `@induct` 省略与固定索引冲突的分支时，返回族可以带有索引等式前提。此时子对象的归纳假设也带有这些前提。只知道整棵树的高度是 `Succ(Succ(n))`，无法断言其子树也具有相同高度。[示例中的 `atFork`](../../tests/fixtures/proofs/indexed/client/Mirror.lymx)直接使用任意高度的分叉步骤。若要对子树递归使用命题，通常应对所有高度先证明它，再取特例。
 
-若后续局部参数依赖被匹配的对象或可单独泛化的索引，分支目标会重新量化它们，包括间接依赖的参数。手写 `when` 证明和 `@induct` 按原次序用 `@intro` 引入，索引等式由分支检查自动处理。生成策略的 `cases` 和 `induction` 直接得到分支参数。[格点例子](../../tests/installed-toolchain/indexed/client/Grid.lymx)中，`specialize` 和 `specializeByPlan` 对照了两种写法。即使第二个值和第一个值同型，也不能直接把关于第一个值的证据用于第二个值。
+若后续局部参数依赖被匹配的对象或可单独泛化的索引，分支目标会重新量化它们，包括间接依赖的参数。手写 `when` 证明和 `@induct` 按原次序用 `@intro` 引入，索引等式由分支检查自动处理。生成策略的 `cases` 和 `induction` 直接得到分支参数。[格点例子](../../tests/fixtures/proofs/indexed/client/Grid.lymx)中，`specialize` 和 `specializeByPlan` 对照了两种写法。即使第二个值和第一个值同型，也不能直接把关于第一个值的证据用于第二个值。
 
 ### 分支与不可达性
 
@@ -126,13 +126,13 @@ theorem impossibleFlag(impossible: False): true == false by proof {
 
 `@induct(subject)` 从当前目标构造主归纳动机。互归纳和嵌套归纳的分支覆盖受检消去器中的各族及容器。目标独立于主归纳对象及其索引时，可以作为其他族的常值动机。要推导依赖型的伴随动机，在对应分支用 `with hypothesis: proposition` 标出递归字段的归纳结论。定型器从该命题抽象出实际递归字段和可泛化的索引。多个标注指定同一个动机时，它们须定义相等。
 
-[对话与消息](../../tests/installed-toolchain/indexed/client/Conversation.lymx)相互引用。对话中的 `entry` 只可能是接收方向的消息。标注 `with earlier, incoming: mapMessage(keep<A>, entry) == entry` 时，`entry` 的类型含 `Header.pair(i, j)` 和 `Direction.receive(i, j)`。两项可作为完整索引抽象，得到对任意阶段、帧头、方向和消息的命题。单独写 `j == j` 仍依赖当前构造器的字段，不能当作伴随动机。[分支中的索引](../implementation/dependent-constructor-indices.md#互归纳中的伴随动机)
+[对话与消息](../../tests/fixtures/proofs/indexed/client/Conversation.lymx)相互引用。对话中的 `entry` 只可能是接收方向的消息。标注 `with earlier, incoming: mapMessage(keep<A>, entry) == entry` 时，`entry` 的类型含 `Header.pair(i, j)` 和 `Direction.receive(i, j)`。两项可作为完整索引抽象，得到对任意阶段、帧头、方向和消息的命题。单独写 `j == j` 仍依赖当前构造器的字段，不能当作伴随动机。[分支中的索引](../implementation/dependent-constructor-indices.md#互归纳中的伴随动机)
 
-在[固定索引的互归纳](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)中，`Left<1>` 可省略只给出 `Left<0>` 的分支。伴随族 `Right` 的分支仍须覆盖。若其中有一个递归字段 `tail : Left<k>`，相应假设的类型为 `Eq<Nat, k, 1> -> L(k, tail)`。从伴随族回到左族不能省掉这个前提。若手写归纳给出主族的全部分支，则仍可对所有索引证明一个更强的结论。
+在[固定索引的互归纳](../../tests/fixtures/proofs/formalization/client/client/Paths.lymx)中，`Left<1>` 可省略只给出 `Left<0>` 的分支。伴随族 `Right` 的分支仍须覆盖。若其中有一个递归字段 `tail : Left<k>`，相应假设的类型为 `Eq<Nat, k, 1> -> L(k, tail)`。从伴随族回到左族不能省掉这个前提。若手写归纳给出主族的全部分支，则仍可对所有索引证明一个更强的结论。
 
-[树的 `mapSize` 证明](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)要同时说明两件事。映射保持树的大小，也保持孩子列表中各棵树的大小之和。
+[树的 `mapSize` 证明](../../tests/fixtures/proofs/formalization/provider/trees/Tree.lymx)要同时说明两件事。映射保持树的大小，也保持孩子列表中各棵树的大小之和。
 
-```lym source=../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx
+```lym source=../../tests/fixtures/proofs/formalization/provider/trees/Tree.lymx
 public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
     treeSize(treeMap(transform, tree)) == treeSize(tree) by proof {
     @induct(tree) {
@@ -147,7 +147,7 @@ public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
 
 节点分支用 `childrenIH` 的类型指定孩子列表的动机。空列表分支直接证明该命题。非空列表分支中的 `childIH` 针对当前孩子，`tailIH` 针对剩余列表。
 
-[混合容器的树](../../tests/installed-toolchain/formalization/client/branching/Shapes.lymx)在同一节点上取得两个独立的伴随假设，分别关于 `List` 和另一种列表形容器 `Chain`。提供 `ProofAction.inductionWith` 的伴随动机时，按容器在受检字段中首次出现的次序排列。`Option`、一对孩子、两层列表和带长度索引的行仍可用普通 `when` 检查，但没有针对内部孩子的归纳假设。
+[混合容器的树](../../tests/fixtures/proofs/formalization/client/branching/Shapes.lymx)在同一节点上取得两个独立的伴随假设，分别关于 `List` 和另一种列表形容器 `Chain`。提供 `ProofAction.inductionWith` 的伴随动机时，按容器在受检字段中首次出现的次序排列。`Option`、一对孩子、两层列表和带长度索引的行仍可用普通 `when` 检查，但没有针对内部孩子的归纳假设。
 
 ## 11.4 实现边界
 
@@ -168,7 +168,7 @@ public theorem mapSize<A: Type u, B: Type v>(transform: A -> B, tree: Tree<A>):
 
 无参数的 `@tactic` 注解把顶层、无接收者的全函数登记为策略入口。函数须显式声明 `ProofPlan` 或与之定义相等的返回类型。`.lym` 中用 `#total` 承诺纯性、终止和无语言级异常逸出，`.lymx` 的 `fun` 已要求这些保证。
 
-泛型策略按层级、类型、值实参的顺序调用。例如，[折叠定理的证明](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)中，`@applyTo<List<Nat>>(given, suffix)` 从类型实参推断层级，也可写成 `@applyTo.{0}<List<Nat>>(given, suffix)`。
+泛型策略按层级、类型、值实参的顺序调用。例如，[折叠定理的证明](../../tests/fixtures/proofs/formalization/client/customer/Fold.lymx)中，`@applyTo<List<Nat>>(given, suffix)` 从类型实参推断层级，也可写成 `@applyTo.{0}<List<Nat>>(given, suffix)`。
 
 同文件策略可以组合私有辅助函数。直接从其他源码文件调用时，策略需要 `#transparent`，求值所需的辅助方程也须可见。公开透明方程只能引用公开声明。
 
@@ -211,7 +211,7 @@ import lym.proof.plan.*
 public fun fromGroup(rules: ProofRuleGroup): ProofPlan = ProofPlan.sequence([ProofAction.solve(rules)])
 ```
 
-[折叠用例](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)用 `@fromGroup(foldRules)` 调用这一策略。证书只保留实际使用的定理。当前不自动枚举导入的组，也不能把组名当作普通证明项。
+[折叠用例](../../tests/fixtures/proofs/formalization/client/customer/Fold.lymx)用 `@fromGroup(foldRules)` 调用这一策略。证书只保留实际使用的定理。当前不自动枚举导入的组，也不能把组名当作普通证明项。
 
 ### 分步计划
 
@@ -254,7 +254,7 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 
 分步计划可使用 `intro`、`rewrite(ref)`、`rewriteBack(ref)` 和 `simpOnly(refs)`。`exactWith(ref, args)` 用实参实例化局部证据并按当前目标检查。`applyWith(ref, args)` 和 `proofRuleWith(theorem, args)` 提供前置参数，再按实际规则类型生成子目标。构造器分支可在证明块中用 `when` 和 `@induct` 展开，再在分支中调用策略。 [分步策略示例](../../examples/proof-tactics/lym.project)
 
-`ProofAction.simpGroups(groups, extra)` 按所给组的顺序展开成员，再追加 `extra` 中的本地引用。两项均为空时，与 `@simpOnly()` 一样尝试直接闭合。非空时使用与 `@simpOnly` 相同的条件检查、循环检测和证据构造。[独立策略](../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)通过布尔配置决定是否启用第二组。
+`ProofAction.simpGroups(groups, extra)` 按所给组的顺序展开成员，再追加 `extra` 中的本地引用。两项均为空时，与 `@simpOnly()` 一样尝试直接闭合。非空时使用与 `@simpOnly` 相同的条件检查、循环检测和证据构造。[独立策略](../../tests/fixtures/proofs/simplification/strategy/Simplify.lymx)通过布尔配置决定是否启用第二组。
 
 ### 当前目标中的项
 
@@ -275,9 +275,9 @@ theorem reflexive(): (flag: Bool) -> flag == flag by proof {
 
 `ProofStep.sameTerm(left, right, resume)` 先比较两个项的类型，再按共同类型比较定义相等，把 `Bool` 交给 `resume`。此查询不产生等式证据。过期引用会报告错误。查询计入生成额度，生成的决定与载荷计入输出额度。已发布策略的私有实现只供计算策略，不能用它展开客户无权使用的方程。
 
-[幺半群客户](../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)用以下调用传入抽象类型、实际字典及参数。[策略](../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)核对 `x` 的类型，从 `m` 读取右单位律，构造 `m.rightUnit(x)` 并核对其结论。最后由 `ProofAction.exact` 提交该项。
+[幺半群客户](../../tests/fixtures/proofs/formalization/client/customer/Fold.lymx)用以下调用传入抽象类型、实际字典及参数。[策略](../../tests/fixtures/proofs/formalization/provider/strategies/Apply.lymx)核对 `x` 的类型，从 `m` 读取右单位律，构造 `m.rightUnit(x)` 并核对其结论。最后由 `ProofAction.exact` 提交该项。
 
-```lym source=../../tests/installed-toolchain/formalization/client/customer/Fold.lymx
+```lym source=../../tests/fixtures/proofs/formalization/client/customer/Fold.lymx
 public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, m.identity) == x by proof {
     @applyLaw(A, m, "rightUnit", x)
 }
@@ -298,9 +298,9 @@ public theorem abstractRightUnit<A: Type u>(m: Monoid<A>, x: A): m.parent.op(x, 
 
 `ProofStep.inspectLevel(level, resume)` 读取一层 `ProofLevelView`，可能是 `fixed(n)`、`parameter`、`successor(base)`、`maximum(left, right)` 或 `imax(left, right)`。策略可以继续查询子层级，不能从参数名或整数构造层级引用。`ProofStep.compareLevels(left, right, resume)` 按所有层级赋值比较。两个方向的 ≤ 都成立时返回 `equal`，只有从左到右或从右到左成立时分别返回 `atMost` 和 `atLeast`，两个方向都不恒成立时返回 `incomparable`。例如 `u` 与 `max(u,v)` 得到 `atMost`，即使它们在某些赋值下相等。
 
-[客户](../../tests/installed-toolchain/levels/client/Relation.lymx)把以 `B` 为示例载体的定理交给[独立策略](../../tests/installed-toolchain/levels/inspect/Reverse.lymx)。策略先核对假设和目标使用同一关系，再确认 `max(v,u)` 与 `max(u,v)` 相等。它从 `swap<B>` 中取出保留层级的 `symbol`，用假设里的 `A`、`x`、`y` 和证据 `h` 重新应用声明。
+[客户](../../tests/fixtures/proofs/levels/client/Relation.lymx)把以 `B` 为示例载体的定理交给[独立策略](../../tests/fixtures/proofs/levels/inspect/Reverse.lymx)。策略先核对假设和目标使用同一关系，再确认 `max(v,u)` 与 `max(u,v)` 相等。它从 `swap<B>` 中取出保留层级的 `symbol`，用假设里的 `A`、`x`、`y` 和证据 `h` 重新应用声明。
 
-```lym source=../../tests/installed-toolchain/levels/client/Relation.lymx
+```lym source=../../tests/fixtures/proofs/levels/client/Relation.lymx
 public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related(x, y)):
     related(y, x) by proof {
     @reverseWith(swap<B>, h)
@@ -322,7 +322,7 @@ public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related
 
 `ProofStep.closeBinder(variable, body, resume)` 需要最内层打开时取得的变量引用。检查器用 `body` 构造函数，对照原函数类型检查。若打开的是函数项，则用该项的类型检查。无论检查是否匹配都退出本层，成功时交给续体的是外层可用的函数引用，类型不匹配返回 `Option.none`。退出后再次打开同名同类型的变量也不能沿用旧引用。
 
-除显式失败外，须先关闭所有临时绑定器才能执行证明动作、查询真实目标的局部候选或规则、切换分支或结束本步。[跨包示例](../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)中的 `abstractLaw` 打开一个全称目标，用新变量实例化字典中的定理，核对结果与目标的体，再返回抽象后的证据。
+除显式失败外，须先关闭所有临时绑定器才能执行证明动作、查询真实目标的局部候选或规则、切换分支或结束本步。[跨包示例](../../tests/fixtures/proofs/formalization/provider/strategies/Apply.lymx)中的 `abstractLaw` 打开一个全称目标，用新变量实例化字典中的定理，核对结果与目标的体，再返回抽象后的证据。
 
 ### 查找证据与预览规则
 
@@ -342,7 +342,7 @@ public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related
 
 `resume` 接收 `List<ProofRuleMatch>`。每条 `ProofRuleMatch.matched(groupPosition, memberPosition, rule, preview)` 记录原组在本次查询列表中的位置、定理在原组中的位置、按实际层级实例化的 `ProofRef` 及带依赖的 `ProofPreview`。两个位置都从 1 开始，筛掉不匹配的定理后保留原编号。规则引用遵循本步引用的有效期。预览成功仍可能缺少前提。用 `complete` 包住应用和前提求解，可以在整条路线失败后尝试下一条。
 
-[独立搜索策略](../../tests/installed-toolchain/heuristic/search/Select.lymx)用 `@useOnly(initial)` 和 `@useBoth(initial, successor)` 区分查询范围。[客户](../../tests/installed-toolchain/heuristic/client/Select.lymx)只有 `P(1)` 时，第一条规则要求的 `P(0)` 无法满足，第二条规则可由局部证据闭合。
+[独立搜索策略](../../tests/fixtures/proofs/heuristic/search/Select.lymx)用 `@useOnly(initial)` 和 `@useBoth(initial, successor)` 区分查询范围。[客户](../../tests/fixtures/proofs/heuristic/client/Select.lymx)只有 `P(1)` 时，第一条规则要求的 `P(0)` 无法满足，第二条规则可由局部证据闭合。
 
 ### 归纳分支的视图
 
@@ -350,14 +350,14 @@ public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related
 
 `ProofAction.cases(ref)` 和 `ProofAction.induction(ref)` 用当前作用域中的受检项打开构造器目标。分支按消去器顺序排列，字段、索引细化及随后依赖参数按实际分支上下文实例化。有矛盾证书的不可达分支直接闭合。`induction` 另外使对应的归纳假设可供局部查询及 `assumption` 使用。每个分支关闭后，策略调度器把受检的证明组装到同一个消去器应用中。
 
-[索引归纳策略](../../tests/installed-toolchain/indexed/induction/Index.lymx)用 `typeOf(field)` 取得递归字段的实际类型，再用 `argumentOf` 读取末尾索引。它约定各递归字段有共同的末尾索引，步骤定理先接收这个索引，再按构造器顺序接收各字段与相应的归纳假设。[等高树客户](../../tests/installed-toolchain/indexed/client/Mirror.lymx)中的 `@byIndex(tree, join<A>) { @exact(refl) }` 使用叶子证明和两份子树假设证明镜像的对合律。
+[索引归纳策略](../../tests/fixtures/proofs/indexed/induction/Index.lymx)用 `typeOf(field)` 取得递归字段的实际类型，再用 `argumentOf` 读取末尾索引。它约定各递归字段有共同的末尾索引，步骤定理先接收这个索引，再按构造器顺序接收各字段与相应的归纳假设。[等高树客户](../../tests/fixtures/proofs/indexed/client/Mirror.lymx)中的 `@byIndex(tree, join<A>) { @exact(refl) }` 使用叶子证明和两份子树假设证明镜像的对合律。
 
-`cases` 也能对[互归纳组里的单个族](13-formal-declarations.md#136-匹配与结构递归)分类，只显示该族的可达构造器，不引入归纳假设。`induction` 使用单族普通消去器。多动机归纳可用手写 `@induct` 的假设标注，也可用 `ProofAction.inductionWith(subject, companions)`。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/installed-toolchain/formalization/provider/trees/Tree.lymx)
+`cases` 也能对[互归纳组里的单个族](13-formal-declarations.md#136-匹配与结构递归)分类，只显示该族的可达构造器，不引入归纳假设。`induction` 使用单族普通消去器。多动机归纳可用手写 `@induct` 的假设标注，也可用 `ProofAction.inductionWith(subject, companions)`。 [消去动作实现](../../src/frontend/src/main/kotlin/lymc/elab/LogicElimination.kt) · [源码归纳用例](../../tests/fixtures/proofs/formalization/provider/trees/Tree.lymx)
 
 主族的动机从当前目标取得。`companions` 是一列当前作用域中的项引用，按消去器的动机顺序排列并跳过主族。每个动机都要按实际索引、族参数和层级检查。给出非空列表时必须一次给齐。列表为空时，仅在主目标独立于所选对象和被泛化的索引时，才可推导常值伴随动机。主族因固定索引引入的前提不会成为伴随族的目标，但在递归回主族时仍须满足。单族没有受检嵌套消去器时，使用 `induction`。
 
-- [互归纳](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)从左族出发时传右族的命题函数，从右族出发时传左族的命题函数。两种情况下都按声明顺序打开各族分支。
-- [列表嵌套归纳](../../tests/installed-toolchain/formalization/client/client/Children.lymx)传入整列子树的命题函数。[策略](../../tests/installed-toolchain/formalization/provider/companions/Induct.lymx)在节点处取得整列假设，在非空列表处分别取得孩子和尾部的假设。客户只能使用自身有权访问的消去器和构造器。
+- [互归纳](../../tests/fixtures/proofs/formalization/client/client/Paths.lymx)从左族出发时传右族的命题函数，从右族出发时传左族的命题函数。两种情况下都按声明顺序打开各族分支。
+- [列表嵌套归纳](../../tests/fixtures/proofs/formalization/client/client/Children.lymx)传入整列子树的命题函数。[策略](../../tests/fixtures/proofs/formalization/provider/companions/Induct.lymx)在节点处取得整列假设，在非空列表处分别取得孩子和尾部的假设。客户只能使用自身有权访问的消去器和构造器。
 
 ### 子计划和多目标组合
 
@@ -375,7 +375,7 @@ public theorem joined<A: Sort max(u,v), B: Sort max(v,u)>(x: A, y: A, h: related
 | `failed` | 普通失败后恢复的入口目标，例如没有匹配的前提 |
 | `generationExhausted`、`outputExhausted`、`executionExhausted` | 子额度耗尽后恢复的入口目标。已使用的各项额度不退还 |
 
-[重试策略](../../tests/installed-toolchain/heuristic/strategies/Retry.lymx)读取结果后只调整耗尽的一项，最多再尝试一次。[客户](../../src/toolchain/src/test/resources/client/Retry.lymx)用尾随证明块提供行动。过期的局部引用不能作为 `runPlanWithResult` 的普通失败恢复。直接使用两路 `runPlan` 时，原有的过期引用拒绝仍可进入其失败分支。
+[重试策略](../../tests/fixtures/proofs/heuristic/strategies/Retry.lymx)读取结果后只调整耗尽的一项，最多再尝试一次。[客户](../../src/toolchain/src/test/resources/client/Retry.lymx)用尾随证明块提供行动。过期的局部引用不能作为 `runPlanWithResult` 的普通失败恢复。直接使用两路 `runPlan` 时，原有的过期引用拒绝仍可进入其失败分支。
 
 `ProofPlan.allGoals(body)` 按进入时的顺序逐个处理入口目标。每次运行隔离该目标及其后继，所以位置变化会保留原来的遍历对象。成功时可交还新产生的子目标，普通失败时恢复整个组合的入口状态。要逐个闭合，可用 `ProofPlan.allGoals(ProofPlan.complete(body))`。下面的片段假定已导入 `lym.proof.plan.*`。
 
@@ -394,7 +394,7 @@ public fun allGoals(body: ProofPlan): ProofPlan #total = ProofPlan.allGoals(body
 
 两个操作都开始新的一步。保存分支不会延长局部 `ProofRef` 的有效期。恢复后要从新视图重新取得引用。外层调用传入的引用仍受原来的上下文约束。已消耗的生成、输出和执行额度不会恢复。
 
-[评分调度示例](../../tests/installed-toolchain/heuristic/planner/Schedule.lymx)先保存存在目标，展开第一个见证并给新前提评分。需要比较另一条路线时，策略保存第一个前提，回到存在目标，展开第二个见证。之后可直接切换两个前提。[客户](../../tests/installed-toolchain/heuristic/client/Schedule.lymx)分别提供第一种和第二种证据。
+[评分调度示例](../../tests/fixtures/proofs/heuristic/planner/Schedule.lymx)先保存存在目标，展开第一个见证并给新前提评分。需要比较另一条路线时，策略保存第一个前提，回到存在目标，展开第二个见证。之后可直接切换两个前提。[客户](../../tests/fixtures/proofs/heuristic/client/Schedule.lymx)分别提供第一种和第二种证据。
 
 ### 尾随证明块
 

@@ -55,6 +55,7 @@ import lymc.sir.SirFieldPost
 import lymc.sir.SirHeapPost
 import lymc.sir.SirValue
 import lymc.sir.effectTerminators
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.LogicLibraryInput
 import lymc.toolchain.ModuleCheckWork
@@ -1341,7 +1342,7 @@ class JvmLibraryTest {
     }
 
     @Test fun quicksortMutatesTheClientsWindowThroughThePublishedEntry() {
-        val fixture = Path.of("../../tests/fixtures/program-contracts/quicksort/jvm").toAbsolutePath().normalize()
+        val fixture = testResource("fixtures/program-contracts/quicksort/jvm")
         val providerRoot = root.resolve("provider")
         val provider = Files.copy(fixture.resolve("provider/arraysort/Sort.lym"),
             Files.createDirectories(providerRoot.resolve("arraysort")).resolve("Sort.lym"))

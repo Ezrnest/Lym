@@ -12,6 +12,7 @@ import kotlin.test.assertTrue
 import lymc.backend.jvm.application.LibrarySnapshot
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerToMir
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.LogicLibraryInput
 import lymc.translation.validation.CheckedMir
@@ -21,7 +22,7 @@ import org.junit.jupiter.api.io.TempDir
 class SortingContractJvmTest {
     @TempDir lateinit var root: Path
 
-    private val source = Path.of("../../examples/program-contracts/sorting").toAbsolutePath().normalize()
+    private val source = testResource("examples/program-contracts/sorting")
 
     private fun copy(base: Path, name: String): Path {
         val target = base.resolve(name)
@@ -65,7 +66,7 @@ class SortingContractJvmTest {
             assertFailsWith<LogicDiagnostic> { session.check(listOf(client), listOf(clientRoot)) }
             Files.delete(client)
             val uniform = clientRoot.resolve("sortdemo/Uniform.lymx")
-            val fill = Path.of("../../tests/fixtures/program-contracts/sorting/Uniform.lymx").readText()
+            val fill = testResource("fixtures/program-contracts/sorting/Uniform.lymx").readText()
             uniform.writeText(fill)
             session.check(listOf(uniform), listOf(clientRoot))
             uniform.writeText(fill.replace("#orderedBy(o)", "#satisfies(sorting(o))"))

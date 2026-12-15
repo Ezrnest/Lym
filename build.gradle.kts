@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 plugins {
@@ -64,6 +65,39 @@ tasks.register<Exec>("measureColdPrelude") {
         "--reports", layout.buildDirectory.dir("reports/prelude-cold").get().asFile)
 }
 
+// Keep paths relative to their resource roots, including package directories.
+// Only these selected files enter the test classpaths or installed verification.
+fun suiteResources(suite: String) = copySpec {
+    val manifest = layout.projectDirectory.file("tests/suites/$suite.txt")
+    val patterns = providers.fileContents(manifest).asText.get().lineSequence()
+        .map(String::trim).filter(String::isNotEmpty).groupBy { it.substringBefore('/') }
+    for ((prefix, paths) in patterns) {
+        val root = when (prefix) {
+            "fixtures" -> layout.projectDirectory.dir("tests/fixtures")
+            "examples" -> layout.projectDirectory.dir("examples")
+            else -> error("Unknown test resource root '$prefix' in $manifest")
+        }
+        from(root) {
+            into(prefix)
+            include(paths.map { it.substringAfter('/') })
+            includeEmptyDirs = false
+        }
+    }
+}
+
+project(":toolchain").tasks.withType<ProcessResources>().matching { it.name == "processTestResources" }.configureEach {
+    with(suiteResources("toolchain"))
+}
+project(":backend-jvm").tasks.withType<ProcessResources>().matching { it.name == "processIntegrationTestResources" }.configureEach {
+    with(suiteResources("jvm"))
+}
+
+val installedResources = layout.buildDirectory.dir("verification/installed-toolchain")
+val prepareInstalledResources = tasks.register<Sync>("prepareInstalledResources") {
+    with(suiteResources("installed"))
+    into(installedResources)
+}
+
 val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
     // Keep the 30-second cold check clear of concurrent host compilers on small machines.
     if (Runtime.getRuntime().availableProcessors() <= 4) mustRunAfter(":backend-jvm:integrationTest", ":toolchain:test")
@@ -90,9 +124,7 @@ val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
     inputs.dir(installedCheckerHome)
     inputs.dir(installedToolchain.dir("lymc"))
     inputs.dir(runtime)
-    inputs.dir(layout.projectDirectory.dir("tests/installed-toolchain/formalization"))
-    inputs.dir(layout.projectDirectory.dir("tests/installed-toolchain/finite"))
-    inputs.file(layout.projectDirectory.file("tests/fixtures/language/packages/fixture/quotient/Multiset.lymx"))
+    inputs.files(prepareInstalledResources).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.property("javaRuntime", previewJava.map { it.metadata.javaRuntimeVersion })
     outputs.file(report)
     environment("JAVA_HOME", previewJava.get().metadata.installationPath.asFile)
@@ -100,7 +132,7 @@ val checkInstalledToolchain = tasks.register<Exec>("checkInstalledToolchain") {
     commandLine(if (launcherSuffix.isEmpty()) "python3" else "python", verifier.asFile, installedChecker,
         installedToolchain.file("lymc/bin/lymc$launcherSuffix").asFile, runtime.resolve("bin/lym$launcherSuffix"),
         toolchainManifest.asFile, distributionLicense.asFile, preludeSourceRoot.asFile, preludeManifest.asFile,
-        optInManifest.asFile, report.get().asFile)
+        optInManifest.asFile, report.get().asFile, installedResources.get().asFile)
 }
 
 val foundation = sourceSets.create("foundationTest")

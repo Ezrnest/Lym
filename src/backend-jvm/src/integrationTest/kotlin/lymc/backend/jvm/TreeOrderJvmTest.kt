@@ -12,6 +12,7 @@ import kotlin.test.assertTrue
 import lymc.backend.jvm.application.LibrarySnapshot
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.InstalledStandardLibrary
 import lymc.toolchain.StandardLibrarySources
@@ -24,7 +25,7 @@ class TreeOrderJvmTest {
     @TempDir lateinit var root: Path
 
     @Test fun separatelyPublishedComparatorRemainsBoundToItsCapturedDirection() {
-        val example = Path.of("../../examples/verified-collections/tree-map")
+        val example = testResource("examples/verified-collections/tree-map")
         val provider = root.resolve("tree").createDirectories()
         Files.copy(example.resolve("lym-stdlib.properties"), provider.resolve("lym-stdlib.properties"))
         val sources = Files.walk(example.resolve("stdlib")).use { paths ->
@@ -44,7 +45,7 @@ class TreeOrderJvmTest {
             }
             tree.logic.sha256 to tree.jvm.sha256
         }
-        val plan = discoverProject(example.resolveSibling("tree-map-client"))
+        val plan = discoverProject(testResource("examples/verified-collections/tree-map-client"))
         val selected = InstalledStandardLibrary.resolve(checkNotNull(plan.extension), root)
         sources.forEach(Files::delete)
         val descriptor = LibrarySnapshot.read(tree.jvm).exports.getValue(tree.functions["lym.collections.treemap.empty"])

@@ -3,6 +3,7 @@ package lymc.toolchain
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -15,6 +16,7 @@ import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.frontend.TacticLimits
 import lymc.installation.PublishedModuleInterface
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class SourceTacticTest {
@@ -872,7 +874,7 @@ class SourceTacticTest {
 
         val consumer = root.resolve("consumer")
         val client = consumer.resolve("client").createDirectories().resolve("Retry.lymx")
-        val source = checkNotNull(javaClass.getResource("/client/Retry.lymx")).readText()
+        val source = testResource("client/Retry.lymx").readText()
         client.writeText(source)
         CompilationSession(listOf(input)).use { session ->
             val module = session.check(listOf(client), listOf(consumer)).modules.single()

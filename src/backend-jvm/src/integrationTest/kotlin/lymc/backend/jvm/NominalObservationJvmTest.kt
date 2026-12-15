@@ -15,6 +15,7 @@ import lymc.backend.jvm.abi.providerNominalClassEntry
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
 import lymc.launcher.JVM_TARGET_LIBRARY
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import org.jetbrains.org.objectweb.asm.ClassReader
@@ -639,7 +640,7 @@ class NominalObservationJvmTest {
     }
 
     @Test fun theClientCanNameOnlyThePublishedStorageAndTheCallbackRespectsItsSlot() {
-        val example = Path.of("../../examples/program-contracts/buffer")
+        val example = testResource("examples/program-contracts/buffer")
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("buffers").createDirectories().resolve("Buffer.lym")
         Files.copy(example.resolve("buffers/Buffer.lym"), provider)

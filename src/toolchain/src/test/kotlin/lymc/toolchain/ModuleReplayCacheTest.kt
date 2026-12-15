@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -49,6 +50,7 @@ import lymc.signature.preludeMember
 import lymc.signature.preludeName
 import lymc.sir.SirFunction
 import lymc.sir.SirValue
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 // Client-only scenarios share the checked resource provider, never the client's session,
@@ -99,7 +101,7 @@ internal abstract class ReplayCacheFixture {
 
 internal class ModuleReplayCacheTest : ReplayCacheFixture() {
     @Test fun restoredProjectionsRetainTheExactPublicationForProofExport() {
-        val files = listOf(source("algebra/Ring.lymx", checkNotNull(javaClass.getResource("/algebra/Ring.lymx")).readText()))
+        val files = listOf(source("algebra/Ring.lymx", testResource("fixtures/proofs/polynomial/algebra/Ring.lymx").readText()))
         val roots = listOf(root.resolve("sources"))
         val first = root.resolve("cold.lymlib")
         val second = root.resolve("restored.lymlib")

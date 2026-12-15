@@ -37,7 +37,7 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 结构递归只接受能追溯到更小构造器字段的实参。给原实参、外来的同类型值或任意计算结果取别名都不能建立下降。参数、索引、层级和统一参数约束仍须满足。变化的非结构参数与 `#requires` 的证据按每次调用检查。
 
-对带索引的族，可由递归字段的实际类型确定本次调用的索引。例如[变长链的映射](../../tests/installed-toolchain/recursion/client/Countdown.lymx)接收 `chain: Chain<n>`。在 `Chain.push(k, item, rest)` 分支中，`rest` 的类型是 `Chain<k>`，递归调用可显式传 `<k>` 或省略。写 `<n>` 指的是当前链的长度，不能代替尾部长度。检查器按形参顺序代入新索引，固定参数仍须符合代入后的类型。若函数只接受 `Chain<Succ(n)>`，仅知道 `rest: Chain<k>` 无法满足该声明，即使省略索引也不能直接递归。
+对带索引的族，可由递归字段的实际类型确定本次调用的索引。例如[变长链的映射](../../tests/fixtures/proofs/recursion/client/Countdown.lymx)接收 `chain: Chain<n>`。在 `Chain.push(k, item, rest)` 分支中，`rest` 的类型是 `Chain<k>`，递归调用可显式传 `<k>` 或省略。写 `<n>` 指的是当前链的长度，不能代替尾部长度。检查器按形参顺序代入新索引，固定参数仍须符合代入后的类型。若函数只接受 `Chain<Succ(n)>`，仅知道 `rest: Chain<k>` 无法满足该声明，即使省略索引也不能直接递归。
 
 普通非虚实例方法可以用 `this.method(smaller)` 表达自身的结构递归。调用按普通成员规则选择重载，使用实际求值的接收者，并核对参数的下降证据。只声明 `#nothrow` 时，递归仍可经运行续体执行，该声明没有提供终止保证。
 
@@ -49,9 +49,9 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 例如，归并排序的两半分别需要长度下降证明。当前检查器接受带 `#terminating` 的普通程序的自然数度量。对[全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)，度量可以依赖一个或多个普通数据形参。参与度量的形参类型须在调用之间固定，可使用泛型参数。其余形参、前提和返回类型可以依赖这些数据。适用的参数组和前提限制与下述关系形式相同。
 
-[游标](../../tests/installed-toolchain/recursion/route/Trail.lymx)每步重新构造并翻转标志，度量只读剩余距离。`#decreases { height(c) }` 按距离检查新游标，程序仍向下一步传递整个游标。若下降目标按定义化为自然数小于等于自身，检查器可自动给出反身性证明。
+[游标](../../tests/fixtures/proofs/recursion/route/Trail.lymx)每步重新构造并翻转标志，度量只读剩余距离。`#decreases { height(c) }` 按距离检查新游标，程序仍向下一步传递整个游标。若下降目标按定义化为自然数小于等于自身，检查器可自动给出反身性证明。
 
-[两段序列](../../tests/installed-toolchain/recursion/fill/Blocks.lymx)用 `#decreases { plus(left, right) }`。第一段每次减少 `left`，当 `left` 为零时，第二段每次减少 `right`。每次调用都按两个实参重算下降命题，返回的 `Series` 长度也由这两个实参决定。
+[两段序列](../../tests/fixtures/proofs/recursion/fill/Blocks.lymx)用 `#decreases { plus(left, right) }`。第一段每次减少 `left`，当 `left` 为零时，第二段每次减少 `right`。每次调用都按两个实参重算下降命题，返回的 `Series` 长度也由这两个实参决定。
 
 ### 良基关系
 
@@ -59,9 +59,9 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 每次直接自调用都要按实参检查下降及 `#requires`。需要补充下降证据时可在调用前使用 `check { relation(smaller, current) } by proof { ... }`。 [关系与递归契约示例](../../tests/fixtures/language/checked-well-founded-recursion.lym)
 
-[有状态的直接自递归](../../tests/installed-toolchain/worker-evidence/relations/nested/Route.lym)也可使用关系子句。例如 `#decreases (c, Nearer, access(c))` 指定按游标 `Pair<Nat,Bool>` 的第一分量下降。入口核验实参的可达性见证，每条递归边要证明新旧游标满足该关系。完成证明和访问范围证明分别对同一登记行、实际调用及到达的堆归纳。[递归调用抛出异常](../../tests/installed-toolchain/worker-evidence/exceptions/nested/Recover.lym)时保留此前的写入。外层处理器可用 `#ensures throws` 提供的异常及字段性质，内部计算入口仍使用实际传递的异常类型。 [单工作体完成规则](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [前缀权限](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx)
+[有状态的直接自递归](../../tests/fixtures/proofs/worker-evidence/relations/nested/Route.lym)也可使用关系子句。例如 `#decreases (c, Nearer, access(c))` 指定按游标 `Pair<Nat,Bool>` 的第一分量下降。入口核验实参的可达性见证，每条递归边要证明新旧游标满足该关系。完成证明和访问范围证明分别对同一登记行、实际调用及到达的堆归纳。[递归调用抛出异常](../../tests/fixtures/proofs/worker-evidence/exceptions/nested/Recover.lym)时保留此前的写入。外层处理器可用 `#ensures throws` 提供的异常及字段性质，内部计算入口仍使用实际传递的异常类型。 [单工作体完成规则](../../prelude/lym/program/semantics/callable/LinkedWorkerCompletion.lymx) · [前缀权限](../../prelude/lym/program/semantics/callable/LinkedWorkerAccess.lymx)
 
-**当前支持范围。** [全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)的单组普通形参可用关系形式，含前提和依赖返回值。下降参数须有数据类型。载体和关系可使用固定的泛型参数，不能依赖每次重新传入的值形参。见证在入口的完整上下文检查，递归调用沿实际子树继续。必要的下降证明可以是局部事实或定义相等的反身性证明。递归调用须传入全部普通实参，调用前提也须静态成立。[序列](../../tests/installed-toolchain/recursion/step/Series.lymx)把下降参数放在种子值之后，返回类型带有同一长度索引。
+**当前支持范围。** [全函数](../../src/frontend/src/main/kotlin/lymc/elab/WellFoundedProgram.kt)的单组普通形参可用关系形式，含前提和依赖返回值。下降参数须有数据类型。载体和关系可使用固定的泛型参数，不能依赖每次重新传入的值形参。见证在入口的完整上下文检查，递归调用沿实际子树继续。必要的下降证明可以是局部事实或定义相等的反身性证明。递归调用须传入全部普通实参，调用前提也须静态成立。[序列](../../tests/fixtures/proofs/recursion/step/Series.lymx)把下降参数放在种子值之后，返回类型带有同一长度索引。
 
 [有状态程序](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)的关系子句用于带 `#terminating` 的单态顶层函数，含[互递归组](#互递归)。关系闭合，下降形参的类型不依赖其他实参。可逐层匹配该参数及其字段，分支内的下降证明须能沿实际匹配等式传回原参数。直接自递归已验证静态前提、显式读写范围和涉及结果与可变字段的后件。
 
@@ -73,7 +73,7 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 
 承诺终止的组须为每个成员声明下降子句。全组使用 `#decreases (x, relation, witness)` 时，各成员指定的载体与关系须分别定义相等。每条组内调用都要证明被调成员的下降实参与调用者的入口实参满足该关系，包括调用声明在后的成员。入口见证和参数位置分别检查，未被调用的成员也要按同一关系登记。组内不能混用两种下降子句。
 
-[游标接力](../../tests/installed-toolchain/worker-evidence/relay/nested/Relay.lym)中，`left` 的第一个参数是当前游标，`right` 的第二个参数是旧游标，第三个参数是新游标。调用 `right(m, c, (k, !light))` 时须证明 `Nearer((k, !light), c)`，其中 `c` 已匹配为 `(Succ(k), light)`。交换两个同类型的游标会让这条边停在原处，检查失败。
+[游标接力](../../tests/fixtures/proofs/worker-evidence/relay/nested/Relay.lym)中，`left` 的第一个参数是当前游标，`right` 的第二个参数是旧游标，第三个参数是新游标。调用 `right(m, c, (k, !light))` 时须证明 `Nearer((k, !light), c)`，其中 `c` 已匹配为 `(Succ(k), light)`。交换两个同类型的游标会让这条边停在原处，检查失败。
 
 全组使用 `#decreases { ... }` 时，按自然数度量和成员阶段的字典序检查下降，排在前面的成员阶段较高。
 
@@ -82,7 +82,7 @@ fun add(a: Nat, b: Nat): Nat #total = when (a) {
 | 靠后 | 可相等或更小 |
 | 同一成员或靠前 | 必须严格更小 |
 
-带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。例如[三阶段程序](../../tests/installed-toolchain/worker-evidence/phases/nested/Phases.lym)先以同一度量依次调用两个靠后的成员，最后在后继分支以直接前驱调用首个成员。检查器可以用反身性证明同度量边和直接前驱的下降。更一般的界可由静态前提或局部证明提供。[跨成员的完成性证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)在一组共享的函数句柄上按所选关系做良基归纳。各成员保留自己的参数和结果类型。当前跨成员组只允许组内调用句柄，尚未接入组外调用句柄、虚方法和需要共同证明的堆后件。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
+带度量的普通程序互递归组要求每个成员显式声明 `#terminating` 和 `#decreases`。例如[三阶段程序](../../tests/fixtures/proofs/worker-evidence/phases/nested/Phases.lym)先以同一度量依次调用两个靠后的成员，最后在后继分支以直接前驱调用首个成员。检查器可以用反身性证明同度量边和直接前驱的下降。更一般的界可由静态前提或局部证明提供。[跨成员的完成性证明](../../src/semantics/src/main/kotlin/lymc/installation/MeasuredGroupCompletion.kt)在一组共享的函数句柄上按所选关系做良基归纳。各成员保留自己的参数和结果类型。当前跨成员组只允许组内调用句柄，尚未接入组外调用句柄、虚方法和需要共同证明的堆后件。 [组内声明](../../src/frontend/src/main/kotlin/lymc/elab/SourceElaborator.kt) · [组内调用](../../src/frontend/src/main/kotlin/lymc/elab/EffectProgramElaboration.kt)
 
 下例两个方向都从 `Succ(k)` 降到 `k`。Prelude 的 [`ltSucc`](../../prelude/lym/math/nat/order/Strict.lymx) 直接证明这一步下降。
 
@@ -124,7 +124,7 @@ mutual {
 
 `lym.logic.wellfounded` 的普通函数 `wellFoundedRec` 接收索引值 `x`、`x` 的 `ghost` 可达性见证和递归步骤。递归步骤接收每次调用的索引作为普通实参。调用递归回调时须证明子索引相对于本次索引下降，返回值可依赖子索引。构造器上的展开方程由 `wellFoundedRecStep` 证明。任意可达性树都能用 `wellFoundedRecUnfold` 展开，此时回调在 `accessibilityBelow(tree, y, edge)` 指定的实际子树上计算。 [库定义](../../prelude/lym/logic/wellfounded/Accessibility.lymx)
 
-若希望在每个子位置 `y` 都直接使用 `access(y)`，须证明 `RespectsCalls`。它要求在同一位置给步骤函数两组递归回调，若它们在每个更小的输入及相应下降证据上结果相等，则两次步骤的结果也相等。`wellFoundedRecIndependent` 据此证明换树不改变递归结果，`wellFoundedRecEquation` 给出使用 `access` 的展开方程。自然数情形使用 `natStrongRecUnfold`。对数据上的自然数度量，[`measureRecUnfold`](../../prelude/lym/math/nat/recursion/Measure.lymx) 给出相同形式的方程。[倒数序列](../../tests/installed-toolchain/recursion/stride/Countdown.lymx)只需要比较实际使用的那次调用，没有假设回调函数本身相等。[一步展开的客户证明](../../tests/installed-toolchain/recursion/client/Countdown.lymx)
+若希望在每个子位置 `y` 都直接使用 `access(y)`，须证明 `RespectsCalls`。它要求在同一位置给步骤函数两组递归回调，若它们在每个更小的输入及相应下降证据上结果相等，则两次步骤的结果也相等。`wellFoundedRecIndependent` 据此证明换树不改变递归结果，`wellFoundedRecEquation` 给出使用 `access` 的展开方程。自然数情形使用 `natStrongRecUnfold`。对数据上的自然数度量，[`measureRecUnfold`](../../prelude/lym/math/nat/recursion/Measure.lymx) 给出相同形式的方程。[倒数序列](../../tests/fixtures/proofs/recursion/stride/Countdown.lymx)只需要比较实际使用的那次调用，没有假设回调函数本身相等。[一步展开的客户证明](../../tests/fixtures/proofs/recursion/client/Countdown.lymx)
 
 `lym.logic.wellfounded.product` 的 `ProductDecrease` 要求两个分量都下降。给定两个分量各自的 `AccessibilityTree` 见证，`productAccessibility` 构造积关系的见证。 [积关系定义](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/logic/wellfounded/product/Basic.lymx)
 

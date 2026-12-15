@@ -9,11 +9,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 
 internal class NestedProofReplayTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
-    private val formal = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests/installed-toolchain/formalization") }.first(Files::isDirectory)
+    private val formal = testResource("fixtures/proofs/formalization")
 
     private fun publish(module: String, text: String): LogicLibraryInput {
         val provider = source("$module/Provider.lymx", text)

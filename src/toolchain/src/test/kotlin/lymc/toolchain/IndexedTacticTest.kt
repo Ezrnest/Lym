@@ -10,13 +10,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 
 internal class IndexedTacticTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
-    private val tests = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests") }.first { Files.isDirectory(it.resolve("installed-toolchain/indexed")) }
-    private val indexed = tests.resolve("installed-toolchain/indexed")
-    private val formal = tests.resolve("installed-toolchain/formalization")
+    private val indexed = testResource("fixtures/proofs/indexed")
+    private val formal = testResource("fixtures/proofs/formalization")
 
     private fun publish(relative: String, text: String = indexed.resolve(relative).readText()): LogicLibraryInput {
         val module = relative.substringBeforeLast('/').replace('/', '.')
@@ -294,7 +293,7 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
     @Test fun sameStrategyReadsTheActualIndexOfAnIndependentlyDefinedVector() {
         val tactic = publish("induction/Index.lymx")
         val vector = "fixture/vector/Vec.lymx"
-        val data = publish(vector, tests.resolve("fixtures/language/packages/$vector").readText())
+        val data = publish(vector, testResource("fixtures/language/packages/$vector").readText())
         val text = """
             package client
             import lym.core.*

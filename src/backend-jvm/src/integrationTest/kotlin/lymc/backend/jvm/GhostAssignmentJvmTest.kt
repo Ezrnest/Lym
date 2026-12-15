@@ -14,6 +14,7 @@ import kotlin.test.assertNotNull
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
 import lymc.erasure.lowerToMir
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import lymc.translation.validation.CheckedMir
@@ -27,7 +28,7 @@ class GhostAssignmentJvmTest {
 
     private fun fixture(pkg: String, name: String): Path {
         val file = "Ghost$name.lym"
-        return Files.copy(Path.of("../../tests/fixtures/program-contracts/surface", file), root.resolve(pkg).createDirectories().resolve(file))
+        return Files.copy(testResource("fixtures/program-contracts/surface/$file"), root.resolve(pkg).createDirectories().resolve(file))
     }
 
     private fun reject(file: Path, source: String, reason: String) {

@@ -10,13 +10,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 
 internal class FiniteSetInterfaceTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
-    private val tests = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests") }.first { Files.isDirectory(it.resolve("installed-toolchain/finite")) }
-    private val fixtures = tests.resolve("fixtures/language/packages/fixture/quotient")
-    private val finite = tests.resolve("installed-toolchain/finite")
+    private val fixtures = testResource("fixtures/language/packages/fixture/quotient")
+    private val finite = testResource("fixtures/proofs/finite")
     private val multiset = fixtures.resolve("Multiset.lymx").readText()
 
     private fun publish(module: String, files: List<Path>, libraries: List<LogicLibraryInput> = emptyList()): LogicLibraryInput {

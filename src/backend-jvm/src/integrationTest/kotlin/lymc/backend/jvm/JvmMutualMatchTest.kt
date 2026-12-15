@@ -15,6 +15,7 @@ import lymc.erasure.lowerToMir
 import lymc.erasure.lowerEffectToMir
 import lymc.mir.MirDataType
 import lymc.mir.MirTypeParameter
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.LogicLibraryInput
 import lymc.translation.validation.CheckedMir
@@ -25,7 +26,7 @@ class JvmMutualMatchTest {
     @TempDir lateinit var root: Path
 
     @Test fun effectfulMatchEvaluatesTheSubjectOnceAcrossNestedPeerFields() {
-        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/mutual-match/nested/Follow.lym")
+        val fixture = testResource("fixtures/proofs/worker-evidence/mutual-match/nested/Follow.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
         val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         Files.delete(source)
@@ -44,7 +45,7 @@ class JvmMutualMatchTest {
     }
 
     @Test fun indexedEffectArmsKeepTheTwoFieldsDistinctAndEvaluateTheReceiverOnce() {
-        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym")
+        val fixture = testResource("fixtures/proofs/worker-evidence/indexed-match/nested/Receive.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
         val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         Files.delete(source)
@@ -69,12 +70,11 @@ class JvmMutualMatchTest {
     }
 
     @Test fun aPublishedMessageCountsItsQuotedConversationWithNoRuntimeIndex() {
-        val fixtures = Path.of("../../tests/installed-toolchain")
-        val tactics = companions(fixtures.resolve("formalization/provider"))
+        val tactics = companions(testResource("fixtures/proofs/formalization/provider"))
         fun source(path: String): Path {
             val destination = root.resolve(path)
             destination.parent.createDirectories()
-            return Files.copy(fixtures.resolve("indexed").resolve(path), destination)
+            return Files.copy(testResource("fixtures/proofs/indexed/$path"), destination)
         }
         val providers = listOf("Frame", "Transfer", "Conversation").map { source("frame/$it.lymx") }
         val published = publishJvmFixtureLibrary(providers, root, root.resolve("frame.jar"),
@@ -114,8 +114,7 @@ class JvmMutualMatchTest {
     }
 
     @Test fun anIndexedMatchInspectsTheOtherFamilyAndDisplaysBothRecursiveDirections() {
-        val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .map { it.resolve("tests/installed-toolchain/formalization") }.first { Files.isDirectory(it) }
+        val fixture = testResource("fixtures/proofs/formalization")
         val provider = fixture.resolve("provider")
         val tactics = companions(provider)
         val source = root.resolve("run").createDirectories().resolve("Check.lymx")

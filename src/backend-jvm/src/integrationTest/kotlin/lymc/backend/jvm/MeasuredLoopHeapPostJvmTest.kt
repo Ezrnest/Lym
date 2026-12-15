@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import lymc.erasure.lowerEffectToMir
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import org.junit.jupiter.api.io.TempDir
@@ -14,7 +15,7 @@ class MeasuredLoopHeapPostJvmTest {
     @TempDir lateinit var root: Path
 
     @Test fun runsTheCertifiedScanWithAndWithoutAnIteration() {
-        val fixture = Path.of("../../tests/fixtures/program-contracts/surface").toAbsolutePath().normalize()
+        val fixture = testResource("fixtures/program-contracts/surface")
         val dir = Files.createDirectories(root.resolve("summed"))
         val files = listOf("SumMappedLaws.lym", "SumMapped.lym").map { Files.copy(fixture.resolve(it), dir.resolve(it)) }
         val checked = CompilationSession().use { it.check(files, listOf(root)) }

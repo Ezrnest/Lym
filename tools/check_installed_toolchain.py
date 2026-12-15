@@ -144,7 +144,9 @@ def check_distribution(tool, role, toolchain_manifest):
                     raise RuntimeError(f"excluded toolchain entry {entry} in {archive}")
                 if role == "checker" and entry.startswith(("lymc/backend/jvm/", "org/jetbrains/kotlin/cli/")):
                     raise RuntimeError(f"checker contains JVM compiler entry {entry} in {archive}")
-            sources = [entry for entry in entries if entry.startswith("lym/") and entry.endswith((".lym", ".lymx"))]
+            # Check every source against the manifests, including any test resources
+            # accidentally copied outside the Prelude package tree.
+            sources = [entry for entry in entries if entry.lower().endswith((".lym", ".lymx"))]
             replay = "META-INF/lym-prelude.replay"
             if sources or replay in entries or any(name in entries for name in SOURCE_MANIFESTS):
                 if role == "launcher" or bundled_sources or any(entries.count(name) != 1 for name in SOURCE_MANIFESTS):
@@ -521,8 +523,8 @@ def execute_fold(compiler, launcher, project, inputs, environment, libraries, se
     return {"target": target, "libraries": libraries, "linkInputSha256": digest, "result": expected}
 
 
-def check_published_fold_proof(checker, maintenance, compiler, launcher, directory, environment):
-    fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
+def check_published_fold_proof(checker, maintenance, compiler, launcher, directory, environment, fixtures):
+    fixture = fixtures / "proofs/formalization"
     project = directory / "formalization"
     provider = project / "provider"
     consumer = project / "client"
@@ -600,8 +602,8 @@ def check_published_fold_proof(checker, maintenance, compiler, launcher, directo
     }
 
 
-def check_nested_tree(checker, maintenance, directory, environment):
-    fixture = Path(__file__).resolve().parents[1] / "tests/installed-toolchain/formalization"
+def check_nested_tree(checker, maintenance, directory, environment, fixtures):
+    fixture = fixtures / "proofs/formalization"
     project = directory / "nested-tree"
     provider = project / "provider"
     client = project / "client"
@@ -643,13 +645,12 @@ private theorem wrongChild<A: Type u, B: Type v>(transform: A -> B, other: Tree<
     }
 
 
-def check_finite_sets(checker, compiler, launcher, directory, environment):
-    tests = Path(__file__).resolve().parents[1] / "tests"
-    fixture = tests / "installed-toolchain/finite"
+def check_finite_sets(checker, compiler, launcher, directory, environment, fixtures):
+    fixture = fixtures / "proofs/finite"
     project = directory / "finite-sets"
     base = project / "base/fixture/quotient"
     base.mkdir(parents=True)
-    shutil.copy2(tests / "fixtures/language/packages/fixture/quotient/Multiset.lymx", base)
+    shutil.copy2(fixtures / "language/packages/fixture/quotient/Multiset.lymx", base)
     shutil.copytree(fixture / "finite", project / "provider/finite")
     shutil.copytree(fixture / "client", project / "customer/client")
     libraries, implementations = [], []
@@ -712,7 +713,7 @@ def check_finite_sets(checker, compiler, launcher, directory, environment):
 
 
 def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
-         prelude_source_root, prelude_manifest, opt_in_manifest, destination, prelude_only=False):
+         prelude_source_root, prelude_manifest, opt_in_manifest, destination, resources=None, *, prelude_only=False):
     destination = Path(destination)
     destination.unlink(missing_ok=True)
     manifest = Path(toolchain_manifest).read_bytes()
@@ -799,9 +800,11 @@ def main(checker, compiler, launcher, toolchain_manifest, distribution_license,
         report["installedLymStdlib"] = extension
         report["ordinaryLibrary"] = {"interfaceSha256": interface_digest, "jvmSha256": library_digest, "result": expected,
                                      "replayedIdentity": identity, "overloadedEntries": picks}
-        report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, compiler, launcher, directory, environment)
-        report["nestedTree"] = check_nested_tree(checker, maintenance, directory, environment)
-        report["finiteSets"] = check_finite_sets(checker, compiler, launcher, directory, environment)
+        # Gradle stages only this suite's inputs. A direct invocation uses the repository layout.
+        fixtures = (Path(resources) if resources else Path(__file__).resolve().parents[1] / "tests") / "fixtures"
+        report["publishedFoldProof"] = check_published_fold_proof(checker, maintenance, compiler, launcher, directory, environment, fixtures)
+        report["nestedTree"] = check_nested_tree(checker, maintenance, directory, environment, fixtures)
+        report["finiteSets"] = check_finite_sets(checker, compiler, launcher, directory, environment, fixtures)
         report["seconds"].update(replay=proof_time, publish=publish_time, compile=export_time, link=link_time, launch=run_time)
         destination.write_text(json.dumps(report, ensure_ascii=True) + "\n", encoding="utf-8")
 

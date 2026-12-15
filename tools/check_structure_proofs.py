@@ -9,7 +9,7 @@ from check_installed_toolchain import check_rejections
 from proof_attachments import ProofAudit
 
 
-FIXTURES = Path(__file__).resolve().parents[1] / "tests/installed-toolchain"
+FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures/proofs"
 ALGEBRA = FIXTURES / "polynomial"
 STRUCTURES = FIXTURES / "structures"
 

@@ -17,7 +17,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 同文件可以使用私有辅助函数。跨源码文件直接求值仍需可见的透明方程。已发布的 `.lymlib` 可以为公开入口携带独立检查的编译期实现，客户调用时按定义方绑定的声明身份求值。客户的查名和逻辑归约仍遵守公开接口。私有函数和数据类型不会自动变成客户可引用的名字。 [发布与作用域测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)
 
-[安装版策略](../../../tests/installed-toolchain/formalization/provider/strategies/Apply.lymx)把 `planFor` 和 `Application` 留在实现内。`applyTo<A>` 检验闭合泛型调用与引用传递。`applyLaw` 使用当前上下文中的类型、字典和参数。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)用同一个策略证明抽象右单位律及自然数加法、乘法的右单位律。
+[安装版策略](../../../tests/fixtures/proofs/formalization/provider/strategies/Apply.lymx)把 `planFor` 和 `Application` 留在实现内。`applyTo<A>` 检验闭合泛型调用与引用传递。`applyLaw` 使用当前上下文中的类型、字典和参数。[客户](../../../tests/fixtures/proofs/formalization/client/customer/Fold.lymx)用同一个策略证明抽象右单位律及自然数加法、乘法的右单位律。
 
 发布物当前把执行材料计入摘要。生成阶段要绑定实际运行的策略版本。复核阶段要求证明只依赖原目标和可核对的逻辑材料。如果最终证明要用某个引理，应通过普通逻辑环境提供该引理。独立审计所需的私有支持须随证明可得并保持隔离。 [独立复核](proof-audit.md)
 
@@ -46,9 +46,9 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 开放的类型、层级、项和证据使用受当前上下文约束的引用。普通可直接求值的配置保持闭合。分支退出、预览结束或回滚后，失效的局部引用必须拒绝。恢复分支时从恢复后的目标重新取得有效引用，同名绑定不能替代先前的身份。
 
-**泛型回归。** [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已推广到 `A : Type u`。[分库测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/OpenTermTacticTest.kt)先独立发布策略，再发布幺半群。客户在抽象类型、`Type 1`、自然数的两种运算及本地新定义的 `Retraction` 上调用它。换错字典、载体、参数类型或字段名均失败。隐藏记录类型的方程后，策略不能投影该记录。仅切换一次焦点，即使新目标与原目标相同，也不能继续使用旧步骤生成的引用。[绑定器查询](../../language-reference/11-proof-language.md#在绑定器内构造项)已能打开函数类型和可见的函数项。在 `(x : A) → (p : P(x)) → Q(x)` 下，策略使用外层的 `f` 构造 `f(x,p)` 并逐层抽象。倒序关闭、用 `P(x)` 的证据代替 `Q(x)`、退出后在同名变量处使用旧引用均被拒绝。
+**泛型回归。** [幺半群](../../../tests/fixtures/proofs/formalization/provider/algebra/Monoid.lymx)已推广到 `A : Type u`。[分库测试](../../../src/toolchain/src/test/kotlin/lymc/toolchain/OpenTermTacticTest.kt)先独立发布策略，再发布幺半群。客户在抽象类型、`Type 1`、自然数的两种运算及本地新定义的 `Retraction` 上调用它。换错字典、载体、参数类型或字段名均失败。隐藏记录类型的方程后，策略不能投影该记录。仅切换一次焦点，即使新目标与原目标相同，也不能继续使用旧步骤生成的引用。[绑定器查询](../../language-reference/11-proof-language.md#在绑定器内构造项)已能打开函数类型和可见的函数项。在 `(x : A) → (p : P(x)) → Q(x)` 下，策略使用外层的 `f` 构造 `f(x,p)` 并逐层抽象。倒序关闭、用 `P(x)` 的证据代替 `Q(x)`、退出后在同名变量处使用旧引用均被拒绝。
 
-**声明与层级。** [关系策略](../../../tests/installed-toolchain/levels/inspect/Reverse.lymx)单独发布后，能在另一个库的关系上核对头声明，读取实际层级并将同一声明用于另一个载体。[局部查询回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofLevelQueryTest.kt)区分固定层级、参数、后继、两种最大值和四种全称比较结果。只导入给出证据的函数时看不到命题头，增加或移除关系导入会改变结果。跨步、离开绑定器后读取旧层级均失败。最终证明只依赖实际使用的定理，见[安装版记录](acceptance.md#符号层级与声明身份)。
+**声明与层级。** [关系策略](../../../tests/fixtures/proofs/levels/inspect/Reverse.lymx)单独发布后，能在另一个库的关系上核对头声明，读取实际层级并将同一声明用于另一个载体。[局部查询回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofLevelQueryTest.kt)区分固定层级、参数、后继、两种最大值和四种全称比较结果。只导入给出证据的函数时看不到命题头，增加或移除关系导入会改变结果。跨步、离开绑定器后读取旧层级均失败。最终证明只依赖实际使用的定理，见[安装版记录](acceptance.md#符号层级与声明身份)。
 
 ### 3. 让规则与策略可在库中扩展
 
@@ -56,7 +56,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 组是有序的声明身份表，存入[公开接口](../../../src/semantics/src/main/kotlin/lymc/installation/PublishedModuleInterface.kt)和本地重放记录。组名没有内核方程。策略接收本次调用传入的组引用，手写与生成动作共用[规则搜索](../../../src/frontend/src/main/kotlin/lymc/elab/proof/RuleSearch.kt)。[安装版记录](acceptance.md#规则组的安装版记录)核对客户证明实际使用的定理。当前尚未接通策略定义体内静态捕获的组名和动态启用集合。
 
-**按目标查询已有跨包回归。** [策略](../../../tests/installed-toolchain/heuristic/search/Select.lymx)从本次调用传入的组里选择候选。预览同时给出待补项目和依赖边。发布后，客户只能用本步返回的引用应用定理。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleQueryTest.kt)核对去重、组内位置、较高层级上的应用、给定实参后的依赖重编号和过期引用。同会话和新会话均检查从空查询到首条匹配、改变未选组、切换活动组以及再次失去匹配。直接查询和满足条件的[嵌套证明块](acceptance.md#嵌套证明块的声明依赖)按定理核对已读候选。一个查询改变后重新检查所属定理。
+**按目标查询已有跨包回归。** [策略](../../../tests/fixtures/proofs/heuristic/search/Select.lymx)从本次调用传入的组里选择候选。预览同时给出待补项目和依赖边。发布后，客户只能用本步返回的引用应用定理。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/RuleQueryTest.kt)核对去重、组内位置、较高层级上的应用、给定实参后的依赖重编号和过期引用。同会话和新会话均检查从空查询到首条匹配、改变未选组、切换活动组以及再次失去匹配。直接查询和满足条件的[嵌套证明块](acceptance.md#嵌套证明块的声明依赖)按定理核对已读候选。一个查询改变后重新检查所属定理。
 
 **重复出现的谓词。** 一条规则在两个位置使用 `P` 时，前一处可能要求 `P(a, b)`，后一处才有可抽象的 `P(i, j)`。[匹配器](../../../src/frontend/src/main/kotlin/lymc/elab/BoundPattern.kt)先按原结构匹配。失败后，只在同一目标和同一候选内保留重复出现的函数约束。若给出了整个函数项，采用该项。否则可使用不同绑定变量确定的抽象。每次重试都从空的普通实参和层级约束开始，在目标的局部作用域内匹配函数体，逐项核对取回的参数。实参、结果和重写端点仍需独立检查。未提供一般高阶统一或任意函数求逆。[验收记录](acceptance.md#从重复条件取回见证)
 
@@ -77,7 +77,7 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 用共同前缀逐渐加长、分支切换次数增加的例子分别记录首次展开、恢复时重复执行的动作、三项额度与峰值保留量。若重放能在[求解器预算](acceptance.md#用户自定义启发式求解器)内完成，就复用现有组合机制。若重复工作挤占必要的展开，再评审受作用域限制的分支保存接口，并对照两条路径的目标和证书。
 
-**重放对照。** [调度策略](../../../tests/installed-toolchain/heuristic/planner/Schedule.lymx)用 `ProofPlan.firstPlan` 试探并给当前前提评分。分数为零时立即尝试局部证据。其余候选在一轮结束后按原顺序再试。固定四层引入、两轮试探和唯一证据 `p : P(0)`，两种重放都能用默认额度通过。将共同的引入和查询移出循环确实减少开销，仍重复应用了三次规则。在执行额度 100 下，两种重放都不足以完成。详见[验收记录](acceptance.md#用户自定义启发式求解器)。
+**重放对照。** [调度策略](../../../tests/fixtures/proofs/heuristic/planner/Schedule.lymx)用 `ProofPlan.firstPlan` 试探并给当前前提评分。分数为零时立即尝试局部证据。其余候选在一轮结束后按原顺序再试。固定四层引入、两轮试探和唯一证据 `p : P(0)`，两种重放都能用默认额度通过。将共同的引入和查询移出循环确实减少开销，仍重复应用了三次规则。在执行额度 100 下，两种重放都不足以完成。详见[验收记录](acceptance.md#用户自定义启发式求解器)。
 
 **已实现[保存和恢复分支](../../language-reference/11-proof-language.md#保存和恢复分支)。** 分步计划保存当前证明树并取得私有句柄，恢复时取回相同的目标选择、依赖前提、局部作用域和证书构造。句柄只在同一次分步计划内有效，恢复后消耗该句柄。恢复不重置计数器，不延长当前步引用的有效期。子计划不能恢复父计划的树。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofBranchTest.kt)从同一未填实参分别选择 `a` 和 `b`，恢复后只接受匹配当前前提的局部证据。四层前缀、两轮切换时，保存分支消耗 72 个执行单位，峰值同时保存两条分支。
 
@@ -85,13 +85,13 @@ v0.1.1 要让数学库作者用 Lym 编写、组合、发布和调用策略。
 
 每次最外层源码策略调用已有三项工作额度。策略求值、目标查询和规则预览计入生成额度。生成的计划、分步决定及其载荷按大小计入输出额度。调度、规则匹配、搜索和试验证据计入执行额度。`--tactic-budget GENERATION,OUTPUT,EXECUTION` 的现行默认值为 `65536,4096,16384`。`ProofPlan.withBudget` 可对一次子搜索另设三项上限，回溯保留已花的额度。分支切换、恢复、重放和重试也应按实际工作计入当次外层调用及所在分支仍有效的子额度。整条定理或项目的墙钟超时、任务取消和进程内存上限需要检查任务层另行控制。 [预算和诊断](../../language-reference/11-proof-language.md#预算和诊断) · [检查器选项](../../implementation/project-cli.md#策略检查预算)
 
-**已有跨包回归。** `runPlan` 仍给出成功和失败两个去向。`runPlanWithResult` 把 `ProofPlanResult` 交给策略。[提供方](../../../tests/installed-toolchain/heuristic/strategies/Retry.lymx)根据计量项只提高一项子额度，[客户](../../../src/toolchain/src/test/resources/client/Retry.lymx)分别压低三项并复用原证明块。执行额度用尽前已引入参数，重试须从原绑定器重新开始。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)还覆盖普通失败、只提高一项仍然不足、父子同时耗尽、父额度累计耗尽以及过期引用。[独立复核](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)在移走源码、库及策略实现后检查重试成功的证书。[组合客户](../../../tests/installed-toolchain/heuristic/client/Budget.lymx)将评分调度放入独立发布的重试策略中，在保存分支后分别缩小三项子额度。子计划耗尽时释放其全部快照。重试从原始存在目标开始，原先的句柄不能再用。 [子计划接口](../../language-reference/11-proof-language.md#子计划和多目标组合)
+**已有跨包回归。** `runPlan` 仍给出成功和失败两个去向。`runPlanWithResult` 把 `ProofPlanResult` 交给策略。[提供方](../../../tests/fixtures/proofs/heuristic/strategies/Retry.lymx)根据计量项只提高一项子额度，[客户](../../../src/toolchain/src/test/resources/client/Retry.lymx)分别压低三项并复用原证明块。执行额度用尽前已引入参数，重试须从原绑定器重新开始。[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)还覆盖普通失败、只提高一项仍然不足、父子同时耗尽、父额度累计耗尽以及过期引用。[独立复核](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)在移走源码、库及策略实现后检查重试成功的证书。[组合客户](../../../tests/fixtures/proofs/heuristic/client/Budget.lymx)将评分调度放入独立发布的重试策略中，在保存分支后分别缩小三项子额度。子计划耗尽时释放其全部快照。重试从原始存在目标开始，原先的句柄不能再用。 [子计划接口](../../language-reference/11-proof-language.md#子计划和多目标组合)
 
 ### 5. 用源码策略验证通用接口
 
-[简化策略](../../../tests/installed-toolchain/simplification/strategy/Simplify.lymx)已用 Lym 按调用参数选择一组或两组规则，并可追加局部证据。[归纳策略](../../../tests/installed-toolchain/indexed/induction/Index.lymx)用同一算法处理带长度索引的向量和带高度索引的树，步骤定理须接受实际的递归字段及其归纳假设。
+[简化策略](../../../tests/fixtures/proofs/simplification/strategy/Simplify.lymx)已用 Lym 按调用参数选择一组或两组规则，并可追加局部证据。[归纳策略](../../../tests/fixtures/proofs/indexed/induction/Index.lymx)用同一算法处理带长度索引的向量和带高度索引的树，步骤定理须接受实际的递归字段及其归纳假设。
 
-[多项式策略](../../../tests/installed-toolchain/polynomial/strategy/Ring.lymx)已在不导入代数库的情况下独立发布。它只公开 `@ring`。[客户](../../../tests/installed-toolchain/polynomial/client/Basic.lymx)以 `@ring(certificates(s))` 指定所用的交换半环和证明方法。输入包含实际结构，编译器无需认识半环或运算名称。
+[多项式策略](../../../tests/fixtures/proofs/polynomial/strategy/Ring.lymx)已在不导入代数库的情况下独立发布。它只公开 `@ring`。[客户](../../../tests/fixtures/proofs/polynomial/client/Basic.lymx)以 `@ring(certificates(s))` 指定所用的交换半环和证明方法。输入包含实际结构，编译器无需认识半环或运算名称。
 
 策略在当前目标中取出等式两边，用 `sameHeadForm` 识别二元运算和投影得到的单位元。紧凑数字和构造器展开式可经 `sameTerm` 比较。其他子项作为变量，在两边共享同一张按定义相等查找的编号表。私有 `Expression` 区分常量、变量与二元应用。`normalize` 按子项递归组合[求值等式](math-library.md#代数库的下一步)，最后只发出一个 `exactWith`。以左正规形的自反性充当两边正规形的等式时，检查器必须验证右正规形与之定义相等，并检查证明的原值等式与实际目标一致。
 

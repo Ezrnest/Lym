@@ -12,6 +12,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import lymc.erasure.lowerEffectToMir
 import lymc.mir.MirEffectInstruction
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import org.junit.jupiter.api.io.TempDir
@@ -24,7 +25,7 @@ class CallbackReplyJvmTest {
     ) {
         val packageName = entry.substringBefore('.')
         val file = root.resolve(packageName).createDirectories().resolve("$source.lym")
-        val original = Path.of("../../tests/fixtures/program-contracts/surface/$source.lym").readText()
+        val original = testResource("fixtures/program-contracts/surface/$source.lym").readText()
         val compilation = CompilationSession().use { session ->
             file.writeText(original)
             val checked = session.check(listOf(file), listOf(root))
@@ -144,7 +145,7 @@ class CallbackReplyJvmTest {
             "val r = g(29)" to "val r = g(11)", "val r = inner(n)" to "val r = inner(0)")
 
     @Test fun eachLayerOfAnImportedFactorySuppliesItsOwnCheckedReply() {
-        val sources = Path.of("../../tests/fixtures/program-contracts/factories")
+        val sources = testResource("fixtures/program-contracts/factories")
         val providerRoot = root.resolve("provider")
         val layers = providerRoot.resolve("factories").createDirectories().resolve("Layers.lym")
         Files.copy(sources.resolve("provider/factories/Layers.lym"), layers)

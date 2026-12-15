@@ -11,13 +11,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class ProofLevelQueryTest {
     @TempDir lateinit var root: Path
 
-    private val fixtures = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests/installed-toolchain/levels") }.first { Files.isDirectory(it) }
+    private val fixtures = testResource("fixtures/proofs/levels")
 
     private fun publish(relative: String, extra: String = ""): LogicLibraryInput {
         val module = relative.substringBefore('/')

@@ -22,6 +22,7 @@ import lymc.mir.MirEffectBlock
 import lymc.mir.MirEffectTerminator
 import lymc.mir.MirFunction
 import lymc.mir.MirProgram
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
 import org.junit.jupiter.api.io.TempDir
@@ -30,7 +31,7 @@ class JvmIndexedCoverageTest {
     @TempDir lateinit var root: Path
 
     @Test fun omissionRequiresTheExactCheckedExclusionsAcrossBothLowerings() {
-        val fixture = Path.of("../../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym")
+        val fixture = testResource("fixtures/proofs/worker-evidence/indexed-coverage/nested/Queue.lym")
         val source = Files.copy(fixture, root.resolve("nested").createDirectories().resolve(fixture.fileName))
         val checked = CompilationSession().use { it.check(listOf(source), listOf(root)) }
         Files.delete(source)

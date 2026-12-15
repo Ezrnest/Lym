@@ -100,11 +100,11 @@ inductive class Vec<A: Type, n: Nat>: Type {
 
 值和证明中的 `when` 以及归纳证明中的 `@induct` 共用消去和转换规则。固定、复合或依赖索引需要实际等式，必要时通过 `eqElim` 生成依赖转换。无法解出约束不构成删除分支的理由。
 
-在互归纳组中，`when` 只覆盖当前族。匹配前须能使用该族的消去器。匹配跨族字段时，再根据字段所属的族检查内层分支。[路径示例](../../tests/installed-toolchain/formalization/client/client/Paths.lymx)中，`Right.back(k, Left.zero())` 先选择右族的构造器，再检查左族字段。证明 `Left<0>` 的对象等于 `Left.zero` 只需这一支，`Right<false>` 可以空匹配。
+在互归纳组中，`when` 只覆盖当前族。匹配前须能使用该族的消去器。匹配跨族字段时，再根据字段所属的族检查内层分支。[路径示例](../../tests/fixtures/proofs/formalization/client/client/Paths.lymx)中，`Right.back(k, Left.zero())` 先选择右族的构造器，再检查左族字段。证明 `Left<0>` 的对象等于 `Left.zero` 只需这一支，`Right<false>` 可以空匹配。
 
-效果分支可匹配允许大消去的数据族，包括带直接自递归和跨族字段的类型。[有状态路径](../../tests/installed-toolchain/worker-evidence/mutual-match/nested/Follow.lym)先求值一次 `inspect(m, r)`，再依次按 `Route`、`Link` 和内层 `Route` 选择分支。字段中的另一族可以带索引。效果匹配当前不接收带高阶递归字段的构造器或显式 `motive`。
+效果分支可匹配允许大消去的数据族，包括带直接自递归和跨族字段的类型。[有状态路径](../../tests/fixtures/proofs/worker-evidence/mutual-match/nested/Follow.lym)先求值一次 `inspect(m, r)`，再依次按 `Route`、`Link` 和内层 `Route` 选择分支。字段中的另一族可以带索引。效果匹配当前不接收带高阶递归字段的构造器或显式 `motive`。
 
-[带索引的消息](../../tests/installed-toolchain/worker-evidence/indexed-match/nested/Receive.lym)用 `Message<Nat, true, Label.at(n)>` 作为效果匹配的主体。各分支共用同一个外层返回类型。可以写全分支，也可省略能从索引前提推出矛盾的构造器。当前至少要写出一个分支。字段按构造器自己的类型进入分支，外层 `n` 保持原值。此处不能用整体别名取得原主体与所选构造器的等式。[队列](../../tests/installed-toolchain/worker-evidence/indexed-coverage/nested/Queue.lym)同时用就绪标记和状态排除三个构造器。验证不了矛盾时仍需给出相应分支。纯值与证明的索引匹配见[返回族](07-expressions-statements.md#74-when-表达式)。
+[带索引的消息](../../tests/fixtures/proofs/worker-evidence/indexed-match/nested/Receive.lym)用 `Message<Nat, true, Label.at(n)>` 作为效果匹配的主体。各分支共用同一个外层返回类型。可以写全分支，也可省略能从索引前提推出矛盾的构造器。当前至少要写出一个分支。字段按构造器自己的类型进入分支，外层 `n` 保持原值。此处不能用整体别名取得原主体与所选构造器的等式。[队列](../../tests/fixtures/proofs/worker-evidence/indexed-coverage/nested/Queue.lym)同时用就绪标记和状态排除三个构造器。验证不了矛盾时仍需给出相应分支。纯值与证明的索引匹配见[返回族](07-expressions-statements.md#74-when-表达式)。
 
 生成的核心项仍调用整组消去器。其他族采用常值命题 `(P: Prop) -> P -> P` 和它的恒等证明，相应的递归结果不进入用户分支。整组的消去层级限制仍然有效。需要跨族归纳假设时使用 [`@induct`](11-proof-language.md#归纳分支的视图)。
 
@@ -158,7 +158,7 @@ fun resolveConfig(value: Result<Option<Nat>, Bool>, fallback: Nat): Result<Nat, 
 
 结构下降只认可真实构造器递归字段及其不可变别名。嵌套模式保留已有递归资格，但任意内层绑定不会自动取得下降资格。变化参数、索引和每次调用前提重新检查；`@induct` 的归纳假设仍对应消去器的递归字段。
 
-在逻辑定义中，递归字段可以是返回本族的函数。例如 `below: (y: A, r(y, x)) -> AccessibilityTree<A, r, y>` 允许对 `below(y, edge)` 做结构递归。必须传齐字段自身的实参。消去器提供的归纳假设先接收同一组 `y, edge`，再接收递归调用的其余形参和前提。[可达性树的递归](../../tests/installed-toolchain/recursion/edges/Descend.lymx)沿真实子树计算。相同类型的外部函数、包在另一个函数调用中的子树、重新构造的树都没有这项下降资格。当前这种高阶字段下降限于逻辑位置。
+在逻辑定义中，递归字段可以是返回本族的函数。例如 `below: (y: A, r(y, x)) -> AccessibilityTree<A, r, y>` 允许对 `below(y, edge)` 做结构递归。必须传齐字段自身的实参。消去器提供的归纳假设先接收同一组 `y, edge`，再接收递归调用的其余形参和前提。[可达性树的递归](../../tests/fixtures/proofs/recursion/edges/Descend.lymx)沿真实子树计算。相同类型的外部函数、包在另一个函数调用中的子树、重新构造的树都没有这项下降资格。当前这种高阶字段下降限于逻辑位置。
 
 `@induct` 分支的 `with` 名字按消去器的递归字段顺序绑定归纳假设，字段模式写 `_` 也可以显式命名对应假设。`_` 自身不引入源码变量或归纳假设名字；少写的 `with` 名字不能按可见数据字段重新排序。例如两个递归字段中第一个写 `_` 时，`with leftIH, rightIH` 的第二个名字仍对应第二个递归字段，不能用第一个名字代替它。
 
@@ -199,7 +199,7 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 普通接口可在冒号后指定一个或多个已检查的记录类型作为父记录。例如，`Monoid<A>` 通过 `parent.op` 使用 `Semigroup<A>` 的运算，单位元及其左右单位律由 `Monoid<A>` 声明。
 
-```lym source=../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx
+```lym source=../../tests/fixtures/proofs/formalization/provider/algebra/Monoid.lymx
 universe u
 
 public interface Semigroup<A: Type u> {
@@ -218,9 +218,9 @@ public interface Monoid<A: Type u>: Semigroup<A> {
 
 多个父记录逐个用 `as` 指定角色名。父记录按声明顺序占据开头的字段，后面的类型和规律可以引用前面的角色。若只指定一个父记录，也可用 `as` 给它命名。角色名与其他字段名不得重复。每个字段使用实际传入的值，两个角色的类型相同并不要求它们取值相同。
 
-[环的声明](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)把取负运算及逆元律放在第二个父记录中。类型参数 `base` 指定这些规律使用哪个幺半群。
+[环的声明](../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx)把取负运算及逆元律放在第二个父记录中。类型参数 `base` 指定这些规律使用哪个幺半群。
 
-```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
+```lym source=../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx
 public interface Inverses<A: Type u, base: Monoid<A>> {
     fun neg(x: A): A
     theorem leftInverse(x: A): base.op(neg(x), x) == base.identity
@@ -228,15 +228,15 @@ public interface Inverses<A: Type u, base: Monoid<A>> {
 }
 ```
 
-```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
+```lym source=../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx
 public interface Ring<A: Type u>: Semiring<A> as semiring, Inverses<A, semiring.parent> as additive {}
 ```
 
-构造 `Ring.mk<A>(s, inverseLaws(g))` 时，`g.parent` 必须和 `s.parent` 定义相等。若还须借助一条命题等式，调用方需要先显式搬运相应证据。两个角色各自存储完整字典时，编译器不会按同名字段推断共享关系。 [客户示例](../../tests/installed-toolchain/polynomial/client/Ring.lymx)
+构造 `Ring.mk<A>(s, inverseLaws(g))` 时，`g.parent` 必须和 `s.parent` 定义相等。若还须借助一条命题等式，调用方需要先显式搬运相应证据。两个角色各自存储完整字典时，编译器不会按同名字段推断共享关系。 [客户示例](../../tests/fixtures/proofs/polynomial/client/Ring.lymx)
 
 查找省略的 `context` 参数时，可以沿可见的父角色连续投影。下例从 `r` 取得 `r.semiring.parent`。半环另有一个同型的普通字段 `multiplication`，它不会自动参与。需要乘法时可直接写 `withUnit(r.semiring.multiplication, x)`。
 
-```lym source=../../tests/installed-toolchain/polynomial/client/Ring.lymx
+```lym source=../../tests/fixtures/proofs/polynomial/client/Ring.lymx
 public fun inherited<A: Type u>(r: Ring<A>, x: A): A #transparent =
     withContext(r) { withUnit(x) }
 
@@ -291,9 +291,9 @@ public fun run(x: Nat): Nat #transparent {
 
 `withContext(instance f)` 在本层启用一个可见、能唯一解析的纯全函数。启用本身不执行函数。它只能有一组值形参，全部为普通 `context` 参数，允许零个，不接受幽灵参数和前置条件。各前提和结果须直接写成受检记录类型。结果须独立于这些前提，其输入位置须包含所有泛型参数。匹配时先从所需记录的输入推断泛型和层级，再按声明顺序递归查找前提，后续前提可依赖已选的实际字典。生成的是普通函数应用。
 
-例如，下列[半环与加法群的投影函数](../../tests/installed-toolchain/polynomial/algebra/Ring.lymx)都能提供所需的加法幺半群。
+例如，下列[半环与加法群的投影函数](../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx)都能提供所需的加法幺半群。
 
-```lym source=../../tests/installed-toolchain/polynomial/algebra/Ring.lymx
+```lym source=../../tests/fixtures/proofs/polynomial/algebra/Ring.lymx
 public fun semiringAddition<A: Type u>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
 public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transparent = g.parent
 ```

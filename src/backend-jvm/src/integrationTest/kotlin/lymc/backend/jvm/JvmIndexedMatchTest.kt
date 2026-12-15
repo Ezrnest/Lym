@@ -22,6 +22,7 @@ import lymc.mir.MirDataType
 import lymc.mir.MirFunction
 import lymc.mir.MirProgram
 import lymc.mir.MirValue
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.toolchain.LogicLibraryInput
 import lymc.translation.validation.CheckedEffectMir
@@ -32,8 +33,7 @@ class JvmIndexedMatchTest {
     @TempDir lateinit var root: Path
 
     private fun frameProject(vararg files: String): LogicLibraryInput {
-        val indexed = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .map { it.resolve("tests/installed-toolchain/indexed") }.first { Files.isDirectory(it) }
+        val indexed = testResource("fixtures/proofs/indexed")
         val library = root.resolve("induction.lymlib")
         val publication = CompilationSession().use {
             it.publishInterface(listOf(indexed.resolve("induction/Fixed.lymx")), listOf(indexed), library, "induction")
@@ -120,7 +120,7 @@ class JvmIndexedMatchTest {
     private fun historySource(file: String): Path {
         val path = root.resolve(file)
         path.parent.createDirectories()
-        return Files.copy(Path.of("../../tests/installed-toolchain/indexed").resolve(file), path)
+        return Files.copy(testResource("fixtures/proofs/indexed/$file"), path)
     }
 
     private fun historyLibrary() = listOf("Frame", "Transfer", "History").map { historySource("frame/$it.lymx") }

@@ -12,6 +12,7 @@ import kotlin.test.assertTrue
 import lymc.backend.jvm.application.LibrarySnapshot
 import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerToMir
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedMir
 import org.jetbrains.org.objectweb.asm.Type
@@ -21,7 +22,7 @@ class TotalCallbackContractJvmTest {
     @TempDir lateinit var root: Path
 
     @Test fun composedClosureUsesTheActualIntermediateAndBothIndependentLibraries() {
-        val example = Path.of("../../examples/program-contracts/composition")
+        val example = testResource("examples/program-contracts/composition")
         fun copy(base: Path, path: String): Path {
             val file = base.resolve(path)
             file.parent.createDirectories()

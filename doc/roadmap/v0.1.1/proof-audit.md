@@ -50,7 +50,7 @@
 
 只要证明用到一个归纳族的类型、构造器、投影或消去器，导出器即检查整组声明的前提。定义归纳族时，所有构造器都参与检查，未用到的构造器也可能带来依赖。对未在接口中给出的族，导出器按依赖顺序将整组声明插入首个需要它的步骤之前。接收方用已有规则检查每个组的类型与严格正性，重新生成投影和消去器。用源码写出的访问函数仍需另外检查定义体。原接口提供的声明只能按发布内容恢复。
 
-[跨包证明](../../../tests/installed-toolchain/private-proofs/laws/Seal.lymx)中，`Box` 先于它的别名 `Payload` 建立，递归类型 `Trail` 的构造器再用这个别名。引理 `loaded` 对方向相反的两个关系做互归纳。提供方只公开 `returned`，客户可把同一条定理用在自然数和类型上。[安装版复核](acceptance.md#私有归纳类型与普通证明)
+[跨包证明](../../../tests/fixtures/proofs/private-proofs/laws/Seal.lymx)中，`Box` 先于它的别名 `Payload` 建立，递归类型 `Trail` 的构造器再用这个别名。引理 `loaded` 对方向相反的两个关系做互归纳。提供方只公开 `returned`，客户可把同一条定理用在自然数和类型上。[安装版复核](acceptance.md#私有归纳类型与普通证明)
 
 [跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)覆盖 Fold、Tree、[多重集](../../../tests/fixtures/language/packages/fixture/quotient/Multiset.lymx)、缺少私有引理、循环和前向依赖、层级不符、错误发布和无关附件。`dependency` 为每个未核验的定理、不透明定义和实际公理给出一条从目标出发的引用路径。签发方申报的公理单列，只有补入证明并核对实际引用后，路径才会经该定理延伸到公理。`--complete` 要求不再采信不透明前提，仍允许显式公理。
 

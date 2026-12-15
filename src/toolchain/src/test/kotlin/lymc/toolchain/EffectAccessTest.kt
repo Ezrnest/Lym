@@ -26,6 +26,7 @@ import lymc.sir.SirEffectTerminator
 import lymc.sir.SirValue
 import lymc.sir.effectTargets
 import lymc.sir.effectTerminators
+import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
 class EffectAccessTest {
@@ -33,7 +34,7 @@ class EffectAccessTest {
 
     @Test fun projectedEffectChecksEveryEntryPathAndBothExitKinds() {
         val src = root.resolve("bounds").createDirectories().resolve("Library.lym")
-        val source = Files.readString(Path.of("../../tests/fixtures/program-contracts/surface/EffectBounds.lym"))
+        val source = Files.readString(testResource("fixtures/program-contracts/surface/EffectBounds.lym"))
         val snapshot = root.resolve("bounds.snapshot")
         CompilationSession().use { session ->
             src.writeText(source)

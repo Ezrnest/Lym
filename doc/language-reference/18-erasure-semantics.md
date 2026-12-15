@@ -60,9 +60,9 @@
 2. 值随输入变化时，默认自动补全限于复用已有的普通值，或对本次已取得的值做受检的直接投影。例如，读取 `Array<A, n>` 的底层长度就能得到与 `n` 相等的值。
 3. 两种来源都不足时，才要求普通数据形参或数据字段。这些数据也可以用于依赖类型。需要额外运算或遍历时，在源码中写出计算并传递结果。
 
-在结构递归中，取尾部等操作可以改变归纳族的索引。例如 [`mapChain` 和 `values`](../../tests/installed-toolchain/recursion/client/Countdown.lymx) 匹配 `Chain<n>` 后，对 `Chain<k>` 的尾部递归。执行同一函数体要求各索引对应互异的数据泛型参数。后一个索引的类型可以依赖前面的索引，所有变化的索引须一起替换。其余固定泛型参数的类型不能依赖这些索引，族参数、消去动机和分支不能捕获外层的原索引或普通实参。递归调用取实际的递归字段，按分支传入其余实参。即使第一次调用的长度已知，也要按可变索引检查布局，且不能把初始长度当作每一步的运行时数据。
+在结构递归中，取尾部等操作可以改变归纳族的索引。例如 [`mapChain` 和 `values`](../../tests/fixtures/proofs/recursion/client/Countdown.lymx) 匹配 `Chain<n>` 后，对 `Chain<k>` 的尾部递归。执行同一函数体要求各索引对应互异的数据泛型参数。后一个索引的类型可以依赖前面的索引，所有变化的索引须一起替换。其余固定泛型参数的类型不能依赖这些索引，族参数、消去动机和分支不能捕获外层的原索引或普通实参。递归调用取实际的递归字段，按分支传入其余实参。即使第一次调用的长度已知，也要按可变索引检查布局，且不能把初始长度当作每一步的运行时数据。
 
-例如[历史映射](../../tests/installed-toolchain/indexed/frame/History.lymx)中，`h: Header<s>` 与 `d: Direction<s, h>` 依赖阶段 `s`。入口逐个检查初始阶段、帧头和方向。递归体按任意合法组合检查，运行时每条记录只保存一次传输与先前的历史。[执行回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)核对了错误的入口组合和错误的递归实参都会被拒绝。
+例如[历史映射](../../tests/fixtures/proofs/indexed/frame/History.lymx)中，`h: Header<s>` 与 `d: Direction<s, h>` 依赖阶段 `s`。入口逐个检查初始阶段、帧头和方向。递归体按任意合法组合检查，运行时每条记录只保存一次传输与先前的历史。[执行回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)核对了错误的入口组合和错误的递归实参都会被拒绝。
 
 `Index<n>` 用 `Size` 保存实际下标，并携带证明 `Lt<value.toNat, n.toNat>`，其中上界 `n` 也是 `Size`。 [Index 定义](../../prelude/lym/collections/array/Index.lymx)
 

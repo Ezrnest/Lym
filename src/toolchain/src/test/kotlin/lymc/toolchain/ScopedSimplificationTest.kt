@@ -1,7 +1,6 @@
 package lymc.toolchain
 
 import java.nio.file.Files
-import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -11,11 +10,11 @@ import kotlin.test.assertFailsWith
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.frontend.TacticLimits
+import lymc.testing.testResource
 
 internal class ScopedSimplificationTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
-    private val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .map { it.resolve("tests/installed-toolchain/simplification") }.first { Files.isDirectory(it) }
+    private val fixture = testResource("fixtures/proofs/simplification")
 
     private fun publish(relative: String, sourceText: String = fixture.resolve(relative).readText()): LogicLibraryInput {
         val module = relative.substringBefore('/')

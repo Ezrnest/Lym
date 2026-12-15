@@ -21,6 +21,7 @@ import lymc.mir.MirLoopStep
 import lymc.mir.MirProgram
 import lymc.mir.MirValue
 import lymc.runtime.LymExecutionError
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedMir
 import org.junit.jupiter.api.io.TempDir
@@ -187,9 +188,7 @@ class JvmReturnIntegrationTest {
     }
 
     private fun recursionSource(owner: String, file: String = "Countdown.lymx"): Path {
-        val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .map { it.resolve("tests/installed-toolchain/recursion/$owner/$file") }
-            .first { Files.isRegularFile(it) }
+        val source = testResource("fixtures/proofs/recursion/$owner/$file")
         return Files.copy(source, Files.createDirectories(output.resolve(owner)).resolve(source.fileName))
     }
 
@@ -226,8 +225,7 @@ class JvmReturnIntegrationTest {
     }
 
     @Test fun wellFoundedSourceErasesTheCustomWitnessAndEvaluatesTheOriginalExample() {
-        val source = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .map { it.resolve("tests/fixtures/language/checked-well-founded-recursion.lym") }.first { Files.isRegularFile(it) }
+        val source = testResource("fixtures/language/checked-well-founded-recursion.lym")
         val file = Files.copy(source, Files.createDirectories(output.resolve("examples/wellfounded")).resolve("Depth.lym"))
         val entry = CompilationSession().use {
             it.check(listOf(file), listOf(output)).program("examples.wellfounded.surfaceDepth").prepare()

@@ -14,6 +14,7 @@ import lymc.erasure.lowerToMir
 import lymc.mir.MirCallable
 import lymc.mir.MirDataType
 import lymc.mir.MirTypeParameter
+import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedMir
 import org.junit.jupiter.api.io.TempDir
@@ -24,9 +25,7 @@ class JvmNestedDictionaryTest {
     private fun publish(vararg entries: String): PublishedJvmFixture {
         val sources = root.resolve("provider")
         val provider = sources.resolve("algebra").createDirectories().resolve("Monoid.lymx")
-        val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .map { it.resolve("tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx") }
-            .first { Files.isRegularFile(it) }
+        val fixture = testResource("fixtures/proofs/formalization/provider/algebra/Monoid.lymx")
         Files.copy(fixture, provider)
         val published = publishJvmFixtureLibrary(provider, sources, root.resolve("fold.jar"), entries.toList())
         Files.delete(provider)
