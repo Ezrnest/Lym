@@ -275,6 +275,7 @@ private fun join<A: Type>(xs: ArrayList<A>,ys: ArrayList<A>): Unit #terminating
 private fun count<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
     #noescape(xs) #reads {xs} #modifies {}
     #ensures { result == old(xs.length) }
+    #ensures { xs.length == old(xs.length) }
     #ensures { xs.limit == old(xs.limit) } = xs.size()
 
 private fun measuredSize<A: Type>(xs: ArrayList<A>): Size #nothrow #terminating
@@ -412,7 +413,9 @@ private fun reversed(xs: ArrayList<Nat>,initial: List<Nat>): List<Nat> #terminat
     #reads {xs.contents,xs.length} #modifies {}
     #ensures { result == foldValues(old(xs.contents),initial,remember) }
     #ensures { xs.contents == old(xs.contents) }
-    #ensures { xs.length == old(xs.length) } =
+    #ensures { xs.length == old(xs.length) }
+    #ensures throws { xs.contents == old(xs.contents) }
+    #ensures throws { xs.length == old(xs.length) } =
     xs.foldTotal<List<Nat>>(initial,remember)
 
 private fun checkedFold(xs: ArrayList<Nat>): List<Nat> #terminating
@@ -757,6 +760,21 @@ private fun comparedFolds(): List<List<Nat>> #nothrow = try {
     [initial,pure,same,state.value,[sum],alias.snapshot()]
 } catch { case err: Exception => [[99]] }
 
+// The public write bounds frame both aliases on return and on a visitor failure.
+private fun readThrough(xs: ArrayList<Nat>,stop: Nat): List<Nat> #terminating #throws Exception
+    #ensures { result == old(xs.contents) }
+    #ensures { xs.contents == old(xs.contents) }
+    #ensures { xs.length == old(xs.length) }
+    #ensures { xs.limit == old(xs.limit) }
+    #ensures throws { xs.contents == old(xs.contents) }
+    #ensures throws { xs.length == old(xs.length) }
+    #ensures throws { xs.limit == old(xs.limit) } {
+    val alias = xs
+    val saved = alias.snapshot()
+    xs.forEach({ x -> { if (natEqual(x,stop)) { throw RuntimeException("reached") } } })
+    return saved
+}
+
 private fun traversals(): List<List<Nat>> #nothrow = try {
     val xs = empty<Nat>()
     val count = VisitState<Nat>(7)
@@ -769,10 +787,10 @@ private fun traversals(): List<List<Nat>> #nothrow = try {
     countAll(xs,count)
     trace(xs,seen)
     val caught: Nat = try {
-        xs.forEach({ x -> { if (natEqual(x,20)) { throw RuntimeException("reached") } } })
+        readThrough(xs,20)
         0
     } catch { case err: Exception => 1 };
-    [[start,alias.value,caught],seen.value,xs.snapshot()]
+    [[start,alias.value,caught],seen.value,readThrough(xs,0)]
 } catch { case err: Exception => [[99]] }
 
 private ghost fun inc(s: Nat,x: Nat): Nat #transparent = Nat.Succ(x)

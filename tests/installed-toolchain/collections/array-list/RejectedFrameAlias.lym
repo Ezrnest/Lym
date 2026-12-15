@@ -1,0 +1,14 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+// The read-only snapshot observes the updated slots after a write through
+// the alias. Its own entry state need not equal the original contents.
+public fun missedWrite(xs: ArrayList<Nat>,value: Nat): List<Nat> #terminating
+    #ensures { result == old(xs.contents) } {
+    val alias = xs
+    alias.set(0,value)
+    return xs.snapshot()
+}
+
+public fun main(): Unit = Unit.unit

@@ -1,0 +1,14 @@
+package app
+import lym.collections.arraylist.*
+import lym.core.*
+
+// A failing read-only traversal preserves the state at its own entry.
+// A write made before entering the traversal remains visible to the caller.
+public fun missedWrite(xs: ArrayList<Nat>,value: Nat): Unit #terminating #throws Exception
+    #ensures throws { xs.contents == old(xs.contents) } {
+    val alias = xs
+    alias.set(0,value)
+    xs.forEach({ x -> { throw RuntimeException("stop") } })
+}
+
+public fun main(): Unit = Unit.unit
