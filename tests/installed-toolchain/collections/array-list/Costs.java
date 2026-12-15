@@ -107,6 +107,10 @@ public final class Costs {
             return new Result$ok(kotlin.Unit.INSTANCE);
         });
         require(seen[0] == n && reads == n && writes == 0 && arrays == 0 && listCells == 0, "read-only visits");
+        // The current dynamic bounds check converts two operands, adds one and compares.
+        // Leave room to discharge that check statically without weakening the cost ceiling.
+        require(bigIntegerCalls <= 4 * n, "unexpected unbounded arithmetic in forEach");
+        System.out.printf("array-list n=%d forEach reads=%d BigInteger calls=%d%n", n, reads, bigIntegerCalls);
         reset();
         seen[0] = 0;
         var folded = $Fns.foldTotal(xs, 7, acc -> item -> {

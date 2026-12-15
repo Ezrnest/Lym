@@ -5,9 +5,25 @@ import lym.logic.*
 import lym.math.nat.order.*
 import lym.math.nat.plus
 import lym.math.nat.plusComm
+import lym.math.nat.plusSuccRight
+import lym.math.nat.plusZeroRight
+import lym.math.nat.minus
 import lym.math.nat.compare.*
 import lym.logic.decidable.*
 import lym.collections.isSome
+
+internal theorem nextPosition(i: Size): i + 1 == Size(Nat.Succ(i.toNat)) by proof {
+    @have(one, plus(i.toNat,1) == Nat.Succ(i.toNat)) {
+        @rewrite(plusSuccRight(i.toNat,0)) @rewrite(plusZeroRight(i.toNat)) @exact(refl)
+    }
+    @exact(congrArg({ t: Nat -> Size(t) },plus(i.toNat,1),Nat.Succ(i.toNat),one))
+}
+
+internal theorem lessRemaining(i: Size,end: Size,test: sizeLess(i,end) == true):
+    Lt<minus(end.toNat,(i + 1).toNat),minus(end.toNat,i.toNat)> by proof {
+    @rewrite(nextPosition(i))
+    @exact(leftDecreases(end.toNat,i.toNat)(natLeBoolTrue(Nat.Succ(i.toNat),end.toNat,test)))
+}
 
 public ghost fun advanceVisit<A: Type,S: Type>(step: (S,A) -> S,s: S,entry: Option<A>): S #transparent =
     when (entry) {
