@@ -203,6 +203,8 @@ Fold 除了折叠定理和计算例，还以 `dictionary` 记录在抽象字典�
 python tools/check_proof_audit.py src/toolchain/build/install/lymc-checker/bin/lymc build/reports/installed-toolchain/proof-audit.json
 ```
 
+`--case totalCalls` 要求第一项调用的返回值和后态分别满足下一次调用的终止条件和入口前提。移走[提供方源码](../tests/fixtures/proofs/total-calls/selectedhandler/Handler.lymx)后检查[组合证明](../tests/fixtures/proofs/total-calls/twice/Compose.lymx)，再独立复核两份证明。错误的机器、参数、前提、终止证据和异常后件都会被拒绝。
+
 `--case contract` 检查[带前提的泛型入口](../tests/fixtures/proofs/worker-evidence/contract/nested/Choice.lym)和[客户证明](../tests/fixtures/proofs/worker-evidence/contract/used/Choice.lymx)。逐一提交客户证明、提供方定理和工作体，检查缺件报告、完整证据及错误前提、实际写入、分支和出口的拒绝结果。
 
 `--case unitRules` 分别发布规则查询策略和范畴单位律。客户用同一组规则检查符号层级推断、重写、化简和前提选择。移走生成输入后逐份核对实际使用的定理，并拒绝同组无关附件。[验收记录](../doc/roadmap/v0.1.1/acceptance.md#规则应用与层级)

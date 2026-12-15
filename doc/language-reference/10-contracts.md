@@ -848,3 +848,5 @@ public ghost fun entry<A: Type>(flag: Flag, item: A, n: Nat, fail: Bool, issue: 
 [总正确性](../../prelude/lym/program/semantics/EntrySafety.lymx)用 `EntryWpAt` 同时约束同一入口和初态下的请求、可推进性、终止及两类出口。[组合定理](../../prelude/lym/program/semantics/TotalContracts.lymx)中的 `performWp` 使用实际请求、应答和后态。上例的 `actual` 假设这次字段写入在入口状态可完成，只允许这次写入，并证明正常返回原值和抛出原异常时都保留写入后的状态。[独立客户](../../tests/fixtures/proofs/worker-evidence/contract/used/Choice.lymx)将该结论用于自然数实例。改变写入位置、返回值或异常对象均不能沿用原证据。
 
 两次调用顺序组合时，`composeTerminatingCalls` 要求两个实际句柄各自满足契约。第一次成功后，须根据实际返回值和后态证明第二次调用的准入、访问范围和终止要求。第一次抛出异常时，组合直接采用这次异常和它的后态，不要求第二次调用能够执行。
+
+[两次调用的客户证明](../../tests/fixtures/proofs/total-calls/twice/Compose.lymx)把同一句柄第二次调用的入口前提收紧为堆未变，终止保证限定在参数与初值相同时。客户用第一次调用的后件分别证明这两个条件。独立复核还须取得[登记环境中的实际句柄证明](../../tests/fixtures/proofs/total-calls/selectedhandler/Handler.lymx)。

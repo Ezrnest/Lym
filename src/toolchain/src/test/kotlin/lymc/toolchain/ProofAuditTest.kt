@@ -1692,6 +1692,21 @@ class ProofAuditTest {
         }
     }
 
+    @Test fun totalCompositionNeedsTheCheckedHandlerFromTheSameMachine() {
+        val fixtures = testResource("fixtures/proofs/total-calls")
+        val provider = source("provider/selectedhandler/Handler.lymx", fixtures.resolve("selectedhandler/Handler.lymx"))
+        val client = source("client/twice/Compose.lymx", fixtures.resolve("twice/Compose.lymx"))
+        val library = root.resolve("handler.lymlib")
+        val inputs = listOf(provider)
+        val pin = publish("selectedhandler", inputs, library)
+        val law = export("selectedhandler.handlerSatisfies", providerInputs("selectedhandler", inputs) + listOf("--publication", pin))
+        Files.delete(provider)
+        val proof = export("twice.twice", clientInputs(client, library, pin))
+        Files.delete(client)
+        Files.delete(library)
+        checkDependency(proof, law)
+    }
+
     @Test fun pinnedLayoutDependenciesSurviveProofProjectionWithoutRevealingOpaqueEquations() {
         val provider = Files.createDirectories(root.resolve("provider/laws")).resolve("Cells.lym")
         Files.writeString(provider, """

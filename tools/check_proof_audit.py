@@ -37,12 +37,13 @@ FINITE = PROOFS / "finite"
 PACKAGES = TESTS / "fixtures/language/packages"
 WORKERS = TESTS.parent / "examples/program-contracts/user-proofs"
 IMPLEMENTATIONS = PROOFS / "worker-evidence"
+TOTAL_CALLS = PROOFS / "total-calls"
 
 
 def check_case(checker, record, module, sources, client, theorem, target, *, controls=(), check_mismatch=False,
                provider_root=FORMALIZATION / "provider", client_root=FORMALIZATION / "client",
                provider_control=None, theorem_axiom="", variants=(), independent=(), inspect_client=None,
-               additional_proofs=(), independent_root=None, profile=False):
+               additional_proofs=(), independent_root=None, rejections=(), profile=False):
     package = {theorem_axiom} if theorem_axiom else set()
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as temporary:
         audit = ProofAudit(checker, record, Path(temporary), profile=profile)
@@ -67,6 +68,8 @@ def check_case(checker, record, module, sources, client, theorem, target, *, con
             shutil.rmtree(issuer.directory / "provider")
             clients = [client] if isinstance(client, str) else client
             inputs = issuer.sources(client_root, "client", clients, issuer.libraries)
+            if rejections:
+                check_rejections(checker, inputs, issuer.directory, issuer.environment, audit.elapsed, rejections)
             if inspect_client:
                 inspect_client(checker, inputs, issuer.directory, issuer.environment, record)
             for _, name in [("", target), *variants, *controls]:
@@ -767,6 +770,15 @@ CASES = {
         ("privateLayout", "import nested.*", "import nested.*\nimport nested.Scratch", ["Scratch"]),
         ("differentCell", "entry(c, b)", "entry(b, b)", ["type mismatch"]),
     ]),
+    "totalCalls": example("selectedhandler", ["selectedhandler/Handler.lymx"], "twice/Compose.lymx",
+        "selectedhandler.handlerSatisfies", "twice.twice", provider_root=TOTAL_CALLS, client_root=TOTAL_CALLS,
+        rejections=[
+            ("differentMachine", "resumed(issue,x,s)", "resumed(Nat.Succ(issue),x,s)", ["type mismatch"]),
+            ("differentArgument", ">(handler(issue),y)", ">(handler(issue),!y)", ["type mismatch"]),
+            ("unsupportedEntry", "{ y,t,first -> first.left }", "{ y,t,first -> eqRefl(s) }", ["type mismatch"]),
+            ("unsupportedTermination", "{ y,t,first -> first.right }", "{ y,t,first -> eqRefl(x) }", ["type mismatch"]),
+            ("changedFailure", "post(issue,x,s)> by proof", "post(Nat.Succ(issue),x,s)> by proof", ["type mismatch"]),
+        ]),
     "contract": implementation_case("contract", "nested/Choice.lym", "used/Choice.lymx", "used.checked", [
         ("otherReceiver", CONTRACT_CLAIM, CONTRACT_CLAIM.replace("checked(", "checked(other: Flag,").replace(
             "mark(flag,fail)", "mark(other,fail)"), ["type mismatch"]),

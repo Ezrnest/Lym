@@ -1,0 +1,47 @@
+package twice
+
+import lym.core.*
+import lym.logic.*
+import lym.program.computation.*
+import lym.program.semantics.*
+import lym.program.semantics.callable.*
+import selectedhandler.*
+
+// The provider admits every call. The second contract requires the original
+// heap and promises termination only on the original boolean. The first
+// return must establish both facts about the actual intermediate state.
+private type Contract = CallContract<Unit,Nat,Memory,Bool,{ _: Bool -> Bool }>
+
+private ghost fun original(issue: Nat): Contract #transparent =
+    requestContract<Unit,Nat,Memory,Bool,{ _: Bool -> Bool }>(admitted,access,
+        { x: Bool,s: Memory -> post(issue,x,s) },admitted)
+
+private ghost fun again(issue: Nat,x: Bool,s: Memory): Contract #transparent =
+    requestContract<Unit,Nat,Memory,Bool,{ _: Bool -> Bool }>(
+        { _: Bool,t: Memory -> t == s },access,{ y: Bool,t: Memory -> post(issue,y,t) },{ y: Bool,_: Memory -> y == x })
+
+private theorem resumed(issue: Nat,x: Bool,s: Memory):
+    FnSatisfies<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool },handler(issue),again(issue,x,s)> by proof {
+    @exact(refineFnContract<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,{ _: Bool -> Bool },handler(issue),
+        original(issue),again(issue,x,s)>(handlerSatisfies(issue),
+        { y,t,pre -> True.intro },{ y,t,pre -> { c -> { allowed -> allowed } } },
+        { y,t,pre -> { ex -> { after -> { holds -> holds } } } },{ y,t,pre,condition -> True.intro }))
+}
+
+public ghost fun twoCalls(issue: Nat,x: Bool): Action<Bool> #transparent =
+    Computation.bind<Unit,Nat,Bool,Bool>(
+        Computation.invoke<Unit,Nat,Bool,{ _: Bool -> Bool }>(handler(issue),x),
+        { y: Bool -> Computation.invoke<Unit,Nat,Bool,{ _: Bool -> Bool }>(handler(issue),y) })
+
+public theorem twice(issue: Nat,x: Bool,s: Memory):
+    Wp<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,twoCalls(issue,x),s,
+        { c: Cursor<Unit,Nat,Memory,Bool> -> requestPermitted(access(x,s),c) },post(issue,x,s)> by proof {
+    @exact(composeTerminatingCalls<Unit,Unit,schema,Nat,Memory,machine(issue),Bool,Bool,Bool>(
+        handler(issue),handler(issue),original(issue),again(issue,x,s),handlerSatisfies(issue),resumed(issue,x,s),
+        x,s,True.intro,heapAtomicUnique<Unit,Unit,schema,Nat>(table(issue),body),access(x,s),post(issue,x,s),
+        { c,allowed -> allowed },{ y,t,first -> first.left },{ y,t,first,c,allowed -> allowed },
+        { y,t,first,ex,u,second ->
+            transport({ b: Bool -> post(issue,b,s)(ex)(u) },y,x,first.right,
+                transport({ mem: Memory -> post(issue,y,mem)(ex)(u) },t,s,first.left,second)) },
+        { err,t,raised -> raised },True.intro,{ y,t,first -> first.right }))
+}
