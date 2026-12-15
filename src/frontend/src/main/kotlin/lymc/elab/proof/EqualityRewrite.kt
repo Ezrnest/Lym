@@ -166,7 +166,9 @@ private fun exposeOccurrences(
         while (visited.add(call.first.name)) {
             val exposed = exposeCall(queries, context, call.first, call.second) ?: break
             val match = exposeOccurrences(queries, context, exposed, endpoint, head, arity, depth, false, canRetain)
-            if (match != null && (visited.size == 1 || canRetain(match))) return match
+            // Even the first wrapper may supply a private proof. In that case
+            // search its original arguments without copying the proof into the motive.
+            if (match != null && canRetain(match)) return match
             val (next, supplied) = familyApplication(exposed)
             if (next == null || supplied.isEmpty()) break
             call = next to supplied
