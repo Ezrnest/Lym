@@ -153,8 +153,10 @@ fun choose(this: Bool, yes: Nat, no: Nat): Nat = if (this) yes else no
 
 | 符号 | 声明要求 | 示例前缀 |
 | --- | --- | --- |
-| 内置符号 | 可省略结合方式。显式写出时须与内置定义匹配，不能指定优先级 | `operator("+")`、`operator("+", infixl)` |
-| 自定义符号 | 显式指定结合方式和优先级 | `operator("⋆", infixl, 70)` |
+| 内置符号 | 可省略结合方式。显式写出时须与内置定义匹配，不能指定优先级 | `operator("^")`、`operator("+", infixl)` |
+| 自定义符号 | 显式指定结合方式和优先级 | `operator("⋆", infixl, 70)`、`operator("**", infixr, 85)` |
+
+自定义符号须满足[复合符号规则](03-lexical-conventions.md#复合符号)。优先级为 0 至 2147483646 的整数。同一文件中的声明不受书写先后限制。对同一拼写、同一操作数数量，所有可见声明必须给出相同的结合方式和优先级。若两个导入给 `⋆` 指定了不同的优先级，即使参数类型不同，解析时也会报告冲突。前缀和中缀可以使用不同的优先级。[声明和冲突测试](../../src/frontend/src/test/kotlin/lymc/frontend/OperatorMetadataTest.kt)
 
 省略结合方式时，按除 `context` 之外的值形参数量选择内置语法。例如 `operator("-") fun neg(x: A): A` 表示前缀取负，`operator("-") fun sub(x: A, y: A): A` 表示中缀减法。
 

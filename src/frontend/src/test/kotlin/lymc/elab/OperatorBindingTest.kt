@@ -72,6 +72,23 @@ class OperatorBindingTest {
         """)
     }
 
+    @Test fun onlyTheIntendedPowerGroupingTypeChecksInProgramsAndDependentIndices() {
+        checkAliases("""
+            public inductive class Base: Type { case base: Base }
+            public inductive class Index: Type { case index: Index }
+            public inductive class Power: Type { case value: Power }
+            public operator("^") fun power(x: Base, n: Index): Power = Power.value
+            public operator("^", infixr) fun exponent(n: Index, m: Index): Index = m
+            public operator("-") fun negate(x: Power): Power = x
+            public operator("-") fun inverse(n: Index): Index = n
+            public operator("**", infixr, 85) fun star(x: Base, n: Index): Power = power(x, n)
+            public operator("@", infixl, 65) fun pair(x: Power, y: Power): Power = y
+            public operator("⊗⊗", infixl, 70) fun combine(x: Power, y: Power): Power = x
+            public fun evaluate(x: Base, y: Index, z: Index): Power = -x^y^z @ x**-y⊗⊗x^z
+            public type Selected(F: Power -> Type, x: Base, y: Index, z: Index) = F(-x^y^z @ x**-y⊗⊗x^z)
+        """)
+    }
+
     @Test fun anArbitraryBooleanFunctionCannotClaimTheEqualityOperator() {
         val failure = assertFailsWith<LogicDiagnostic> { checkAliases("""
             package lym.core

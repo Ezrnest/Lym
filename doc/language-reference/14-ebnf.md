@@ -97,7 +97,10 @@ ExtensionParams ::= "(" Receiver ("," Param)* ")"
 Receiver      ::= "this" ":" Type
 FunctionBody  ::= "=" Expression | Block | ProofBody
 MutualGroup   ::= "mutual" "{" (Visibility? FunDecl ";"?)+ "}"
-OperatorSpec  ::= "operator" "(" StringLiteral ("," Fixity ("," Number)?)? ")"
+OperatorSpec  ::= "operator" "(" BuiltinSymbol ("," Fixity)? ")"
+                | "operator" "(" CustomSymbol "," Fixity "," Number ")"
+BuiltinSymbol ::= StringLiteral
+CustomSymbol  ::= StringLiteral
 Fixity        ::= "prefix" | "infix" | "infixl" | "infixr"
 FunctionSpec  ::= Guarantee | Contract | Decreases | WellFoundedDecreases | Transparent
 Transparent   ::= "#" "transparent"
@@ -116,6 +119,8 @@ WellFoundedDecreases ::= "#" "decreases" "(" Ident "," Expression "," Expression
 ```
 
 顶层函数须有可检查的定义体，缺省返回类型为 `Unit`。`ghost` 函数修饰符用于顶层声明。`#transparent` 控制定义能否跨文件展开。 [编译期函数](18-erasure-semantics.md#ghost-fun) · [可见性与展开](04-source-files-packages.md#43-可见性) · [运算符优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)
+
+`BuiltinSymbol` 指拼写与元数匹配内置运算的字符串，例如二元幂 `"^"`。`CustomSymbol` 须满足[复合符号规则](03-lexical-conventions.md#复合符号)，例如 `"**"`、`"⊗⊗"`。中缀 `"@"` 在使用时须满足同行和空白要求。具体约束见[运算符声明](05-declarations.md#运算符声明)。
 
 泛型参数写在函数名之后。扩展函数的接收者 `this: T` 只能位于第一组值参数的首位，不能带 `ghost` 或 `context`。类方法的接收者由类提供。 [泛型与接收者](05-declarations.md#泛型与接收者)
 
