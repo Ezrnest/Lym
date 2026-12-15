@@ -87,4 +87,30 @@ class RankedTraversalTest {
             reject("b.mark = Nat.Succ(q.toNat)", "", "establish the heap invariant")
         }
     }
+
+    @Test fun anUnrelatedStrictInequalityCannotCertifyAnUnchangedCursor() {
+        val file = root.resolve("custom").createDirectories().resolve("Stalled.lym")
+        file.writeText("""
+            package custom
+            import lym.core.*
+            import lym.math.nat.order.*
+            import lym.program.iteration.*
+
+            public inductive class Counter(initial: Size): Type
+            public fun more(this: Counter, p: Size): Bool #transparent #total = true
+            public fun advance(this: Counter, p: Size): Size #transparent #total = p
+            public fun item(this: Counter, p: Size, q: Size): Size #transparent #total = p
+            public fun rank(this: Counter, p: Size): Nat #transparent #total = p.toNat
+            public fun descends(this: Counter, p: Size, live: this.more(p) == true):
+                Lt<p.toNat, Nat.Succ(p.toNat)> #total = ltSucc(p.toNat)
+
+            public fun stalled(n: Size): Unit #terminating #nothrow {
+                for (_ in RankedTraversal<Counter>(Counter(n))) {}
+            }
+        """.trimIndent())
+        CompilationSession().use { session ->
+            val failure = assertFailsWith<IllegalArgumentException> { session.check(listOf(file), listOf(root)) }
+            assertContains(failure.message.orEmpty(), "loop back edge needs evidence that its actual state decreases")
+        }
+    }
 }
