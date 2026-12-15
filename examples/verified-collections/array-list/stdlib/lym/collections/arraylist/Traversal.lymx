@@ -121,3 +121,7 @@ public theorem visitCount<A: Type>(at: Size -> Option<A>,initial: Nat,length: Si
     }
     @exact(countPrefix<A>(at,initial,length.toNat,live))
 }
+
+internal theorem nextFits(i: Size,c: Size,room: natLe((i + 1).toNat,c.toNat)): Lt<i.toNat,c.toNat> by proof {
+    @exact(transport({ n: Size -> natLe(n.toNat,c.toNat) },i + 1,Size(Nat.Succ(i.toNat)),nextPosition(i),room))
+}

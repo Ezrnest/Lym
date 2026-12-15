@@ -20,9 +20,11 @@ check { ys.size == xs.size }
 check { sum == 63 }
 ```
 
-**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。二十八组客户结果覆盖原地转换和现场遍历的首项、中途、末项失败与全部成功，以及比较器中断、别名长度变化和小容量限额。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加的完整序列与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。开放效果版本保留运行时重入保护，带受检协议的遍历按实际读写范围检查回调。
+**执行进度**　[独立发布示例](../../../examples/verified-collections/README.md)已有依赖存储记录、基础操作、共享逻辑区间和下列高阶操作。二十九组客户结果覆盖原地转换和现场遍历的首项、中途、末项失败与全部成功，以及比较器中断、别名长度变化和小容量限额。独立客户已凭公开逻辑属性和后件证明构造器的空内容与指定容量、连续尾插的序列顺序与异常前缀、两次增长、自身追加的完整序列与清空归零。读写、插入和删除已将逻辑下标判定放入公开前提，移走源码后也按当前长度判断。底层数组仍有独立的物理界限检查。开放效果版本保留运行时重入保护，带受检协议的遍历按实际读写范围检查回调。
 
 [独立客户](../../../examples/verified-collections/array-list-client/src/app/Main.lym)的 `three` 和 `mappedSum` 已核验开头的例子。客户用 `appendTwice` 经别名追加前两项，再追加第三项，证明正常返回的列表长为 3、内容为 `[10,20,30]` 且有效槽无缺失。`mapTotal` 采用加一的全函数，`foldTotal` 从零累加。仅凭公开契约和库定义，客户证明映射保持长度、结果有效槽无缺失，求和正常返回 63。[漏掉加一](../../../tests/installed-toolchain/collections/array-list/RejectedMappedSum.lym)时相同的求和结论无法成立。
+
+[七个操作的公开读写范围](array-list-optimization.md#公开读写范围)已经覆盖预留、追加、插入和全函数收集。客户 `snapshotWalk` 取得显式快照后经别名清空原表，仍按顺序访问三项。用同一个清空动作重入现场遍历时，受检回调在绑定时失败，开放回调则由运行时保护拒绝。
 
 ## 从定长到扩容
 
@@ -60,7 +62,7 @@ check { sum == 63 }
 | `snapshot()` | 返回包含 `s` 的独立不可变快照 | 后续写入不影响旧槽位，引用元素仍指向原对象 |
 | `addAll(ys)` | 追加 `ys` 的入口序列 | 空源、两不同对象、`xs.addAll(xs)` 恰好得到 `s ++ s` |
 
-`addAll` 已通过[两个追加循环](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Appending.lymx)证明终止和完整的入口序列拼接。自追加先用 `sameRef` 的成功证据证明两个入口观察相等，随后逐次证明读取范围内的槽未变。不同表追加用扩容方法的后件保留旧源数组。长度和内容在异常出口均保持。客户 `twice` 证明结果为 `s ++ s`，`join` 验证任意源表。[交换两个入口序列](../../../tests/installed-toolchain/collections/array-list/RejectedJoin.lym)不能通过。
+`addAll` 已通过[两个追加循环](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Appending.lymx)证明终止和完整的入口序列拼接。自追加先用 `sameRef` 的成功证据证明两个入口观察相等，随后逐次证明读取范围内的槽未变。需要扩容时，先把旧目标前缀复制到新数组，从原来的源数组继续追加，最后才替换记录。原地自追加和扩容均只判定一次容量是否足够。长度和内容在异常出口均保持。客户 `twice` 证明结果为 `s ++ s`，`join` 验证任意源表。[交换两个入口序列](../../../tests/installed-toolchain/collections/array-list/RejectedJoin.lym)不能通过。
 
 [下标读取](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Positions.lymx)和[单点替换](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Replacement.lymx)已经连接实际的 `get`、`set` 与入口序列。两个方法都证明终止。对已通过入口下标检查的 `get`，[有效前缀定理](../../../examples/verified-collections/array-list/stdlib/lym/collections/arraylist/Occupancy.lymx)还从 `dense` 排除了方法体内的物理越界和空槽异常。下标无效仍会在入口判定时失败。客户通过别名证明了同位置写后读，且不需要知道存储表示。把槽位下标等同于序列下标时仍显式要求入口序列长度等于逻辑计数。写范围目前约束到入口数组，进一步缩小到单槽需要在入口证明该下标也在物理范围内。
 

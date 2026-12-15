@@ -80,6 +80,67 @@ private fun copyPrefix<A: Type,n: Size,m: Size>(src: MutableArray<Option<A>,n>,d
     check { copiedSuffix(before,initial,Nat.Zero,count.toNat,dst.snapshot()) } by proof { @assumption() }
 }
 
+// The caller chooses the destination before copying. Its write permission
+// therefore refers to this exact array, including when it was just allocated.
+private fun copyGrowth<A: Type,capacity: Size>(oldStore: Storage<A>,count: Size,
+    slots: MutableArray<Option<A>,capacity>): Unit #terminating
+    #requires static { enough: natLe(oldStore.capacity.toNat,capacity.toNat) }
+    #reads {storageData<A>(oldStore)} #modifies {slots}
+    #ensures { prefixValues(slots.snapshot(),count.toNat) ==
+        prefixValues(old(storageData<A>(oldStore).snapshot()),count.toNat) }
+    #ensures throws { storageData<A>(oldStore).snapshot() == old(storageData<A>(oldStore).snapshot()) } {
+    if (sameRef(oldStore.slots,slots)) { throw RuntimeException("aliased backing") }
+    val apart = check { sameRef(oldStore.slots,slots) == false } by proof { @assumption() }
+    if (count <= mutableArraySize(oldStore.slots)) {
+        val fit = check { sizeLessEqual(count,oldStore.capacity) == true } by proof { @assumption() }
+        val fits = check { natLe(count.toNat,oldStore.capacity.toNat) } by proof {
+            @exact(natLeBoolTrue(count.toNat,oldStore.capacity.toNat,fit))
+        }
+        val holds = check { natLe(count.toNat,capacity.toNat) } by proof {
+            @exact(natLeTransitive(count.toNat,oldStore.capacity.toNat,capacity.toNat,fits,enough))
+        }
+        val source = oldStore.slots
+        ghost val before = source.snapshot()
+        ghost val initial = slots.snapshot()
+        copyPrefix(source,slots,count) using (apart = apart, fits = fits, holds = holds)
+        ghost val copied = slots.snapshot()
+        val steps = check { Copied<Option<A>,oldStore.capacity,capacity,before,initial,Nat.Zero,count.toNat,copied,count.toNat> } by proof {
+            @assumption()
+        }
+        check { prefixValues(copied,count.toNat) == prefixValues(before,count.toNat) } by proof {
+            @exact(copiedValues(steps,fits,holds))
+        }
+    } else { throw RuntimeException("inconsistent capacity") }
+}
+
+private fun appendSlot<A: Type>(store: Storage<A>,i: Size,element: A): Unit #nothrow #terminating
+    #requires static { inside: Lt<i.toNat,store.capacity.toNat> }
+    #reads {} #modifies {storageData<A>(store)}
+    #ensures { natLe(listSize(prefixValues(old(storageData<A>(store).snapshot()),i.toNat)),i.toNat) }
+    #ensures { prefixValues(storageData<A>(store).snapshot(),(i + 1).toNat) ==
+        listAppend(prefixValues(old(storageData<A>(store).snapshot()),i.toNat),List.cons<A>(element,List.nil<A>)) }
+    #ensures { complete(prefixValues(old(storageData<A>(store).snapshot()),i.toNat),i) ->
+        complete(prefixValues(storageData<A>(store).snapshot(),(i + 1).toNat),i + 1) } {
+    ghost val next = i + 1
+    val slots = store.slots
+    val j = Index<store.capacity>(i,inside)
+    ghost val before = slots.snapshot()
+    ghost val initial = prefixValues(before,i.toNat)
+    check { natLe(listSize(initial),i.toNat) } by proof {
+        @exact(prefixBound(before,i.toNat))
+    }
+    slots.setIndexed(j,Option.some<A>(element))
+    val added = check { prefixValues(before.updatedIndexed(j,Option.some<A>(element)),next.toNat) ==
+        listAppend(initial,List.cons<A>(element,List.nil<A>)) } by proof {
+        @exact(appendedAtSize(before,i,element)(inside))
+    }
+    check { complete(initial,i) ->
+        complete(prefixValues(before.updatedIndexed(j,Option.some<A>(element)),next.toNat),next) } by proof {
+        @exact(appendComplete(initial,i,element,
+            prefixValues(before.updatedIndexed(j,Option.some<A>(element)),next.toNat),added))
+    }
+}
+
 private fun clearPrefix<A: Type,n: Size>(xs: MutableArray<Option<A>,n>,count: Size): Unit
     #nothrow #terminating
     #requires static { fits: natLe(count.toNat,n.toNat) }
@@ -193,6 +254,47 @@ private fun shiftRight<A: Type,n: Size>(data: MutableArray<Option<A>,n>,top: Ind
     return Index<n>(limit,valid)
 }
 
+private fun insertAtSlot<A: Type>(store: Storage<A>,n: Size,i: Size,element: A): Unit #nothrow #terminating
+    #requires static { room: Lt<n.toNat,store.capacity.toNat> }
+    #reads {storageData<A>(store)} #modifies {storageData<A>(store)}
+    #ensures { natLe(i.toNat,n.toNat) -> complete(prefixValues(old(storageData<A>(store).snapshot()),n.toNat),n) ->
+        complete(prefixValues(storageData<A>(store).snapshot(),(n + 1).toNat),n + 1) }
+    #ensures { natLe(i.toNat,n.toNat) -> liveElement(storageData<A>(store).snapshot(),n + 1,i) == Option.some<A>(element) }
+    #ensures { natLe(i.toNat,n.toNat) -> insertsElement(prefixValues(old(storageData<A>(store).snapshot()),n.toNat),n,i,element,
+        prefixValues(storageData<A>(store).snapshot(),(n + 1).toNat)) }
+    #ensures { natLe(i.toNat,n.toNat) -> listSize(prefixValues(storageData<A>(store).snapshot(),(n + 1).toNat)) ==
+        Nat.Succ(listSize(prefixValues(old(storageData<A>(store).snapshot()),n.toNat))) } {
+    ghost val next = n + 1
+    val slots = store.slots
+    ghost val before = slots.snapshot()
+    ghost val initial = prefixValues(before,n.toNat)
+    val point = shiftRight(slots,Index<store.capacity>(n,room),i)
+    ghost val shifted = slots.snapshot()
+    val done = check { natLe(i.toNat,n.toNat) ->
+        And<point.value == i,gap(before,shifted,point.value.toNat,n.toNat)> } by proof { @assumption() }
+    slots.setIndexed(point,Option.some<A>(element))
+    ghost val out = prefixValues(shifted.updatedIndexed(point,Option.some<A>(element)),next.toNat)
+    val split = check { natLe(i.toNat,n.toNat) -> Split(prefixValues(before,i.toNat),prefixValues(before,n.toNat),out,element) } by proof {
+        @intro(allowed)
+        @exact(filledRight(before,shifted,n,i,element,point,allowed)(done))
+    }
+    check { natLe(i.toNat,n.toNat) -> liveElement(shifted.updatedIndexed(point,Option.some<A>(element)),next,i) == Option.some<A>(element) } by proof {
+        @intro(allowed)
+        @exact(writtenRight(before,shifted,n,i,element,point,allowed)(done))
+    }
+    check { natLe(i.toNat,n.toNat) -> insertsElement(initial,n,i,element,out) } by proof {
+        @intro(allowed)
+        @exact(splitInsertion(before,n,i,element,out,allowed,split(allowed)))
+    }
+    val longer = check { natLe(i.toNat,n.toNat) -> listSize(out) == Nat.Succ(listSize(initial)) } by proof {
+        @intro(allowed)
+        @exact(splitGrowth(prefixValues(before,i.toNat),prefixValues(before,n.toNat),out,element,split(allowed)))
+    }
+    check { natLe(i.toNat,n.toNat) -> complete(initial,n) -> complete(out,next) } by proof {
+        @intro(allowed) @exact(grewComplete(initial,n,out,longer(allowed)))
+    }
+}
+
 private fun shiftLeft<A: Type,n: Size>(data: MutableArray<Option<A>,n>,i: Size,last: Index<n>): Unit
     #nothrow #terminating
     #reads {data} #modifies {data}
@@ -293,7 +395,7 @@ private fun appendFrom<A: Type,n: Size,m: Size>(src: MutableArray<Option<A>,n>,d
     }
 }
 
-// Self-append reads and writes one array, including after a reallocation.
+// With enough room, self-append reads and writes the same array.
 private fun duplicate<A: Type,n: Size>(dst: MutableArray<Option<A>,n>,count: Size): Unit
     #nothrow #terminating
     #requires static { fits: natLe(count.toNat,n.toNat) }
@@ -824,11 +926,9 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         return readSlot<A,store.capacity,count>(store.slots,i)
     }
 
-    // When the input is another list, growth must preserve the allocation
-    // it selected on entry. Reuse the loaded store for the same owner.
-    internal fun growReading(minimum: Size, other: ArrayList<A>): Unit #terminating
+    public fun reserve(minimum: Size): Unit #terminating
+        #reads {this,this.contents} #modifies {this.allocation}
         #ensures { this.unlocked }
-        #ensures { storageData<A>(old(other.allocation)).snapshot() == old(storageData<A>(other.allocation).snapshot()) }
         #ensures { this.contents == old(this.contents) }
         #ensures throws { this.contents == old(this.contents) }
         #ensures { Reserved<old(this.limit),minimum,this.limit> }
@@ -851,11 +951,6 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             }
             return
         }
-        val watched = if (sameRef(this,other)) {
-            check { this.allocation == other.allocation } by proof { @assumption() }
-            oldStore
-        } else { other.backing }
-        check { other.allocation == watched } by proof { @assumption() }
         val full = check { sizeLessEqual(minimum,oldStore.capacity) == false } by proof { @assumption() }
         val capacity = expandedCapacity(mutableArraySize(oldStore.slots),minimum)
         check { Reserved<oldStore.capacity,minimum,capacity> } by proof {
@@ -867,45 +962,9 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         check { natLe(oldStore.capacity.toNat,capacity.toNat) } by proof {
             @exact(keepsCapacity(oldStore.capacity,minimum))
         }
-        val slots = makeMutableArray<Option<A>>(capacity,Option.none<A>)
-        val count = this.count
-        if (sameRef(oldStore.slots,slots)) { throw RuntimeException("aliased backing") }
-        val apart = check { sameRef(oldStore.slots,slots) == false } by proof { @assumption() }
-        if (sameRef(watched.slots,slots)) { throw RuntimeException("aliased backing") }
-        val safe = check { sameRef(watched.slots,slots) == false } by proof { @assumption() }
-        if (count <= mutableArraySize(oldStore.slots)) {
-            val fit = check { sizeLessEqual(count,oldStore.capacity) == true } by proof { @assumption() }
-            val fits = check { natLe(count.toNat,oldStore.capacity.toNat) } by proof {
-                @exact(natLeBoolTrue(count.toNat,oldStore.capacity.toNat,fit))
-            }
-            val holds = check { natLe(count.toNat,capacity.toNat) } by proof {
-                @exact(natLeTransitive(count.toNat,oldStore.capacity.toNat,capacity.toNat,fits,keepsCapacity(oldStore.capacity,minimum)))
-            }
-            val source = oldStore.slots
-            ghost val before = source.snapshot()
-            ghost val initial = slots.snapshot()
-            copyPrefix(source,slots,count) using (apart = apart, fits = fits, holds = holds)
-            ghost val copied = slots.snapshot()
-            val steps = check { Copied<Option<A>,oldStore.capacity,capacity,before,initial,Nat.Zero,count.toNat,copied,count.toNat> } by proof {
-                @assumption()
-            }
-            check { prefixValues(copied,count.toNat) == prefixValues(before,count.toNat) } by proof {
-                @exact(copiedValues(steps,fits,holds))
-            }
-        } else { throw RuntimeException("inconsistent capacity") }
+        val slots = MutableArray<Option<A>,capacity>(fill(capacity,Option.none<A>))
+        copyGrowth<A,capacity>(oldStore,this.count,slots) using (enough = keepsCapacity(oldStore.capacity,minimum))
         this.backing = Storage.store<A>(capacity,slots)
-    }
-
-    public fun reserve(minimum: Size): Unit #terminating
-        #ensures { this.unlocked }
-        #ensures { this.contents == old(this.contents) }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures { Reserved<old(this.limit),minimum,this.limit> }
-        #ensures { (this.length == old(this.length)) ∧ natLe(minimum.toNat,this.limit.toNat)
-            ∧ natLe(old(this.limit).toNat,this.limit.toNat) }
-        #ensures throws { (this.length == old(this.length)) ∧ (this.limit == old(this.limit))
-            ∧ (this.allocation == old(this.allocation)) } {
-        this.growReading(minimum,this)
     }
 
     public fun set(i: Size, element: A): Unit #terminating
@@ -951,6 +1010,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun add(element: A): Unit #terminating
+        #reads {this,this.contents} #modifies {this.length,this.allocation,storageData<A>(this.allocation)}
         #ensures { this.unlocked }
         #ensures { Reserved<old(this.limit),old(this.length) + 1,this.limit> }
         #ensures { this.length == old(this.length) + 1 }
@@ -959,41 +1019,40 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.contents == listAppend(old(this.contents),List.cons<A>(element,List.nil<A>)) }
         #ensures throws { this.length == old(this.length) }
         #ensures throws { this.contents == old(this.contents) } {
-        val i = this.count
-        ghost val initial = this.contents
-        val next = i + 1
-        this.reserve(next)
-        val store = this.backing
-        val slots = store.slots
-        if (i < mutableArraySize(store.slots)) {
-            val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
-            val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
-                @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
+        if (this.busy) { throw RuntimeException("cannot modify a list during traversal") }
+        val current = this.backing
+        val n = this.count
+        val minimum = n + 1
+        if (minimum <= mutableArraySize(current.slots)) {
+            val fit = check { sizeLessEqual(minimum,current.capacity) == true } by proof { @assumption() }
+            check { Reserved<current.capacity,minimum,current.capacity> } by proof {
+                @exact(keepCapacity(current.capacity,minimum,fit))
             }
-            val j = Index<store.capacity>(i,inside)
-            ghost val before = slots.snapshot()
-            val preserved = check { prefixValues(before,i.toNat) == initial } by proof { @assumption() }
-            check { natLe(listSize(initial),i.toNat) } by proof {
-                @rewriteBack(preserved)
-                @exact(prefixBound(before,i.toNat))
+            val room = check { Lt<n.toNat,current.capacity.toNat> } by proof {
+                @exact(nextFits(n,current.capacity,natLeBoolTrue(minimum.toNat,current.capacity.toNat,fit)))
             }
-            slots.setIndexed(j,Option.some<A>(element))
-            val added = check { prefixValues(before.updatedIndexed(j,Option.some<A>(element)),next.toNat) ==
-                listAppend(initial,List.cons<A>(element,List.nil<A>)) } by proof {
-                @rewriteBack(preserved)
-                @exact(appendedAtSize(before,i,element)(inside))
+            appendSlot(current,n,element) using (inside = room)
+        } else {
+            val full = check { sizeLessEqual(minimum,current.capacity) == false } by proof { @assumption() }
+            val capacity = expandedCapacity(mutableArraySize(current.slots),minimum)
+            check { Reserved<current.capacity,minimum,capacity> } by proof {
+                @exact(reserveMore(current.capacity,minimum,full))
             }
-            check { complete(initial,i) ->
-                complete(prefixValues(before.updatedIndexed(j,Option.some<A>(element)),next.toNat),next) } by proof {
-                @exact(appendComplete(initial,i,element,
-                    prefixValues(before.updatedIndexed(j,Option.some<A>(element)),next.toNat),added))
+            val slots = MutableArray<Option<A>,capacity>(fill(capacity,Option.none<A>))
+            copyGrowth<A,capacity>(current,n,slots) using (enough = keepsCapacity(current.capacity,minimum))
+            val grown = Storage.store<A>(capacity,slots)
+            val room = check { Lt<n.toNat,capacity.toNat> } by proof {
+                @exact(nextFits(n,capacity,expandedCapacity.ensures(current.capacity,minimum)))
             }
-            this.count = next
-        } else { throw RuntimeException("inconsistent capacity") }
+            appendSlot(grown,n,element) using (inside = room)
+            this.backing = grown
+        }
+        this.count = minimum
     }
 
     public fun insert(i: Size, element: A): Unit #terminating
         #requires { valid: natLe(i.toNat,this.length.toNat) } else throw RuntimeException("insertion point out of range")
+        #reads {this,this.contents} #modifies {this.length,this.allocation,storageData<A>(this.allocation)}
         #ensures { this.length == old(this.length) + 1 }
         #ensures { old(this.dense) -> this.dense }
         #ensures { this.at(i) == Option.some<A>(element) }
@@ -1004,43 +1063,29 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         ghost val length = this.length
         val within = check { natLe(i.toNat,length.toNat) } by proof { @assumption() }
         val n = this.count
-        ghost val initial = this.contents
         val same = check { n == length } by proof { @assumption() }
         val allowed = check { natLe(i.toNat,n.toNat) } by proof { @rewrite(same) @exact(within) }
-        val next = n + 1
-        this.reserve(next)
-        val store = this.backing
-        val slots = store.slots
-        if (n < mutableArraySize(store.slots)) {
-            val fit = check { sizeLess(n,store.capacity) == true } by proof { @assumption() }
-            val room = check { Lt<n.toNat,store.capacity.toNat> } by proof {
-                @exact(natLeBoolTrue(Nat.Succ(n.toNat),store.capacity.toNat,fit))
+        if (this.busy) { throw RuntimeException("cannot modify a list during traversal") }
+        val current = this.backing
+        val minimum = n + 1
+        if (minimum <= mutableArraySize(current.slots)) {
+            val fit = check { sizeLessEqual(minimum,current.capacity) == true } by proof { @assumption() }
+            val room = check { Lt<n.toNat,current.capacity.toNat> } by proof {
+                @exact(nextFits(n,current.capacity,natLeBoolTrue(minimum.toNat,current.capacity.toNat,fit)))
             }
-            ghost val before = slots.snapshot()
-            val preserved = check { prefixValues(before,n.toNat) == initial } by proof { @assumption() }
-            val point = shiftRight(slots,Index<store.capacity>(n,room),i)
-            ghost val shifted = slots.snapshot()
-            val done = check { natLe(i.toNat,n.toNat) ->
-                And<point.value == i,gap(before,shifted,point.value.toNat,n.toNat)> } by proof { @assumption() }
-            slots.setIndexed(point,Option.some<A>(element))
-            ghost val out = prefixValues(shifted.updatedIndexed(point,Option.some<A>(element)),next.toNat)
-            val split = check { Split(prefixValues(before,i.toNat),prefixValues(before,n.toNat),out,element) } by proof {
-                @exact(filledRight(before,shifted,n,i,element,point,allowed)(done))
+            insertAtSlot(current,n,i,element) using (room = room)
+        } else {
+            val capacity = expandedCapacity(mutableArraySize(current.slots),minimum)
+            val slots = MutableArray<Option<A>,capacity>(fill(capacity,Option.none<A>))
+            copyGrowth<A,capacity>(current,n,slots) using (enough = keepsCapacity(current.capacity,minimum))
+            val grown = Storage.store<A>(capacity,slots)
+            val room = check { Lt<n.toNat,capacity.toNat> } by proof {
+                @exact(nextFits(n,capacity,expandedCapacity.ensures(current.capacity,minimum)))
             }
-            check { liveElement(shifted.updatedIndexed(point,Option.some<A>(element)),next,i) == Option.some<A>(element) } by proof {
-                @exact(writtenRight(before,shifted,n,i,element,point,allowed)(done))
-            }
-            check { insertsElement(initial,n,i,element,out) } by proof {
-                @rewriteBack(preserved)
-                @exact(splitInsertion(before,n,i,element,out,allowed,split))
-            }
-            val longer = check { listSize(out) == Nat.Succ(listSize(initial)) } by proof {
-                @rewriteBack(preserved)
-                @exact(splitGrowth(prefixValues(before,i.toNat),prefixValues(before,n.toNat),out,element,split))
-            }
-            check { complete(initial,n) -> complete(out,next) } by proof { @exact(grewComplete(initial,n,out,longer)) }
-            this.count = next
-        } else { throw RuntimeException("inconsistent capacity") }
+            insertAtSlot(grown,n,i,element) using (room = room)
+            this.backing = grown
+        }
+        this.count = minimum
     }
 
     public fun removeAt(i: Size): A #terminating
@@ -1144,6 +1189,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun addAll(other: ArrayList<A>): Unit #terminating
+        #reads {this,this.contents,other,other.contents} #modifies {this.length,this.allocation,storageData<A>(this.allocation)}
         #ensures { this.length == old(this.length) + old(other.length) }
         #ensures { this.contents == listAppend(old(this.contents),old(other.contents)) }
         #ensures { old(this.dense) -> old(other.dense) -> this.dense }
@@ -1154,79 +1200,104 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         ghost val initial = this.contents
         ghost val incoming = other.contents
         val total = start + n
-        if (sameRef(this,other)) {
-            check { this.length == other.length } by proof { @assumption() }
-            check { this.allocation == other.allocation } by proof { @assumption() }
-            check { this.contents == other.contents } by proof { @assumption() }
-            ghost val count = other.length
-            val left = check { start == count } by proof { @assumption() }
-            val right = check { count == n } by proof { @assumption() }
-            this.reserve(total)
-            val store = this.backing
-            val data = store.slots
-            if (start + start <= mutableArraySize(store.slots)) {
-                val fit = check { sizeLessEqual(start + start,store.capacity) == true } by proof { @assumption() }
-                val room = check { natLe(plus(start.toNat,start.toNat),store.capacity.toNat) } by proof {
-                    @exact(natLeBoolTrue(plus(start.toNat,start.toNat),store.capacity.toNat,fit))
-                }
-                val fits = check { natLe(start.toNat,store.capacity.toNat) } by proof {
-                    @exact(natLeTransitive(start.toNat,plus(start.toNat,start.toNat),store.capacity.toNat,
-                        natLePlusPrefix(start.toNat,start.toNat),room))
-                }
-                ghost val before = data.snapshot()
-                val original = check { prefixValues(before,start.toNat) == initial } by proof { @assumption() }
-                val same = check { initial == incoming } by proof { @assumption() }
-                duplicate(data,start) using (fits = fits, room = room)
-                ghost val out = data.snapshot()
-                val joined = check { prefixValues(out,plus(start.toNat,start.toNat)) ==
-                    listAppend(prefixValues(before,start.toNat),prefixValues(before,start.toNat)) } by proof { @assumption() }
-                val appended = check { prefixValues(out,plus(start.toNat,n.toNat)) == listAppend(initial,incoming) } by proof {
-                    @rewriteBack(right) @rewriteBack(left)
-                    @rewriteBack(same) @rewriteBack(original) @exact(joined)
-                }
-                check { complete(initial,start) -> complete(incoming,n) ->
-                    complete(prefixValues(out,plus(start.toNat,n.toNat)),total) } by proof {
-                    @rewrite(appended) @exact(joinComplete(initial,incoming,start,n))
-                }
-                this.count = total
-            } else { throw RuntimeException("inconsistent capacity") }
-        } else {
-            val watched = other.backing
-            val src = watched.slots
-            this.growReading(total,other)
-            val store = this.backing
-            val data = store.slots
-            if (sameRef(src,data)) { throw RuntimeException("shared backing") }
-            val apart = check { sameRef(src,data) == false } by proof { @assumption() }
-            if (n <= mutableArraySize(watched.slots)) {
-                val fit = check { sizeLessEqual(n,watched.capacity) == true } by proof { @assumption() }
-                val fits = check { natLe(n.toNat,watched.capacity.toNat) } by proof {
-                    @exact(natLeBoolTrue(n.toNat,watched.capacity.toNat,fit))
-                }
-                if (total <= mutableArraySize(store.slots)) {
-                    val enough = check { sizeLessEqual(total,store.capacity) == true } by proof { @assumption() }
-                    val room = check { natLe(plus(start.toNat,n.toNat),store.capacity.toNat) } by proof {
-                        @exact(natLeBoolTrue(plus(start.toNat,n.toNat),store.capacity.toNat,enough))
+        if (this.busy) { throw RuntimeException("cannot modify a list during traversal") }
+        val current = this.backing
+        val watched = other.backing
+        val src = watched.slots
+        if (n <= mutableArraySize(src)) {
+            val fit = check { sizeLessEqual(n,watched.capacity) == true } by proof { @assumption() }
+            val fits = check { natLe(n.toNat,watched.capacity.toNat) } by proof {
+                @exact(natLeBoolTrue(n.toNat,watched.capacity.toNat,fit))
+            }
+            if (sameRef(this,other)) {
+                if (start + start <= mutableArraySize(current.slots)) {
+                    val data = current.slots
+                    check { this.length == other.length } by proof { @assumption() }
+                    check { this.allocation == other.allocation } by proof { @assumption() }
+                    check { this.contents == other.contents } by proof { @assumption() }
+                    ghost val count = other.length
+                    val left = check { start == count } by proof { @assumption() }
+                    val right = check { count == n } by proof { @assumption() }
+                    val enough = check { sizeLessEqual(start + start,current.capacity) == true } by proof { @assumption() }
+                    val selfRoom = check { natLe(plus(start.toNat,start.toNat),current.capacity.toNat) } by proof {
+                        @exact(natLeBoolTrue(plus(start.toNat,start.toNat),current.capacity.toNat,enough))
+                    }
+                    val live = check { natLe(start.toNat,current.capacity.toNat) } by proof {
+                        @exact(natLeTransitive(start.toNat,plus(start.toNat,start.toNat),current.capacity.toNat,
+                            natLePlusPrefix(start.toNat,start.toNat),selfRoom))
                     }
                     ghost val before = data.snapshot()
-                    ghost val source = src.snapshot()
                     val original = check { prefixValues(before,start.toNat) == initial } by proof { @assumption() }
-                    val copy = check { prefixValues(source,n.toNat) == incoming } by proof { @assumption() }
-                    appendFrom(src,data,start,n) using (apart = apart, fits = fits, room = room)
+                    val same = check { initial == incoming } by proof { @assumption() }
+                    duplicate(data,start) using (fits = live, room = selfRoom)
                     ghost val out = data.snapshot()
-                    val joined = check { prefixValues(out,plus(start.toNat,n.toNat)) ==
-                        listAppend(prefixValues(before,start.toNat),prefixValues(source,n.toNat)) } by proof { @assumption() }
+                    val joined = check { prefixValues(out,plus(start.toNat,start.toNat)) ==
+                        listAppend(prefixValues(before,start.toNat),prefixValues(before,start.toNat)) } by proof { @assumption() }
                     val appended = check { prefixValues(out,plus(start.toNat,n.toNat)) == listAppend(initial,incoming) } by proof {
-                        @rewriteBack(original) @rewriteBack(copy) @exact(joined)
+                        @rewriteBack(right) @rewriteBack(left)
+                        @rewriteBack(same) @rewriteBack(original) @exact(joined)
                     }
                     check { complete(initial,start) -> complete(incoming,n) ->
                         complete(prefixValues(out,plus(start.toNat,n.toNat)),total) } by proof {
                         @rewrite(appended) @exact(joinComplete(initial,incoming,start,n))
                     }
                     this.count = total
-                } else { throw RuntimeException("inconsistent capacity") }
-            } else { throw RuntimeException("inconsistent source length") }
-        }
+                    return
+                }
+            } else {
+                if (total <= mutableArraySize(current.slots)) {
+                    val data = current.slots
+                    val enough = check { sizeLessEqual(total,current.capacity) == true } by proof { @assumption() }
+                    val room = check { natLe(plus(start.toNat,n.toNat),current.capacity.toNat) } by proof {
+                        @exact(natLeBoolTrue(plus(start.toNat,n.toNat),current.capacity.toNat,enough))
+                    }
+                    if (sameRef(src,data)) { throw RuntimeException("shared backing") }
+                    val apart = check { sameRef(src,data) == false } by proof { @assumption() }
+                    ghost val before = data.snapshot()
+                    val original = check { prefixValues(before,start.toNat) == initial } by proof { @assumption() }
+                    ghost val source = src.snapshot()
+                    val copied = check { prefixValues(source,n.toNat) == incoming } by proof { @assumption() }
+                    appendFrom(src,data,start,n) using (apart = apart, fits = fits, room = room)
+                    ghost val out = data.snapshot()
+                    val joined = check { prefixValues(out,plus(start.toNat,n.toNat)) ==
+                        listAppend(prefixValues(before,start.toNat),prefixValues(source,n.toNat)) } by proof { @assumption() }
+                    val appended = check { prefixValues(out,plus(start.toNat,n.toNat)) == listAppend(initial,incoming) } by proof {
+                        @rewriteBack(original) @rewriteBack(copied) @exact(joined)
+                    }
+                    check { complete(initial,start) -> complete(incoming,n) ->
+                        complete(prefixValues(out,plus(start.toNat,n.toNat)),total) } by proof {
+                        @rewrite(appended) @exact(joinComplete(initial,incoming,start,n))
+                    }
+                    this.count = total
+                    return
+                }
+            }
+            val capacity = expandedCapacity(mutableArraySize(current.slots),total)
+            val data = MutableArray<Option<A>,capacity>(fill(capacity,Option.none<A>))
+            if (sameRef(src,data)) { throw RuntimeException("shared backing") }
+            val apart = check { sameRef(src,data) == false } by proof { @assumption() }
+            copyGrowth<A,capacity>(current,start,data) using (enough = keepsCapacity(current.capacity,total))
+            val room = check { natLe(plus(start.toNat,n.toNat),capacity.toNat) } by proof {
+                @exact(expandedCapacity.ensures(current.capacity,total))
+            }
+            ghost val before = data.snapshot()
+            val original = check { prefixValues(before,start.toNat) == initial } by proof { @assumption() }
+            ghost val source = src.snapshot()
+            val copied = check { prefixValues(source,n.toNat) == incoming } by proof { @assumption() }
+            appendFrom(src,data,start,n) using (apart = apart, fits = fits, room = room)
+            ghost val out = data.snapshot()
+            val joined = check { prefixValues(out,plus(start.toNat,n.toNat)) ==
+                listAppend(prefixValues(before,start.toNat),prefixValues(source,n.toNat)) } by proof { @assumption() }
+            val appended = check { prefixValues(out,plus(start.toNat,n.toNat)) == listAppend(initial,incoming) } by proof {
+                @rewriteBack(original) @rewriteBack(copied) @exact(joined)
+            }
+            check { complete(initial,start) -> complete(incoming,n) ->
+                complete(prefixValues(out,plus(start.toNat,n.toNat)),total) } by proof {
+                @rewrite(appended) @exact(joinComplete(initial,incoming,start,n))
+            }
+            this.backing = Storage.store<A>(capacity,data)
+        } else { throw RuntimeException("inconsistent source length") }
+        this.count = total
     }
 
     public fun snapshot(): List<A> #terminating
@@ -1620,12 +1691,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun collectTotal<B: Type>(choose: A -> Option<B>): ArrayList<B> #terminating
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures { this.allocation == old(this.allocation) }
+        #reads {this.contents,this.length} #modifies {}
         #ensures { this.dense }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) }
         #ensures { result.unlocked }
         #ensures { result.dense }
         #ensures { result.limit == old(this.length) }
@@ -1640,7 +1707,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             val fits = check { natLe(n.toNat,store.capacity.toNat) } by proof {
                 @exact(natLeBoolTrue(n.toNat,store.capacity.toNat,fit))
             }
-            val dst = makeMutableArray<Option<B>>(n,Option.none<B>)
+            val dst = MutableArray<Option<B>,n>(fill(n,Option.none<B>))
             if (sameRef(src,dst)) { throw RuntimeException("aliased backing") }
             val apart = check { sameRef(src,dst) == false } by proof { @assumption() }
             val room = check { natLe(n.toNat,n.toNat) } by proof { @exact(natLeReflexive(n.toNat)) }
@@ -1650,12 +1717,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun mapTotal<B: Type>(f: A -> B): ArrayList<B> #terminating
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures { this.allocation == old(this.allocation) }
+        #reads {this.contents,this.length} #modifies {}
         #ensures { this.dense }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) }
         #ensures { result.unlocked }
         #ensures { result.dense }
         #ensures { result.limit == old(this.length) }
@@ -1681,12 +1744,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun filterTotal(keep: A -> Bool): ArrayList<A> #terminating
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures { this.allocation == old(this.allocation) }
+        #reads {this.contents,this.length} #modifies {}
         #ensures { this.dense }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) }
         #ensures { result.unlocked }
         #ensures { result.dense }
         #ensures { result.limit == old(this.length) }
