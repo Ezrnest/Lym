@@ -1,10 +1,10 @@
 # 数学结构、实例与数学库验收
 
-v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同一份运算和规律。自然数上的加法和乘法则应允许调用者分别选用。前者由结构声明和构造检查保证，后者由实参和词法作用域决定。下面给出目标语义及检验它的源码场景，具体语法和库 API 待评审。
+v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同一份运算和规律。自然数上的加法和乘法则应允许调用者分别选用。前者由结构声明和构造检查保证，后者由实参和词法作用域决定。下面区分已迁移的结构与后续设计。
 
 ## 现有能力
 
-- 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、`context val` 和依赖前序字段的规律。继承成员可直接按名字访问。单个未命名的父记录用 `.super` 读取，具名父记录用角色名读取。后一个父记录依赖先前的父记录时，[接口定型](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)要求显式提供类型实参。[语言参考](../../language-reference/13-formal-declarations.md#继承成员与父记录) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
+- 普通 `interface` 已定型为依赖记录。可以声明多个具名父记录、普通 `val`、`context val` 和依赖前序字段的规律。继承成员可直接按名字访问。单个未命名的父记录用 `.super` 读取，具名父记录用角色名读取。[声明父记录](../../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt)时写出所依赖的前序角色。[具名构造](../../language-reference/07-expressions-statements.md#具名实参与类型推断)时可以从预期类型推断载体及依赖索引。[语言参考](../../language-reference/13-formal-declarations.md#继承成员与父记录) · [Prelude 实例](../../../prelude/lym/program/iteration/Iterable.lymx)
 - [幺半群](../../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx)已用 `Semigroup` 父记录、单位元和实际运算的单位律定义 `Monoid`。[客户](../../../tests/installed-toolchain/formalization/client/customer/Fold.lymx)在同一词法层显式选择两个实例，折叠 `[2,3]` 分别得到 `5` 和 `6`。省略实参应报告歧义。v0.1.0 在父记录和 `context val` 上的旧报错仅说明当时的限制。
 - 当前 `context` 查找从显式实参、接收者和期望结果确定所需类型，随后按词法层选择。普通类的父视图有受检转换。接口已支持父投影查找、显式启用的函数和[输出参数](#由输入选择字典)。 [词法查找](../../language-reference/13-formal-declarations.md#1381-context-参数) · [受控转换](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)
 
@@ -13,6 +13,22 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 独立仓库 LymStdlib 在本地 `v0.1.1` 分支开始正式迁移。提交 `a9492fc` 的 `tools/stdlib.py` 选入原库 208 份源码中的 40 份及新增的 20 份。幺半群、群、半环、环、域均允许 `Type u` 载体。半环用两个具名父接口区分加法和乘法，并提供两侧单位律和零吸收律。群同态、子群与核复用实际群实例。二元域约定零的逆为零，乘法消去要求非零证据。
 
 可判定线序给出格，自然数整除偏序的下确界是最大公因数。以零为最大元构造交换幺半群后，列表折叠满足共同整除的双向刻画。整数交换环的乘法结合律和分配律化为自然数恒等式，使用库内的多项式策略生成证明。跨包客户可直接在含 `withContext` 的目标上调用该策略。[本地验收记录](acceptance.md#首批标准库源码)
+
+### 值字段、运算与定律
+
+在 LymStdlib 中，`Semiring` 的 `zero`、`one` 与 `Monoid` 的 `identity` 是普通 `val`。只有需要为后续成员提供词法候选的值才写 `context val`。带操作数的运算用 `fun`，规律用 `theorem`。域的两条无参规律写作 `theorem nontrivial: Not<one == zero>` 和 `theorem invZero: inv(zero) == zero`，所用的值都来自继承的同一个半环。
+
+`NatSemiring` 按字段名给出运算、常量与定律。`NatAddition` 和 `NatMultiplication` 分别由 `semiringAddition(NatSemiring)` 与 `semiringProduct(NatSemiring)` 派生。两者具有相同的 `Monoid<Nat>` 类型，一起启用时调用者仍须选定其中之一。
+
+### 泛型数字与代数分层的候选设计
+
+现有语言允许在局部启用 [`Coercion<Nat, A>`](../../language-reference/16-elaboration.md#1621-隐式参数与受控转换)。LymStdlib 的 `examples/math/src/examples/Numerals.lymx` 先用形参把输入定为 `Nat`，再把值映到显式选择的半环。零直接映到 `s.zero`，正数从 `s.one` 起逐次加一，因此零和一的两条映射等式都由 `refl` 证明。这一示例的加法次数随输入线性增长。
+
+泛型数字字面量仍待设计，后续按以下用例评估。
+
+- 对 `x: A` 的 `x + 0` 和 `1 * x`，先由运算和预期类型确定数字的目标类型，再检查局部可用的解释。要分别验证左右操作数、证明归约、跨包重放及 JVM 执行。已有内建数值类型保留其范围检查。
+- 在 `1 == 0` 中，两个数字本身都没有指明某个半环。表达域的非平凡性时继续写 `one == zero` 的否定。不能仅凭可见的某个同名字段选择载体。作用域中有多种不同解释时须显式选择。
+- 等到有只依赖零或只依赖一的独立算法时，再评估 `Zero<A>`、`One<A>`。拆分后须保证沿不同父路径取得的常量与原半环的投影定义相等，也要保留同一载体上多种不同结构的选择能力。
 
 ### 迁移前的基线和独立用例
 

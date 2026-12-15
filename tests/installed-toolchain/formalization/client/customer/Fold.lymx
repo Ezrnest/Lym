@@ -16,7 +16,7 @@ public val foldChoices: Pair<Nat, Nat> #transparent =
         Pair<Nat, Nat>(monoidFold(addition, values), monoidFold(multiplication, values))
     }
 
-public theorem selectedFoldResults(): foldChoices == Pair<Nat, Nat>(5, 6) by proof {
+public theorem selectedFoldResults: foldChoices == Pair<Nat, Nat>(5, 6) by proof {
     @exact(refl)
 }
 

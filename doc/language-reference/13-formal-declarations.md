@@ -216,7 +216,7 @@ public interface Semigroup<A: Type u> {
 }
 
 public interface Monoid<A: Type u>: Semigroup<A> {
-    context val identity: A
+    val identity: A
     theorem leftUnit(value: A): op(identity, value) == value
     theorem rightUnit(value: A): op(value, identity) == value
 }
@@ -224,7 +224,7 @@ public interface Monoid<A: Type u>: Semigroup<A> {
 
 接口体内先查找局部绑定和本接口中已声明的成员，再查找继承成员，最后才考虑同名的全局声明。接口外用接收者访问成员。例如，给定 `m: Monoid<A>`，可以用 `m.op(x, y)` 调用运算，用 `m.op` 传递这个函数，也可以用 `m.associativity(x, y, z)` 取得结合律的证明。
 
-单个未命名的直接父记录对应构造器的第一个字段 `super`。接口体内用 `super`，接口外用 `m.super` 读取构造时传入的整个 `Semigroup<A>`。`m.super.op(x, y)` 显式选择父记录上的运算。编译器不生成 `parent` 别名。`context val parent` 仍可声明同名的普通字段。
+单个未命名的直接父记录对应构造器的第一个字段 `super`。接口体内用 `super`，接口外用 `m.super` 读取构造时传入的整个 `Semigroup<A>`。`m.super.op(x, y)` 显式选择父记录上的运算。编译器不生成 `parent` 别名。`val parent` 仍可声明同名的普通字段。
 
 多个父记录逐个用 `as` 指定角色名。单个父记录也可命名。具名父记录只用角色名读取，角色名与其他字段名不得重复。父记录按声明顺序占据构造器开头的字段，后面的类型和规律可以引用前面的角色。两个角色的类型相同也可以取不同的值。
 
@@ -262,7 +262,19 @@ public theorem inheritedParent<A: Type u>(r: Ring<A>, x: A):
 
 #### 对象构造
 
-`object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明。`.mk` 按同一字段顺序构造字典。没有类型形参和值形参的 `fun zero(): Nat` 与 `val zero: Nat` 对应同一个值字段。对象可以用其中任一种写法实现它，按名字和实例化后的受检类型匹配。
+`object` 指定一个具体接口实例，不带自身的类型形参。对象按接口字段顺序检查初始化和证明。使用 [`.mk` 具名构造](07-expressions-statements.md#具名实参与类型推断)时，可以按名字指定父记录、单位元和两条单位律。下面的 `Monoid<Nat>` 同时确定了 `Monoid.mk` 与 `Semigroup.mk` 的载体。
+
+```lym source=../../tests/installed-toolchain/formalization/provider/algebra/Monoid.lymx
+public val NatAddition: Monoid<Nat> #transparent =
+    Monoid.mk(
+        super = Semigroup.mk(op = plus, associativity = plusAssoc),
+        identity = 0,
+        leftUnit = plusZeroLeft,
+        rightUnit = plusZeroRight
+    )
+```
+
+没有类型形参和值形参的 `fun zero(): Nat` 与 `val zero: Nat` 对应同一个值字段。对象可以用其中任一种写法实现它，按名字和实例化后的受检类型匹配。
 
 对象体中的词法候选由该对象自己的 `context val` 声明提供。普通 `val` 和无参 `fun` 都不会自动成为候选，即便接口同名字段写了 `context`。读取记录的字段也不会把它加入调用处的词法候选。[值字段、词法选择与跨包证明回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceValueTest.kt)
 

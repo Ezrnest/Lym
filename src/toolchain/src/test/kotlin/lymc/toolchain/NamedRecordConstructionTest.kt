@@ -22,12 +22,12 @@ internal class NamedRecordConstructionTest : ReplayCacheFixture() {
         public interface Add<A: Type u> { fun plus(x: A, y: A): A }
         public interface Mul<A: Type u> { fun times(x: A, y: A): A }
         public interface Semiring<A: Type u>: Add<A> as add, Mul<A> as mul {
-            context val zero: A
-            context val one: A
+            val zero: A
+            val one: A
             theorem left(x: A): add.plus(zero, x) == x
         }
         public interface Monoid<A: Type u>: Add<A> {
-            context val identity: A
+            val identity: A
             theorem unit(x: A): super.plus(identity, x) == x
         }
         public interface Mark<a: Add<Nat>> { context val key: Nat }
@@ -57,9 +57,9 @@ internal class NamedRecordConstructionTest : ReplayCacheFixture() {
             public fun box(): Box<Nat> #transparent = Box(value = 7)
             public val addition: Monoid<Nat> #transparent =
                 Monoid.mk(identity = 0, super = addOperation(plus = { x, y -> x + y }), unit = plusZeroLeft)
-            public theorem key(): addition.identity == 0 by proof { @exact(refl) }
-            public theorem stored(): box().value == 7 by proof { @exact(refl) }
-            public theorem created(): make() ==
+            public theorem key: addition.identity == 0 by proof { @exact(refl) }
+            public theorem stored: box().value == 7 by proof { @exact(refl) }
+            public theorem created: make() ==
                 create<Nat>(addOperation(plus), mul = mulOperation(times), zero = 0, one = 1, left = plusZeroLeft)
                 by proof { @exact(refl) }
         """.trimIndent()
@@ -89,7 +89,7 @@ internal class NamedRecordConstructionTest : ReplayCacheFixture() {
                 Indexed.mk(second = Mark.mk(key = 4), first = Add.mk(plus))
             public type Has(a: Add<Nat>) = Mark<a>
             public fun marker(): Has<Add.mk<Nat>(plus = plus)> #transparent = build().second
-            public theorem same(): marker() == Mark.mk(key = 4) by proof { @exact(refl) }
+            public theorem same: marker() == Mark.mk(key = 4) by proof { @exact(refl) }
         """.trimIndent()
         val file = source("client/Use.lymx", text)
         val checked = compileClient(provider, file)
@@ -112,7 +112,7 @@ internal class NamedRecordConstructionTest : ReplayCacheFixture() {
     @Test fun effectfulOperandsRunInWritingOrderAndPopulateDeclarationSlots() {
         val file = source("client/Order.lym", """
             package client
-            public interface Slots { context val left: Nat context val right: Nat }
+            public interface Slots { val left: Nat val right: Nat }
             public fun first(n: Nat): Nat #nothrow = n
             public fun second(n: Nat): Nat #nothrow = n
             public fun build(n: Nat): Slots #nothrow = Slots.mk(right = first(n), left = second(n))
