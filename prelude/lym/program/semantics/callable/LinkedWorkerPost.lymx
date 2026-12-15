@@ -390,6 +390,56 @@ public theorem linkedAllocatedCaptureExitPost<S: Type,E: Type,A: Type h,
     })
 }
 
+// A selected closure can outlive a call. Its receipt starts at the most
+// recent entry, while the enclosing computation still needs growth from base.
+public theorem linkedAllocatedExitPostWithGrowth<S: Type,E: Type,A: Type h,
+    table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
+    program: Computation<S,E,A>,before: EntryState.{h}<S,E,table>,
+    entry: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
+    known: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,
+    checked: ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),A,program,before,known),
+    post: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,
+    normal: (value: A, after: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table>,
+        LinkedCompletionGrowth<S,E,table,before.table,after>,
+        AllocationTransport(S,before.heap,after.heap), known(Exit.ok<E,A>(value),after)) -> post(Exit.ok<E,A>(value),after),
+    failed: (error: E, after: EntryState.{h}<S,E,table>,
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table>,
+        LinkedCompletionGrowth<S,E,table,before.table,after>,
+        AllocationTransport(S,before.heap,after.heap), known(Exit.failed<E,A>(error),after)) -> post(Exit.failed<E,A>(error),after)):
+    ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),A,program,before,post) by proof {
+    @exact(linkedAllocatedExitPost<S,E,A,table,before.table>(program,before,
+        RegistryGrowth.same<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(before.table),known,checked,post,
+        { x,after,more,positions,held -> normal(x,after,concatenateGrowth(entry,more),more,positions,held) },
+        { e,after,more,positions,held -> failed(e,after,concatenateGrowth(entry,more),more,positions,held) }))
+}
+
+public theorem linkedAllocatedCaptureExitPostWithGrowth<S: Type,E: Type,A: Type h,
+    table: List<PublishedCode.{h}<S,E>>,base: LinkedRegistry<S,E,table>>(
+    program: Computation<S,E,A>,before: EntryState.{h}<S,E,table>,
+    entry: RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,before.table>,
+    known: (Exit<E,A>, EntryState.{h}<S,E,table>) -> Prop,
+    checked: ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),A,program,before,known),
+    post: (Exit<E,Exit<E,A>>, EntryState.{h}<S,E,table>) -> Prop,
+    normal: (value: A) -> (after: EntryState.{h}<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table> ->
+        LinkedCompletionGrowth<S,E,table,before.table,after> -> AllocationTransport(S,before.heap,after.heap) ->
+        known(Exit.ok<E,A>(value),after) -> post(Exit.ok<E,Exit<E,A>>(Exit.ok<E,A>(value)),after),
+    failed: (error: E) -> (after: EntryState.{h}<S,E,table>) ->
+        RegistryGrowth<S,CodeKey<S,E,table>,tableShape<S,E>(table),base,after.table> ->
+        LinkedCompletionGrowth<S,E,table,before.table,after> -> AllocationTransport(S,before.heap,after.heap) ->
+        known(Exit.failed<E,A>(error),after) -> post(Exit.ok<E,Exit<E,A>>(Exit.failed<E,A>(error)),after)):
+    ExitPost(S,CodeKey<S,E,table>,tableShape<S,E>(table),E,EntryState.{h}<S,E,table>,
+        entryMachine<S,E>(table),Exit<E,A>,captureCall(program),before,post) by proof {
+    @exact(linkedAllocatedCaptureExitPost<S,E,A,table,before.table>(program,before,
+        RegistryGrowth.same<S,CodeKey<S,E,table>,tableShape<S,E>(table)>(before.table),known,checked,post,
+        { x -> { after -> { more -> normal(x)(after)(concatenateGrowth(entry,more))(more) } } },
+        { e -> { after -> { more -> failed(e)(after)(concatenateGrowth(entry,more))(more) } } }))
+}
+
 public theorem linkedFactoryBindExitPost<S: Type,E: Type,R: Type h,table: List<PublishedCode.{h}<S,E>>,
     base: LinkedRegistry<S,E,table>,C: Type h,sig: C -> Signature.{h},owner: String,ordinal: Nat,
     factory: BoundFactory<S,E,C,sig,owner,ordinal>,worker: (capture: C) -> (x: sig(capture).Arg) -> Computation<S,E,sig(capture).Ret(x)>>(
