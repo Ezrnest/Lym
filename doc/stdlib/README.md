@@ -8,6 +8,8 @@ Lym 工具链随附基础数据、逻辑和语法支撑的 Prelude 源码。检�
 
 LymStdlib 源码发行包包括 `lym-stdlib.properties` 与 `stdlib/lym` 源码。发布后，将薄接口、JVM 库及其发行记录置于工具链目录内的 `extensions/LymStdlib/<库版本>/`。项目清单用 `dependency stdlib LymStdlib "<库版本>"` 选定该版本。 [LymStdlib 安装说明](https://github.com/Ezrnest/LymStdlib) · [发布与版本选择](../implementation/kotlin-library.md#分别发布接口与实现)
 
+配套的 LymStdlib 0.1.2 开发构建同时提供 `lym.collections.arraylist`、`lym.collections.treemap` 和数学模块。安装后，在 `lym.project` 中声明 `dependency stdlib LymStdlib "0.1.2"`。列表和树共用一次发布的接口与 JVM 库。工具链仓库中的[独立客户和容器源码](../../examples/verified-collections/README.md)供编译器回归验证，比较用的双向节点实现单独保留。
+
 后文标注为 LymStdlib 的路径均相对于其 `stdlib/` 目录。Lym 仓库的测试和示例使用基础发行物和仓库内的源码。
 
 源码扩展和普通项目采用相同的证明规则。跨文件证明可以引用公开定理。需要在其他文件展开定义的纯全函数须声明 `#transparent`，包括 `.lymx` 文件中的函数。 [公开契约与数学方程](../language-reference/04-source-files-packages.md#43-可见性)

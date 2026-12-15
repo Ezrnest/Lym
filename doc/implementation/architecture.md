@@ -126,7 +126,7 @@ LymStdlib 通过项目选定的发行版本与摘要进入编译。说明、类�
 
 ## 执行与资源
 
-v0.1.0 的实际运行入口是已编译的 JVM 程序。`src/reference` 保留[参考执行设计](checked-core-execution.md)及相关代码，当前 Gradle 构建和发行验收均未装配这个项目。JVM 集成测试和安装版运行结果只为测试所覆盖的输入提供执行证据。[验证范围](../../tools/README.md#选择回归测试) · [资源度量](performance-validation.md)
+当前工具链的实际运行入口是已编译的 JVM 程序。`src/reference` 保留[参考执行设计](checked-core-execution.md)及相关代码，当前 Gradle 构建和发行验收均未装配这个项目。JVM 集成测试和安装版运行结果只为测试所覆盖的输入提供执行证据。[验证范围](../../tools/README.md#选择回归测试) · [资源度量](performance-validation.md)
 
 ## 当前限制与后续方向
 

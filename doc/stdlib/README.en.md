@@ -21,4 +21,6 @@ The linked reference guides are in Chinese.
 
 LymStdlib provides additional algorithms and mathematical results. It has its own source repository and version. Publish a checked interface and a JVM library with the compiler version you use to consume them. Install the two files and their version descriptor under `extensions/LymStdlib/<version>/` in the toolchain home. In a project manifest, use `dependency stdlib LymStdlib "<version>"` to select the installed version. [LymStdlib setup](https://github.com/Ezrnest/LymStdlib) · [Publishing JVM libraries](../implementation/kotlin-library.md#分别发布接口与实现) · [Project manifests](../implementation/project-cli.md) (Chinese)
 
+The matching LymStdlib 0.1.2 development build provides `lym.collections.arraylist`, `lym.collections.treemap`, and the mathematics modules together. After installation, select it with `dependency stdlib LymStdlib "0.1.2"` in `lym.project`. The list and the tree share one published interface and JVM library. The [standalone customers and container sources](../../examples/verified-collections/README.en.md) in the compiler repository serve as regression cases. The alternative implementation with linked nodes stays in those examples.
+
 The logical interface provides public signatures, contracts, and any published computation equations. A JVM client also needs the matching implementation archive.

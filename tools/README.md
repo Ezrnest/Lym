@@ -4,7 +4,7 @@
 
 ## 选择回归测试
 
-层级、定义等价和 Prop 消去用 `./gradlew :kernel:test`，词法和语法用 `./gradlew :frontend:test`。分别在 `semantics`、`compiler` 和 `toolchain` 的 `test` 任务中验证安装事务、中端和检查器入口。`./gradlew :foundationTest` 直接读取 v0.1.0 的生产源码，检查项目之间和项目内包之间的依赖方向。`src/reference` 留存参考执行和单次运行认证的源码及测试，v0.1.0 的 Gradle 构建和验收不装配这个项目。
+层级、定义等价和 Prop 消去用 `./gradlew :kernel:test`，词法和语法用 `./gradlew :frontend:test`。分别在 `semantics`、`compiler` 和 `toolchain` 的 `test` 任务中验证安装事务、中端和检查器入口。`./gradlew :foundationTest` 直接读取生产源码，检查项目之间和项目内包之间的依赖方向。`src/reference` 留存参考执行和单次运行认证的源码及测试，当前 Gradle 构建和验收不装配这个项目。
 
 根工程的 `:check` 运行依赖边界测试与七个子项目的测试。用 `./gradlew :模块:test --tests <类或方法>` 定向复验；JVM 跨模块源码回归属于 `:backend-jvm:integrationTest`。运行器独立核对链接索引和归档内容，跨库用例分别发布提供方与调用方。共享源码和示例的选取规则见[测试资源清单](../tests/README.md#共享资源按测试任务选取)。
 
@@ -12,7 +12,7 @@
 
 `:assemble` 在 `src/toolchain/build/distributions` 下生成检查器和 JVM 编译器的发行包，在 `src/runtime-jvm/build/distributions` 下生成独立运行器。三份发行物使用同一个版本清单。`:build` 同时执行装配和检查。`./gradlew buildPrelude` 通过已安装的逻辑检查器验证发行清单中的源码。[工具链版本](../lym-toolchain.properties) · [项目命令](../doc/implementation/project-cli.md)
 
-v0.1.0 交付运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue`，整轮墙钟上限为 15 分钟。安装版检查将检查器和 JVM 编译器随附的 Prelude 清单及源码与发行输入核对，再由内部维护入口关闭工件复用，重新检查实际随附的源码并核对 Core 证据与信任摘要。完整 Prelude 与单独发行的 LymStdlib 按发行方案验收。 [性能与资源验收](../doc/implementation/performance-validation.md)
+发行候选运行 `timeout 900 ./gradlew releaseCheck --rerun-tasks --continue`，整轮墙钟上限为 15 分钟。安装版检查将检查器和 JVM 编译器随附的 Prelude 清单及源码与发行输入核对，再由内部维护入口关闭工件复用，重新检查实际随附的源码并核对 Core 证据与信任摘要。完整 Prelude 与单独发行的 LymStdlib 按发行方案验收。 [性能与资源验收](../doc/implementation/performance-validation.md)
 
 `./gradlew checkInstalledToolchain` 核对安装库内容和实际入口，属于 `releaseCheck`。Gradle 先按[安装版清单](../tests/suites/installed.txt)准备共享源码，再将资源目录传给验收脚本。脚本核对发行 JAR 内的全部 Lym 源码与两份 Prelude 清单，拒绝误入发行包的测试源码。随后在临时目录重放泛型恒等函数的后件，发布库的薄接口与 JVM JAR，移走提供方源码，再按证明选定客户入口、编译并独立链接。独立运行器核对结果中的 `(7, false)` 和原样传入的字符串列表。
 

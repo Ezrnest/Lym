@@ -178,7 +178,7 @@ Lym's long-term goal is to make that workflow practical across mathematics, scie
 
 ## Current Status and Road Ahead
 
-Lym 0.1.0 is an alpha. You can check dependent definitions, prove theorems and supported contracts, write source tactics, compile projects for the JVM, and publish checked interfaces and separately compiled implementations. The bundled Prelude provides the core types and operations. A matching LymStdlib release extends them with collections and formal mathematics. [Getting started](getting-started.en.md) · [Library guide](stdlib/README.en.md)
+Lym 0.1.2 is in alpha. You can check dependent definitions, prove theorems and supported contracts, write source tactics, compile projects for the JVM, and publish checked interfaces and separately compiled implementations. The bundled Prelude provides the core types and operations. A matching LymStdlib release extends them with collections and formal mathematics. [Getting started](getting-started.en.md) · [Library guide](stdlib/README.en.md)
 
 Syntax, diagnostics, and artifact formats can change during the alpha. Use matching toolchain builds when sharing compiled artifacts. Richer combinations of callback contracts and state effects remain active work, and JVM export requires supported runtime representations. The capability guide documents the combinations available today. [Supported features and limits](language-reference/capabilities.md)
 

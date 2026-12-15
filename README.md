@@ -84,7 +84,7 @@ The launcher prints `result: false`, the second element of the example list. The
 
 ## Project Status
 
-Lym **0.1.0** is an alpha with source and proof checking, a bundled Prelude, and JVM compilation, execution, and library publication. Syntax, diagnostics, and artifact formats can change. Use matching toolchain builds when sharing compiled artifacts.
+This branch builds an alpha candidate for Lym **0.1.2** with source and proof checking, a bundled Prelude, and JVM compilation, execution, and library publication. Syntax, diagnostics, and artifact formats can change. Use matching toolchain builds when sharing compiled artifacts.
 
 The JVM toolchain uses an early-access JDK and requires supported runtime representations for the entry point and the code it uses. Source tactics have a bounded planning API. Checked theorems depend on their stated assumptions and imported axioms, and execution also relies on the compiler and host environment. [Supported features and limits (Chinese)](doc/language-reference/capabilities.md) · [Execution and trust](doc/introduction.en.md#execution-and-trust)
 

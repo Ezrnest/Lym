@@ -14,4 +14,4 @@
 
 Prelude 报告保留源文件身份、声明实际对应的 Core 类型与种类、是否持有本地证明，以及传递依赖的显式公理。原语规则另列在 `kernelRules`。维护入口的 `--source` 或 `--package` 在整份清单检查完成后筛选报告。`--package` 使用完整包名。用户项目经 `lymc check --json` 查看显式公理、传递信任依赖和外部接口的发布身份。
 
-LymStdlib 由独立发布方检查和签发。安装版验证用临时发布的 `0.1.0-fixture` 检查版本选择、接口与 JVM 摘要及独立客户的运行结果。LymStdlib 的实际算法和定理由独立库仓库验收。 [独立库版本选择](../stdlib/README.md#扩展库) · [本地证明复验](../../tools/README.md#维护入口)
+LymStdlib 由独立发布方检查和签发。安装版验证用临时发布的 `0.1.0-fixture` 检查版本选择、接口与 JVM 摘要及独立客户的运行结果。LymStdlib 的实际算法和定理由独立库仓库验收。核对两个容器的同一次发布时，在配套的标准库仓库运行 `python3 tools/stdlib.py --compiler "$lymc" --launcher "$lym" --compare-collections "$LYM" --cold`，其中 `LYM` 指向本工具链源码根目录。脚本先比对[容器源码](../../examples/verified-collections/README.md)，再独立检查扩展的客户、反例与信任摘要。 [独立库版本选择](../stdlib/README.md#扩展库) · [本地证明复验](../../tools/README.md#维护入口)
