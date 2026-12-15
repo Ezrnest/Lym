@@ -917,6 +917,51 @@ private fun visitSlots<A: Type,n: Size,S: Type,plan: TestPlan<A,S>>(slots: Mutab
     }
 }
 
+// Callers establish the logical bound from the public guard or the loop condition.
+// Only the physical slot and its contents need to be checked here.
+private fun readSlot<A: Type,capacity: Size,count: Size>(slots: MutableArray<Option<A>,capacity>,i: Size): A
+    #terminating
+    #reads {slots} #modifies {}
+    #ensures { Lt<i.toNat,count.toNat> -> readsElement(prefixValues(old(slots.snapshot()),count.toNat),count,i,result) }
+    #ensures { Lt<i.toNat,count.toNat> -> liveElement(old(slots.snapshot()),count,i) == Option.some<A>(result) }
+    #ensures throws { Lt<i.toNat,count.toNat> -> complete(prefixValues(old(slots.snapshot()),count.toNat),count) -> False } {
+    ghost val before = slots.snapshot()
+    if (i < mutableArraySize(slots)) {
+        val fit = check { sizeLess(i,capacity) == true } by proof { @assumption() }
+        val inside = check { Lt<i.toNat,capacity.toNat> } by proof {
+            @exact(natLeBoolTrue(Nat.Succ(i.toNat),capacity.toNat,fit))
+        }
+        val j = Index<capacity>(i,inside)
+        val found = slots.getIndexed(j)
+        check { before.getIndexed(j) == found } by proof { @assumption() }
+        when (found) {
+            case Option.some(element) => {
+                val seen = check { before.getIndexed(j) == Option.some<A>(element) } by proof { @assumption() }
+                check { Lt<i.toNat,count.toNat> -> readsElement(prefixValues(before,count.toNat),count,i,element) } by proof {
+                    @intro(valid) @exact(readPosition(before,count,i,element)(inside)(valid)(seen))
+                }
+                check { Lt<i.toNat,count.toNat> -> liveElement(before,count,i) == Option.some<A>(element) } by proof {
+                    @intro(valid) @exact(readCell(before,count,i,element)(inside)(valid)(seen))
+                }
+                return element
+            }
+            case Option.none => {
+                val missing = check { before.getIndexed(j) == Option.none<A> } by proof { @assumption() }
+                check { Lt<i.toNat,count.toNat> -> complete(prefixValues(before,count.toNat),count) -> False } by proof {
+                    @intro(valid) @exact(missingSlot(before,count,i,inside,valid,missing))
+                }
+                throw RuntimeException("empty slot")
+            }
+        }
+    } else {
+        val outside = check { sizeLess(i,capacity) == false } by proof { @assumption() }
+        check { Lt<i.toNat,count.toNat> -> complete(prefixValues(before,count.toNat),count) -> False } by proof {
+            @intro(valid) @exact(outsideCapacity(before,count,i,valid,outside))
+        }
+        throw RuntimeException("inconsistent capacity")
+    }
+}
+
 public class ArrayList<A: Type>(private var backing: Storage<A>, private var count: Size, private var busy: Bool) {
     public ghost val allocation: Storage<A> = this.backing
     public ghost val length: Size = this.count
@@ -945,45 +990,13 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { this.contents == old(this.contents) }
         #ensures throws { old(this.dense) -> False }
         #ensures throws { this.contents == old(this.contents) } {
-        ghost val n = this.length
-        val live = check { Lt<i.toNat,n.toNat> } by proof { @assumption() }
         val store = this.backing
-        val slots = store.slots
-        ghost val before = slots.snapshot()
-        if (i < mutableArraySize(store.slots)) {
-            val fit = check { sizeLess(i,store.capacity) == true } by proof { @assumption() }
-            val inside = check { Lt<i.toNat,store.capacity.toNat> } by proof {
-                @exact(natLeBoolTrue(Nat.Succ(i.toNat),store.capacity.toNat,fit))
-            }
-            val j = Index<store.capacity>(i,inside)
-            val found = slots.getIndexed(j)
-            check { before.getIndexed(j) == found } by proof { @assumption() }
-            when (found) {
-                case Option.some(element) => {
-                    val seen = check { before.getIndexed(j) == Option.some<A>(element) } by proof { @assumption() }
-                    check { readsElement(prefixValues(before,n.toNat),n,i,element) } by proof {
-                        @exact(readPosition(before,n,i,element)(inside)(live)(seen))
-                    }
-                    check { liveElement(before,n,i) == Option.some<A>(element) } by proof {
-                        @exact(readCell(before,n,i,element)(inside)(live)(seen))
-                    }
-                    return element
-                }
-                case Option.none => {
-                    val missing = check { before.getIndexed(j) == Option.none<A> } by proof { @assumption() }
-                    check { complete(prefixValues(before,n.toNat),n) -> False } by proof {
-                        @exact(missingSlot(before,n,i,inside,live,missing))
-                    }
-                    throw RuntimeException("empty slot")
-                }
-            }
-        } else {
-            val outside = check { sizeLess(i,store.capacity) == false } by proof { @assumption() }
-            check { complete(prefixValues(before,n.toNat),n) -> False } by proof {
-                @exact(outsideCapacity(before,n,i,live,outside))
-            }
-            throw RuntimeException("inconsistent capacity")
-        }
+        val count = this.count
+        ghost val length = this.length
+        val validIndex = check { Lt<i.toNat,length.toNat> } by proof { @assumption() }
+        val same = check { count == length } by proof { @assumption() }
+        check { Lt<i.toNat,count.toNat> } by proof { @rewrite(same) @exact(validIndex) }
+        return readSlot<A,store.capacity,count>(store.slots,i)
     }
 
     // When the input is another list, growth must preserve the allocation
@@ -1473,13 +1486,15 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     public fun forEach(visit: fun(item: A): Unit #throws Exception #terminating #reads {} #modifies {}): Unit
         #throws Exception #terminating #reads {this.contents,this.length} #modifies {} {
         val count = this.count
+        val store = this.backing
+        val slots = store.slots
         ghost val before = this.contents
         var i: Size = 0
         while (i < count)
             #invariant { this.length == count }
             #invariant { this.contents == before }
             #decreases { minus(count.toNat,i.toNat) } {
-            visit(this.get(i))
+            visit(readSlot<A,store.capacity,count>(slots,i))
             check { Lt<minus(count.toNat,(i + 1).toNat),minus(count.toNat,i.toNat)> } by proof {
                 @have(test, sizeLess(i,count) == true) { @assumption() }
                 @exact(lessRemaining(i,count,test))
@@ -1648,14 +1663,13 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         #ensures { result == foldValues(old(this.contents),initial,step) }
         #ensures { result == visits<A,S>(old(this.at),initial,step,old(this.length).toNat) } {
         val count = this.count
-        ghost val model = this.model
-        ghost val before = model.items
-        ghost val at = model.at
-        ghost val len = model.length
-        val fixed = check { len == count } by proof { @assumption() }
+        val store = this.backing
+        val slots = store.slots
+        ghost val saved = slots.snapshot()
+        ghost val at = { pos: Size -> liveElement(saved,count,pos) }
+        ghost val before = prefixValues(saved,count.toNat)
         val agree = check { before == observedPrefix(at,count.toNat) } by proof {
-            @rewriteBack(fixed)
-            @exact(model.reconstructed)
+            @exact(positionsAgree(saved,count,count.toNat,natLeReflexive(count.toNat)))
         }
         var acc: S = initial
         var i: Size = 0
@@ -1663,9 +1677,8 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
         while (i < count)
             #invariant { natLe(i.toNat,count.toNat) }
             #invariant { this.length == count }
+            #invariant { slots.snapshot() == saved }
             #invariant { before == observedPrefix(at,count.toNat) }
-            #invariant { this.contents == before }
-            #invariant { this.at == at }
             #invariant { acc == visits<A,S>(at,initial,step,i.toNat) }
             #exits { i.toNat == count.toNat } by proof {
                 @have(bound, natLe(i.toNat,count.toNat)) { @assumption() }
@@ -1674,8 +1687,11 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
             }
             #decreases { minus(count.toNat,i.toNat) } {
             val test = check { sizeLess(i,count) == true } by proof { @assumption() }
-            val item = this.get(i)
-            val seen = check { at(i) == Option.some<A>(item) } by proof { @assumption() }
+            val item = readSlot<A,store.capacity,count>(slots,i)
+            val found = check { Lt<i.toNat,count.toNat> -> at(i) == Option.some<A>(item) } by proof { @assumption() }
+            val seen = check { at(i) == Option.some<A>(item) } by proof {
+                @exact(found(natLeBoolTrue(Nat.Succ(i.toNat),count.toNat,test)))
+            }
             ghost val prev = acc
             val stored = check { prev == visits<A,S>(at,initial,step,i.toNat) } by proof { @assumption() }
             acc = step(acc,item)

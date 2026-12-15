@@ -107,9 +107,7 @@ public final class Costs {
             return new Result$ok(kotlin.Unit.INSTANCE);
         });
         require(seen[0] == n && reads == n && writes == 0 && arrays == 0 && listCells == 0, "read-only visits");
-        // The current dynamic bounds check converts two operands, adds one and compares.
-        // Leave room to discharge that check statically without weakening the cost ceiling.
-        require(bigIntegerCalls <= 4 * n, "unexpected unbounded arithmetic in forEach");
+        require(bigIntegerCalls == 0 && backingReads == 1, "unexpected arithmetic or repeated storage lookup in forEach");
         System.out.printf("array-list n=%d forEach reads=%d BigInteger calls=%d%n", n, reads, bigIntegerCalls);
         reset();
         seen[0] = 0;
@@ -120,7 +118,7 @@ public final class Costs {
         });
         require((int) folded == n + 7 && seen[0] == n && reads == n && writes == 0, "fold result or cost");
         require(arrays == 0 && bulkCopies == 0 && wrappers == 0 && listCells == 0, "fold copied the source");
-        require(bigIntegerCalls <= 4 * n, "unexpected unbounded arithmetic in foldTotal");
+        require(bigIntegerCalls == 0 && backingReads == 1, "unexpected arithmetic or repeated storage lookup in foldTotal");
         System.out.printf("array-list n=%d foldTotal reads=%d BigInteger calls=%d%n", n, reads, bigIntegerCalls);
     }
 
