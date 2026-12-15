@@ -6,9 +6,11 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import lymc.compiler.backend.KotlinBackendException
 import lymc.erasure.lowerToMir
 import lymc.erasure.lowerEffectToMir
 import lymc.mir.MirDataType
@@ -58,14 +60,64 @@ class JvmMutualMatchTest {
         }
     }
 
-    @Test fun anIndexedMatchInspectsTheOtherFamilyAndDisplaysBothRecursiveDirections() {
-        val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .map { it.resolve("tests/installed-toolchain/formalization") }.first { Files.isDirectory(it) }
+    private fun companions(provider: Path): LogicLibraryInput {
         val library = root.resolve("companions.lymlib")
-        val provider = fixture.resolve("provider")
         val publication = CompilationSession().use {
             it.publishInterface(listOf(provider.resolve("companions/Induct.lymx")), listOf(provider), library, "companions")
         }
+        return LogicLibraryInput(library, publication.sha256)
+    }
+
+    @Test fun aPublishedMessageCountsItsQuotedConversationWithNoRuntimeIndex() {
+        val fixtures = Path.of("../../tests/installed-toolchain")
+        val tactics = companions(fixtures.resolve("formalization/provider"))
+        fun source(path: String): Path {
+            val destination = root.resolve(path)
+            destination.parent.createDirectories()
+            return Files.copy(fixtures.resolve("indexed").resolve(path), destination)
+        }
+        val providers = listOf("Frame", "Transfer", "Conversation").map { source("frame/$it.lymx") }
+        val published = publishJvmFixtureLibrary(providers, root, root.resolve("frame.jar"),
+            listOf("frame.length", "frame.quotedLength"))
+        providers.forEach(Files::delete)
+        val client = source("client/Conversation.lymx")
+        val compilation = CompilationSession(listOf(tactics, published.logic)).use { it.check(listOf(client), listOf(root)) }
+        val entry = compilation.program("client.review").prepare()
+        val mir = lowerToMir(entry)
+        fun inputType(name: String): MirDataType {
+            val function = mir.functions.single { it.name == published.functions["frame.$name"] }
+            assertTrue(function.importedInterface)
+            return assertIs<MirDataType>(function.ordinaryParameterTypes.single())
+        }
+        val conversation = inputType("length")
+        val message = inputType("quotedLength")
+        assertEquals("frame.Conversation", conversation.classifier)
+        assertEquals("frame.Message", message.classifier)
+        val appended = assertNotNull(conversation.variantConstructors()).last().fields
+        assertEquals(listOf(conversation, message), appended)
+        val reply = assertNotNull(message.variantConstructors()).last().fields
+        assertEquals(3, reply.size)
+        assertEquals(conversation, reply.last())
+        val checked = CheckedMir.verifyErasure(entry, mir)
+        val input = compileJvmFixtureLinkInput(checked, compilation.libraryOrigins, jvmNames = compilation.jvmNames)
+        listOf(client, tactics.file, published.logic.file).forEach(Files::delete)
+        assertFailsWith<KotlinBackendException> { input.link(emptyList()) }
+        val jar = root.resolve("dialog.jar")
+        input.link(listOf(published.jvm)).writeJar(jar)
+        Files.delete(published.jvm.file)
+        withJvmFixture(jar) { runtime ->
+            for (n in listOf(0, 7, 42, 127)) {
+                assertEquals("(2, [(${n + 1}, 1), ($n, 0)])", runtime.display(n, true))
+                assertEquals("(2, [(${n + 1}, 0), ($n, 0)])", runtime.display(n, false))
+            }
+        }
+    }
+
+    @Test fun anIndexedMatchInspectsTheOtherFamilyAndDisplaysBothRecursiveDirections() {
+        val fixture = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .map { it.resolve("tests/installed-toolchain/formalization") }.first { Files.isDirectory(it) }
+        val provider = fixture.resolve("provider")
+        val tactics = companions(provider)
         val source = root.resolve("run").createDirectories().resolve("Check.lymx")
         source.writeText("""
             package run
@@ -82,7 +134,7 @@ class JvmMutualMatchTest {
         val types = Files.copy(provider.resolve("paths/Types.lymx"), root.resolve("paths").createDirectories().resolve("Types.lymx"))
         val proofs = Files.copy(fixture.resolve("client/client/Paths.lymx"),
             root.resolve("client").createDirectories().resolve("Paths.lymx"))
-        val compilation = CompilationSession(listOf(LogicLibraryInput(library, publication.sha256))).use {
+        val compilation = CompilationSession(listOf(tactics)).use {
             it.check(listOf(source, types, proofs), listOf(root))
         }
         val entry = compilation.program("run.checkPath").prepare()

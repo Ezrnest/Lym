@@ -403,6 +403,10 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 安装版 `--case conversation --case shapes --case transfers --profile --jobs 3` 共 53.67 秒。移走源码、接口和缓存后，35,368 字节的 `client.restored` 仅缺 `frame.mapAppend` 和 `frame.mapReply`。补入前一份 17,372 字节的证明后只缺后一份，再补入 17,387 字节的证明，完整复核用时 2.36 秒。`client.planned` 的 37,113 字节附件可独立复核，用时 2.35 秒。选取分片和以 `Type` 为载荷的两个证明均单独复核，六份附件均无公理依赖。
 
+继续从 `Message` 一侧归纳，`client.counted` 证明每条消息实际遍历得到的引用长度等于逻辑索引。对话分支需用前缀的归纳假设，回复分支需用被引用对话的归纳假设。用自反性代替后者、遍历前缀却仍指定原长度、把带引用的结果写成零，均被拒绝。扩展后的 `--case conversation --case history --profile --jobs 2` 共 51.68 秒。三份新增附件 `counted`、`quoted`、`plain` 分别为 34,130、49,209、49,194 字节，均单独复核通过，耗时依次为 1.64、1.69、1.67 秒，无公理依赖。
+
+[JVM 测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmMutualMatchTest.kt)单独发布 `length`、`quotedLength`，移走提供方源码再编译客户。两个入口各只保留一个值参数，追加对话保留前缀和消息，回复保留两个分片和被引用的对话。缺实现时链接失败。链接后移走源码、接口及提供方实现，对 0、7、42、127 各运行两种引用选择。输入 7 时分别得到 `(2, [(8, 1), (7, 0)])` 和 `(2, [(8, 0), (7, 0)])`，与客户的两个具体等式一致。
+
 ### 良基递归的展开方程
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。

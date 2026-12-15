@@ -92,7 +92,7 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
         CompilationSession(inputs).use { session ->
             val log = LogicObservations(recordTactics = true)
             val checked = session.inspect(listOf(file), roots, log)
-            for (name in listOf("restored", "planned", "selected", "higher")) {
+            for (name in listOf("restored", "planned", "selected", "higher", "counted", "quoted", "plain")) {
                 val target = LName("client.$name")
                 val proof = checked.selectExport(target.value).owner.replayDependencies(target)
                 assertEquals(emptySet(), proof.axioms)
@@ -120,6 +120,9 @@ internal class IndexedTacticTest : ReplayCacheFixture() {
             reject("Header.pair(left, right), Direction.receive(left, right)>): Piece",
                 "Header.pair(left, right), Direction.send(left, right)>): Piece", "missing constructor case 'frame.Message.sent'")
             reject("y, quoted) => y", "y, quoted) => x", "type mismatch")
+            reject("with quote => @exact(quote)", "with quote => @exact(refl)", "type mismatch")
+            reject("replies<A, k>(prior)", "replies<A, n>(prior)", "index does not match the smaller field")
+            reject("Pair(8, 1)", "Pair(8, 0)", "type mismatch")
             file.writeText(text)
             session.check(listOf(file), roots)
         }

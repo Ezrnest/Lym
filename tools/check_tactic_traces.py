@@ -322,6 +322,9 @@ def check_conversation(checker, inputs, issuer, environment, record):
         ("direction", "Direction.receive(left, right)>): Piece", "Direction.send(left, right)>): Piece",
          ["missing constructor case 'frame.Message.sent'"]),
         ("wrongPiece", "y, quoted) => y", "y, quoted) => x", ["type mismatch"]),
+        ("length", "with quote => @exact(quote)", "with quote => @exact(refl)", ["type mismatch"]),
+        ("tailIndex", "replies<A, k>(prior)", "replies<A, n>(prior)", ["index does not match the smaller field"]),
+        ("quotedReply", "Pair(8, 1)", "Pair(8, 0)", ["type mismatch"]),
     ])
     record("conversation", searchSeconds=elapsed, tacticTrace=traces)
 

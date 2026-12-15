@@ -55,3 +55,22 @@ public theorem mapReply<A: Type u, B: Type v, i: Nat, j: Nat, n: Nat>(
     f: (p: Nat, Piece<A, p>) -> Piece<B, p>, x: Piece<A, i>, y: Piece<A, j>, quoted: Conversation<A, n>):
     mapMessage(f, Message.reply<A, i, j, n>(x, y, quoted)) ==
     Message.reply<B, i, j, n>(f(i, x), f(j, y), mapConversation(f, quoted)) by proof { @exact(refl) }
+
+public fun length<A: Type u, n: Nat>(log: Conversation<A, n>): Nat #transparent = when (log) {
+    case Conversation.empty => 0
+    case Conversation.append(k, i, j, prior, entry) => Nat.Succ(length<A, k>(prior))
+}
+
+public fun quotedLength<A: Type u, s: Stage, h: Header<s>, d: Direction<s, h>>(
+    entry: Message<A, s, h, d>): Nat #transparent = when (entry) {
+    case Message.pending => 0
+    case Message.sent(i, j, x, y) => 0
+    case Message.reply(i, j, k, x, y, quoted) => length<A, k>(quoted)
+}
+
+public ghost fun quotedIndex<A: Type u, s: Stage, h: Header<s>, d: Direction<s, h>>(
+    entry: Message<A, s, h, d>): Nat #transparent = when (entry) {
+    case Message.pending => 0
+    case Message.sent(i, j, x, y) => 0
+    case Message.reply(i, j, k, x, y, quoted) => k
+}

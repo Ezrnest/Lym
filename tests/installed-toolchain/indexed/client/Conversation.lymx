@@ -49,3 +49,40 @@ public theorem selected<A: Type u, B: Type v, left: Nat, right: Nat>(
 public theorem higher(): answer<Type, 3, 5>(Message.reply<Type, 3, 5, 0>(
     Piece.at<Type>(3, Nat), Piece.at<Type>(5, Bool), Conversation.empty<Type>)) == Piece.at<Type>(5, Bool)
     by proof { @exact(refl) }
+
+public theorem counted<A: Type u, s: Stage, h: Header<s>, d: Direction<s, h>>(
+    entry: Message<A, s, h, d>): quotedLength(entry) == quotedIndex(entry) by proof {
+    @induct(entry) {
+        case Conversation.empty => @exact(refl)
+        case Conversation.append(k, i, j, prior, item) with earlier: length(prior) == k, incoming =>
+            @exact(congrArg(Nat.Succ, length(prior), k, earlier))
+        case Message.pending => @exact(refl)
+        case Message.sent(l, r, a, b) => @exact(refl)
+        case Message.reply(i, j, k, x, y, quoted) with quote => @exact(quote)
+    }
+}
+
+private fun payload<A: Type u, i: Nat>(p: Piece<A, i>): A #transparent = when (p) {
+    case Piece.at(n, value) => value
+}
+
+public fun replies<A: Type u, n: Nat>(log: Conversation<A, n>): List<Pair<A, Nat>> #transparent = when (log) {
+    case Conversation.empty => []
+    case Conversation.append(k, i, j, prior, item) =>
+        List.cons(Pair(payload(answer<A, i, j>(item)), quotedLength(item)), replies<A, k>(prior))
+}
+
+public fun review(n: Nat, include: Bool): Pair<Nat, List<Pair<Nat, Nat>>> #transparent {
+    val start = Conversation.empty<Nat>
+    val one = Message.reply<Nat, 3, 5, 0>(Piece.at<Nat>(3, 45), Piece.at<Nat>(5, n), start)
+    val first = Conversation.append<Nat, 0, 3, 5>(start, one)
+    val a = Piece.at<Nat>(1, 23)
+    val b = Piece.at<Nat>(7, Nat.Succ(n))
+    val two: Message<Nat, Stage.active, Header.pair(1, 7), Direction.receive(1, 7)> =
+        if (include) Message.reply<Nat, 1, 7, 1>(a, b, first) else Message.reply<Nat, 1, 7, 0>(a, b, start)
+    val both = Conversation.append<Nat, 1, 1, 7>(first, two)
+    return Pair(length(both), replies(both))
+}
+
+public theorem quoted(): review(7, true) == Pair(2, [Pair(8, 1), Pair(7, 0)]) by proof { @exact(refl) }
+public theorem plain(): review(7, false) == Pair(2, [Pair(8, 0), Pair(7, 0)]) by proof { @exact(refl) }
