@@ -251,7 +251,6 @@ internal class RuntimeNominalLayouts(
         if (applied.maxLooseBVarIndex < 0) return resolve(applied)
         val head = nominalTypeHead(applied) ?: return null
         val declaration = findClass(head.name) ?: return null
-        if (!declaration.hasScopedRuntimeArguments()) return null
         val checked = CheckedNominalInstance.instantiate(kernel, context, declaration, applied) ?: return null
         val normalized = checked.arguments.mapIndexed { slot, actual ->
             if (actual.maxLooseBVarIndex < 0 || actual is LymTerm.BVar) return@mapIndexed actual
@@ -266,6 +265,10 @@ internal class RuntimeNominalLayouts(
             if (normalizedType.maxLooseBVarIndex < 0) return resolve(normalizedType)
             CheckedNominalInstance.instantiate(kernel, context, declaration, normalizedType) ?: return null
         }
+        // Classification probes fields with no static slots. An argument still
+        // open after reduction cannot be a fixed field. Asking for its owner's
+        // shared storage here could re-enter the classification of that owner.
+        if (staticSlots.isEmpty()) return null
         val typeSlots = staticSlots.filterKeys { slot ->
             isEffectTypeParameter(checkNotNull(context.lookup(context.size - slot - 1)).type)
         }
