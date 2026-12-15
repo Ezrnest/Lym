@@ -10,8 +10,46 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class OperatorMetadataTest {
+    @Test fun syntaxIsGatheredBeforeParsingAndOverloadsMustAgreeOnGrouping() {
+        val source = SourceFile("Syntax.lymx", """
+            package test
+            import lib.Other as Op
+            public operator("⋆", infixl, 67) fun left(x: Nat, y: Nat): Nat = x
+            public operator("⋆", prefix, 88) fun unary(x: Nat): Nat = x
+        """.trimIndent())
+        val tokens = Lexer(source).lex()
+        val header = Parser(tokens).parseHeader()
+        assertEquals("test", header.packageName)
+        assertEquals(1, header.imports.size)
+        assertTrue(header.declarations.isEmpty())
+        val declarations = SourceOperators.declaredOperators(tokens)
+        assertEquals(listOf(3, 4), declarations.map { tokens[it.first].span.start.line })
+        val binary = declarations.first().second
+        assertEquals(emptyList(), Parser(tokens, importedOperators = listOf(binary)).parseProgram().second)
+        for (conflict in listOf(binary.copy(precedence = 68), binary.copy(fixity = SourceOperatorFixity.INFIXR))) {
+            val error = Parser(tokens, importedOperators = listOf(conflict)).parseProgram().second.single()
+            assertContains(error.message, "conflicting operator syntax")
+            assertEquals(3, error.span?.start?.line)
+        }
+        val conflict = source.copy(text = source.text.replace("prefix, 88", "infixr, 67"))
+        assertContains(Parser(Lexer(conflict).lex()).parseProgram().second.single().message, "conflicting operator syntax")
+    }
+
+    @Test fun structuralAndInvisibleSpellingsAreNotOperators() {
+        for (name in listOf("", "=", "=>", "<-", "<>", ">>", "..<", "!=", "#", ":", "(", ",", ".", "?", "|", "//", "/*", "*/",
+            "a", "函数", "1", "x+", "☆ ☆", "★\u200B", "☆\uFE0F", "\uD800")) {
+            val source = SourceFile("Bad.lymx", "operator(\"$name\", infixl, 67) fun bad(x: Nat, y: Nat): Nat = x")
+            assertTrue(Parser(Lexer(source).lex()).parseProgram().second.isNotEmpty(), name)
+        }
+        assertEquals(null, SourceOperators.customOperator("@", SourceOperatorFixity.PREFIX, 70))
+        assertEquals(null, SourceOperators.customOperator("**", SourceOperatorFixity.INFIXR, Int.MAX_VALUE))
+        assertEquals(null, SourceOperators.customOperator("^", SourceOperatorFixity.INFIXR, 85))
+        assertEquals("pow", SourceOperators.forToken("^", 2)?.canonicalName)
+    }
+
     @Test
     fun parsedOperatorBindsItsAuthoredNameToTheCanonicalOperation() {
         val program = parseLogic(SourceFile("Operator.lymx", """

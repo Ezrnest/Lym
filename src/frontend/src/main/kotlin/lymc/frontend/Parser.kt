@@ -87,14 +87,18 @@ class Parser private constructor(
     private val diagnostics: DiagnosticBag,
     private val operatorSyntax: OperatorSyntax,
 ) {
-    constructor(tokens: List<Token>, diagnostics: DiagnosticBag = DiagnosticBag()) :
-        this(tokens, diagnostics, OperatorSyntax(SourceOperators.parserOperatorsFrom(tokens))) {
+    constructor(
+        tokens: List<Token>, diagnostics: DiagnosticBag = DiagnosticBag(),
+        importedOperators: List<SourceOperatorMetadata> = emptyList(),
+    ) : this(tokens, diagnostics, OperatorSyntax(SourceOperators.parserOperatorsFrom(tokens, diagnostics, importedOperators))) {
         for (token in tokens) token.error?.let { diagnostics.error(it, token.span) }
     }
 
     private var index = 0
     private val totalSource = tokens.firstOrNull()?.span?.permitsLanguageExceptions == false
-    fun parseProgram(): Pair<Program, List<Diagnostic>> {
+
+    /** Read the package and imports without requiring expression syntax from the imported modules. */
+    fun parseHeader(): Program {
         val start = current().span.start
         val isTrusted = matchKeyword("trusted")
         val packageName = if (isTrusted) {
@@ -110,7 +114,13 @@ class Parser private constructor(
         while (checkKeyword("import") || (checkKeyword("public") && peek(1).isKeyword("import"))) {
             imports += parseImport()
         }
+        val end = if (index == 0) start else previousOrCurrent().span.end
+        return Program(packageName, isTrusted, imports, emptyList(), SourceSpan(start, end), sourcePath = start.sourcePath)
+    }
 
+    fun parseProgram(): Pair<Program, List<Diagnostic>> {
+        val start = current().span.start
+        val header = parseHeader()
         val declarations = mutableListOf<Decl>()
         val nativeBindings = mutableListOf<NativeBindingDecl>()
         val universes = mutableListOf<UniverseParam>()
@@ -129,7 +139,7 @@ class Parser private constructor(
                     else declarations += parseMutualGroup()
                 checkNativeBinding() -> {
                     val binding = parseNativeBinding()
-                    if (!isTrusted) diagnostics.error("native binding requires an explicit trusted package", binding.span)
+                    if (!header.isTrusted) diagnostics.error("native binding requires an explicit trusted package", binding.span)
                     nativeBindings += binding
                 }
                 else -> {
@@ -142,14 +152,10 @@ class Parser private constructor(
         }
 
         val end = previousOrCurrent().span.end
-        return Program(
-            packageName = packageName,
-            isTrusted = isTrusted,
-            imports = imports,
+        return header.copy(
             declarations = declarations,
             span = SourceSpan(start, end),
             universeParameters = universes,
-            sourcePath = start.sourcePath,
             nativeBindings = nativeBindings,
         ) to diagnostics.all()
     }
@@ -254,7 +260,7 @@ class Parser private constructor(
             "<error>"
         }
         if (checkSymbol(")")) {
-            return SourceOperatorSpec(operatorToken, null, null, SourceSpan(start, advance().span.end))
+            return checkedOperatorSpec(SourceOperatorSpec(operatorToken, null, null, SourceSpan(start, advance().span.end)))
         }
         expectSymbol(",")
         val fixityToken = current()
@@ -285,7 +291,14 @@ class Parser private constructor(
             null
         }
         val end = expectSymbol(")").span.end
-        return SourceOperatorSpec(operatorToken, fixity, precedence, SourceSpan(start, end))
+        return checkedOperatorSpec(SourceOperatorSpec(operatorToken, fixity, precedence, SourceSpan(start, end)))
+    }
+
+    private fun checkedOperatorSpec(spec: SourceOperatorSpec): SourceOperatorSpec {
+        if (spec.token != "#" && SourceOperators.allowedFixities(spec.token).isEmpty() && SourceOperators.syntaxMetadataForSpec(spec) == null) {
+            diagnostics.error(SourceOperators.unsupportedDeclarationMessage(spec.fixity?.arity ?: 2, spec), spec.span)
+        }
+        return spec
     }
 
     private fun rejectModifiersOnNonFun(parsedModifiers: ParsedFunModifiers, target: String) {
