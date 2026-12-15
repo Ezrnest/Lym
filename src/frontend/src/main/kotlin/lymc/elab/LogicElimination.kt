@@ -1154,12 +1154,20 @@ internal class LogicElimination(
             val equation = CorePrelude.eqType(CorePrelude.boolType(), actual, bound(0))
             LymTerm.Pi(equation, result.weaken(1))
         } else result
-        return motive(scope, motiveScope, withEvidence, generalized, subjectPosition?.let { scope.sourceName(it) },
-            subjectPosition, telescope.parameters, selection.span).let {
-            if (selection.condition?.testsBool == true) {
-                it.copy(guard = CaseGuard.Condition(CorePrelude.eqRefl(CorePrelude.boolType(), subject)))
-            } else it
+        val inferred = try {
+            motive(scope, motiveScope, withEvidence, generalized, subjectPosition?.let { scope.sourceName(it) },
+                subjectPosition, telescope.parameters, selection.span)
+        } catch (failure: CoreKernelException) {
+            if (failure.missingDeclaration != null || annotation != null || expected == null || selection.condition != null) throw failure
+            // A variable can be an index and also occur in a fixed parameter.
+            // Generalizing a later value without its carrier can make the
+            // motive ill typed. Keep a well-typed stronger motive whenever possible.
+            return fixedIndexMotive(scope, motiveScope, family, subject, expected, selection.span,
+                split?.neededPositions.orEmpty(), constrainCarriers = true) ?: throw failure
         }
+        return if (selection.condition?.testsBool == true) {
+            inferred.copy(guard = CaseGuard.Condition(CorePrelude.eqRefl(CorePrelude.boolType(), subject)))
+        } else inferred
     }
 
     private fun MatchedFamily.hasFixedIndex(): Boolean =
@@ -1173,17 +1181,31 @@ internal class LogicElimination(
         expected: LymTerm,
         span: SourceSpan,
         forwarded: Set<Int> = emptySet(),
+        constrainCarriers: Boolean = false,
     ): Motive? {
         val subjectPosition = outer.localPosition(subject)
         val written = subjectPosition?.let { bound(outer.bindings.lastIndex - it) } ?: subject
         val binders = scope.bindings.drop(outer.bindings.size)
-        val generalized = family.indexBinders(outer.bindings.size, outer::localPosition, binders)
+        val individual = family.indexBinders(outer.bindings.size, outer::localPosition, binders)
+        val fixed = if (constrainCarriers) buildSet {
+            for (slot in family.indices.indices) {
+                if (family.indices[slot] !is LymTerm.BVar) continue
+                for (earlier in 0 until slot) {
+                    if (earlier in individual.values && earlier !in this) continue
+                    if (!binders[slot].type.usesOuterBinder(slot - 1 - earlier)) continue
+                    add(earlier)
+                    add(slot)
+                }
+            }
+        } else emptySet()
+        if (constrainCarriers && fixed.isEmpty()) return null
+        val generalized = individual.filterValues { it !in fixed }
         val moved = generalized.keys.associateWithTo(linkedMapOf()) { it }
         if (subjectPosition != null) moved[subjectPosition] = subjectPosition
         val telescope = caseTelescope(outer, outer, moved, emptyList(), expected, forwarded)
         val resultType = telescope.close(telescope.rebase(outer, expected))
         val result = FixedIndexMotive(kernel, outer.context, family.indices, generalized.values,
-            written, resultType, canAccessConstructor).build(scope.context, binders) ?: return null
+            written, resultType, canAccessConstructor, fixed).build(scope.context, binders) ?: return null
         return motive(outer, scope, result.body, generalized,
             subjectPosition?.let { outer.sourceName(it) }, subjectPosition, telescope.parameters, span)
             .copy(guard = CaseGuard.FixedIndices(result.proofs))
