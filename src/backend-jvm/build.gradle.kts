@@ -34,9 +34,13 @@ tasks.register<Test>(integrationTest.name) {
     classpath = integrationTest.runtimeClasspath
     inputs.files(rootProject.fileTree("tests/fixtures/program-contracts") {
         include("quicksort/jvm/**/*.lym", "measured-linked-loop/**/*.lym", "surface/MeasuredHeapPeers.lym")
+        include("surface/SumMapped.lym", "surface/SumMappedLaws.lym")
     }).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(rootProject.file("tests/installed-toolchain/recursion/stride/Countdown.lymx"))
-    inputs.file(rootProject.file("tests/installed-toolchain/recursion/client/Countdown.lymx"))
+    inputs.files(rootProject.fileTree("tests/installed-toolchain") {
+        include("formalization/**/*.lymx", "indexed/**/*.lymx", "recursion/**/*.lymx")
+        include("worker-evidence/*/nested/*.lym")
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootProject.file("tests/fixtures/language/checked-well-founded-recursion.lym"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
     shouldRunAfter(tasks.test)
 }
