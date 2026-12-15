@@ -126,9 +126,7 @@ private fun gather<A: Type,n: Size>(src: MutableArray<Option<A>,n>,count: Size):
     #terminating
     #requires static { fits: natLe(count.toNat,n.toNat) }
     #reads {src} #modifies {}
-    #ensures { result == prefixValues(old(src.snapshot()),count.toNat) }
-    #ensures { src.snapshot() == old(src.snapshot()) }
-    #ensures throws { src.snapshot() == old(src.snapshot()) } {
+    #ensures { result == prefixValues(old(src.snapshot()),count.toNat) } {
     ghost val before = src.snapshot()
     var items: List<A> = List.nil<A>
     var remaining: Nat = count.toNat
@@ -933,11 +931,9 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     public ghost val vacant: Size -> Prop = { i: Size ->
         vacantAt(storageData<A>(this.allocation).snapshot(),i) }
     public fun size(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
-        #ensures { result == old(this.length) }
-        #ensures { this.length == old(this.length) } = this.count
+        #ensures { result == old(this.length) } = this.count
     public fun capacity(): Size #nothrow #terminating #noescape(this) #reads {this} #modifies {}
-        #ensures { result == old(this.limit) }
-        #ensures { this.limit == old(this.limit) } = mutableArraySize(this.backing.slots)
+        #ensures { result == old(this.limit) } = mutableArraySize(this.backing.slots)
 
     public fun get(i: Size): A #terminating
         #requires { valid: Lt(i.toNat,this.length.toNat) } else throw RuntimeException("index out of range")
@@ -1397,11 +1393,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
 
     public fun snapshot(): List<A> #terminating
         #reads {this.contents,this.length} #modifies {}
-        #ensures { result == old(this.contents) }
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) } {
+        #ensures { result == old(this.contents) } {
         val store = this.backing
         val slots = store.slots
         val n = this.count
@@ -1479,11 +1471,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     }
 
     public fun forEach(visit: fun(item: A): Unit #throws Exception #terminating #reads {} #modifies {}): Unit
-        #throws Exception #terminating #reads {this.contents,this.length} #modifies {}
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) } {
+        #throws Exception #terminating #reads {this.contents,this.length} #modifies {} {
         val count = this.count
         ghost val before = this.contents
         var i: Nat = Nat.Zero
@@ -1670,11 +1658,7 @@ public class ArrayList<A: Type>(private var backing: Storage<A>, private var cou
     public fun foldTotal<S: Type>(initial: S,step: (S,A) -> S): S #terminating
         #reads {this.contents,this.length} #modifies {}
         #ensures { result == foldValues(old(this.contents),initial,step) }
-        #ensures { result == visits<A,S>(old(this.at),initial,step,old(this.length).toNat) }
-        #ensures { this.contents == old(this.contents) }
-        #ensures { this.length == old(this.length) }
-        #ensures throws { this.contents == old(this.contents) }
-        #ensures throws { this.length == old(this.length) } {
+        #ensures { result == visits<A,S>(old(this.at),initial,step,old(this.length).toNat) } {
         val count = this.count
         ghost val model = this.model
         ghost val before = model.items
