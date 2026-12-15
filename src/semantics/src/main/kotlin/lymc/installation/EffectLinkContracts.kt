@@ -48,8 +48,9 @@ internal fun checkEffectLinkAccess(image: EffectDispatchImage, body: EffectLinkB
         val frozenHere = frozen.map { it.weaken(extra) }
         val slot = body.entrySlot
         val law = if (slot != null) {
-            val packet = image.entry.sir.arguments.pack(source, image::accessor)
-            (listOf(packet) + frozenHere).fold(placed.contracts.access(slot), LymTerm::App)
+            // The access law binds worker arguments individually, then entry
+            // selectors. It packs the arguments for the invocation internally.
+            (source + frozenHere).fold(placed.contracts.access(slot), LymTerm::App)
         } else {
             val certificate = applyConstant(access.theorem, emptyList(), placed.workerArguments(source) + frozenHere)
             val requirements = access.linked

@@ -3876,7 +3876,10 @@ class InstallationTransaction internal constructor(
         }
         val hasRecursiveDeployment = group != null || callees.keys.any { (findEffectProgram(it) as? CheckedEffectProgram)?.hasRecursiveDeployment == true }
         val measuredRecursion = sir.measure != null && recursiveTargets.isNotEmpty()
-        if (group != null && !measuredRecursion && (sir.pure || boundedAccess != null || postconditions.isNotEmpty())) {
+        // A measured member without outgoing group calls proves its own
+        // footprint directly. It still has a registered invocation at entry.
+        if (group != null && !measuredRecursion &&
+            (sir.pure || postconditions.isNotEmpty() || boundedAccess != null && sir.measure == null)) {
             throw CoreKernelException("program '${sir.name}' needs checked contract composition for its recursive calls")
         }
         if (measuredRecursion && (sir.pure || postconditions.any { it !is SirHeapPost })) {
