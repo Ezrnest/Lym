@@ -304,6 +304,15 @@ Lym `c8d9534c1`、LymStdlib `d2427f0`。安装版按 `tools/stdlib.py` 的清单
 - Lym `acc272afe` 和 LymStdlib `5575b2a` 冷发布 98 份源码、110 个 JVM 入口。逻辑接口和 JVM 库的 SHA-256 分别为 `5722f6bb5e993e2370561754bfa747e6c5de180e748627d27124be4211f5441b` 和 `fd0c5ef01cfcf5cf7b84249fe95376945c2da699a400621ab9d028745ee0fc7e`。以 `--verify DIR --case bags --case finite` 检查两个客户用时 2.30 和 1.44 秒，含编译、运行和六个拒绝例共 20.40 秒。有限集客户只依赖 `lym.logic.extensionality.propExt` 和 `lym.quotient.quotSound`。误删重复元素、改错两个成员查询、换序时丢失成员、重复插入导致基数增加和漏传商相等证据均失败。
 - 由上述客户发现并修复的编译问题覆盖[单字段泛型记录](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmNestedDictionaryTest.kt)、[私有证明与等式重写](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)、[依赖实参与父投影](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextParentTest.kt)及[有状态调用的返回值](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmScopedInstanceTest.kt)。两次调用计数器分别取回 `7` 和 `8`，最终计数器为 `9`。第二个调用给先写出的匿名函数提供类型线索。
 
+### 标准库全量源码与质数客户
+
+Lym `9476e46ed` 与 LymStdlib `8a8e780` 在隔离环境中用安装版 `publish-jvm --stdlib-source .` 冷发布全部 253 份源码，选取 239 个 JVM 入口，用时 32.64 秒。逻辑接口和 JVM 库的 SHA-256 分别为 `59a08de1a6fab94905927e9776e3a47ddb0a3cbd9deaf1543b6a1d816d3f2b71` 和 `10e8185c49f93daacec9c8950463acb802206360ea88e372090070504f21c6b8`。工具链版本号仍为 0.1.0。
+
+- `leastFactorCorrect` 证明最小非平凡因子的整除性与最小性，试除只在候选的平方严格大于输入时提前结束。由阶乘的整除性推出 `euclidPrime(n)` 大于 `n`，并用其最小因子性质证明它是质数。`infinitePrimes(n)` 只接受自然数参数。
+- `tools/stdlib.py --verify DIR --case primes` 共 14.86 秒。独立数学客户检查 2.79 秒，编译 4.47 秒，执行 0.10 秒。客户核验了 `leastFactor(49) == 7` 和 `Prime<13>`，信任摘要为空。`euclidPrime(5)` 返回 11。颠倒上界、把 49 的最小因子写成 49、用判定结果证明 15 为质数均被拒绝。`--case arithmetic` 共 10.34 秒，客户检查 2.70 秒，编译 4.20 秒，执行 0.10 秒，两个反例均被拒绝。
+- 试除循环用 `plus(1, previous)` 递增。先前使用 `Succ(previous)` 时，核验 49 的闭项在 1.5 GiB 堆上耗尽内存。两种写法的归约成本差异仍待定位。
+- 跨包普通 `#requires (prime: Prime<n>)` 报告缺少可执行的判定。当前客户对 `primeDecision(n)` 分支并向 `#requires static` 显式传入证明。自动查找和同一候选上所有客户的执行、拒绝及独立复核仍待验证。
+
 ### 从现有记录到独立复核
 
 在候选工具链上重新签发两个项目，分别保存 `publishedFoldProof` 和 `nestedTree` 的实际报告。现有重放仍使用客户源码和完整库。[独立复核脚本](../../../tools/check_proof_audit.py)另行签发并导出附件，移走源码、缓存和策略实现后，先复核客户证书，再补入提供方证明，按[最小复核流程](proof-audit.md#最小复核流程)核对两次信任清单。执行命令见[安装版证明附件验收](../../../tools/README.md#单独验收安装版证明附件)。两组用例作为早期回归保留，下面三组数学项目和独立求解器仍须分别验收。
