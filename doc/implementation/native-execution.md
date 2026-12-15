@@ -54,6 +54,8 @@ prelude 在直接具有内置实现的参考定义上标记 `@intrinsic`。构�
 
 认证使用实际读出的值或按槽位重建的值。含对象堆的执行核对整个参考后堆和退出值。原生槽位的资源限制独立于数学数组的长度。超过 `Int.MAX_VALUE - 8` 时，执行层报告系统容量 `Error`。实际 JVM 分配、复制或宿主调用抛出的 `OutOfMemoryError` 原样传递。语言的 `try/catch` 处理语言级异常。 [数组语义](../language-reference/09-state-heap-snapshots.md#定长数组)
 
-`Size` 的参考构造器保存一个任意精度的 `Nat`。JVM 原生执行用 32 位整数保存可表示的载荷，物化超出 `Int.MAX_VALUE` 的 `Size` 时报告系统 `Error`。核心项保留相同的构造器和精确自然数值，证书按参考定义核验。运行中对小自然数的算术和数组偏移可直接使用机器整数，数学自然数越出机器整数范围时继续用精确表示。
+`Size` 的参考构造器保存一个任意精度的 `Nat`。JVM 原生执行用 32 位整数保存可表示的载荷，物化超出 `Int.MAX_VALUE` 的 `Size` 时报告系统 `Error`。核心项保留相同的构造器和精确自然数值，证书按参考定义核验。
+
+JVM 源码生成器在已核验的表达式中识别已物化的 `Size` 所投影的自然数，以及能直接表示的自然数字面量。两个这样的值做相等或次序比较时，直接比较整数。`Succ(a) ≤ b` 生成 `a < b`，即使 `a` 是最大容量，也无须物化后继。结果立即构造成 `Size` 的后继、加法、截断减法也使用整数。两个非负整数的差不会溢出，负差截为零。两数之和最多为 `2^32 − 2`，符号位可以检出所有越界情况，报错时用 `Long` 还原精确和。操作数按原顺序各求值一次。一般 `Nat` 计算仍使用精确表示，物化 `Size` 时检查容量。见[字节码与边界回归](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/NativeSizeJvmTest.kt)。
 
 共同堆的数组模型在参考对象体中保存不可变序列。LymStdlib 的 `lym.program.array` 提供通用槽位投影，用受检下标读取元素或生成更新了单个槽位的新序列。 [共同计算的回调证明](../../prelude/lym/program/semantics/IndexedWorker.lymx)

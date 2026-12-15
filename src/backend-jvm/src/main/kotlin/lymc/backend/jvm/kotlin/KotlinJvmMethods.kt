@@ -33,7 +33,9 @@ import lymc.intrinsic.BuiltinIntrinsic
 import lymc.intrinsic.FixedWidthInteger
 import lymc.intrinsic.FixedWidthIntrinsic
 import lymc.intrinsic.ScalarOpcode
+import lymc.compiler.backend.sizeAddition
 import lymc.compiler.backend.writeBigIntegerSizeConversion
+import lymc.compiler.backend.writeSizeAddition
 
 /** Each package owns its actual exported methods. A private layout used by several
  * packages is declared once, in the first owner, after collecting uses in the other files. */
@@ -325,6 +327,7 @@ internal class KotlinValues(
 
     private val packedText = linkedMapOf<JvmDataLayout.NativeText, String>()
     private val unpackedText = linkedMapOf<JvmDataLayout.NativeText, String>()
+    private var usesSizeAddition = false
     private var usesDecimalCoefficientLimit = false
     private var usesFiniteFloat64Truncation = false
     private var nextRegion = 0
@@ -456,10 +459,11 @@ internal class KotlinValues(
                     is FixedWidthIntrinsic -> if (intrinsic.opcode == ScalarOpcode.WRAP) {
                         narrowFixedWidth(intrinsic.kind, operands.single(), depth)
                     } else renderFixedWidth(intrinsic, type, "(${argument(0)})", ::argument)
-                    is BuiltinIntrinsic -> renderBuiltin(intrinsic, type, "(${argument(0)})", ::argument)
+                    is BuiltinIntrinsic -> sizeComparison(this, depth)
+                        ?: renderBuiltin(intrinsic, type, "(${argument(0)})", ::argument)
                 }
             }
-            is JvmValue.SizeFromNatural -> "size(${render(operand, depth)})"
+            is JvmValue.SizeFromNatural -> nativeSize(operand, depth) ?: "size(${render(operand, depth)})"
             is JvmValue.SizeToNatural -> "java.math.BigInteger.valueOf((${render(operand, depth)}).toLong())"
             is JvmValue.BuildArray -> {
                 val factory = when (type.element) {
@@ -631,6 +635,50 @@ internal class KotlinValues(
     }
 
     private fun scope(returning: Boolean, statements: String): String = if (returning) statements else "kotlin.run { $statements }"
+
+    // Only projections of a materialized Size and fitting constants have this bound.
+    // Match both inputs before rendering either. Rendering allocates local names and support code.
+    private fun JvmValue.fitsSize(): Boolean =
+        this is JvmValue.SizeToNatural || this is JvmValue.Natural && value.bitLength() < Int.SIZE_BITS
+
+    private fun magnitude(value: JvmValue, depth: Int): String = when (value) {
+        is JvmValue.SizeToNatural -> "(${render(value.operand, depth)})"
+        is JvmValue.Natural -> value.value.toString()
+        else -> error("expected a bounded natural")
+    }
+
+    private fun nativeSize(value: JvmValue, depth: Int): String? {
+        fun add(left: String, right: String): String {
+            usesSizeAddition = true
+            return "$sizeAddition($left, $right)"
+        }
+        if (value.fitsSize()) return magnitude(value, depth)
+        if (value is JvmValue.NaturalSuccessor && value.operand.fitsSize()) {
+            return add(magnitude(value.operand, depth), "1")
+        }
+        if (value !is JvmValue.Intrinsic || value.operands.size != 2 || !value.operands.all { it.fitsSize() }) return null
+        fun argument(slot: Int) = magnitude(value.operands[slot], depth)
+        return when (value.operation) {
+            BuiltinIntrinsic.NAT_ADD -> add(argument(0), argument(1))
+            BuiltinIntrinsic.NAT_SUBTRACT -> "kotlin.math.max(0, ${argument(0)} - ${argument(1)})"
+            else -> null
+        }
+    }
+
+    private fun sizeComparison(value: JvmValue.Intrinsic, depth: Int): String? {
+        if (value.operation != BuiltinIntrinsic.NAT_LE && value.operation != BuiltinIntrinsic.NAT_EQUAL) return null
+        val (left, right) = value.operands
+        // Succ(MAX_VALUE) exists as a Nat. Comparing it must not materialize it as a Size.
+        val successor = if (value.operation == BuiltinIntrinsic.NAT_LE) left as? JvmValue.NaturalSuccessor else null
+        val first = successor?.operand ?: left
+        if (!first.fitsSize() || !right.fitsSize()) return null
+        val operator = when {
+            successor != null -> "<"
+            value.operation == BuiltinIntrinsic.NAT_LE -> "<="
+            else -> "=="
+        }
+        return "(${magnitude(first, depth)} $operator ${magnitude(right, depth)})"
+    }
 
     private fun narrowFixedWidth(kind: FixedWidthInteger, operand: JvmValue, depth: Int): String {
         val exact = when (operand) {
@@ -939,7 +987,8 @@ internal class KotlinValues(
         return if (type.constructors[tag].fields.isEmpty() && valueAbi?.className(type) == null) name else "is $name"
     }
 
-    fun writeTypeDeclarations(output: StringBuilder) {
+    fun writeTypeDeclarations(output: StringBuilder, capacityError: String = "ExecutionCapacityError") {
+        if (usesSizeAddition) writeSizeAddition(capacityError) { output.appendLine("    $it") }
         if (usesDecimalCoefficientLimit) {
             output.appendLine("    private val $decimalCoefficientLimit = java.math.BigInteger.TEN.pow(768)")
         }

@@ -120,14 +120,14 @@ internal fun renderNominalClassSources(
             val pkg = className.substringBeforeLast('.', "")
             if (pkg.isNotEmpty()) appendLine("package " + qualifiedName(pkg))
             val importOffset = length
+            val capacityError = if (sharesCapacityError) "ExecutionCapacityError" else "`${simpleName}\$SupportCapacityError`"
             if (parentArguments.any(JvmValue::requiresSizeConversion) || workers.any(JvmFunction::requiresSizeConversion)) {
-                val capacityError = if (sharesCapacityError) "ExecutionCapacityError" else "`${simpleName}\$SupportCapacityError`"
                 if (sharesCapacityError) appendLine("import lymc.runtime.LymExecutionError as $capacityError")
                 else appendLine("private class $capacityError(message: String) : Error(message)")
                 writeBigIntegerSizeConversion(capacityError) { appendLine(it) }
             }
             writeNominalClass(target, slot, values, nominalAbi, "`$simpleName`", indent = "", publicFields = true)
-            values.writeTypeDeclarations(this)
+            values.writeTypeDeclarations(this, capacityError)
             insert(importOffset, values.rootImports())
         })
     }
