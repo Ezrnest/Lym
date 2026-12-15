@@ -9,6 +9,7 @@ import lymc.elab.LogicDeclarationNames
 import lymc.elab.LogicSymbol
 import lymc.elab.ReceiverMember
 import lymc.elab.ReceiverMemberKind
+import lymc.frontend.SourceShape
 import lymc.frontend.ast.Visibility
 import lymc.installation.CheckedModule
 import lymc.sir.NominalMemberKind
@@ -118,7 +119,18 @@ internal fun DeclarationCandidate.Inductive.optionalNestedRecursorName(): LName?
 /** Source metadata must describe the installed fields and authored binders. */
 internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule) {
     val parents = mutableSetOf<LName>()
-    for (file in files) for (declaration in file.declarations) for (symbol in declaration) {
+    val bindings = files.asSequence().flatMap { it.declarations }.flatten().associateBy(LogicSymbol::name)
+    for (symbol in bindings.values) {
+        module.visitConstructorInputs(symbol.name) { constructor, arity, prefix ->
+            val binding = bindings[constructor] ?: return@visitConstructorInputs
+            val fields = arity - binding.implicitParameters
+            val shape = binding.sourceShape
+            val valid = if (fields == 0) shape == null else
+                shape is DeclarationShape.Function && shape.groupCount == 1 && !shape.type.isProgram &&
+                    shape.type.parameters.size == fields && (shape.type.result == null || shape.type.result is SourceShape.Applied)
+            format(valid && binding.parameterNames?.size == arity && binding.implicitParameters in prefix,
+                "constructor groups of '$constructor' differ from its checked telescope")
+        }
         if (symbol.sourceShape == DeclarationShape.Parent) parents.add(symbol.name)
         val outputs = symbol.sourceShape as? DeclarationShape.Outputs
         if (outputs != null) {

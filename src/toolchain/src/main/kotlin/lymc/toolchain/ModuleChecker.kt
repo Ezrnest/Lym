@@ -571,8 +571,8 @@ internal class ModuleChecker(
             projection?.surface, externalInterfaces, interfaceImports)
         if (!capture.publicOnly) {
             claim.validateScope(plan.scopes, visibleExports(dependencies.values))
-            claim.validateSourceBindings(module)
         }
+        claim.validateSourceBindings(module)
         // Keep the checked order intact until the requested implementation closure is known.
         if (capture.collectWorkers) capture.workers[source.name] = steps
         capture.recordSource(claim, snapshot.sources.map { Path.of(it.path) })

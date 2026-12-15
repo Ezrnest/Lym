@@ -509,6 +509,20 @@ class CheckedModule private constructor(
     fun hasPropOnlyElimination(family: LName): Boolean =
         checked.environment.lookupInductive(family)?.recursor?.motivePolicy == CoreRecursorMotivePolicy.PROP_ONLY
 
+    /** The checked telescope fixes the total arity and the uniform prefix.
+     * The source interface supplies the split between additional parameters
+     * and fields. A record exposes every field, including the ghost ones. */
+    fun visitConstructorInputs(owner: LName, visit: (name: LName, arity: Int, prefix: IntRange) -> Unit) {
+        val family = checked.environment.lookupInductive(owner) ?: return
+        for (case in family.recursor.constructorCases) {
+            if (case.inductiveName != owner) continue
+            val name = case.constructorName
+            val arity = family.parameterCount + case.fieldCount
+            val last = if (family is LRecordClass) family.parameterCount else ghostParameters[name]?.minOrNull() ?: arity
+            visit(name, arity, family.parameterCount..last)
+        }
+    }
+
     /** A public nested recursor has already passed the container checks in
      * its defining module. Only provisional names need local permissions. */
     fun hasCheckedFamilyMember(owner: LName, member: LName, local: (LName) -> Boolean): Boolean {
