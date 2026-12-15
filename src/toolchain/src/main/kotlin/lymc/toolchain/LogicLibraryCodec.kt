@@ -376,13 +376,14 @@ private fun ReplayReader.symbol(): LogicSymbol {
     val member = optional { ReceiverMember(index(), readTag(ReceiverMemberKind.entries), readTag(NominalMemberKind.entries)) }
     val operator = readString()
     // Built-in operator names have fixed syntax. Only custom names carry a syntax payload.
-    val custom = operator?.takeUnless { name -> SourceOperators.all.any { it.canonicalName == name } }?.let {
+    val custom = operator?.takeUnless { key -> SourceOperators.all.any { it.canonicalName == key } }?.let { key ->
         format(readUnsignedByte() == customSyntaxTag, "missing operator syntax for '$name', republish the library")
         val fixity = readTag(SourceOperatorFixity.entries)
         val precedence = readInt()
-        val token = SourceOperators.tokenForCanonicalName(it, fixity.arity)
+        val token = SourceOperators.tokenForCanonicalName(key, fixity.arity)
         val syntax = token?.let { SourceOperators.customOperator(it, fixity, precedence) }
-        format(syntax != null, "invalid custom operator syntax for '$name'")
+        // Prefix and postfix notations can have the same spelling and arity but distinct bindings.
+        format(syntax?.canonicalName == key, "invalid custom operator syntax for '$name'")
         syntax
     }
     val parameters = optional { values(::readRequiredString) }

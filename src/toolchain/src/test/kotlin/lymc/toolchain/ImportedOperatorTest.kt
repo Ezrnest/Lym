@@ -55,6 +55,79 @@ internal class ImportedOperatorTest : ReplayCacheFixture() {
         clientSession(inputs).use { assertContains(it.check(listOf(client), roots).restoredModules, "consumer") }
     }
 
+    @Test fun postfixAndWordOperatorsSurviveReexportAndRegroupAfterAPrecedenceEdit() {
+        fun publish(level: Int): LogicLibraryInput {
+            val provider = source("operations/Ops.lymx", """
+                package operations
+                public interface Transform<A: Type> {
+                    operator("!", postfix, 90) fun bang(x: A): A
+                    operator("wrap", prefix, 80) fun enclose(x: A): A
+                    operator("combine", infixl, $level) fun join(x: A, y: A): A
+                }
+            """)
+            val facade = source("facade/Exports.lymx", """
+                package facade
+                public import operations.Transform as Syntax
+            """)
+            val library = root.resolve("ops-$level.lymlib")
+            val archive = clientSession().use { it.publishInterface(listOf(facade, provider), roots, library, "ops") }
+            Files.delete(provider)
+            Files.delete(facade)
+            return LogicLibraryInput(library, archive.sha256)
+        }
+        val client = source("consumer/Use.lymx", """
+            package consumer
+            import facade.Syntax as Op
+            public theorem grouping<A: Type>(context op: Op<A>, a: A, b: A):
+                wrap a! combine b == op.join(op.enclose(op.bang(a)), b) by proof { @exact(refl) }
+        """)
+        fun check(library: LogicLibraryInput) = clientSession(listOf(library)).use { it.check(listOf(client), roots) }
+        val original = publish(60)
+        check(original).selectExport("consumer.grouping").owner.replay(LName("consumer.grouping"))
+        assertContains(check(original).restoredModules, "consumer")
+        val edited = publish(85)
+        val stale = assertFailsWith<LogicDiagnostic> { check(edited) }
+        val fresh = assertFailsWith<LogicDiagnostic> {
+            CompilationSession(listOf(edited)).use { it.check(listOf(client), roots) }
+        }
+        assertEquals(fresh.span, stale.span)
+        assertEquals(fresh.message, stale.message)
+    }
+
+    @Test fun importedPrefixAndPostfixCanShareASpellingButInfixAndPostfixCannot() {
+        val provider = source("operations/Ops.lymx", """
+            package operations
+            public operator("~", prefix, 80) fun before(x: Nat): Bool #transparent = true
+            public operator("~", postfix, 90) fun after(x: Nat): Nat #transparent = x
+        """)
+        source("other/Ops.lymx", """
+            package other
+            public operator("~", infixl, 60) fun choose(x: Nat, y: Nat): Nat #transparent = x
+        """)
+        val client = source("consumer/Use.lymx", """
+            package consumer
+            import operations.*
+            public theorem both(x: Nat): ~x~ == true by proof { @exact(refl) }
+        """)
+        clientSession().use { session ->
+            fun check() = session.check(listOf(client), roots)
+            check()
+            // (~x)~ would pass a Bool to a Nat operator. The unchanged client must be parsed again.
+            val original = Files.readString(provider)
+            provider.writeText(original.replace("postfix, 90", "postfix, 70"))
+            val warm = assertFailsWith<LogicDiagnostic> { check() }
+            val fresh = assertFailsWith<LogicDiagnostic> { CompilationSession().use { it.check(listOf(client), roots) } }
+            assertEquals(fresh.span, warm.span)
+            assertEquals(fresh.message, warm.message)
+            provider.writeText(original)
+            client.writeText("package consumer\nimport operations.*\nimport other.choose")
+            val failure = assertFailsWith<LogicDiagnostic> { check() }
+            assertContains(failure.message.orEmpty(), "conflicting operator syntax for '~'")
+            client.writeText("package consumer\nimport operations.before\nimport other.choose")
+            check()
+        }
+    }
+
     @Test fun aDifferentPublishedFixityInvalidatesDiskReplayEvenWithoutSourceChanges() {
         fun publish(fixity: String): LogicLibraryInput {
             val provider = source("operations/Ops.lymx", protocol.replace("infixr", fixity))
@@ -100,20 +173,22 @@ internal class ImportedOperatorTest : ReplayCacheFixture() {
         }
     }
 
-    @Test fun aRehashedArchiveMustCarryValidNotationForTheDeclaredArity() {
-        val provider = source("operations/Ops.lymx", protocol)
+    @Test fun aRehashedArchiveMustCarryValidNotationForTheDeclaredPosition() {
+        val provider = source("operations/Ops.lymx", protocol + "\n" +
+            """public operator("~", postfix, 90) fun after(x: Nat): Nat = x""")
         val library = root.resolve("ops.lymlib")
         val archive = clientSession().use { it.publishInterface(listOf(provider), roots, library, "ops") }
         val original = PublishedLogicLibrary.read(LogicLibraryInput(library, archive.sha256)).contents
         val module = original.modules.getValue("ops")
         val pkg = module.packages.getValue("operations")
         val file = pkg.files.single()
-        for (invalid in listOf("precedence", "arity", "absent")) {
+        for (invalid in listOf("precedence", "arity", "position", "absent")) {
             val declarations = file.declarations.map { group -> group.map { symbol ->
                 val syntax = symbol.customOperator
                 if (syntax == null) symbol else symbol.copy(customOperator = when (invalid) {
                     "precedence" -> syntax.copy(precedence = -1)
-                    "arity" -> syntax.copy(fixity = SourceOperatorFixity.PREFIX)
+                    "arity" -> if (syntax.arity == 2) syntax.copy(fixity = SourceOperatorFixity.PREFIX) else syntax
+                    "position" -> if (syntax.arity == 1) syntax.copy(fixity = SourceOperatorFixity.PREFIX) else syntax
                     else -> null
                 })
             } }
