@@ -129,6 +129,7 @@ class ComputedPropertyTest {
                 public fun current(): Nat #nothrow = this.size
             }
             public class Child(x: Nat): Base(x) {
+                public fun qualified(c: Base): Nat #nothrow = Base.size(c)
                 public fun inherited(): Nat #nothrow = super.size
                 public fun pure(): Nat #total = super.zero
                 public fun callIdentity(n: Nat): Nat #total = super.identity(n)
@@ -144,7 +145,7 @@ class ComputedPropertyTest {
             assertEquals(listOf(LName("api.Base.step"), LName("api.Base.next")),
                 ends.filterIsInstance<SirEffectTerminator.Invoke>().map { it.target })
             assertEquals(2, ends.filterIsInstance<SirEffectTerminator.InvokeCallback>().size)
-            for (bad in listOf("super.size()", "super.zero()", "super.current", "super.next(1)", "this.size()")) {
+            for (bad in listOf("super.size()", "super.zero()", "super.current", "super.next(1)", "this.size()", "Base.size()")) {
                 assertFailsWith<LogicDiagnostic>(bad) { check("public fun bad(): Nat #nothrow = $bad") }
             }
             val write = assertFailsWith<LogicDiagnostic> { check("public fun bad(): Unit { super.size = 0 }") }
