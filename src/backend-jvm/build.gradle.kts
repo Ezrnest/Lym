@@ -24,7 +24,7 @@ dependencies {
     api(project(":compiler"))
     implementation(project(":runtime-jvm"))
     implementation(kotlin("compiler-embeddable", kotlin.coreLibrariesVersion))
-    add(integrationTest.implementationConfigurationName, project(":toolchain"))
+    add(integrationTest.implementationConfigurationName, project(path = ":toolchain", configuration = "integrationTestElements"))
     add(integrationTest.implementationConfigurationName, project(":frontend"))
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

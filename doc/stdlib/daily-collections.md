@@ -3,11 +3,15 @@
 日常接口使用普通 checked 源码函数实现。Prelude 的 `lym.collections` 提供列表长度、映射、下标、前缀与后缀。LymStdlib 的 `lym.collections.list` 提供查询、计数、左折叠及编号列表。
 `lym.collections.option` 与 `lym.collections.result` 提供可选值及类型化错误的组合。
 
-`xs.size` 返回 `Size`，`xs.getOrNone(i)` 通过一次遍历取得可选元素，从 `lym.collections` 导入。`xs.count(predicate)` 对每个元素应用一次谓词，返回满足条件的元素数。排列与筛选的证明使用同一个 `List.count` 定义。`xs.take(count)` 与 `xs.drop(count)` 接受 `Size`，在列表结束处截断。参考函数 `listTake` 与 `listDrop` 的数学长度分别是最小值与自然数截断差。LymStdlib 的 `lym.collections.aggregates.listZip` 按位置配对，在较短输入结束时停止。`List.fold` 从左到右遍历列表，每一步用当前累加值 `B` 和元素 `A` 计算新的 `B`，空列表返回给定的初值。LymStdlib 的 `listSum` 将幺半群折叠实例化为自然数加法，连接定理由一般折叠定理得到。
+`xs.size` 返回 `Size`，`xs.getOrNone(i)` 通过一次遍历取得可选元素，从 `lym.collections` 导入。`xs.take(count)` 与 `xs.drop(count)` 接受 `Size`，在列表结束处截断。参考函数 `listTake` 与 `listDrop` 的数学长度分别是最小值与自然数截断差。
+
+从 `lym.collections.list` 导入 `xs.count(predicate)` 和 `xs.fold(initial, step)`。前者对每个元素应用一次谓词，返回满足条件的元素数。后者从左到右遍历列表，每一步用当前累加值 `B` 和元素 `A` 计算新的 `B`，空列表返回给定的初值。
+
+从 [`lym.collections.aggregates`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/collections/aggregates/Folds.lymx) 导入 `xs.zip(ys)` 和 `xs.sum()`。`zip` 按位置配对，在较短输入结束时停止。`sum` 对 `List<Nat>` 调用 `monoidFold(NatAddition, xs)`，连接定理由[一般折叠定理](algebra.md#泛型折叠)得到。
 
 `xs.withIndex()` 从 `lym.program.iteration` 导入，逐项交付从零编号的 `Pair<Size, A>`。`xs.toIndexedList()` 从 `lym.collections.list` 导入，立即构造这些二元组的列表。 [带编号的受检遍历](checked-for.md#prelude-的带规格遍历)
 
-从 `lym.collections` 导入 `option.isSome()` 和 `result.isOk()`，分别查询可选值是否为 `Some` 和结果是否为 `Ok`。LymStdlib 的 `lym.collections.option` 和 `lym.collections.result` 提供各自的 `flatMap` 与 `fold`。Option 的 `flatMap` 保持无值分支，Result 的 `flatMap` 保持错误类型及错误内容。
+从 `lym.collections` 导入 `option.isSome()` 和 `result.isOk()`，分别查询可选值是否为 `Option.some` 和结果是否为 `Result.ok`。LymStdlib 的 `lym.collections.option` 和 `lym.collections.result` 提供各自的 `flatMap` 与 `fold`。Option 的 `flatMap` 保持无值分支，Result 的 `flatMap` 保持错误类型及错误内容。
 
 `option.fold(onNone, onSome)` 接收 `Unit -> B` 和 `A -> B`，`result.fold(onOk, onErr)` 接收 `A -> B` 与 `E -> B`。两种 `fold` 都只调用一次对应分支的回调。
 
@@ -45,9 +49,9 @@ Prelude 的 `lym.collections` 定义 `NatRange(start, end)` 和 `SizeRange(start
 
 ### 有序映射
 
-`lym.collections.map.indexed` 的 `OrderedMap<K, V, order>` 使用持久二叉搜索树。比较记录是映射类型的参数，查询和写入从该记录读取同一比较方法。`KeyOrder` 要求自比较返回相等、比较的相等分支推出键等式、反向比较满足交换规律，以及严格顺序满足传递律。`NatKeyOrder` 为自然数提供完整证书。 比较接口与映射（LymStdlib 的 `lym/collections/map/indexed/Basic.lymx`）
+`lym.collections.map.indexed` 的 [`OrderedMap<K, V, order>`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/collections/map/indexed/Basic.lymx) 使用持久二叉搜索树。`order` 的类型是 `lym.math.order` 的 [`DecidableOrder<K>`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/math/order/Decidable.lymx)，提供线性序及其 `decideLe` 判定。查询与写入用同一顺序的 `compare` 区分小于、等于和大于。[自然数键示例](https://github.com/Ezrnest/LymStdlib/blob/main/examples/math/src/examples/Collections.lymx) 用 `withContext(NatOrder)` 传入自然数的可判定线性序。
 
-从 `orderedEmpty` 建立映射，使用 `orderedInsert` 更新一条路径。源码把树的构造器限制在定义文件内。`orderedLookupInsertTarget` 证明写入后查询目标键得到新值，`orderedLookupInsertOther` 对带键不等证据的查询证明原值仍在。插入前的映射仍可查询。`orderedEntries` 按中序遍历取出键值对。插入保留树形。最坏情况下，访问路径的长度可达到映射中的键数。
+从 `orderedEmpty` 建立映射，使用 `orderedInsert` 更新一条路径。源码把树的构造器限制在定义文件内。`orderedLookupInsertTarget` 证明写入后查询目标键得到新值，`orderedLookupInsertOther` 对带键不等证据的查询证明原值仍在。插入前的映射仍可查询。`orderedEntries` 按中序遍历取出键值对。插入新键时在叶端添加节点，最坏情况下访问路径的长度可达到映射中的键数。
 
 ## 不可变集合
 

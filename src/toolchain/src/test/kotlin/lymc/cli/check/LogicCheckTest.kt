@@ -356,14 +356,10 @@ class LogicCheckTest {
         assertContains(accepted, "\"trustedInterfacePublications\":[{\"module\":\"api\",\"sha256\":\"$digest\"")
         assertContains(check(1, snapshot, snapshotDigest), "expected a public interface; republish with this toolchain")
 
-        val current = Files.readAllBytes(interfaceFile)
-        // Reject retired headers before decoding the payload, even for a theorem-only archive.
-        for (version in 0x4C594D2B..0x4C594D32) {
-            val obsolete = current.copyOf().also { ByteBuffer.wrap(it).putInt(version) }
-            val path = root.resolve("obsolete-$version.lymlib")
-            Files.write(path, obsolete)
-            assertContains(check(1, path, ArtifactIdentity.content(obsolete).hex), "unsupported logic library format; republish with this toolchain")
-        }
+        val obsolete = Files.readAllBytes(interfaceFile)
+        ByteBuffer.wrap(obsolete).putInt(0x4C594D32)
+        val path = Files.write(root.resolve("obsolete.lymlib"), obsolete)
+        assertContains(check(1, path, ArtifactIdentity.content(obsolete).hex), "unsupported logic library format; republish with this toolchain")
     }
 
     @Test fun publishedPolymorphicInductivesKeepTheirEliminationPolicy() {

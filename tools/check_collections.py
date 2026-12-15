@@ -350,7 +350,24 @@ def check_cache(name, compiler, directory, locations, original, identity):
           f"rechecked the compatible publication in {accepted:.2f}s", flush=True)
 
 
-def check_collection(name, compiler, launcher, directory):
+def rejection_cases():
+    reasons = {}
+    for group in json.loads((TESTS / "Rejections.json").read_text(encoding="utf-8")):
+        reason = group["reason"].strip()
+        if not reason or not group["sources"]:
+            raise ValueError(f"empty rejection group: {group}")
+        for path in group["sources"]:
+            if path in reasons:
+                raise ValueError(f"duplicate rejection: {path}")
+            reasons[path] = reason
+    sources = {path.relative_to(TESTS).as_posix() for path in TESTS.glob("*/Rejected*.lym")}
+    if sources != reasons.keys():
+        raise ValueError(f"missing diagnostics: {sorted(sources - reasons.keys())}, "
+                         f"missing sources: {sorted(reasons.keys() - sources)}")
+    return [(TESTS / path, reasons[path]) for path in sorted(sources)]
+
+
+def check_collection(name, compiler, launcher, directory, rejections):
     home = directory / "toolchain"
     env = {**os.environ, "JAVA_OPTS": f'{os.environ.get("JAVA_OPTS", "")} "-Dlymc.home={home}"'}
     version = properties((EXAMPLES / name / EXTENSION_SOURCE_MANIFEST).read_bytes())["version"]
@@ -387,17 +404,14 @@ def check_collection(name, compiler, launcher, directory):
         check_costs(name, release / descriptor["jvm"], compatible, launcher, directory, env)
         check_replacements(name, compiler, launcher, directory, env, release, descriptor, identity,
                            program, expected, replacements)
-        reject_clients(name, compiler, client, consumer)
+        reject_clients(name, compiler, client, consumer, rejections)
         cache.result()
 
 
-def reject_clients(name, compiler, client, consumer):
+def reject_clients(name, compiler, client, consumer, rejections):
     # Reuse the JVM customer's project and cache for visibility and contract violations.
-    invalid = TESTS / name
-    for source in [invalid / "Rejected.lym", *sorted(invalid.glob("Rejected?*.lym"))]:
+    for source, reason in rejections:
         shutil.copyfile(source, client / "src/app/Main.lym")
-        reason_file = source.with_name("Reason" + source.stem.removeprefix("Rejected") + ".txt")
-        reason = reason_file.read_text(encoding="utf-8").strip()
         _, rejected = run(compiler, ["check", "--project", str(client)], client, consumer, rejection=[reason])
         print(f"{name} {source.name} rejected in {rejected:.2f}s ({reason})", flush=True)
 
@@ -409,12 +423,16 @@ def main():
     collections = ("array-list", "tree-map")
     parser.add_argument("names", nargs="*", default=collections)
     args = parser.parse_args()
-    for name in args.names:
+    cases = rejection_cases()
+    for name in dict.fromkeys(args.names):
         if name not in collections:
             parser.error(f"unknown collection {name}")
+        rejections = [(source, reason) for source, reason in cases if source.parent == TESTS / name]
+        if not rejections:
+            parser.error(f"no rejection cases for {name}")
         with tempfile.TemporaryDirectory(prefix=f"lym-{name}-") as work:
             start = time.monotonic()
-            check_collection(name, args.compiler, args.launcher, Path(work))
+            check_collection(name, args.compiler, args.launcher, Path(work), rejections)
             print(f"{name} elapsed {time.monotonic() - start:.2f}s", flush=True)
 
 

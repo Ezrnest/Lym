@@ -10,17 +10,21 @@
 
 空白表来自 Unicode 15.1.0 的 `UnicodeData.txt`，SHA-256 为 `2fc713e6a31a87c4850a37fe2caffa4218180fadb5de86b43a143ddb4581fb86`。采用类别 Zs、Zl、Zp，加上 U+0009 至 U+000D 和 U+001C 至 U+001F，共 28 个 BMP 码元。完整码元表在 LymStdlib 的 `lym.text.whitespace`，判定计算使用同一个源码数据。来源为 [UnicodeData 15.1.0](https://www.unicode.org/Public/15.1.0/ucd/UnicodeData.txt)，分类规则参考 [Kotlin isWhitespace](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.text/is-whitespace.html)。
 
-`charWhitespaceTable` 是这些精确 `Char` 常量构成的固定 List，按四个七项的源码块拼接，避免很深的源码表达式。`charWhitespaceMember` 用等式与析取定义成员关系，独立于布尔相等实现；`charIsWhitespaceIff` 证明布尔判定为真恰好等价于成员关系，`charIsWhitespaceSound` 与 `charIsWhitespaceComplete` 分别提供两个方向。底层 `charTableAnyEqualIff` 对任意字符表成立。回归逐项检查全部 28 个成员及相邻非成员，并替换固定表中的成员，确认原成员证书会被拒绝。
+从 [`lym.text.whitespace`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/text/whitespace/Basic.lymx) 导入 `value.isWhitespace()`。该方法用 `charWhitespaceTable.contains(value, charEqual)` 查询这 28 个字符。`charIsWhitespaceIff` 通过 `listContainsTrueIff` 和 `charEqualIff` 证明 `value.isWhitespace() == true` 与 `listMember(charWhitespaceTable, value)` 等价。
 
-文本运算和证明从 `lym.text` 导入。已登记的长度、拼接、相等、访问和截取可直接归约原生文本。序列归纳使用 `value.units` 提供的码元列表。半开切片可在代理对中间切开并保留所选码元。 [内核转换规则](../kernel-rule-spec.md#3-conversion-and-assignability)
+基础文本运算从 Prelude 的 `lym.text` 导入。已登记的长度、拼接、相等、访问和截取可直接归约原生文本。序列归纳使用 `value.units` 提供的码元列表。半开切片可在代理对中间切开并保留所选码元。 [内核转换规则](../kernel-rule-spec.md#3-conversion-and-assignability)
 
-`CSearch.lymx` 给出按码元精确匹配的前缀、后缀、首个位置与包含查询。`.indexOfOrNone(pattern)` 返回 `Option<Size>`，`textIndexOfOrNoneToNat` 将结果连接到自然数位置规格。前缀判定与“输入可分解成前缀和后缀”的独立规格等价，查找返回的位置满足递归位置匹配关系。空模式从位置零命中。
+## 查找、拆分与裁剪
 
-`DSplit.lym` 使用有首段的 `TextParts` 表示拆分结果。单字符分隔保留首尾和连续分隔产生的空段，对任意文本与分隔码元证明 `textJoin(textSplit(value, separator), charToText(separator)) == value`。回归同时检查连续空段的具体结构，并把丢掉空段的实现改动送回通用证明验证。
+从 LymStdlib 的 `lym.text.operations` 导入查找、拆分、重组和裁剪方法。[文本示例](https://github.com/Ezrnest/LymStdlib/blob/main/examples/math/src/examples/Text.lymx) 展示了这些方法的组合与证明。
 
-LymStdlib 的 `lym.text.laws` 还证明安全字符访问的实际内容，并从 `start <= end <= length` 推导切片长度恰为 `end - start`。`ETrim.lymx` 对任意字符谓词证明裁剪结果首尾干净、重复裁剪结果不变，且原输入可分解为全为空白的前缀、输出内容与全为空白的后缀。默认 `textTrim` 将谓词实例化为固定 Unicode 空白判定。
+[`CSearch.lymx`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/text/operations/CSearch.lymx) 中的 `startsWith`、`endsWith` 和 `contains` 按码元精确匹配。`value.indexOfOrNone(pattern)` 返回 `Option<Size>`，`textIndexOfOrNoneToNat` 将结果连接到自然数位置规格。命中位置不超过文本长度，能把输入分解为前缀、模式和后缀，且此前每个位置均不匹配。空模式从位置零命中。`Option.none` 等价于不存在任何匹配。前缀与后缀判定各自与对应的分解规格等价。
 
-切片内容还满足完整重建规律，原文等于取出的前缀、目标切片和后缀依序拼接。`CSearch.lym` 的独立位置规格要求命中前每个位置均不匹配；它与查询返回该位置等价，并证明返回索引不超过文本长度、对应位置具有精确的前后缀分解，以及返回 none 与不存在任何匹配等价。末尾匹配也与独立的后缀分解规格等价。
+[`DSplit.lymx`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/text/operations/DSplit.lymx) 内部用 `TextParts` 保证至少有一段。`value.split(separator)` 返回 `List<String>`，保留首尾和连续分隔产生的空段。空输入得到一个空字符串组成的列表。`textJoinSplit` 对任意文本与分隔码元证明 `value.split(separator).joinToString(charToText(separator)) == value`。
+
+[`ETrim.lymx`](https://github.com/Ezrnest/LymStdlib/blob/main/stdlib/lym/text/operations/ETrim.lymx) 对任意字符谓词证明 `value.trimWith(predicate)` 的非空结果首尾均不满足该谓词，重复裁剪结果不变。原输入可分解为被裁掉的前缀、输出内容和被裁掉的后缀，去掉的每个码元都满足谓词。`value.trim()` 使用固定的 Unicode 空白判定。
+
+LymStdlib 的 `lym.text.laws` 还证明安全字符访问的实际内容，并从 `start <= end <= length` 推导切片长度恰为 `end - start`。原文等于取出的前缀、目标切片和后缀依序拼接。
 
 ## 分块校验
 

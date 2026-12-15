@@ -12,28 +12,24 @@ import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 import lymc.testing.testResource
 
+private val multisetArchive = FixedArtifact()
+private val finiteArchive = FixedArtifact()
+
 internal class FiniteSetInterfaceTest : ReplayCacheFixture() {
     private val roots get() = listOf(root.resolve("sources"))
     private val fixtures = testResource("fixtures/language/packages/fixture/quotient")
     private val finite = testResource("fixtures/proofs/finite")
     private val multiset = fixtures.resolve("Multiset.lymx").readText()
 
-    private fun publish(module: String, files: List<Path>, libraries: List<LogicLibraryInput> = emptyList()): LogicLibraryInput {
-        val output = root.resolve("$module.lymlib")
-        val publication = CompilationSession(libraries).use { it.publishInterface(files, roots, output, module) }
-        files.forEach(Files::delete)
-        return LogicLibraryInput(output, publication.sha256)
-    }
-
     private fun base(): LogicLibraryInput =
-        publish("fixture.quotient", listOf(source("fixture/quotient/Multiset.lymx", multiset)))
+        multisetArchive.publish(root, "fixture.quotient", listOf(source("fixture/quotient/Multiset.lymx", multiset)))
 
     private fun libraries(): List<LogicLibraryInput> {
         val base = base()
         val files = listOf("Predicates", "Extensionality", "Insert").map { file ->
             source("finite/$file.lymx", finite.resolve("finite/$file.lymx").readText())
         }
-        return listOf(base, publish("finite", files, listOf(base)))
+        return listOf(base, finiteArchive.publish(root, "finite", files, listOf(base)))
     }
 
     @Test fun listPredicatesDescendThroughSwapsButDoNotExposeRepresentatives() {

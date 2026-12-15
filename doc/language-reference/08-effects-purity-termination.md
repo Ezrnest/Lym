@@ -163,7 +163,7 @@ mutual {
 
 普通 `.lym` 的 `#terminating` 函数可以在可证明终止的循环中读写对象。每个有状态被调函数都须提供已检查的终止保证。有限 `for` 可使用 `Traversal`、`TraversalWithLaws` 或 `SpecifiedTraversal`。使用 [`RankedTraversal`](../stdlib/checked-for.md#带度量的下标遍历) 时，检查器对每条回边核验自然数度量严格下降，堆不变式约束本轮实际读写后的状态。例如，取项函数已检查为全函数的迭代器可以用 `take(k)` 构造最多交付 `k` 项的有限遍历。
 
-对 `for (i in xs.indices)` 中依赖堆的更新，一轮从上一轮产生的真实堆开始。空数组只执行循环前的计算。某轮写入再抛出时，外层处理器能看到这次写入。后面的元素不会执行。数组长度可由调用者在运行时给出，正常与异常出口都使用实际索引对应的回调。 [遍历执行测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmEffectValidationTest.kt#L713) · [带位置的有限遍历](../../prelude/lym/program/iteration/TraversalLaws.lymx)
+在 `for (i in xs.indices)` 中，数组的[索引范围](../../prelude/lym/collections/array/Basic.lymx)从零开始，到数组长度为止，右端点不包含在内。长度可以在运行时给出。空数组不执行循环体。每一轮都从上一轮留下的堆开始。若回调先写入再抛出异常，外层处理器能看到这次写入，后面的元素不会执行。 [动态长度与空范围测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/RankedTraversalJvmTest.kt#L17 "theProgressBinderShadowsOuterStateEvenInsideCleanup") · [ArrayList 回调写入后抛错测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/ArrayListCallbackJvmTest.kt#L26 "independentlyPublishedUpdateCommitsOnlyTheSuccessfulPrefix") · [带位置的有限遍历](../../prelude/lym/program/iteration/TraversalLaws.lymx)
 
 ### 循环的运行数据与终止见证
 

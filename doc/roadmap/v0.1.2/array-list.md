@@ -38,7 +38,7 @@ check { sum == 63 }
 
 [定长缓冲区示例](../../../examples/program-contracts/buffer/buffers/Buffer.lym)已用私有数组字段验证了槽位写入、整个数组的更新等式和计数器更新。[独立客户](../../../examples/program-contracts/buffer/bufferclient/Main.lym)能够为任意元素类型和长度证明同下标写后读，回调只能访问公开观察选定的范围。[双数组用例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/IndexedEffectProgramTest.kt)核验同一对象上两个数组字段与计数器交错更新时彼此保持。
 
-1. **定长 Buffer。** 沿用[独立发布的 Buffer 用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L1135-L1152)，验证 `Index<n>`、固定长度替换、别名可见性和浅快照。在此基础上使用 [MutableArray](../../../prelude/lym/collections/array/Mutable.lym) 的单槽读写，验证未修改位置保持。
+1. **定长 Buffer。** 沿用[独立发布的 Buffer 用例](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmLibraryTest.kt#L1178 "aPublishedBufferKeepsItsLengthIndexOnOneSharedEntry")，验证 `Index<n>`、固定长度替换、别名可见性和浅快照。在此基础上使用 [MutableArray](../../../prelude/lym/collections/array/Mutable.lym) 的单槽读写，验证未修改位置保持。
 2. **可扩容 Buffer。** 把容量及相应数组封装进[依赖记录](dependent-state.md)，用 `backing = Storage(newCapacity, newData)` 整体替换。拒绝只改变容量、拼接不匹配的数组或对独立字段联合赋值。从零容量起步，分别走无需扩容、恰好填满和连续扩容路径。每次替换都保留有效前缀和接收者身份。复制中途抛出时，验证已经发生的外部写入仍可见，本次替换未发生，新存储未泄漏。
 3. **ArrayList。** 将逻辑长度与物理容量分开。通过[逻辑属性](dependent-state.md#按需定义逻辑观察与范围)公开 `contents` 和存储范围，隐藏扩容策略、槽位编码和辅助证明。客户可以观察公开的 `size` 与 `capacity`，不得依赖未承诺的具体增长倍数。
 

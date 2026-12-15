@@ -9,16 +9,13 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
-import lymc.backend.jvm.application.defaultJvmTarget
 import lymc.backend.jvm.ir.JvmEffectBlock
 import lymc.backend.jvm.ir.JvmEffectInstruction
 import lymc.backend.jvm.ir.JvmFunction
-import lymc.backend.jvm.ir.JvmStaticMethod
 import lymc.backend.jvm.ir.JvmValue
-import lymc.backend.jvm.lowering.lowerJvmEffect
 import lymc.backend.jvm.validation.CheckedJvmEffect
+import lymc.backend.jvm.validation.applicationSignature
 import lymc.erasure.lowerEffectToMir
-import lymc.launcher.JVM_ENTRY_CLASS
 import lymc.mir.MirEffectBlock
 import lymc.mir.MirEffectInstruction
 import lymc.mir.MirProgram
@@ -67,8 +64,9 @@ class JvmExceptionMessageTest {
             CheckedEffectMir.verifyErasure(entry, MirProgram(listOf(wrong) + mir.functions.drop(1), mir.layouts))
         }
         assertContains(rejected.message.orEmpty(), "changed stable field read or receiver")
-        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
-        val target = lowerJvmEffect(checked, config)
+        val generated = generateJvmFixture(checked)
+        val target = generated.checked.target
+        val config = generated.checked.applicationSignature().config
         val issue = target.layouts.indexOfFirst { it.owner == "details.Issue" }
         val original = target.entry
         val changed = original.blocks.map { block ->
@@ -87,7 +85,7 @@ class JvmExceptionMessageTest {
         }.message.orEmpty(), "changes the projected stable field")
 
         val jar = root.resolve("message.jar")
-        generateJvmFixture(checked).compile().writeJar(jar)
+        generated.compile().writeJar(jar)
         withJvmFixture(jar) { executable ->
             assertEquals("(\"dynamic\", (\"tag\", \"dynamic\"))", executable.display("dynamic"))
             assertEquals("(\"\", (\"tag\", \"\"))", executable.display(""))

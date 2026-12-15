@@ -16,18 +16,13 @@ import lymc.testing.testResource
 
 internal val heuristicFixtures: Path = testResource("fixtures/proofs/heuristic")
 
+private val heuristicProviders = FixedProviders()
+
 internal abstract class RuleQueryFixture : ReplayCacheFixture() {
     protected val roots get() = listOf(root.resolve("sources"))
     protected fun copy(path: String) = source(path, heuristicFixtures.resolve(path).readText())
 
-    protected fun publish(path: String): LogicLibraryInput {
-        val file = copy(path)
-        val module = path.substringBefore('/')
-        val output = root.resolve("$module.lymlib")
-        val publication = CompilationSession().use { it.publishInterface(listOf(file), roots, output, module) }
-        Files.delete(file)
-        return LogicLibraryInput(output, publication.sha256)
-    }
+    protected fun publish(path: String) = heuristicProviders.publish(root, path, copy(path))
 }
 
 internal class RuleQueryTest : RuleQueryFixture() {

@@ -3,7 +3,15 @@ fixtures/proofs/**/*.lymx
 fixtures/language/checked-well-founded-recursion.lym
 fixtures/language/packages/fixture/quotient/**/*.lymx
 fixtures/language/packages/fixture/vector/**/*.lymx
-fixtures/program-contracts/surface/*.lym
+fixtures/program-contracts/surface/EffectBounds.lym
+fixtures/program-contracts/surface/EntryFragments.lym
+fixtures/program-contracts/surface/GhostLoopHeap.lym
+fixtures/program-contracts/surface/MeasuredHeapPeers.lym
+fixtures/program-contracts/surface/MeasuredPeerReturns.lym
+fixtures/program-contracts/surface/OpenCallbackCheck.lym
+fixtures/program-contracts/surface/SlotReadBack.lym
+fixtures/program-contracts/surface/SumMapped.lym
+fixtures/program-contracts/surface/SumMappedLaws.lym
 fixtures/program-contracts/factories/**/*.lym
 examples/program-contracts/user-proofs/**/*.lym
 examples/program-contracts/user-proofs/**/*.lymx

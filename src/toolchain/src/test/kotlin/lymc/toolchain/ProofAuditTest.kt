@@ -37,6 +37,9 @@ import lymc.sir.SirEffectFunction
 import lymc.testing.testResource
 import org.junit.jupiter.api.io.TempDir
 
+private val multisetPublication = FixedArtifact()
+private val cardOfListProof = FixedArtifact()
+
 class ProofAuditTest {
     @TempDir lateinit var root: Path
 
@@ -1405,22 +1408,34 @@ class ProofAuditTest {
         checkDependency(proof, provider)
     }
 
-    @Test fun multisetComputationNeedsTheStabilityProofAndOnlyExchangeUsesQuotSound() {
+    private inner class MultisetIssuer {
         val fixtures = testResource("fixtures/language/packages/fixture/quotient")
-        val multiset = source("provider/fixture/quotient/Multiset.lymx", fixtures.resolve("Multiset.lymx"))
-        val sources = listOf(multiset)
         val module = "fixture.quotient"
+        val provider = source("provider/fixture/quotient/Multiset.lymx", fixtures.resolve("Multiset.lymx"))
         val library = root.resolve("multiset.lymlib")
-        val publication = publish(module, sources, library)
-        val inputs = providerInputs(module, sources) + listOf("--publication", publication)
-        val card = export("$module.cardOfList", inputs)
-        val swap = export("$module.swapAdjacent", inputs)
-        Files.delete(multiset)
+        val publication = multisetPublication.write(library) { publish(module, listOf(provider), library) }
+        val inputs = providerInputs(module, listOf(provider))
+        val pin = inputs + listOf("--publication", publication)
+        val card: Proof
 
-        val client = source("client/fixture/quotient/client/Swap.lymx", fixtures.resolve("client/Swap.lymx"))
-        val use = export("$module.client.useSwap", clientInputs(client, library, publication))
+        init {
+            val target = "$module.cardOfList"
+            val file = root.resolve("$target.lymproof")
+            card = Proof(target, file, cardOfListProof.write(file) { export(target, pin).digest })
+        }
+    }
+
+    @Test fun multisetComputationNeedsTheStabilityProofAndOnlyExchangeUsesQuotSound() {
+        val issuer = MultisetIssuer()
+        val publication = issuer.publication
+        val card = issuer.card
+        val swap = export("${issuer.module}.swapAdjacent", issuer.pin)
+        Files.delete(issuer.provider)
+
+        val client = source("client/fixture/quotient/client/Swap.lymx", issuer.fixtures.resolve("client/Swap.lymx"))
+        val use = export("${issuer.module}.client.useSwap", clientInputs(client, issuer.library, publication))
         Files.delete(client)
-        Files.delete(library)
+        Files.delete(issuer.library)
 
         val axiom = "lym.quotient.quotSound"
         val computation = verify(card, complete = true).lines()
@@ -1460,24 +1475,20 @@ class ProofAuditTest {
     }
 
     @Test fun transparentFunctionsCanRequestTheirPublishedSupportWithoutExportingThePrivateNames() {
-        val fixtures = testResource("fixtures/language/packages/fixture/quotient")
-        val module = "fixture.quotient"
-        val provider = source("provider/fixture/quotient/Multiset.lymx", fixtures.resolve("Multiset.lymx"))
-        val sources = listOf(provider)
-        val library = root.resolve("multiset.lymlib")
-        val publication = publish(module, sources, library)
-        val inputs = providerInputs(module, sources)
-        val pin = inputs + listOf("--publication", publication)
-        val client = source("client/fixture/quotient/client/Card.lymx", fixtures.resolve("client/Card.lymx"))
+        val issuer = MultisetIssuer()
+        val module = issuer.module
+        val publication = issuer.publication
+        val pin = issuer.pin
+        val client = source("client/fixture/quotient/client/Card.lymx", issuer.fixtures.resolve("client/Card.lymx"))
         Files.writeString(client, Files.readString(client) + "\n" + """
             public theorem usesCard<A: Type u>(xs: List<A>): card(ofList(xs)) == length(xs) by proof {
                 @exact(cardOfList(xs))
             }
         """.trimIndent())
-        val customer = clientInputs(client, library, publication)
+        val customer = clientInputs(client, issuer.library, publication)
         val total = export("$module.client.cardAdd", customer)
         val usesCard = export("$module.client.usesCard", customer)
-        val card = export("$module.cardOfList", pin)
+        val card = issuer.card
         Files.delete(client)
         val pending = verify(total).lineSequence().filter { it.startsWith("opaque ") }.map {
             assertContains(it, " publication=$publication")
@@ -1494,10 +1505,10 @@ class ProofAuditTest {
             assertFalse(Files.exists(output))
         }
         denied(sizeName, pin, "unknown exported declaration")
-        denied(sizeName, inputs + "--support", "--support requires --publication")
+        denied(sizeName, issuer.inputs + "--support", "--support requires --publication")
         denied("sizeStable", pin + "--support", "exact")
         denied("$module.lengthAppend", pin + "--support", "non-exported")
-        denied(sizeName, inputs + listOf("--support", "--publication", "0".repeat(64)), "publication mismatch")
+        denied(sizeName, issuer.inputs + listOf("--support", "--publication", "0".repeat(64)), "publication mismatch")
         val length = export("$module.lengthAppend", pin)
         val (left, right, size) = listOf("leftCompatible", "appendRightStable", "sizeStable").map {
             export(hidden.getValue(it), pin + "--support", it)
@@ -1506,8 +1517,8 @@ class ProofAuditTest {
             it.name.value.endsWith(".appendLeftStable")
         }
         denied(auxiliary.name.value, pin + "--support", "no published theorem signature")
-        Files.delete(provider)
-        Files.delete(library)
+        Files.delete(issuer.provider)
+        Files.delete(issuer.library)
         // A public proof can supply the exact same hidden obligation transitively.
         assertContains(verify(usesCard), "opaque=[$sizeName, ${card.target}]")
         assertReport(verify(usesCard, card, complete = true), "", usesCard.target, card.target)

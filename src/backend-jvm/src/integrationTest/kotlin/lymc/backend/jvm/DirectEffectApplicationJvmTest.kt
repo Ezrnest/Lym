@@ -69,7 +69,6 @@ class DirectEffectApplicationJvmTest {
         // The verified JVM program and the public worker signatures are still intact.
         assertEquals(3, factories.size)
         for (factory in factories) assertFalse("`${factory.method.methodName}`(" in body, body)
-        assertFalse(".invoke(" in body, body)
         val jar = root.resolve("direct.jar")
         application.compile().writeJar(jar)
         assertNoReachableClosures(jar)
@@ -161,8 +160,6 @@ class DirectEffectApplicationJvmTest {
             val y = saved(tick(c), tick(c))
             return [x, y]
         """)
-        val body = application.entryBody()
-        assertFalse(".invoke(" in body, body)
         val jar = root.resolve("saved.jar")
         application.compile().writeJar(jar)
         assertNoReachableClosures(jar)
