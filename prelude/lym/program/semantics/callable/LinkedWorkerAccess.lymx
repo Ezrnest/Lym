@@ -433,11 +433,32 @@ public theorem linkedWorkerInvokeAccess<S: Type,E: Type,table: List<PublishedCod
     })
 }
 
+public type LinkedRankedWorkerAccessBelow(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
+    callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,R: Type r,order: (R, R) -> Prop,measure: A -> R,
+    reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,bound: R) =
+    (y: A, order(measure(y),bound)) ->
+        LinkedWorkerDataAccessFrom<S,E,B(y),table,base,reads(y),writes(y),Computation.invoke<S,E,A,B>(callee,y),pre(y)>
+
 public type LinkedPriorWorkerAccess(S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h,
     callee: Fn<S,A,B>,base: LinkedRegistry<S,E,table>,R: Type r,order: (R, R) -> Prop,measure: A -> R,
     reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,parent: A) =
-    (y: A, order(measure(y),measure(parent))) ->
-        LinkedWorkerDataAccessFrom<S,E,B(y),table,base,reads(y),writes(y),Computation.invoke<S,E,A,B>(callee,y),pre(y)>
+    LinkedRankedWorkerAccessBelow(S,E,table,A,B,callee,base,R,order,measure,reads,writes,pre,measure(parent))
+
+// Each member consumes the shared claim at its own argument and establishes
+// the invocation's footprint for every smaller argument of its own type.
+public theorem linkedRankedWorkerAccessStep<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h>(
+    callee: Fn<S,A,B>,worker: (x: A) -> Computation<S,E,B(x)>,base: LinkedRegistry<S,E,table>,
+    R: Type r,order: (R, R) -> Prop,measure: A -> R,
+    reads: A -> PlaceAddress<S> -> Prop,writes: A -> PlaceAddress<S> -> Prop,pre: A -> Heap.{h}<S> -> Prop,
+    selected: SelectedWorkerFrom<S,E,table,A,B,callee,worker,base>,claim: R -> Prop,
+    each: (x: A, claim(measure(x))) ->
+        LinkedWorkerDataAccessFrom<S,E,B(x),table,base,reads(x),writes(x),worker(x),pre(x)>,
+    bound: R,previous: (n: R, order(n,bound)) -> claim(n)):
+    LinkedRankedWorkerAccessBelow(S,E,table,A,B,callee,base,R,order,measure,reads,writes,pre,bound) by proof {
+    @intro(y) @intro(less)
+    @exact(linkedWorkerInvokeAccess<S,E,table,base,A,B,callee,worker,y,reads(y),writes(y),pre(y)>(
+        selected,each(y,previous(measure(y),less))))
+}
 
 // Every smaller worker preserves its own footprint on all finite prefixes from an admitted entry.
 public theorem linkedWellFoundedWorkerAccess<S: Type,E: Type,table: List<PublishedCode.{h}<S,E>>,A: Type h,B: A -> Type h>(
@@ -450,15 +471,12 @@ public theorem linkedWellFoundedWorkerAccess<S: Type,E: Type,table: List<Publish
     accessible: AccessibilityTree<R,order,measure(initial)>):
     LinkedWorkerDataAccessFrom<S,E,B(initial),table,base,reads(initial),writes(initial),worker(initial),pre(initial)> by proof {
     @exact({
-        val claim = { n: R -> (x: A) -> measure(x) == n ->
-            LinkedWorkerDataAccessFrom<S,E,B(x),table,base,reads(x),writes(x),worker(x),pre(x)> }
-        wellFoundedRec<R,order,claim>(measure(initial),accessible,{ n,previous -> { x,size ->
-            each(x,{ y,less -> {
-                val smaller = transport({ bound: R -> order(measure(y),bound) },measure(x),n,size,less)
-                val law = previous(measure(y),smaller)(y,eqRefl(measure(y)))
-                linkedWorkerInvokeAccess<S,E,table,base,A,B,callee,worker,y,reads(y),writes(y),pre(y)>(selected,law)
-            } })
-        } })(initial,eqRefl(measure(initial)))
+        val claim = { n: R -> LinkedRankedWorkerAccessBelow(S,E,table,A,B,callee,base,R,order,measure,reads,writes,pre,n) }
+        val smaller = wellFoundedRec<R,order,claim>(measure(initial),accessible,{ n,previous ->
+            linkedRankedWorkerAccessStep<S,E,table,A,B>(callee,worker,base,R,order,measure,reads,writes,pre,
+                selected,claim,each,n,previous)
+        })
+        each(initial,smaller)
     })
 }
 
