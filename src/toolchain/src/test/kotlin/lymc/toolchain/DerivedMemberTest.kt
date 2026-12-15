@@ -5,6 +5,8 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import lymc.artifact.ArtifactIdentity
 import lymc.core.LName
 import lymc.elab.LogicDiagnostic
 
@@ -63,7 +65,55 @@ internal class DerivedMemberTest : ReplayCacheFixture() {
             val text = Files.readString(client)
             client.writeText(text.replace("item = true", "item = true, doubled = false"))
             assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), roots) }
+            client.writeText(text)
         }
+
+        val contents = PublishedLogicLibrary.read(library).contents
+        val published = contents.modules.getValue("derived")
+        val pkg = published.packages.getValue("derived")
+        val file = pkg.files.single()
+        val forged = file.declarations.map { group -> group.map { symbol ->
+            if (symbol.name != LName("derived.Source.twice")) symbol
+            else symbol.copy(member = checkNotNull(symbol.member).copy(arity = 0))
+        } }
+        val changed = published.copy(packages = mapOf("derived" to pkg.copy(files = listOf(file.copy(declarations = forged)))))
+        val modified = root.resolve("modified.lymlib")
+        Files.write(modified, LogicLibraryCodec.encode(contents.copy(modules = mapOf("derived" to changed))))
+        val rejected = assertFailsWith<LogicInputError> {
+            clientSession(listOf(LogicLibraryInput(modified, ArtifactIdentity.file(modified).hex))).use {
+                it.check(listOf(client), roots)
+            }
+        }
+        assertContains(rejected.message.orEmpty(), "invalid derived member")
+    }
+
+    @Test fun rolesSelectOwnersBeforeFormingBoundMethods() {
+        val text = declarations + "\n" + """
+            public interface Both: Source<Nat> as first, Child<Nat> as second {}
+            public fun bound(b: Both): (x: Nat) -> Nat = b.second.twice
+            public fun choose(b: Both): Nat = b.first.doubled
+            public theorem law(b: Both): b.second.doubled == b.second.item by proof { @exact(b.second.again) }
+        """.trimIndent()
+        val file = source("derived/Roles.lymx", text)
+        compileClient(file).selectExport("derived.law").owner.replay(LName("derived.law"))
+        file.writeText(text.replace("b.first.doubled", "b.doubled"))
+        assertContains(assertFailsWith<LogicDiagnostic> { compileClient(file) }.message.orEmpty(), "ambiguous")
+    }
+
+    @Test fun derivedCallsKeepExplicitTypeArgumentsAndOrderedInputs() {
+        val file = source("ordered/Use.lym", """
+            package ordered
+            public interface Box<A: Type> {
+                val value: A
+                fun choose<B: Type>(a: A, b: B): B = b
+            }
+            public interface Child: Box<Nat> {}
+            private fun obtain(x: Nat): Nat #nothrow { return x }
+            public fun run(c: Child, n: Nat): Nat #nothrow {
+                return c.choose<Nat>(obtain(n), obtain(c.value))
+            }
+        """)
+        assertNotNull(compileClient(file).effectExecutionEntry("ordered.run"))
     }
 
     @Test fun anInstanceMethodConstructsOnlyTheSelectedReceiverAndDoesNotNeedAField() {

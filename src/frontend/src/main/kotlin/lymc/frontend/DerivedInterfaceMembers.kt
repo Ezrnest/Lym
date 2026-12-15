@@ -23,6 +23,7 @@ internal fun FormalInterfaceDecl.withDerivedMembers(diagnostics: DiagnosticBag):
     val record = copy(members = fields)
     val reserved = record.recordMembers().mapNotNullTo(mutableSetOf("mk", "rec", "super")) { it.declaredName() }
     val parameters = typeParams.map { it.copy(isOutput = false) }
+    val parameterNames = parameters.mapTo(mutableSetOf("this")) { it.name }
     val owner = TypeAst.Name(listOf(name), span)
     val arguments = parameters.map { TypeAst.Name(listOf(it.name), it.span) }
     val type = if (arguments.isEmpty()) owner else TypeAst.App(owner, arguments, span)
@@ -33,7 +34,7 @@ internal fun FormalInterfaceDecl.withDerivedMembers(diagnostics: DiagnosticBag):
         val qualified = "$name.$field"
         fun checkMember(access: Visibility, params: List<Param>, generics: List<TypeParam>) {
             if (access != Visibility.PUBLIC) diagnostics.error("derived members must be public", member.span)
-            if (params.any { it.name == "this" } || generics.any { it.name == "this" || it.name in parameters.map { p -> p.name } })
+            if (params.any { it.name == "this" } || generics.any { it.name in parameterNames })
                 diagnostics.error("derived member cannot redeclare its receiver or interface parameters", member.span)
         }
         when (member) {
@@ -51,7 +52,10 @@ internal fun FormalInterfaceDecl.withDerivedMembers(diagnostics: DiagnosticBag):
             is FormalFunMember -> {
                 val method = member.declaration
                 checkMember(method.visibility, method.params, method.typeParams)
-                if (method.operatorSpec != null || method.extensionMemberName != null || method.isGhost ||
+                if (FunModifier.OPERATOR in method.modifiers) {
+                    diagnostics.error("interface operators require a signature without a default body", method.span)
+                }
+                if (method.extensionMemberName != null || method.isGhost ||
                     method.parameterGroupSizes.isNotEmpty() || method.throwsTypes != null) {
                     diagnostics.error("derived method requires an ordinary total definition", member.span)
                 }
