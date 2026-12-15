@@ -113,25 +113,15 @@ internal theorem withinNext(i: Size,count: Size,valid: natLe(i.toNat,count.toNat
     @exact(valid)
 }
 
-internal theorem stepLimit(i: Nat,count: Nat,k: Nat,valid: natLe(i,k)):
-    natLe(i,count) -> natLe(i,k) by proof {
-    @intro(entry)
-    @exact(valid)
-}
-
-internal theorem rebuilt(i: Size): Size(i.toNat) == i by proof {
-    when (i) { case Size(p) => @exact(refl) }
-}
-
 internal theorem stopRight<A: Type,n: Size>(xs: Array<Option<A>,n>,ys: Array<Option<A>,n>,i: Size,
-    k: Nat,end: Nat,inside: Lt<k,n.toNat>,moved: gap(xs,ys,k,end),
-    started: natLe(i.toNat,end) -> natLe(i.toNat,k),stop: natLe(k,i.toNat)):
-    natLe(i.toNat,end) -> And<Index<n>(Size(k),inside).value == i,gap(xs,ys,k,end)> by proof {
+    k: Size,end: Nat,moved: gap(xs,ys,k.toNat,end),
+    started: natLe(i.toNat,end) -> natLe(i.toNat,k.toNat),stop: natLe(k.toNat,i.toNat)):
+    natLe(i.toNat,end) -> And<k == i,gap(xs,ys,k.toNat,end)> by proof {
     @intro(entry)
-    @have(at, k == i.toNat) { @exact(meet(k,i.toNat,stop,started(entry))) }
-    @have(same, Size(k) == i) {
-        @rewrite(at)
-        @exact(rebuilt(i))
+    @have(same, k == i) {
+        @rewriteBack(sizeFromNatProjection(k))
+        @rewrite(meet(k.toNat,i.toNat,stop,started(entry)))
+        @exact(sizeFromNatProjection(i))
     }
     @exact(And(same,moved))
 }

@@ -128,7 +128,7 @@ internal theorem copyLength<A: Type,n: Size,m: Size,xs: Array<A,n>,ys: Array<A,m
     }
 }
 
-internal theorem moveStep(k: Nat,end: Nat,done: Nat,recorded: plus(Nat.Succ(k),done) == end):
+private theorem moveStep(k: Nat,end: Nat,done: Nat,recorded: plus(Nat.Succ(k),done) == end):
     minus(end,k) == Nat.Succ(done) by proof {
     @have(got,plus(k,Nat.Succ(done)) == end) {
         @rewrite(plusSuccRight(k,done)) @exact(recorded)
@@ -136,4 +136,28 @@ internal theorem moveStep(k: Nat,end: Nat,done: Nat,recorded: plus(Nat.Succ(k),d
     @exact(eqTrans(minus(end,k),minus(plus(k,Nat.Succ(done)),k),Nat.Succ(done),
         congrArg({ n: Nat -> minus(n,k) },end,plus(k,Nat.Succ(done)),eqSym(plus(k,Nat.Succ(done)),end,got)),
         natAddMinusPrefix(k,Nat.Succ(done))))
+}
+
+// The reverse loop records the part already copied and the exact number of writes.
+internal ghost fun copiedSuffix<A: Type,n: Size,m: Size>(src: Array<A,n>,initial: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>):
+    Prop #transparent = Copied<A,n,m,src,initial,first,end,out,minus(end,first)>
+
+internal theorem prependCopy<A: Type,n: Size,m: Size,src: Array<A,n>,initial: Array<A,m>,prior: Nat,end: Nat,out: Array<A,m>>(
+    copied: copiedSuffix(src,initial,prior,end,out),k: Nat,step: prior == Nat.Succ(k),
+    inside: Lt<k,n.toNat>,outside: Lt<k,m.toNat>,x: A,saw: x == src.getIndexed(Index<n>(Size(k),inside))):
+    copiedSuffix(src,initial,k,end,out.updatedIndexed(Index<m>(Size(k),outside),x)) by proof {
+    @have(seen, Copied<A,n,m,src,initial,Nat.Succ(k),end,out,minus(end,prior)>) {
+        @rewriteBack(step) @exact(copied)
+    }
+    @have(grew, Copied<A,n,m,src,initial,k,end,out.updatedIndexed(Index<m>(Size(k),outside),x),minus(end,k)>) {
+        @rewrite(moveStep(k,end,minus(end,prior),copyLength(seen)))
+        @exact(Copied.prepend<A,n,m,src,initial,k,end,out,minus(end,prior)>(inside,outside,x,saw,seen))
+    }
+    @exact(grew)
+}
+
+internal theorem finishCopy<A: Type,n: Size,m: Size,src: Array<A,n>,initial: Array<A,m>,first: Nat,end: Nat,out: Array<A,m>>(
+    copied: copiedSuffix(src,initial,first,end,out)): first == Nat.Zero -> copiedSuffix(src,initial,Nat.Zero,end,out) by proof {
+    @intro(done)
+    @exact(subst({ k: Nat -> copiedSuffix(src,initial,k,end,out) },first,Nat.Zero,done,copied))
 }
