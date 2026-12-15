@@ -135,6 +135,31 @@ class CoreTelescopeSubstitutionTest {
     }
 
     @Test
+    fun smallSubstitutionsPreserveRepeatedApplicationsOnlyAtTheSameDepth() {
+        val shared = bound(0).app(bound(1))
+        val pair = shared.app(shared)
+        val argument = bound(2).app(prop())
+        val result = instantiate(LymTerm.Pi(pair, pair), argument) as LymTerm.Pi
+        val outside = result.domain as LymTerm.App
+        val inside = result.codomain as LymTerm.App
+        assertSame(outside.function, outside.argument)
+        assertSame(inside.function, inside.argument)
+        assertEquals(argument.app(bound(0)), outside.function)
+        assertEquals(bound(0).app(argument.weaken(1)), inside.function)
+    }
+
+    @Test
+    fun levelInstantiationAndBetaPreserveTheSameSharedCall() {
+        val name = LName("polymorphic")
+        val call = LymTerm.Const(name, listOf(universeParam(7))).app(bound(0))
+        val specialized = call.app(call).instantiateLevels(mapOf(7 to level(1))) as LymTerm.App
+        assertSame(specialized.function, specialized.argument)
+        val applied = instantiate(specialized, prop()) as LymTerm.App
+        assertSame(applied.function, applied.argument)
+        assertEquals(LymTerm.Const(name, listOf(level(1))).app(prop()), applied.function)
+    }
+
+    @Test
     fun aSharedTermAtManyBinderDepthsKeepsItsOwnSubstitution() {
         val height = 180
         val shared = LymTerm.App(bound(height), bound(height + 1))
