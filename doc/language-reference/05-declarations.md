@@ -149,16 +149,17 @@ fun choose(this: Bool, yes: Nat, no: Nat): Nat = if (this) yes else no
 
 ### 运算符声明
 
-`operator` 可以标在顶层函数或[普通接口的方法签名或派生方法](13-formal-declarations.md#运算符的上下文参数)上。声明后仍可按函数名或成员名调用。前缀运算符 `prefix` 取一个操作数，中缀运算符 `infix`、`infixl`、`infixr` 取两个。
+`operator` 可以标在顶层函数或[普通接口的方法签名或派生方法](13-formal-declarations.md#运算符的上下文参数)上。声明后仍可按函数名或成员名调用。前缀取右边的一个操作数，后缀取左边的一个操作数，中缀取左右各一个操作数。
 
-| 符号 | 声明要求 | 示例前缀 |
+| 位置 | 声明示例 | 写法 |
 | --- | --- | --- |
-| 内置符号 | 可省略结合方式。显式写出时须与内置定义匹配，不能指定优先级 | `operator("^")`、`operator("+", infixl)` |
-| 自定义符号 | 显式指定结合方式和优先级 | `operator("⋆", infixl, 70)`、`operator("**", infixr, 85)` |
+| 前缀 `prefix` | `operator("advance", prefix, 80)` | `advance n` |
+| 后缀 `postfix` | `operator("!", postfix, 90)` | `n!` |
+| 中缀 `infix`、`infixl`、`infixr` | `operator("gcd", infixl, 60)`、`operator("**", infixr, 85)` | `a gcd b`、`a ** b` |
 
-自定义符号须满足[复合符号规则](03-lexical-conventions.md#复合符号)。优先级为 0 至 2147483646 的整数。同一文件中的声明不受书写先后限制。对同一拼写、同一操作数数量，所有可见声明必须给出相同的结合方式和优先级。若两个导入给 `⋆` 指定了不同的优先级，即使参数类型不同，解析时也会报告冲突。前缀和中缀可以使用不同的优先级。[声明和冲突测试](../../src/frontend/src/test/kotlin/lymc/frontend/OperatorMetadataTest.kt)
+自定义[符号](03-lexical-conventions.md#复合符号)或[单词](03-lexical-conventions.md#单词运算符)须显式指定位置、结合方式和优先级。优先级为 0 至 2147483646 的整数。声明在同一文件中可写在使用处之后。前缀和后缀可分别指定优先级，例如内置前缀 `!` 的优先级是 40，表中的自定义后缀 `!` 是 90。中缀和后缀不能同名。跨文件时也须满足[导入的语法一致性](04-source-files-packages.md#导入自定义运算符)。[声明和冲突测试](../../src/frontend/src/test/kotlin/lymc/frontend/OperatorMetadataTest.kt)
 
-省略结合方式时，按除 `context` 之外的值形参数量选择内置语法。例如 `operator("-") fun neg(x: A): A` 表示前缀取负，`operator("-") fun sub(x: A, y: A): A` 表示中缀减法。
+内置运算符不允许重新指定优先级。显式写出的结合方式须与内置定义匹配，如 `operator("+", infixl)`。省略时，按除 `context` 之外的值形参数量选择内置语法。例如 `operator("-") fun neg(x: A): A` 表示前缀取负，`operator("-") fun sub(x: A, y: A): A` 表示中缀减法。
 
 顺序比较可直接声明为[返回 `Prop` 的关系](13-formal-declarations.md#关系运算符与判定)。声明 `==` 或返回 `Bool` 的顺序比较时，须用顶层函数[证明布尔结果与命题的等价关系](13-formal-declarations.md#比较运算符的反射证明)。`!=` 由 `==` 取否定得到，不能单独声明。
 

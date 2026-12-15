@@ -383,11 +383,11 @@ public fun groupAddition<A: Type u>(context g: AddGroup<A>): Monoid<A> #transpar
 
 ## 13.9 Operator
 
-[`operator` 声明](05-declarations.md#运算符声明)将符号关联到可调用的定义。解析时先依照[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)确定操作数的分组。定型时再根据参数类型、词法上下文和可见性选择定义。仅靠返回类型不能区分重载。没有适用候选或存在歧义时，调用被拒绝。
+[`operator` 声明](05-declarations.md#运算符声明)将符号或单词关联到可调用的定义。解析时先依照[优先级与结合性](07-expressions-statements.md#运算符优先级与结合性)确定操作数的分组。定型时再根据参数类型、词法上下文和可见性选择定义。仅靠返回类型不能区分重载。没有适用候选或存在歧义时，调用被拒绝。
 
 ### 运算符的上下文参数
 
-普通接口可直接把符号标在方法签名上。下面的 `x + y` 按两边的类型查找 `Add<A, B, R>`，由选中的字典确定结果类型和层级。调用等价于 `op.plus(x, y)`，其中 `op` 是找到的字典。
+普通接口可直接把运算符标在方法签名上。下面的 `x + y` 按两边的类型查找 `Add<A, B, R>`，由选中的字典确定结果类型和层级。调用等价于 `op.plus(x, y)`，其中 `op` 是找到的字典。
 
 ```lym
 universe u, v, w
@@ -401,7 +401,9 @@ public interface Sum<A: Type u>: Add<A, A, A> {
 
 接口可以给运算符方法写签名，也可以给出固定的派生实现。两者都使用接口自身的类型参数和普通操作数。只写签名的方法不能带契约，后续定律可以直接使用这些已声明的方法或可见的父角色。派生实现可以引用 `this`，构造时无需提供它，也不能替换它。跨包使用时须让声明运算符的成员可见，例如 `import operations.Add` 或 `import operations.Add.plus`。仅导入 `operations.Sum` 不引入 `operations.Add` 的符号。若同层两个字典的输入相同，即使结果类型不同也有歧义。可用 `withContext(op) { x + y }` 缩小范围，或直接写 `op.plus(x, y)`。[接口运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceOperatorTest.kt)
 
-顶层运算符函数遵循[位置调用](#1381-context-参数)的规则。若值形参数量恰好等于操作数数量，每个操作数都显式传入。否则，省略所有 `context` 形参后必须恰好剩下前缀的一个或中缀的两个操作数。比较运算的后件按显式操作数的位置检查，不能用省略的上下文值代替左边或右边。[顶层运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextOperatorTest.kt)
+前缀、后缀和单词中缀也按同一规则查找字典。若接口声明了 `operator("!", postfix, 90) fun bang(x: A): A`，给定该接口的上下文值 `op`，`x!` 表示 `op.bang(x)`。前缀否定 `!p` 仍按布尔值或命题检查。[跨库重导出示例](../../src/toolchain/src/test/kotlin/lymc/toolchain/ImportedOperatorTest.kt)
+
+顶层运算符函数遵循[位置调用](#1381-context-参数)的规则。若值形参数量恰好等于操作数数量，每个操作数都显式传入。否则，省略所有 `context` 形参后必须恰好剩下前缀或后缀的一个操作数，或者中缀的两个操作数。比较运算的后件按显式操作数的位置检查，不能用省略的上下文值代替左边或右边。[顶层运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextOperatorTest.kt)
 
 ### 关系运算符与判定
 
