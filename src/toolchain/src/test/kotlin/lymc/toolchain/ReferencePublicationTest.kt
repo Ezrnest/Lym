@@ -74,6 +74,47 @@ class ReferencePublicationTest {
         }
     }
 
+    @Test fun onlyAnUnpublishedAllocationCanTemporarilyHoldTheProtectedObject() {
+        val file = root.resolve("cells").createDirectories().resolve("Cell.lym")
+        val definitions = source + "\n" + """
+            public class Output(var slot: Sink)
+            public fun observe(h: Sink): Nat #nothrow = h.ref.n
+            public fun protectedCall(c: Cell,h: Sink): Nat #nothrow #noescape(c) = h.ref.n
+            public fun fill(c: Cell,d: Cell,out: Output): Nat #nothrow #noescape(c) {
+                val h = Sink(d)
+                val alias = h
+                alias.ref = c
+                val result = h.ref.n
+                h.ref = d
+                return result
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("local.snapshot")
+        val digest = CompilationSession().use { compiler ->
+            file.writeText(definitions)
+            val receipt = compiler.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for ((variant, channel) in listOf(
+                definitions.replace("val h = Sink(d)", "val h = out.slot") to "field write",
+                definitions.replace("alias.ref = c", "out.slot = h; alias.ref = c") to "field write",
+                definitions.replace("h.ref = d", "out.slot = alias; h.ref = d") to "field write",
+                definitions.replace("val result = h.ref.n", "val result = observe(alias)") to "call to 'observe'",
+                definitions.replace("alias.ref = c", "val old = out.slot; old.ref = c") to "field write",
+                definitions.replace("alias.ref = c", "protectedCall(c,h); alias.ref = c") to "field write",
+            )) {
+                file.writeText(variant)
+                val error = assertFailsWith<LogicDiagnostic>(variant) { compiler.check(listOf(file), listOf(root)) }
+                assertContains(error.message.orEmpty(), "#noescape")
+                assertContains(error.message.orEmpty(), channel)
+            }
+            receipt
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            val entry = compiler.checkLibraryFor("cells.fill").selectExport("cells.fill")
+            assertEquals(emptySet(), entry.owner.replayDependencies(entry.name).axioms)
+        }
+    }
+
     @Test fun factoryChecksThePublicFailureEvenWhenThePrivateWorkerOnlyReceivesProofs() {
         val provider = root.resolve("cells").createDirectories().resolve("Cell.lym")
         val definitions = source + "\n" + """

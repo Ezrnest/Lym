@@ -1108,6 +1108,10 @@ internal fun checkEffectProgramCorrespondence(
         val initializedCallbacks = bindings.initializedCallbacks.toMutableMap()
         var initialFields = bindings.initialFields
         val writtenEntryFields = bindings.writtenEntryFields.toMutableSet()
+        // A fresh object can hold a protected reference while it remains
+        // unreachable from the incoming heap. Only carry this information
+        // through checked requests and pure evaluations in this region.
+        val localAllocations = publication?.let { hashSetOf<Int>() }
         val evaluatedLocals = bindings.evaluated.toMutableMap()
         val observationLocals = bindings.observations.toMutableMap()
         val frozenHeapTypes = bindings.frozenHeapTypes.toMutableMap()
@@ -1205,6 +1209,11 @@ internal fun checkEffectProgramCorrespondence(
         }
         for ((index, block) in blocks.withIndex()) {
             val programPoint = body
+            if (block.end !is SirEffectTerminator.Request && block.end !is SirEffectTerminator.Evaluate) {
+                // In particular a callee might publish an empty holder before
+                // a later store. Do not retain local ownership over that call.
+                localAllocations?.clear()
+            }
             val scopeSize = scope.size
             val guardEntrance = runtimeEntrance?.takeIf { it.matchedCall == null }
             val observationEntrance = observedCall?.takeUnless { it.consumed }
@@ -1291,14 +1300,17 @@ internal fun checkEffectProgramCorrespondence(
             }
             fun localOperand(local: SirValue.Local): LymTerm.BVar? =
                 availableOperand(local)?.also { recordObservationUse(local.index) }
-            fun authoredParameter(receiver: LymTerm.BVar): Int? {
+            fun sourceSlot(receiver: LymTerm.BVar): Int {
                 // A checked pure alias preserves the identity of its source operand.
                 var slot = scopeSize - 1 - receiver.index
                 while (slot >= firstErasedValueSlot) {
-                    val alias = evaluatedLocals[slot]?.initializer as? LymTerm.BVar ?: return null
+                    val alias = evaluatedLocals[slot]?.initializer as? LymTerm.BVar ?: break
                     slot -= alias.index + 1
                 }
-                val parameter = slot - firstAuthoredValueSlot
+                return slot
+            }
+            fun authoredParameter(receiver: LymTerm.BVar): Int? {
+                val parameter = sourceSlot(receiver) - firstAuthoredValueSlot
                 return parameter.takeIf { it in checkedArguments.parameterTypes.indices }
             }
             fun nominalParameter(receiver: LymTerm.BVar): Int? {
@@ -4272,8 +4284,19 @@ internal fun checkEffectProgramCorrespondence(
                     }
                     val next = perform[5] as? LymTerm.Lam ?: reject("request has no checked reply continuation")
                     if (publication != null) {
-                        requestedField?.written?.let { publication.expose(scope, kernel.infer(scope, it), "a field write") }
-                        requestedProjection?.written?.let { publication.expose(scope, kernel.infer(scope, it), "an indexed write") }
+                        val written = requestedField?.written ?: requestedProjection?.written
+                        if (written != null) {
+                            val target = when (end) {
+                                is SirEffectTerminator.FieldRequest -> end.receiver
+                                is SirEffectTerminator.IndexedRequest -> end.receiver
+                                is SirEffectTerminator.AllocateObject -> reject("allocation cannot write an existing location")
+                            }
+                            val receiver = availableOperand(target) ?: reject("missing write receiver")
+                            if (sourceSlot(receiver) !in checkNotNull(localAllocations)) {
+                                val channel = if (requestedProjection == null) "a field write" else "an indexed write"
+                                publication.expose(scope, kernel.infer(scope, written), channel)
+                            }
+                        }
                     }
                     if (next.domain != nextReply) reject("request continuation changes the reply type")
                     body = next.body
@@ -4311,6 +4334,7 @@ internal fun checkEffectProgramCorrespondence(
                         }
                         hiddenSlots.add(scope.size - 1)
                         sourceReference = binding
+                        localAllocations?.add(scope.size)
                         body = binding.body
                         scope = scope.extend(binding.nameHint, binding.type)
                     }
