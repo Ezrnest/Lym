@@ -80,6 +80,17 @@ fun sizeByLoop(xs: List<Bool>): Nat #ensures { result == xs.size.toNat } {
 
 自定义视图可以引用 Prelude 的 `listTraversalSpec`、`indexedListTraversalSpec` 和 `sizeRangeTraversalSpec`。`List.traversal()`、`List.withIndex()` 和 `String.traversal()` 返回 `TraversalWithLaws`。列表的有限性证据使用实际剩余列表的长度。String 在建立游标时取得 UTF-16 码元列表，此后逐次读取尾部。 [集合遍历规格](../../prelude/lym/program/iteration/CollectionSpecs.lymx) · [列表与文本实现](../../prelude/lym/program/iteration/ListTraversal.lymx) · [类型化 SizeRange](../../prelude/lym/program/iteration/SizeRange.lymx)
 
+### SizeRange 的下标与精确终点
+
+在 `for (i in r) progress (_, p) yield (q, edge)` 的循环体里，以下定理从同一次交付的 `edge` 推出各项事实。区间、位置和元素都可从证据推断。
+
+| 调用 | 结论 |
+| --- | --- |
+| `sizeRangeLower(edge)` | `natLe(r.start.toNat, i.toNat)` |
+| `sizeRangeUpper(edge)` | `Lt<i.toNat, r.end.toNat>` |
+| `sizeRangeItem(edge)` | `i.toNat == p` |
+| `sizeRangeNext(edge)` | `q == Nat.Succ(p)` |
+
 `.indices` 返回 `SizeRange`。逐项上界与 `listBoundsOfSize` 一起证明列表索引调用的前提。文本索引可用 LymStdlib 的 `lym.text.laws.textBoundsOfLength`。选择导入 `.indices` 为 `.validIndices` 也使用同一规格。
 
 列表按下标读取需要沿链表前进。需要顺序读取元素和编号时，用 `for ((index, item) in xs.withIndex())` 单趟前进，`break` 停止消费后续元素。LymStdlib 的 `lym.collections.list` 提供 `xs.toIndexedList()`，一次构造完整的编号列表。
@@ -89,15 +100,18 @@ import lym.collections.List.get
 import lym.collections.List.indices as validIndices
 import lym.collections.listBoundsOfSize
 import lym.core.*
-import lym.logic.And
 import lym.math.nat.order.*
 import lym.program.iteration.*
 
 fun lastOrZero(xs: List<Nat>): Nat #nothrow {
     var answer: Nat = Nat.Zero
     for (i in xs.validIndices) yield (_, edge) {
-        answer = xs[i] using (valid = listBoundsOfSize(xs, i.toNat, edge.right.right.right))
+        answer = xs[i] using (valid = listBoundsOfSize(xs, i.toNat, sizeRangeUpper(edge)))
     }
     return answer
 }
 ```
+
+自然耗尽时，`done (finished)` 仍然只提供 `natLe(r.end.toNat, p)`。若要确定精确位置，可以维护 `#invariant { SizeRangePosition(r, p) }`。初始证明是 `sizeRangeStart(r)`，每次交付用 `sizeRangeAdvance(edge)` 证明下一位置满足不变式。它允许位置等于起点，或在起点和终点之间（含两端）。
+
+在自然耗尽的 `#exits` 证明中，设 `bounds` 为这个不变式的证据。`sizeRangeFinished(bounds, finished)` 给出 `p == plus(r.start.toNat, minus(r.end.toNat, r.start.toNat))`。自然数减法在零处截断，所以 `[2, 5)` 结束于 5，`[3, 3)` 和 `[5, 2)` 均为空，分别停在起点 3 和 5。已有 `ordered: natLe(r.start.toNat, r.end.toNat)` 时，`sizeRangeEnd(bounds, finished, ordered)` 直接给出 `p == r.end.toNat`。`break` 没有自然耗尽的证据，须另证退出性质。 [区间定理](../../prelude/lym/program/iteration/SizeRange.lymx) · [完整正反例](../../src/toolchain/src/test/kotlin/lymc/toolchain/SizeRangeTraversalTest.kt)

@@ -4,7 +4,11 @@ import lym.collections.SizeRange
 import lym.core.*
 import lym.core.Nat.Succ
 import lym.logic.And
+import lym.logic.Or
 import lym.math.nat.minus
+import lym.math.nat.natMinimum
+import lym.math.nat.plus
+import lym.math.nat.plusZeroRight
 import lym.math.nat.order.*
 
 private fun sizeRangePull(current: Size, inside: Bool): PullResult<Size, Size> #transparent = when (inside) {
@@ -81,4 +85,68 @@ public fun traversal(this: SizeRange): TraversalWithLaws<Size, sizeRangeTraversa
     ghost val finite = finiteByRank<Size, Size>(it, it.initial, { current: Size -> minus(this.end.toNat, current.toNat) },
         { next, current, edge -> sizeRangeRankDecreases(this, next, current, edge) })
     TraversalWithLaws<Size, sizeRangeTraversalSpec(this), Size>(it, laws, finite)
+}
+
+// Project facts from the actual step without exposing the nesting of And to clients.
+public theorem sizeRangeUpper<range: SizeRange, position: Nat, item: Size, next: Nat>(
+    edge: sizeRangeTraversalSpec(range).yielded(position, item, next)
+): Lt<item.toNat, range.end.toNat> by proof { @exact(edge.right.right.right) }
+
+public theorem sizeRangeLower<range: SizeRange, position: Nat, item: Size, next: Nat>(
+    edge: sizeRangeTraversalSpec(range).yielded(position, item, next)
+): natLe(range.start.toNat, item.toNat) by proof { @exact(edge.right.right.left) }
+
+public theorem sizeRangeItem<range: SizeRange, position: Nat, item: Size, next: Nat>(
+    edge: sizeRangeTraversalSpec(range).yielded(position, item, next)
+): item.toNat == position by proof { @exact(edge.right.left) }
+
+public theorem sizeRangeNext<range: SizeRange, position: Nat, item: Size, next: Nat>(
+    edge: sizeRangeTraversalSpec(range).yielded(position, item, next)
+): next == Succ(position) by proof { @exact(edge.left) }
+
+// When start exceeds end, the only valid position is the starting position.
+public type SizeRangePosition(range: SizeRange, position: Nat) =
+    Or<position == range.start.toNat, And<natLe(range.start.toNat, position), natLe(position, range.end.toNat)>>
+
+public theorem sizeRangeStart(range: SizeRange): SizeRangePosition(range, range.start.toNat) by proof {
+    @exact(Or.inl(eqRefl(range.start.toNat)))
+}
+
+public theorem sizeRangeAdvance<range: SizeRange, position: Nat, item: Size, next: Nat>(
+    edge: sizeRangeTraversalSpec(range).yielded(position, item, next)
+): SizeRangePosition(range, next) by proof {
+    @rewrite(sizeRangeNext(edge))
+    @rewriteBack(sizeRangeItem(edge))
+    @exact(Or.inr(And(natLeStep(range.start.toNat, item.toNat, sizeRangeLower(edge)), sizeRangeUpper(edge))))
+}
+
+// Completion alone gives only end <= position. The invariant rules out overshooting.
+public theorem sizeRangeFinished<range: SizeRange, position: Nat>(
+    bounded: SizeRangePosition(range, position),
+    done: sizeRangeTraversalSpec(range).completed(position)
+):
+    position == plus(range.start.toNat, minus(range.end.toNat, range.start.toNat)) by proof {
+    when (bounded) {
+        case Or.inl(start) => {
+            @have(stopped, natLe(range.end.toNat, range.start.toNat)) { @rewriteBack(start) @exact(done) }
+            @rewrite(natMinusOfLe(range.end.toNat, range.start.toNat, stopped))
+            @rewrite(plusZeroRight(range.start.toNat))
+            @exact(start)
+        }
+        case Or.inr(bounds) => {
+            @rewrite(natAddMinusCancelLeft(range.start.toNat, range.end.toNat,
+                natLeTransitive(range.start.toNat, position, range.end.toNat, bounds.left, bounds.right)))
+            @rewriteBack(natMinimumOfLe(position, range.end.toNat, bounds.right))
+            @exact(natMinimumRightOfLe(position, range.end.toNat, done))
+        }
+    }
+}
+
+public theorem sizeRangeEnd<range: SizeRange, position: Nat>(
+    bounded: SizeRangePosition(range, position),
+    done: sizeRangeTraversalSpec(range).completed(position),
+    ordered: natLe(range.start.toNat, range.end.toNat)
+): position == range.end.toNat by proof {
+    @rewrite(sizeRangeFinished(bounded, done))
+    @exact(natAddMinusCancelLeft(range.start.toNat, range.end.toNat, ordered))
 }
