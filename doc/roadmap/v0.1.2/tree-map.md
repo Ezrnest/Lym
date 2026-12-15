@@ -87,6 +87,12 @@ private #invariant balance { redBlack(root) }
 
 **有序遍历和异常出口**　[实际游标](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Ranked.lymx)以剩余条目为索引。两种遍历都用其长度证明终止。`forEachWith` 用 `walkContract` 限制回调读写指定状态。循环证明在任一调用前，基于当前状态和剩余条目的遍历结果等于入口结果。失败时交还该次写入、首个中断点和原异常。[独立客户](../../../examples/verified-collections/tree-map-client/src/app/Main.lym)已证明两项输入的日志、异常和映射后件。[经别名删除](../../../tests/installed-toolchain/collections/tree-map/RejectedTraversalWrite.lym)和[日志误记值](../../../tests/installed-toolchain/collections/tree-map/RejectedVisitValue.lym)分别因访问范围和异常后件被拒绝。
 
+**遍历的时间和空间**　对入口有 `n` 个绑定、黑高为 `h` 的树，[游标证明](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/Ranked.lymx)沿实际的 `descend` 计算每次增加的栈帧数。`descentCost` 证明栈深的增量恰好等于本次计入的帧数，且相同数量的条目从待展开的子树中移出。每次 `advance` 取出一个条目，只展开它的右子树。两种[遍历循环](../../../examples/verified-collections/tree-map/stdlib/lym/collections/treemap/TreeMap.lym)都保持累计入栈数与未展开子树条目数之和等于 `n`。因此任一回调前累计入栈至多 `n` 次，完整遍历恰好 `n` 次。漏计右子树的压栈会使 `popCost` 失败。
+
+`descentSpace` 给每一帧保留展开其右子树所需的空间。每层至多增加两个待访问条目，当前游标持有的帧数不超过 `2h`，且 `2^h ≤ n+1`。这两个界也覆盖回调抛错的前缀。此处计算的是游标栈操作和待访问帧数，回调自身耗时和 JVM 物理分配另计。[字节码计数](../../../tests/installed-toolchain/collections/tree-map/Costs.java)另查首项、中途和末项中断。
+
+独立客户的 `traceAll` 仅凭 `walk` 契约证明任意初始日志在完整遍历后恰好多出 `n` 项。连续遍历两次同一棵树可保留第一次的日志。[漏掉原日志长度](../../../tests/installed-toolchain/collections/tree-map/RejectedVisitCount.lym)会在客户的后件处失败。
+
 沿用前例中剩下的两个绑定。让回调按访问顺序把键写入外部日志，在记录键 `1` 后立即抛出指定异常。处理器看到的日志应只有 `1`，映射仍含两个绑定。把回调改为经别名删除下一项，若现场遍历依赖原拓扑且无法证明保持，须在调用处拒绝。
 
 分别发布树、比较器与客户，在没有实现源码的条件下核验客户并链接执行。变更私有旋转实现后重验公开承诺，拒绝错换比较器证据。

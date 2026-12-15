@@ -1,0 +1,17 @@
+package app
+import lym.collections.treemap.*
+import lym.collections.listSize
+import lym.core.*
+
+private ghost fun keys(): VisitPlan<Entry<Nat,Nat>,List<Nat>> #transparent =
+    VisitPlan<Entry<Nat,Nat>,List<Nat>>({ prior,x -> List.cons<Nat>(x.key,prior) },{ _,_ -> false })
+
+// Incorrectly discards the original log when counting the final entries.
+public fun wrong(tree: TreeMap<Nat,Nat>,log: WalkState<List<Nat>>,issue: RuntimeException):
+    Unit #throws RuntimeException
+    #ensures { listSize(log.value) == listSize(old(tree.entries)) } =
+    tree.forEachWith<List<Nat>,keys()>(log,issue,{ x -> {
+        log.value = List.cons<Nat>(x.key,log.value)
+    } })
+
+public fun main(): Unit #nothrow = Unit.unit

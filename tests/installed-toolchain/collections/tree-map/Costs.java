@@ -135,7 +135,7 @@ public final class Costs {
     private static void cursor(int size, int count) {
         // Every pushed binding is either consumed or still on the
         // root-to-leaf trail. Nothing beyond that trail is materialized.
-        require(frames >= count && frames - count <= heightLimit(size), "pending traversal entries");
+        require(frames >= count && frames <= size && frames - count <= heightLimit(size), "pending traversal entries");
         require(comparisons == 0 && nodeWrites == 0 && cells == 0 && listCells == 0 &&
                 arrays == 0 && bulkCopies == 0, "visitor allocated a collection");
     }
