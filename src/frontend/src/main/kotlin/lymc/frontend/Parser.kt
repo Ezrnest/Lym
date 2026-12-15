@@ -952,6 +952,17 @@ class Parser private constructor(
             val firstToken = current()
             val start = firstToken.span.start
             val visibility = parseVisibility() ?: Visibility.PUBLIC
+            val decision = if (checkSymbol("@") && peek(1).text == "decisionFor") {
+                advance()
+                advance()
+                expectSymbol("(")
+                val id = current()
+                val target = Expr.Name(expectIdentifier("relation member"), id.span)
+                val span = SourceSpan(start, expectSymbol(")").span.end)
+                if (ownerKind != "interface" || allowExceptionalEnsures)
+                    diagnostics.error("@decisionFor requires a record method", span)
+                DecisionAnnotation(target, span)
+            } else null
             val instance = isInstanceMemberStart()
             if (instance) {
                 val modifier = advance()
@@ -963,6 +974,7 @@ class Parser private constructor(
             if (!checkKeyword("fun")) {
                 rejectModifiersOnNonFun(parsedModifiers, current().text)
             }
+            if (decision != null && !checkKeyword("fun")) diagnostics.error("@decisionFor requires a method", decision.span)
             members += when {
                 checkKeyword("context") || checkKeyword("val") -> parseFormalValMember(start, ownerKind, visibility).copy(isInstance = instance)
                 checkKeyword("fun") -> FormalFunMember(
@@ -975,6 +987,7 @@ class Parser private constructor(
                         operatorSpec = parsedModifiers.operatorSpec,
                         allowExceptionalEnsures = allowExceptionalEnsures,
                         isInstance = instance,
+                        decisionFor = decision,
                     ),
                 )
                 checkKeyword("theorem") -> {
@@ -2630,7 +2643,7 @@ class Parser private constructor(
         current().text == "instance" && (peek(1).isKeyword("fun") || peek(1).isKeyword("val"))
 
     private fun isFormalMemberStart(): Boolean =
-        isInstanceMemberStart() || checkKeyword("public") || checkKeyword("private") || checkKeyword("internal") ||
+        (checkSymbol("@") && peek(1).text == "decisionFor") || isInstanceMemberStart() || checkKeyword("public") || checkKeyword("private") || checkKeyword("internal") ||
             checkKeyword("operator") || isModifiedFunctionStart() ||
             checkKeyword("context") || checkKeyword("fun") || checkKeyword("val") ||
             checkKeyword("theorem")

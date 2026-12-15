@@ -52,14 +52,19 @@ internal fun FormalInterfaceDecl.withDerivedMembers(diagnostics: DiagnosticBag):
             is FormalFunMember -> {
                 val method = member.declaration
                 checkMember(method.visibility, method.params, method.typeParams)
-                if (FunModifier.OPERATOR in method.modifiers) {
-                    diagnostics.error("interface operators require a signature without a default body", method.span)
+                val operator = FunModifier.OPERATOR in method.modifiers
+                if (operator && (method.isInstance || method.typeParams.isNotEmpty() || method.params.any { it.isContext || it.isGhost })) {
+                    diagnostics.error("derived operator requires ordinary operands and interface type parameters", method.span)
+                }
+                if (method.decisionFor != null && (operator || method.isInstance || method.typeParams.isNotEmpty() ||
+                        method.params.any { it.isContext || it.isGhost } || method.contracts.isNotEmpty())) {
+                    diagnostics.error("@decisionFor requires an ordinary method", method.span)
                 }
                 if (method.extensionMemberName != null || method.isGhost ||
                     method.parameterGroupSizes.isNotEmpty() || method.throwsTypes != null) {
                     diagnostics.error("derived method requires an ordinary total definition", member.span)
                 }
-                val self = receiver.copy(isContext = method.isInstance)
+                val self = receiver.copy(isContext = method.isInstance || operator)
                 // Attached rules take their optional inferred input before the pinned source.
                 val inputs = if (method.isInstance) method.params + self else listOf(self) + method.params
                 method.copy(name = qualified, modifiers = method.modifiers + FunModifier.TOTAL,

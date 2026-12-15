@@ -38,6 +38,7 @@ sealed interface BindingQuery {
 
     data class Direct(override val spelling: String) : BindingQuery
     data class Operator(override val spelling: String) : BindingQuery
+    data class Decisions(override val spelling: String) : BindingQuery
     data class Instances(val source: LName, val target: LName) : BindingQuery {
         override val spelling: String get() = source.value
     }
@@ -66,6 +67,7 @@ internal fun LogicNameBinding.acceptsMemberArity(
 sealed interface DeclarationShape {
     data class Function(
         val type: SourceShape.Function, val groupCount: Int = 1, val instance: BindingQuery.Instances? = null,
+        val decision: LName? = null,
     ) : DeclarationShape {
         val parameterGroups = if (groupCount == 1) emptyList() else type.groupWidths().take(groupCount)
         val resultGroups = type.afterGroups(groupCount).groupWidths()
@@ -73,12 +75,18 @@ sealed interface DeclarationShape {
     data class Alias(val type: SourceShape) : DeclarationShape
     data class Value(val type: SourceShape) : DeclarationShape
     data object Parent : DeclarationShape
+    data class Decision(val relation: LName) : DeclarationShape
     data class Outputs(val positions: Set<Int>) : DeclarationShape
 }
 
 interface ShapedSymbol {
     val sourceShape: DeclarationShape?
     val instance: BindingQuery.Instances? get() = (sourceShape as? DeclarationShape.Function)?.instance
+    val memberDecision: LName? get() = when (val shape = sourceShape) {
+        is DeclarationShape.Decision -> shape.relation
+        is DeclarationShape.Function -> shape.decision
+        else -> null
+    }
     val functionShape: SourceShape.Function? get() = (sourceShape as? DeclarationShape.Function)?.type
     val aliasShape: SourceShape? get() = (sourceShape as? DeclarationShape.Alias)?.type
     val valueShape: SourceShape? get() = (sourceShape as? DeclarationShape.Value)?.type
@@ -278,7 +286,11 @@ private fun FunDecl.operatorName(): String? {
 
 private fun FunDecl.declarationShape(scope: CallableSignatureScope, program: Program) =
     DeclarationShape.Function(scope.functionShape(program, this), parameterGroupSizes.size.coerceAtLeast(1),
-        if (isInstance) instanceAttachment(program, scope) else null)
+        if (isInstance) instanceAttachment(program, scope) else null,
+        if (params.firstOrNull()?.isInterfaceReceiver == true) decisionFor?.relationName() else null)
+
+internal fun DecisionAnnotation.relationName(): LName =
+    LName((proposition as? Expr.Name)?.value ?: throw LogicDiagnostic(span, "expected a relation member"))
 
 fun logicSymbols(
     program: Program, decl: Decl, scope: CallableSignatureScope = CallableSignatureScope(listOf(program)),
@@ -387,7 +399,12 @@ private fun logicSymbols(
                 }
                 add(LogicSymbol("$spelling.$field", name.child(field), minOf(visibility, fieldVisibility), parameters,
                     operatorName = (member as? FormalFunMember)?.declaration?.operatorName(),
-                    checkedFamilyMemberOf = name, sourceShape = if (index < decl.parents.size) DeclarationShape.Parent else null))
+                    checkedFamilyMemberOf = name, sourceShape = when {
+                        index < decl.parents.size -> DeclarationShape.Parent
+                        member is FormalFunMember && member.declaration.decisionFor != null ->
+                            DeclarationShape.Decision(member.declaration.decisionFor.relationName())
+                        else -> null
+                    }))
                 field to fieldVisibility
             }
             add(LogicSymbol("$spelling.mk", name.child("mk"), visibility, parameters,

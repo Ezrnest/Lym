@@ -201,7 +201,7 @@ internal object LogicLibraryCodec {
     }
 }
 
-private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT, OUTPUTS, INSTANCE }
+private enum class DeclarationTag { NONE, FUNCTION, ALIAS, VALUE, PARENT, OUTPUTS, INSTANCE, DECISION, DERIVED_DECISION }
 private enum class ShapeTag { NONE, PARAMETER, APPLIED, FUNCTION, PROGRAM }
 private const val maxShapeDepth = 256
 private const val maxShapeChildren = 1_000_000
@@ -235,13 +235,22 @@ internal fun DeclarationShape?.writeShape(tag: (Int) -> Unit, number: (Int) -> U
     when (this) {
         null -> tag(DeclarationTag.NONE.ordinal)
         DeclarationShape.Parent -> tag(DeclarationTag.PARENT.ordinal)
+        is DeclarationShape.Decision -> {
+            tag(DeclarationTag.DECISION.ordinal)
+            identity(relation)
+        }
         is DeclarationShape.Outputs -> {
             tag(DeclarationTag.OUTPUTS.ordinal)
             number(positions.size)
             positions.sorted().forEach(number)
         }
         is DeclarationShape.Function -> {
-            tag(if (instance == null) DeclarationTag.FUNCTION.ordinal else DeclarationTag.INSTANCE.ordinal)
+            tag(when {
+                decision != null -> DeclarationTag.DERIVED_DECISION
+                instance != null -> DeclarationTag.INSTANCE
+                else -> DeclarationTag.FUNCTION
+            }.ordinal)
+            decision?.let(identity)
             instance?.let {
                 identity(it.source)
                 identity(it.target)
@@ -282,6 +291,7 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
     return when (val tag = readTag(DeclarationTag.entries)) {
         DeclarationTag.NONE -> null
         DeclarationTag.PARENT -> DeclarationShape.Parent
+        DeclarationTag.DECISION -> DeclarationShape.Decision(this.name())
         DeclarationTag.OUTPUTS -> {
             val positions = List(readCount(minOf(maxShapeChildren, available() / Int.SIZE_BYTES))) { index() }
             format(positions.isNotEmpty() && positions.zipWithNext().all { (a, b) -> a < b },
@@ -290,13 +300,14 @@ private fun ReplayReader.readShape(name: LName, implicit: Int): DeclarationShape
         }
         DeclarationTag.ALIAS -> DeclarationShape.Alias(type())
         DeclarationTag.VALUE -> DeclarationShape.Value(type())
-        DeclarationTag.FUNCTION, DeclarationTag.INSTANCE -> {
+        DeclarationTag.FUNCTION, DeclarationTag.INSTANCE, DeclarationTag.DERIVED_DECISION -> {
+            val decision = if (tag == DeclarationTag.DERIVED_DECISION) this.name() else null
             val instance = if (tag == DeclarationTag.INSTANCE) BindingQuery.Instances(this.name(), this.name()) else null
             val groups = index()
             val function = read(0, declaration = true) as? SourceShape.Function
                 ?: throw java.io.IOException("missing function shape for '$name'")
             format(groups in 1..function.groupWidths().size, "invalid parameter groups for '$name'")
-            DeclarationShape.Function(function, groups, instance)
+            DeclarationShape.Function(function, groups, instance, decision)
         }
     }
 }

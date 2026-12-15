@@ -1,6 +1,7 @@
 package lymc.toolchain
 
 import lymc.artifact.format
+import lymc.core.prop
 import lymc.core.LName
 import lymc.core.LymTerm
 import lymc.core.UncheckedRecordClass
@@ -151,7 +152,7 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, 
             val parameters = module.publicRecordArity(field.family)
             val valid = !field.isGhost && symbol.member == null && symbol.sourceShape == null &&
                 parameters != null && parameters == symbol.implicitParameters && arity != null &&
-                module.typeOf(symbol.name).hasBinders(parameters + 1 + arity)
+                validOperatorResult(operator, module.typeOf(symbol.name), parameters + 1 + arity)
             format(valid, "invalid operator projection '${symbol.name}'")
         }
         val outputs = symbol.sourceShape as? DeclarationShape.Outputs
@@ -161,12 +162,25 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, 
         }
         symbol.member?.takeIf { it.derived }?.let { member ->
             val owner = symbol.name.value.substringBeforeLast('.', "")
-            format(owner.isNotEmpty() && member.arity >= 0 && symbol.operatorName == null &&
+            val validOperator = symbol.operatorName?.let { operator ->
+                member.kind == ReceiverMemberKind.DERIVED_FUNCTION && interfaceOperatorArity(operator) == member.arity &&
+                    validOperatorResult(operator, module.typeOf(symbol.name), symbol.implicitParameters + 1 + member.arity)
+            } ?: true
+            format(owner.isNotEmpty() && member.arity >= 0 && validOperator &&
                 (member.kind != ReceiverMemberKind.DERIVED_PROPERTY || member.arity == 0) &&
                 symbol.parameterNames?.size == symbol.implicitParameters + member.arity + 1 &&
                 module.supportsDerivedMember(symbol.name, LName(owner), symbol.implicitParameters, member.arity,
                     symbol.instance != null, member.kind == ReceiverMemberKind.DERIVED_THEOREM),
                 "invalid derived member '${symbol.name}'")
+        }
+        symbol.memberDecision?.let { relation ->
+            val field = module.recordProjectionOf(symbol.name)
+            var result = module.typeOf(symbol.name)
+            while (result is LymTerm.Pi) result = result.codomain
+            val family = ((result as? LymTerm.App)?.function as? LymTerm.Const)?.name
+            format(relation.value.isNotEmpty() && '.' !in relation.value && symbol.operatorName == null &&
+                (field != null && !field.isGhost || symbol.member?.kind == ReceiverMemberKind.DERIVED_FUNCTION) &&
+                family == LName("lym.logic.Decidable"), "invalid decision member '${symbol.name}'")
         }
         symbol.instance?.let { attachment ->
             val owner = bindings[attachment.source]
@@ -207,10 +221,10 @@ internal fun PublishedLogicModule.validateSourceBindings(module: CheckedModule, 
 }
 
 /** Remaining binders after the written operands belong to the result type. */
-private fun LymTerm?.hasBinders(count: Int): Boolean {
-    var type = this
+private fun validOperatorResult(operator: String, declaration: LymTerm?, count: Int): Boolean {
+    var type = declaration
     repeat(count) { type = (type as? LymTerm.Pi)?.codomain ?: return false }
-    return true
+    return operator !in setOf("lt", "le", "gt", "ge") || type == prop()
 }
 
 private fun DeclarationCandidate.memberNames(): Set<LName> = when (this) {

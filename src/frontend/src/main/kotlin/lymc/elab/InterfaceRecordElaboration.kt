@@ -91,7 +91,12 @@ internal fun elaborateInterfaceRecord(
                 }
                 checkInterfaceMethod(method, operatorAllowed = true)
                 val local = terms.bind(scope, method.typeParams, method.params)
-                method.name to local.pi(terms.typeTerm(method.returnType, local), scope.bindings.size)
+                val result = terms.typeTerm(method.returnType, local)
+                if (method.comparisonToken != null && (method.comparisonToken == "==" || result != prop())) {
+                    throw LogicDiagnostic(method.span, "a comparison field must return Prop; executable comparisons require a checked #ensures")
+                }
+                method.decisionFor?.let { terms.checkDecisionMember(it, result, local, method.params.size) }
+                method.name to local.pi(result, scope.bindings.size)
             }
             is FormalProofMember -> {
                 if (member.proof != null || member.params.any { it.isContext }) {
@@ -244,10 +249,10 @@ private fun elaborateObjectMember(
     is UnsupportedFormalMember -> throw LogicDiagnostic(member.span, "unsupported object member")
 }
 
-/** Only ordinary value operators may be backed by a dictionary field. */
+/** Logical connectives and core equality cannot be replaced by a dictionary. */
 fun interfaceOperatorArity(canonicalName: String): Int? = (1..2).firstOrNull { arity ->
     val token = SourceOperators.tokenForCanonicalName(canonicalName, arity)
-    token != null && token !in logicalOperatorTokens && token != "==" && token !in orderOperators
+    token != null && token !in logicalOperatorTokens && token != "=="
 }
 
 private fun checkInterfaceMethod(method: FunDecl, operatorAllowed: Boolean = false) {
@@ -258,9 +263,6 @@ private fun checkInterfaceMethod(method: FunDecl, operatorAllowed: Boolean = fal
         if (!operatorAllowed || method.typeParams.isNotEmpty()) {
             throw LogicDiagnostic(spec.span, "operator field requires an ordinary interface signature without method type parameters")
         }
-        if (method.comparisonToken != null) {
-            throw LogicDiagnostic(spec.span, "comparison operator '${spec.token}' requires a top-level function with a checked #ensures")
-        }
         if (spec.token in logicalOperatorTokens) {
             throw LogicDiagnostic(spec.span, "operator '${spec.token}' requires boolean or logical expression elaboration")
         }
@@ -268,7 +270,8 @@ private fun checkInterfaceMethod(method: FunDecl, operatorAllowed: Boolean = fal
     }
     if (!totalSignature || method.contracts.isNotEmpty() || method.reads != null || method.modifies != null ||
         method.throwsTypes != null || method.noThrowProof != null || method.hasDecreaseClause || method.noEscape.isNotEmpty() ||
-        method.intrinsic != null || method.decisionFor != null || method.tacticAnnotation != null ||
+        method.intrinsic != null || method.decisionFor != null &&
+            (!operatorAllowed || method.typeParams.isNotEmpty() || method.operatorSpec != null) || method.tacticAnnotation != null ||
         method.transparent || method.coercionRoles.isNotEmpty() || method.params.any { it.isContext || it.isGhost }) {
         throw LogicDiagnostic(method.span, "interface method needs an ordinary total signature without contracts or special parameter slots")
     }

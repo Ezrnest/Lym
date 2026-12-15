@@ -186,7 +186,7 @@ internal class InterfaceOperatorTest : ReplayCacheFixture() {
             reject("operator(\"<=\") fun compare(x: A, y: A): Bool", "checked #ensures")
             reject("operator(\"+\") fun plus<B: Type>(x: A, y: B): A", "without method type parameters")
             reject("operator(\"&&\") fun both(x: Bool, y: Bool): Bool", "logical expression")
-            reject("operator(\"+\") fun plus(x: A, y: A): A = x", "without a default body")
+            reject("operator(\"+\") fun plus(x: A, y: A): A = x", "must declare checked members")
         }
     }
 }

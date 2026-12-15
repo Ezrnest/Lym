@@ -288,6 +288,7 @@ class SourceElaborator(
     private val accessible = hashSetOf<LName>()
     private val visibility = LexicalVisibility(accessible)
     private val operators = mutableMapOf<String, MutableList<LName>>()
+    private val memberDecisions = mutableMapOf<String, MutableList<LogicNameBinding>>()
     private val receiverNames: Map<String, List<LogicNameBinding>>
 
     init {
@@ -296,6 +297,7 @@ class SourceElaborator(
         for ((spelling, layers) in lexicalNames) for (binding in layers.first()) {
             if (accessible.add(binding.name)) {
                 binding.operatorName?.let { operators.getOrPut(it, ::mutableListOf).add(binding.name) }
+                binding.memberDecision?.let { memberDecisions.getOrPut(it.value, ::mutableListOf).add(binding) }
             }
             if (binding.receiverLookup) {
                 receivers.getOrPut(spelling.substringAfterLast('.'), ::linkedSetOf).add(binding)
@@ -310,6 +312,7 @@ class SourceElaborator(
     ): List<LexicalBindingRead> {
         val selected = when (query) {
             is BindingQuery.Direct -> visibleBindings(query.spelling)
+            is BindingQuery.Decisions -> memberDecisions[query.spelling].orEmpty()
             is BindingQuery.Instances -> instanceBindings(query)
             is BindingQuery.Operator -> operators[query.spelling].orEmpty().map(sourceBindings::getValue)
             is BindingQuery.Receiver -> query.candidates(receiverNames, environment, callable)
@@ -366,7 +369,7 @@ class SourceElaborator(
         })
 
     private fun decisionClaim(declaration: FunDecl, observe: (String, SourceSpan, List<LName>) -> Unit): DecisionClaim? =
-        declaration.decisionFor?.let { annotation ->
+        declaration.decisionFor?.takeUnless { declaration.params.firstOrNull()?.isInterfaceReceiver == true }?.let { annotation ->
             val spelling = logicName(annotation.proposition)
                 ?: throw LogicDiagnostic(annotation.span, "@decisionFor expects a proposition declaration name")
             DecisionClaim(resolveLogicName(spelling, annotation.span, logicNameCandidates(visibleBindings(spelling)), observe), annotation.span)
@@ -467,6 +470,7 @@ class SourceElaborator(
             virtualNominalMember = virtualNominalMember, virtualEffectCall = virtualEffectCall,
             runtimeDecisionProjection = runtimeDecisionProjection, referenceIdentity = referenceIdentity, nominalField = nominalField,
             nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
+                memberDecisions = memberDecisions,
             virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, instanceBindings = ::instanceBindings,
             exceptionClass = exceptionClass,
             exceptionLineage = exceptionLineage, tacticLimits = tacticLimits, onTactic = observations.tactic,
@@ -600,6 +604,7 @@ class SourceElaborator(
                 virtualNominalMember, virtualEffectCall, runtimeDecisionProjection, purePostcondition, referenceIdentity,
                 nominalField = nominalField, superMethod = superMethod, linkedEntry = { linkedEntry(it, kernel) },
                 nominalLayoutEvidence = nominalLayoutEvidence, parameterGroups = parameterGroups, sourceBindings = sourceBindings,
+                memberDecisions = memberDecisions,
                 virtualMembers = virtualMembers, dictionaryOutputs = outputs, visibleParents = ::visibleParents, instanceBindings = ::instanceBindings, reads = reads,
                 exceptionClass = exceptionClass, exceptionLineage = exceptionLineage, tacticLimits = tacticLimits,
                 onTactic = observations.tactic, onContext = observations.context,
@@ -864,9 +869,19 @@ class SourceElaborator(
                     if (!worker.usesEffectWorker) terms.grouping.definition(worker)
                     val parameters = terms.bind(root, worker.typeParams, worker.params)
                     val returnType = terms.typeTerm(worker.returnType, parameters)
+                    if (declaration.params.firstOrNull()?.isInterfaceReceiver == true) {
+                        declaration.decisionFor?.let {
+                            terms.checkDecisionMember(it, returnType, parameters, declaration.params.size - 1)
+                        }
+                        declaration.operatorSpec?.let {
+                            if (it.token in logicalOperatorTokens || it.token == "==")
+                                throw LogicDiagnostic(it.span, "reserved operator cannot be a derived member")
+                        }
+                    }
                     declaration.comparisonToken?.let { token ->
-                        if (!declaration.isTotal || declaration.isGhost ||
-                            !kernel.isTypeDefEq(parameters.context, returnType, CorePrelude.boolType())) {
+                        val relation = token in orderOperators && returnType == prop()
+                        if (!relation && (!declaration.isTotal || declaration.isGhost ||
+                            !kernel.isTypeDefEq(parameters.context, returnType, CorePrelude.boolType()))) {
                             throw LogicDiagnostic(declaration.span, "comparison operator '$token' requires a total function returning Bool")
                         }
                     }

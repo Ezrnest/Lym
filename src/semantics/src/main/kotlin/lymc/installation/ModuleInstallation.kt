@@ -596,7 +596,7 @@ class CheckedModule private constructor(
         val declaration = checked.environment.lookup(name) ?: return false
         if (declaration.kind.theorem != theorem) return false
         if (!theorem) {
-            val signature = programSignatureOf(name) ?: return false
+            val signature = programSignatureOf(name) ?: logicalSignatures[name] ?: return false
             if (signature.genericParameterCount != generics || signature.authoredParameterCount != generics + arity + 1)
                 return false
         }
