@@ -199,9 +199,32 @@ private fun selectedOrder(context ops: SpecifiedIterable.{0, 0, 0, 0}<Tree, Nat>
 
 接口可用显式声明的符号层级，例如 `universe u` 与 `interface KeyOrder<K: Type u>`。对象指定诸如 `KeyOrder.{0}<Nat>` 的实际接口类型。编译器按实例化后的字段与规律检查对象及成员。
 
-接口方法须为无默认体的纯全函数签名。`val` 与 `context val` 都声明普通值的类型，不带默认值。后续成员的类型和命题可以按名字引用它们。例如，`val zero: Nat` 后面可以声明 `val indexed: Tag<zero>`。对于记录 `p`，投影 `p.indexed` 的类型是 `Tag<p.zero>`。子记录也可以按继承规则直接访问这两个字段。
+作为构造参数的方法字段只写纯全函数签名，值字段只写 `val` 或 `context val` 及其类型。后续成员的类型和命题可以按名字引用它们。例如，`val zero: Nat` 后面可以声明 `val indexed: Tag<zero>`。对于记录 `p`，投影 `p.indexed` 的类型是 `Tag<p.zero>`。子记录也可以按继承规则直接访问这两个字段。
 
 只有加上 `context` 的值字段才为后续成员提供词法候选。例如，`val zero: Nat`、`val one: Nat` 和 `context val chosen: Nat` 同时在作用域中，省略的 `context` 实参若需要 `Nat`，这三个字段里只有 `chosen` 参与选择。 [接口示例](../../prelude/lym/program/iteration/Iterable.lymx)
+
+#### 派生成员
+
+带函数体的 `fun`、带初始化表达式的 `val` 和带证明的 `theorem` 定义公开的派生成员。下例中，构造 `s: Source<A>` 只需要一个值、一个操作和一条规律。有了 `s` 就可以计算 `s.twice(x)` 和 `s.doubled`，并用 `s.applied(x)` 证明结果。
+
+```lym
+universe u
+public interface Source<A: Type u> {
+    val item: A
+    fun op(x: A): A
+    theorem fixed(x: A): op(x) == x
+    fun twice(x: A): A = op(op(x))
+    val doubled: A = twice(item)
+    theorem applied(x: A): twice(x) == x by proof {
+        @rewrite(fixed(op(x)))
+        @exact(fixed(x))
+    }
+}
+```
+
+实现中的 `this` 指向完整的接口值，也为本地上下文查找提供来源。局部名字优先于同名成员。例如 `twice(item)` 等价于 `this.twice(this.item)`。通过继承取得派生成员时，先选定实际的父记录，再把它作为接收者。若不同角色给出不同的接收者，须写明角色。对有参数的方法，`s.twice` 可以作为函数值传递。
+
+派生值和方法按透明全函数检查，派生定理的证明须通过核验。派生成员不占记录字段，`.mk` 和 `object` 都不能为其提供替代实现。接口仍须有至少一个实际字段或父记录。`context val` 只声明字段。字段类型和独立规律可依赖此前的字段，不能依赖尚未构造的整个自身。 [构造、继承与跨库复核](../../src/toolchain/src/test/kotlin/lymc/toolchain/DerivedMemberTest.kt)
 
 #### 继承成员与父记录
 
@@ -319,6 +342,14 @@ public fun run(x: Nat): Nat #transparent {
 
 #### 实例构造函数
 
+在公开接口内，`instance val` 或 `instance fun` 把派生定义同时登记为该接口的自动构造规则。例如，在前面的 `Source<A>` 中加入下列定义，其中 `Target<A>` 只有一个类型为 `A` 的字段。
+
+```lym
+instance val target: Target<A> = Target.mk(doubled)
+```
+
+有 `context s: Source<A>` 时，省略的 `Target<A>` 实参可以由 `s.target` 提供。`instance fun result(): Target<A> = Target.mk(doubled)` 也能表达这条规则，显式调用写作 `s.result()`。二者选用一种即可。普通派生成员仍由调用者显式选择。构造规则的来源固定为当前接收者，其他约束与顶层自动构造函数一致。
+
 来源记录的定义方可以用 `public instance fun` 声明自动构造函数。下面的 `read()` 要求 `Target`，当词法上下文提供 `s: Source` 时，编译器可以补入 `build(s)`。
 
 ```lym
@@ -368,7 +399,7 @@ public interface Sum<A: Type u>: Add<A, A, A> {
 }
 ```
 
-接口的运算符方法使用接口自身的类型参数，不能再声明方法类型参数、上下文参数或契约。在后续定律中可以直接使用先前声明的方法或可见的父角色。跨包使用时须让声明运算符的成员可见，例如 `import operations.Add` 或 `import operations.Add.plus`。仅导入 `operations.Sum` 不引入 `operations.Add` 的符号。若同层两个字典的输入相同，即使结果类型不同也有歧义。可用 `withContext(op) { x + y }` 缩小范围，或直接写 `op.plus(x, y)`。[接口运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceOperatorTest.kt)
+接口的运算符方法只写签名，使用接口自身的类型参数，不能再声明方法类型参数、上下文参数或契约。在后续定律中可以直接使用先前声明的方法或可见的父角色。跨包使用时须让声明运算符的成员可见，例如 `import operations.Add` 或 `import operations.Add.plus`。仅导入 `operations.Sum` 不引入 `operations.Add` 的符号。若同层两个字典的输入相同，即使结果类型不同也有歧义。可用 `withContext(op) { x + y }` 缩小范围，或直接写 `op.plus(x, y)`。[接口运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/InterfaceOperatorTest.kt)
 
 顶层运算符函数遵循[位置调用](#1381-context-参数)的规则。若值形参数量恰好等于操作数数量，每个操作数都显式传入。否则，省略所有 `context` 形参后必须恰好剩下前缀的一个或中缀的两个操作数。比较运算的后件按显式操作数的位置检查，不能用省略的上下文值代替左边或右边。[顶层运算符跨库测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/ContextOperatorTest.kt)
 

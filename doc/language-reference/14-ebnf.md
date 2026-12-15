@@ -79,7 +79,9 @@ InterfaceParam  ::= "out"? TypeParam
 Parents       ::= Type | NamedParent ("," NamedParent)*
 NamedParent   ::= Type "as" Ident
 InterfaceMember ::= Visibility? (OperatorSpec? "fun" Ident TypeParams? Params ":" Type
-                    | ValueField | "theorem" Ident TypeParams? Params? ":" Expression)
+                    | ValueField | "theorem" Ident TypeParams? Params? ":" Expression ProofBody?
+                    | "instance"? "fun" Ident TypeParams? Params (":" Type)? FunctionSpec* FunctionBody
+                    | "instance"? "val" Ident ":" Type "=" Expression)
 ValueField    ::= "context"? "val" Ident ":" Type
 ObjectDecl    ::= "object" Ident ":" Type "{" (Visibility? (FunDecl | ValueField "=" Expression | ProofDecl))* "}"
 ```

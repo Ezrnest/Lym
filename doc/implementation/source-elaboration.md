@@ -66,7 +66,7 @@ kernel 检查核心定义与证明项。安装器另用 [`checkProgramCorrespond
 
 ## 未实现声明
 
-[普通接口](../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt) 支持父记录、方法、规律、`val` 和 `context val` 字段，拒绝默认实现、默认证明及默认字段值。`object` 必须给出具体目标接口类型，按记录构造器的字段顺序核对方法实现和规律证明。缺失、重复或未知成员会产生诊断。引用协议经 `elaborateReferenceProtocol` 单独处理。见[接口与规律](checked-interface-laws.md#方法与规律)。
+[普通接口](../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt) 支持父记录、方法、规律、`val` 和 `context val` 字段。[有实现的成员](../../src/frontend/src/main/kotlin/lymc/frontend/DerivedInterfaceMembers.kt)使用完整接收者，作为单独的全函数或定理检查。`object` 必须给出具体目标接口类型，按记录构造器的字段顺序核对方法实现和规律证明。缺失、重复或未知成员会产生诊断。引用协议经 `elaborateReferenceProtocol` 单独处理。见[接口与规律](checked-interface-laws.md#方法与规律)。
 
 ## 已检查库前缀
 

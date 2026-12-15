@@ -16,7 +16,7 @@ v0.1.1 要解决两类常见问题。环中的两条加法父路径应给出同�
 
 ### 值字段、运算与定律
 
-[接口运算符与派生成员](interface-members.md)说明原始数据、派生定义和自动实例之间的分工。
+LymStdlib `bbb214f` 把加、减、乘、除、余数与取负的符号直接写在[接口方法](interface-members.md)上。`Semiring.addZero` 由 `addComm` 和 `zeroAdd` 证明。构造半环时少交一条证明，构造加法幺半群时仍可直接传递 `s.addZero`。`Ring.subtraction` 与 `Field.division` 用 `instance val` 声明。反射比较仍由带证明的顶层函数提供。[发布与运行记录](acceptance.md#接口运算符和派生成员)
 
 在 LymStdlib 中，`Semiring` 的 `zero`、`one` 与 `Monoid` 的 `identity` 是普通 `val`。只有需要为后续成员提供词法候选的值才写 `context val`。带操作数的运算用 `fun`，规律用 `theorem`。域的两条无参规律写作 `theorem nontrivial: Not<one == zero>` 和 `theorem invZero: inv(zero) == zero`，所用的值都来自继承的同一个半环。
 

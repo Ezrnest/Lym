@@ -1,10 +1,14 @@
 # 接口、规律与词法上下文
 
-普通接口编译为依赖记录。每项方法签名或证明声明产生一个字段，字段类型可引用此前的字段。构造该记录时须按顺序提供实际方法和所需的证明。 [接口定型](../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt) · [源码规则](../language-reference/05-declarations.md)
+普通接口编译为依赖记录。每项没有实现的方法、值或定理声明产生一个字段，字段类型可引用此前的字段。构造该记录时须按顺序提供实际方法和所需的证明。 [接口定型](../../src/frontend/src/main/kotlin/lymc/elab/InterfaceRecordElaboration.kt) · [源码规则](../language-reference/05-declarations.md)
 
 ## 方法与规律
 
 方法字段采用普通全函数签名。证明字段的命题经内核检查，可引用同一记录提供的方法。对象构造核对每项实现的类型，以及证明项是否满足在这些实际方法上实例化后的命题。访问规律时从实际接收者投影其证据。 [带规律的遍历接口](../../prelude/lym/program/iteration/Iterable.lymx) · [字段访问](interface-accessors.md)
+
+[派生成员](../../src/frontend/src/main/kotlin/lymc/frontend/DerivedInterfaceMembers.kt)在记录检查前从字段列表分离，以接口限定名进入普通定义或定理的检查流程。完整的接收者在定义内部提供词法上下文。方法和定理的显式调用会传入实际接收者，自动实例沿用同一项定义。[继承查找](../../src/frontend/src/main/kotlin/lymc/elab/RecordInheritance.kt)比较各路径到达的接收者。派生定理即使证明同一命题，也不能仅凭证明无关性合并不同来源。
+
+运算符标记附着在已检查的方法投影上。记录内部的后续规律直接引用先前绑定的方法。记录外部按操作数确定公开的候选，从词法上下文取得字典，再投影并调用。[加载发布物](../../src/toolchain/src/main/kotlin/lymc/toolchain/PublishedModuleScope.kt)时核对派生成员的声明者、形参数量与实际接收者类型，并检查运算符投影的参数及符号限制。
 
 ## 方法签名与契约边界
 
