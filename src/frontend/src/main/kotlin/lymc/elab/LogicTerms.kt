@@ -974,7 +974,7 @@ internal class LogicTerms(
         if (ast is TypeAst.Hole) null else { expected ->
             val value = typeTerm(ast, scope, expected)
             parentView(scope, value, expected)?.term ?: value
-        })
+        }).withInputHints { scope }
 
     private fun operand(ast: Expr, scope: LogicScope) = LogicArgument(ast.span, ast,
         if (ast is Expr.Hole) null else { expected -> expr(ast, scope, expected) }).withInputHints(ast) { scope }
@@ -982,13 +982,19 @@ internal class LogicTerms(
     // A predicate such as { x: Int -> x == y } needs its Prop codomain before
     // elaborating ==. Only the annotated prefix contributes constraints here.
     // The full lambda, including its inputs, is still checked against the solved type.
-    private inline fun LogicArgument.withInputHints(source: Expr?, crossinline scope: () -> LogicScope): LogicArgument {
+    private inline fun LogicArgument.withInputHints(source: Expr? = this.source, crossinline scope: () -> LogicScope): LogicArgument {
         // A named input may be a local, an imported value or a projection. Resolve it
         // in the caller's scope without invoking the operand builder (it may emit effects).
-        if (source is Expr.Name || source is Expr.Field && logicName(source) != null) return copy(inputHint = { formal, _, _ ->
+        // Type syntax keeps dotted names together when checking indices and propositions.
+        val name = when (source) {
+            is Expr.TypeOperand -> (source.type as? TypeAst.Name)?.parts?.joinToString(".")
+            is Expr.Name, is Expr.Field -> logicName(source)
+            else -> null
+        }
+        if (name != null && source != null) return copy(inputHint = { formal, _, _ ->
             val local = scope()
             inheritance.inputHint(local, formal, source.span) {
-                (source as? Expr.Name)?.let { local.local(it.value) } ?: probeOperand { expr(source, local) }
+                local.local(name) ?: probeOperand { expr(source, local) }
             }
         })
         if (source !is Expr.Lambda || source.params.isEmpty() || source.params.first().type is TypeAst.Hole) return this

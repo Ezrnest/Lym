@@ -63,6 +63,8 @@ internal class ContextParentTest : ReplayCacheFixture() {
             public theorem result(): selected() == 9 by proof { @exact(refl) }
             public theorem projected(h: Holder): nested(h) == h.tag.key by proof { @exact(refl) }
             public theorem named(): keyOf(numbered) == 5 by proof { @exact(refl) }
+            public theorem inferred(): keyOf(numbered) == keyOf(numbered) by proof { @exact(refl) }
+            public theorem path(h: Holder): keyOf(h.tag) == keyOf(h.tag) by proof { @exact(refl) }
         """.trimIndent()
         clientSession(listOf(input)).use { session ->
             fun check(text: String): CheckedCompilation {
@@ -70,7 +72,7 @@ internal class ContextParentTest : ReplayCacheFixture() {
                 return session.check(listOf(path), roots)
             }
             val checked = check(program)
-            for (name in listOf("result", "projected", "named")) {
+            for (name in listOf("result", "projected", "named", "inferred", "path")) {
                 checked.selectExport("client.$name").owner.replay(LName("client.$name"))
             }
             val mismatch = assertFailsWith<LogicDiagnostic> { check(program.replace("Tag.mk<Nat>(5)", "Tag.mk<Nat>(8)")) }
