@@ -513,11 +513,20 @@ private fun LymKernel.runtimeType(
 
     val constructor = family.constructors.single()
     val telescope = constructor.type.instantiateLevels(levels).applyRuntimeParameters(arguments) ?: return null
-    val storage = bindings.recordStorageOf(family)
+    val template = bindings.recordStorageOf(family)
     val fields = runtimeFields(context, telescope, bindings, nestedTypes, bindings.ghostsOf(constructor.name), family.parameterCount,
         typeParameters = typeParameters, admitsNominalEndpoints = true,
-        nominalSlots = if (storage == null) emptyMap() else nominalSlots)
+        nominalSlots = if (template == null) emptyMap() else nominalSlots)
         ?: return null
+    // A Sort parameter can be instantiated by a proposition or a type.
+    // In that case the checked telescope has no operand for the slot. Only
+    // direct parameter fields may disappear from the original template.
+    val storage = if (template == null || template.size == fields.size) template else {
+        val retained = fields.mapTo(mutableSetOf()) { it.sourceIndex }
+        val projected = template.filter { it.sourceIndex in retained || it.type !is RuntimeTypeParameter }
+        if (projected.size != fields.size) return null
+        projected.takeUnless { it.singleOrNull()?.type is RuntimeTypeParameter }
+    }
     // A single retained field is its own carrier. A generic call adapts that
     // carrier at the boundary, just as it does for a bare type parameter.
     // A product, in contrast, needs a shared plan for the individual slots.
@@ -535,7 +544,7 @@ private fun LymKernel.recordStorageTemplate(family: LRecordClass, bindings: Runt
     var hasValueIndex = false
     val typeParameters = buildMap {
         for ((slot, binding) in family.parameterBinders.withIndex()) {
-            if (isAbstractRuntimeTypeBinder(scope, binding.type)) put(slot, slot)
+            if (isGenericRuntimeTypeBinder(scope, binding.type)) put(slot, slot)
             else if (!isErasedRuntimeBinding(scope, binding.type)) hasValueIndex = true
             scope = scope.extend(binding.nameHint, binding.type)
         }
@@ -551,7 +560,7 @@ private fun LymKernel.recordStorageTemplate(family: LRecordClass, bindings: Runt
     // Retain a single storage plan across that boundary, including the outer data slots.
     val needsTemplate = fields.any { field ->
         val type = field.type
-        val shared = hasValueIndex || type is RuntimeCallable ||
+        val shared = hasValueIndex || type is RuntimeCallable || fields.size > 1 && type is RuntimeTypeParameter ||
             type is RuntimeDataType && type.record?.storageTypes != null
         shared && runtimeTypeParametersOf(listOf(type)).isNotEmpty()
     }

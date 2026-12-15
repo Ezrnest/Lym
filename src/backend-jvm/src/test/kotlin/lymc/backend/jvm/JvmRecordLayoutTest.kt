@@ -316,11 +316,15 @@ class JvmRecordLayoutTest {
         val application = GeneratedJvmApplication.generate(input)
         val verified = assertIs<CheckedJvmReturn>(application.checked)
         val plan = assertIs<JvmCommandResult.Record>(lowerJvmCommandResult(verified.input, verified.config))
-        val reversed = JvmCommandResult.Record(plan.format, plan.fields.reversed())
+        val altered = JvmCommandResult.Record(JvmDataLayout.EmptyRecord, plan.format, plan.fields)
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            CheckedJvmCommandLine.verify(verified, altered)
+        }.message.orEmpty(), "changes the checked record layout")
+        val reversed = JvmCommandResult.Record(plan.layout, plan.format, plan.fields.reversed())
         assertContains(assertFailsWith<IllegalArgumentException> {
             CheckedJvmCommandLine.verify(verified, reversed)
         }.message.orEmpty(), "changes the retained field order")
-        val wrongFormat = JvmCommandResult.Record(JvmCommandResult.RecordFormat.Constructor("Pair.intro"), plan.fields)
+        val wrongFormat = JvmCommandResult.Record(plan.layout, JvmCommandResult.RecordFormat.Constructor("Pair.intro"), plan.fields)
         assertContains(assertFailsWith<IllegalArgumentException> {
             CheckedJvmCommandLine.verify(verified, wrongFormat)
         }.message.orEmpty(), "changes the constructor format")

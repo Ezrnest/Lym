@@ -126,6 +126,21 @@ class JvmReturnTest {
         val returned = assertIs<JvmValue.Intrinsic>(lowered.entry.returnExpression)
         val verifier = JvmValueVerification(config::canonicalValueLayout, { method })
         verifier.check(source(pair), returned)
+        val shared = pair.copy(shape = MirRecord(MirConstructor(MirBuiltinScalars.pairConstructor, listOf(nat, nat)),
+            listOf(MirTypeParameter(0), MirTypeParameter(1))))
+        val generic = program(shared)
+        val boxed = assertIs<JvmValue.Intrinsic>(
+            lowerJvmProgram(generic, config, generic.roots, emptyMap()).entry.returnExpression)
+        assertEquals(JvmValueType.Product(listOf(JvmValueType.Erased, JvmValueType.Erased)), boxed.type)
+        verifier.check(source(shared), boxed)
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            verifier.check(source(shared), returned)
+        }.message.orEmpty(), "changes the checked layout")
+        val wrongComponents = shared.copy(shape = MirRecord(MirConstructor(MirBuiltinScalars.pairConstructor,
+            listOf(nat, MirBuiltinScalars.booleanType)), listOf(MirTypeParameter(0), MirTypeParameter(1))))
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            verifier.check(source(wrongComponents), boxed)
+        }.message.orEmpty(), "changes the checked layout")
         val integers = KotlinIntegerConstants()
         val values = KotlinValues(method.className, JvmValueAbi.forProgram(lowered), integers = integers)
         val rendered = values.render(returned)

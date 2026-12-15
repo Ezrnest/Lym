@@ -3,7 +3,6 @@ package lymc.backend.jvm.kotlin
 import lymc.backend.jvm.ir.JvmCommandResult
 import lymc.backend.jvm.ir.JvmCommandScalar
 import lymc.backend.jvm.ir.JvmStringArguments
-import lymc.backend.jvm.ir.JvmMatchProjection
 import lymc.backend.jvm.ir.JvmStaticMethod
 import lymc.backend.jvm.ir.JvmValueType
 import lymc.launcher.JvmCommandLineAbi
@@ -60,9 +59,7 @@ internal fun StringBuilder.writeCommandLineEntry(
 internal fun StringBuilder.writeJvmResultFormatter(
     result: JvmCommandResult,
     kotlinType: String,
-    typeName: (JvmValueType) -> String,
-    variantCasePattern: (JvmValueType.Variant, Int) -> String,
-    variantField: (String, JvmMatchProjection.VariantField) -> String,
+    values: KotlinValues,
 ) {
     val display = when (result) {
         is JvmCommandResult.Scalar -> {
@@ -74,7 +71,7 @@ internal fun StringBuilder.writeJvmResultFormatter(
         }
         JvmCommandResult.UnitResult -> "\"unit\""
         is JvmCommandResult.Record, is JvmCommandResult.NativeArray, is JvmCommandResult.Variant, is JvmCommandResult.BooleanTag -> {
-            val encoding = KotlinResultEncoding(this, typeName, variantCasePattern, variantField)
+            val encoding = KotlinResultEncoding(this, values)
             encoding.write(result, kotlinType)
             writeResultDisplay(encoding.emitsText)
             "displayResult(encodeResult(value))"

@@ -57,9 +57,9 @@ internal fun lowerJvmCommandResult(result: MirResultType, config: JvmTargetConfi
         require(layout is JvmDataLayout.Record && type is MirDataType) { "no host result adapter for ${type.hostDescription()}" }
         val record = checkNotNull(type.record)
         val fields = record.fields.mapIndexed { slot, field ->
-            JvmCommandResult.Field(slot.takeIf { layout is JvmDataLayout.Product }, lower(field))
+            JvmCommandResult.Field(slot, lower(field))
         }
-        return JvmCommandResult.Record(type.recordFormat(record.constructor.name), fields)
+        return JvmCommandResult.Record(layout, type.recordFormat(record.constructor.name), fields)
     }
     return lower(result)
 }

@@ -21,6 +21,58 @@ import org.junit.jupiter.api.io.TempDir
 class JvmGenericDataTest {
     @TempDir lateinit var root: Path
 
+    @Test fun genericProductsShareStorageInsideListsAndRetainTheActualComponentTypes() {
+        val sources = root.resolve("provider")
+        val provider = sources.resolve("data").createDirectories().resolve("Products.lymx")
+        provider.writeText("""
+            package data
+            import lym.core.*
+            universe u, v
+            public fun together<A: Type u, B: Type v>(x: A, y: B): List<Pair<A, B>> #transparent =
+                [Pair<A, B>(x, y)]
+            public fun flip<A: Type u, B: Type v>(p: Pair<A, B>): Pair<B, A> #transparent =
+                Pair<B, A>(p.second, p.first)
+            public fun marked<A: Type u>(x: A): Pair<True, A> #transparent = Pair<True, A>(True.intro, x)
+        """.trimIndent())
+        val published = publishJvmFixtureLibrary(provider, sources, root.resolve("products.jar"),
+            listOf("data.together", "data.flip", "data.marked"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val source = clientRoot.resolve("use").createDirectories().resolve("Products.lymx")
+        source.writeText("""
+            package use
+            import lym.core.*
+            import data.*
+            public fun entry(n: Nat, b: Bool): Pair<List<Pair<Nat, Bool>>, Pair<Bool, Nat>> #transparent {
+                val p = Pair<Nat, Bool>(marked(n).second, b)
+                return (together(p.first, p.second), flip(p))
+            }
+            public theorem result: entry(7, true) == ([(7, true)], (true, 7)) by proof { @exact(refl) }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(published.logic)).use { it.check(listOf(source), listOf(clientRoot)) }
+        val proof = LName("use.result")
+        compilation.modules.single { proof in it.exports }.replay(proof)
+        val entry = compilation.program("use.entry").prepare()
+        val candidate = lowerToMir(entry)
+        val flip = candidate.functions.single { it.name == published.functions["data.flip"] }
+        assertTrue(flip.importedInterface)
+        val inputType = assertNotNull(assertIs<MirDataType>(flip.ordinaryParameterTypes.single()).record)
+        val outputType = assertNotNull(assertIs<MirDataType>(flip.returnType).record)
+        assertEquals(listOf(MirTypeParameter(0), MirTypeParameter(1)), inputType.storageTypes)
+        assertEquals(inputType.storageTypes, outputType.storageTypes)
+        assertEquals(inputType.fields.reversed(), outputType.fields)
+        val checked = CheckedMir.verifyErasure(entry, candidate)
+        val input = compileJvmFixtureLinkInput(checked, compilation.libraryOrigins, jvmNames = compilation.jvmNames)
+        Files.delete(source)
+        Files.delete(published.logic.file)
+        val jar = root.resolve("use.jar")
+        input.link(listOf(published.jvm)).writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("([(7, true)], (true, 7))", runtime.display(7, true))
+            assertEquals("([(0, false)], (false, 0))", runtime.display(0, false))
+        }
+    }
+
     @Test fun uniformDataArgumentsKeepTheOriginalTypeParameterSlots() {
         val sources = root.resolve("provider")
         val provider = sources.resolve("data").createDirectories().resolve("Tagged.lymx")

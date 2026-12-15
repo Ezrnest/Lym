@@ -76,12 +76,12 @@ internal fun checkJvmResultEncoding(type: MirValueType, config: JvmTargetConfig,
                 require(type is MirDataType && layout.commandScalar() == null && layout is JvmDataLayout.Record) {
                     "JVM result encoding needs a checked record"
                 }
+                require(result.layout == layout) { "JVM result encoding changes the checked record layout" }
                 val record = checkNotNull(type.record)
                 require(result.format == type.recordFormat(record.constructor.name)) { "JVM result encoding changes the constructor format" }
                 require(result.fields.size == record.fields.size) { "JVM result encoding changes the retained field count" }
                 for ((index, field) in result.fields.withIndex()) {
-                    val slot = field.slot
-                    require(if (layout is JvmDataLayout.Product) slot == index else slot == null) {
+                    require(field.slot == index) {
                         "JVM result encoding changes the retained field order"
                     }
                     check(record.fields[index], field.result)

@@ -51,10 +51,10 @@ class JvmArrayReadValidationTest {
         val records = assertIs<JvmCommandResult.NativeArray>(nested.fields[0].result)
         val item = assertIs<JvmCommandResult.Record>(records.element)
         val firstField = item.fields[0].copy(result = JvmCommandResult.Scalar(JvmCommandScalar.BOOL))
-        val wrongItem = JvmCommandResult.Record(item.format, listOf(firstField, item.fields[1]))
+        val wrongItem = JvmCommandResult.Record(item.layout, item.format, listOf(firstField, item.fields[1]))
         val wrongArray = nested.fields[0].copy(result = records.copy(element = wrongItem))
-        val wrongNested = JvmCommandResult.Record(nested.format, listOf(wrongArray, nested.fields[1]))
-        val candidate = JvmCommandResult.Record(plan.format, listOf(plan.fields[0], plan.fields[1].copy(result = wrongNested)))
+        val wrongNested = JvmCommandResult.Record(nested.layout, nested.format, listOf(wrongArray, nested.fields[1]))
+        val candidate = JvmCommandResult.Record(plan.layout, plan.format, listOf(plan.fields[0], plan.fields[1].copy(result = wrongNested)))
         val rejected = assertFailsWith<IllegalArgumentException> { CheckedJvmCommandLine.verify(checked, candidate) }
         assertContains(rejected.message.orEmpty(), "JVM result encoding changes the checked scalar")
 
