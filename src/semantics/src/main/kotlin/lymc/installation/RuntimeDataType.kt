@@ -518,7 +518,10 @@ private fun LymKernel.runtimeType(
         typeParameters = typeParameters, admitsNominalEndpoints = true,
         nominalSlots = if (storage == null) emptyMap() else nominalSlots)
         ?: return null
-    if (storage == null && fields.any { it.type is RuntimeTypeParameter }) return null
+    // A single retained field is its own carrier. A generic call adapts that
+    // carrier at the boundary, just as it does for a bare type parameter.
+    // A product, in contrast, needs a shared plan for the individual slots.
+    if (storage == null && fields.size > 1 && fields.any { it.type is RuntimeTypeParameter }) return null
     if (storage != null && (storage.size != fields.size || storage.indices.any { storage[it].sourceIndex != fields[it].sourceIndex })) {
         return null
     }

@@ -63,6 +63,22 @@ class JvmRecordLayoutTest {
     private val mirNat = MirDataType(nat.name.value)
     private val mirSize = MirDataType(size.name.value, MirRecord(MirConstructor(sizeIntro.value, listOf(mirNat))))
 
+    @Test fun aSingleGenericPayloadCannotAcquireAnExtraSlotOrASpecializedCarrier() {
+        val type = MirDataType("fixture.Box", MirRecord(MirConstructor("fixture.Box.intro", listOf(MirTypeParameter(0)))))
+        val config = defaultJvmTarget(JvmStaticMethod(JVM_ENTRY_CLASS, "lymEntry"))
+        val payload = assertIs<JvmDataLayout.SingleField>(config.canonicalValueLayout(type))
+        assertEquals(JvmValueType.Erased, payload.type)
+        val two = listOf(JvmValueType.Erased, JvmValueType.Erased)
+        for (invalid in listOf(
+            JvmDataLayout.Product(JvmValueType.Product(two), two),
+            JvmDataLayout.SingleField(JvmValueType.Scalar.BOOLEAN, payload.field),
+        )) {
+            val wrong = JvmTargetConfig(config.method, config.layouts + (type to invalid))
+            val failure = assertFailsWith<IllegalArgumentException> { wrong.canonicalValueLayout(type) }
+            assertContains(failure.message.orEmpty(), "JVM record layout changes")
+        }
+    }
+
     @Test fun anInstantiatedFieldCannotReplaceItsDeclaredStorageCarrier() {
         val flag = MirBuiltinScalars.booleanType
         val parameter = MirTypeParameter(0)
