@@ -482,8 +482,9 @@ private fun checkProgramValueBody(
     fun bindReference(term: LymTerm, value: SirValue.Lambda, outer: ValueScope): Pair<LymTerm, CoreContext> {
         val arity = when (val call = value.body) {
             is SirValue.Call -> call.arguments.size
+            is SirValue.Constructor -> call.fields.size
             is SirValue.Projection -> 1
-            else -> reject("function reference requires a direct call or projection")
+            else -> reject("function reference requires a direct call, constructor or projection")
         }
         if (arity != value.binders.size) reject("function reference changes its argument count")
         var local = outer.context

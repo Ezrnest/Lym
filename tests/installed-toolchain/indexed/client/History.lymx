@@ -25,6 +25,9 @@ public theorem countMap<A: Type u, B: Type v, s: Stage, h: Header<s>, d: Directi
 
 private fun read<n: Nat>(p: Piece<Nat, n>): Nat #transparent = when (p) { case Piece.at(i, x) => x }
 
+public val numbered: (i: Nat, Nat) -> Piece<Nat, i> #transparent = Piece.at
+public theorem sameBuilder(): numbered == Piece.at<Nat> by proof { @exact(refl) }
+
 public fun collect<s: Stage, h: Header<s>, d: Direction<s, h>>(log: History<Nat, s, h, d>): List<Nat> #transparent =
     when (log) {
         case History.start => []
@@ -37,13 +40,13 @@ public fun collect<s: Stage, h: Header<s>, d: Direction<s, h>>(log: History<Nat,
     }
 
 public fun replay(n: Nat): Pair<Nat, List<Nat>> #transparent {
-    val sent = Transfer.outgoing<Nat, 1, 2>(Piece.at<Nat>(1, n), Piece.at<Nat>(2, 41))
+    val sent = Transfer.outgoing<Nat, 1, 2>(numbered(1, n), numbered(2, 41))
     val received = Transfer.incoming<Nat, 5, 6>(Piece.at<Nat>(5, 42), Piece.at<Nat>(6, Succ(n)))
     val first = History.record(sent, History.start<Nat>)
     val second = History.record(Transfer.queued<Nat>, first)
     val third = History.record(received, second)
     val all = History.record(Transfer.stopped<Nat>, third)
-    val changed = relabel({ x: Nat -> Succ(x) }, all)
+    val changed = relabel(Succ, all)
     return Pair(count(changed), collect(changed))
 }
 

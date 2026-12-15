@@ -3778,6 +3778,14 @@ internal class LogicTerms(
             }
         }
         val directCount = guarded?.sizes?.first() ?: (arity - staticCount)
+        val ghosts = if (family == null) signature?.ghostParameters.orEmpty().toSet() else ghostParametersOf(target)
+        if (family != null && !explicitCall && directCount > 0) {
+            if (ghosts.isNotEmpty()) {
+                throw StaticValueRequired(span, "constructor '$spelling' needs a direct call to bind its ghost fields")
+            }
+            return programReference(declaration, staticCount, directCount, applied, scope, expected, span,
+                constructorFamily = family.name)
+        }
         val partial = allowPartial && labels.isEmpty() && signature?.phase == CallPhase.PROGRAM &&
             signature.requirements.isEmpty() && signature.contextParameters.isEmpty() && signature.ghostParameters.isEmpty() &&
             arguments.size in 1 until directCount
@@ -3810,7 +3818,6 @@ internal class LogicTerms(
             throw LogicDiagnostic(span, "wrong number of arguments for '$spelling'")
         }
         val levels = applied?.universeArgs?.map(::levelTerm)
-        val ghosts = if (family == null) signature?.ghostParameters.orEmpty().toSet() else ghostParametersOf(target)
         // Ghost field builders still close over the initial scope, so retain
         // their static path until those fields can use the live telescope.
         val supportsOrdered = signature?.phase == CallPhase.PROGRAM || (family != null && ghosts.isEmpty())
@@ -3981,12 +3988,9 @@ internal class LogicTerms(
         }
         check(checked.arguments.size >= callArgumentCount) { "a direct program call must consume the resolved signature" }
         val static = checked.arguments.take(staticCount)
-        val value = when {
-            field != null -> SirValue.Projection(field, checked.callee.levels, static, inputs.single())
-            family != null -> SirValue.Constructor(family.name, target, checked.callee.levels, static, inputs)
-            else -> SirValue.Call(target, checked.callee.levels, static,
-                inputs + checked.arguments.subList(arity, callArgumentCount).map { SirValue.Proof(it) })
-        }
+        val actuals = if (callArgumentCount == arity) inputs else
+            inputs + checked.arguments.subList(arity, callArgumentCount).map { SirValue.Proof(it) }
+        val value = checked.directValue(static, actuals, field, family?.name)
         val checkedResultCount = checked.arguments.size - callArgumentCount
         val checkedResultArguments = values.slice(directCount until directCount + checkedResultCount).map(::checkNotNull)
         val remaining = arguments.drop(directCount + checkedResultCount)
@@ -4084,6 +4088,14 @@ internal class LogicTerms(
         }
     }
 
+    private fun ResolvedApplication.directValue(
+        static: List<LymTerm>, inputs: List<SirValue>, field: RecordFieldBinding?, constructorFamily: LName?,
+    ): SirValue = when {
+        field != null -> SirValue.Projection(field, callee.levels, static, inputs.single())
+        constructorFamily != null -> SirValue.Constructor(constructorFamily, callee.name, callee.levels, static, inputs)
+        else -> SirValue.Call(callee.name, callee.levels, static, inputs)
+    }
+
     private fun programReference(
         declaration: LDeclaration,
         genericCount: Int,
@@ -4093,6 +4105,7 @@ internal class LogicTerms(
         expected: LymTerm?,
         span: SourceSpan,
         field: RecordFieldBinding? = null,
+        constructorFamily: LName? = null,
     ): PureValue {
         if (valueCount == 0) throw LogicDiagnostic(span, "nullary program function values are outside this fragment")
         val explicit = applied?.args.orEmpty()
@@ -4103,7 +4116,7 @@ internal class LogicTerms(
             List(genericCount - explicit.size) { LogicArgument(span, null) }
         val resolved = LogicApplication(kernel, universeParams, scope.context, declaration, applied?.universeArgs?.map(::levelTerm),
             generics, span).resolvePrefix(expected)
-        val reference = programFunctionValue(declaration, resolved, valueCount, scope, span, field)
+        val reference = programFunctionValue(declaration, resolved, valueCount, scope, span, field, constructorFamily)
         if (expected != null) try {
             kernel.checkTerm(scope.context, reference.term, expected)
         } catch (failure: CoreKernelException) {
@@ -4114,7 +4127,7 @@ internal class LogicTerms(
 
     private fun programFunctionValue(
         declaration: LDeclaration, resolved: ResolvedApplication, valueCount: Int, scope: LogicScope, span: SourceSpan,
-        field: RecordFieldBinding? = null, captured: List<SirValue> = emptyList(),
+        field: RecordFieldBinding? = null, constructorFamily: LName? = null, captured: List<SirValue> = emptyList(),
     ): PureValue {
         val head = resolved.term()
         var local = scope
@@ -4129,8 +4142,7 @@ internal class LogicTerms(
         val arguments = resolved.arguments.dropLast(captured.size).map { it.weaken(valueCount) }
         val operands = captured.map { weakenStaticOperand(it, valueCount) } +
             positions.map { caseOperand(local, it, span, scope.bindings.size) }
-        val body = if (field == null) SirValue.Call(resolved.callee.name, resolved.callee.levels, arguments, operands)
-        else SirValue.Projection(field, resolved.callee.levels, arguments, operands.single())
+        val body = resolved.directValue(arguments, operands, field, constructorFamily)
         // A named reference retains its authored head in logic. Only a group carrying
         // already evaluated operands needs the explicit closure over that prefix.
         val term = if (captured.isEmpty()) head else {

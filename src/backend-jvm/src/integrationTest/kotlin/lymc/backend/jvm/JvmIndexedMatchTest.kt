@@ -207,6 +207,43 @@ class JvmIndexedMatchTest {
         }
     }
 
+    @Test fun orderedCallsUseConstructorReferencesAtTheirOriginalTypeAndIndex() {
+        val source = root.resolve("marks").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package marks
+            import lym.core.*
+
+            public inductive class Mark<A: Type, n: Nat>: Type {
+                case at<i: Nat>(value: A): Mark<A, i>
+            }
+            private fun payload<A: Type, n: Nat>(x: Mark<A, n>): A #total = when (x) {
+                case Mark.at(i, value) => value
+            }
+            private class Counter(var next: Nat)
+            private fun tick(c: Counter): Nat #nothrow {
+                c.next = Nat.Succ(c.next)
+                return c.next
+            }
+            public fun entry(n: Nat): Pair<List<Nat>, Nat> #nothrow {
+                val c = Counter(n)
+                val stamp: Nat -> Mark<Nat, 3> = Mark.at<Nat, 3>
+                val prepend: (Nat, List<Nat>) -> List<Nat> = List.cons
+                val bump: Nat -> Nat = Nat.Succ
+                val xs = prepend(payload(stamp(tick(c))), [bump(tick(c))])
+                return (xs, c.next)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("marks.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("constructor-references.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("([1, 3], 2)", runtime.display(0))
+            assertEquals("([8, 10], 9)", runtime.display(7))
+        }
+    }
+
     @Test fun dependentDataAfterBothProofsRetainTheirOwnArgumentOrder() {
         val source = root.resolve("labels").createDirectories().resolve("Entry.lym")
         source.writeText("""

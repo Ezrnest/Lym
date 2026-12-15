@@ -59,6 +59,33 @@ class ProgramInstallationTest {
         assertFailsWith<CoreKernelException> { install("wrong", domains = listOf(tag, type(0))) }
     }
 
+    @Test fun constructorReferenceChecksTheOriginalFamilyConstructorAndFieldOrder() {
+        val tag = LymTerm.Const(LName("ops.Tag"))
+        val edge = LymTerm.Const(LName("ops.Edge"))
+        val first = edge.name.child("left")
+        val second = edge.name.child("right")
+        val signature = LymTerm.Pi(tag, LymTerm.Pi(tag, edge))
+        val store = ModuleInstallation()
+        val provider = store.install("ops") {
+            inductive(UncheckedInductive(tag.name, type(0), listOf(UncheckedConstructor(tag.name.child("one"), tag))))
+            inductive(UncheckedInductive(edge.name, type(0), listOf(
+                UncheckedConstructor(first, signature), UncheckedConstructor(second, signature))))
+        }
+        fun install(owner: String, family: LName = edge.name, constructor: LName = first,
+                    order: List<Int> = listOf(0, 1)) = store.install(owner, listOf(provider)) {
+            val name = LName("$owner.op")
+            val body = SirValue.Constructor(family, constructor, fields = order.map { SirValue.Local(it) })
+            val closure = SirValue.Lambda(listOf(tag, tag), body)
+            program(SirFunction(name, emptyList(), emptyList(), signature, closure, 0, isValue = true),
+                UncheckedDeclaration(name, signature, LymTerm.Const(first)))
+        }
+        assertNotNull(install("original").programOf(LName("original.op"))).prepare()
+        assertFailsWith<CoreKernelException> { install("family", family = tag.name) }
+        assertFailsWith<CoreKernelException> { install("other", constructor = second) }
+        assertFailsWith<CoreKernelException> { install("reversed", order = listOf(1, 0)) }
+        assertFailsWith<CoreKernelException> { install("missing", order = listOf(0)) }
+    }
+
     @Test fun anImportedPureCallCarriesItsErasedSignatureWithoutAProgramBody() {
         val tag = LymTerm.Const(LName("library.Tag"))
         val target = LName("library.keep")

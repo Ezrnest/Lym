@@ -51,6 +51,51 @@ internal class TopLevelValueTest : ReplayCacheFixture() {
         }
     }
 
+    @Test fun constructorValuesRetainTheirHeadButCannotExposeGhostFieldsOrPrivateCases() {
+        val provider = source("box/Types.lymx", """
+            package box
+            import lym.core.*
+            universe u
+            public inductive class Box<A: Type u>(value: A): Type u
+            public inductive class Marked(ghost stamp: Nat, value: Bool): Type
+            public inductive class Token: Type {
+                private case hidden(n: Nat): Token
+                case visible(n: Nat): Token
+            }
+        """)
+        val publication = root.resolve("types.lymlib")
+        val library = CompilationSession().use { it.publishInterface(listOf(provider), roots, publication, "box") }
+        Files.delete(provider)
+        val client = source("use/Main.lymx", "")
+        val text = """
+            package use
+            import lym.core.*
+            import box.*
+            public val pack: Nat -> Box<Nat> #transparent = Box.intro
+            public val proofOnly: (Nat, Bool) -> Marked #transparent = Marked.intro
+            public theorem original(): pack == Box.intro<Nat> by proof { @exact(refl) }
+            public theorem logical(): proofOnly == Marked.intro by proof { @exact(refl) }
+            public fun observe(n: Nat): Nat #transparent = pack(n).value
+            public theorem field(): observe(19) == 19 by proof { @exact(refl) }
+        """.trimIndent()
+        clientSession(listOf(LogicLibraryInput(publication, library.sha256))).use { session ->
+            fun check(extra: String = ""): CheckedCompilation {
+                client.writeText("$text\n$extra")
+                return session.check(listOf(client), roots)
+            }
+            val checked = check()
+            checked.program("use.observe").prepare()
+            assertFailsWith<LogicInputError> { checked.executable("use.proofOnly") }
+            assertContains(assertFailsWith<LogicDiagnostic> {
+                check("public fun leak(): (Nat, Bool) -> Marked = Marked.intro")
+            }.message.orEmpty(), "ghost fields")
+            assertFailsWith<LogicDiagnostic> { check("public fun hidden(): Nat -> Token = Token.hidden") }
+            assertFailsWith<LogicDiagnostic> { check("public fun wrong(): Nat -> Box<Nat> = Box.intro<Bool>") }
+            assertFailsWith<LogicDiagnostic> { check("public fun empty(): Nat -> Token = Token.visible()") }
+            check("public fun visible(): Nat -> Token = Token.visible").program("use.visible").prepare()
+        }
+    }
+
     @Test fun aLogicalInitializerCanOnlySupplyStaticData() {
         val text = """
             package constants

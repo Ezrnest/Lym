@@ -357,6 +357,21 @@ fun applyTogether(f: (Nat, Nat) -> Nat, x: Nat, y: Nat): Nat =
 
 若将 `applySeparate` 中的调用改为 `pass(f)(x, y)`，会给返回函数的第一组多传一个实参。改成 `pass<(Nat, Nat) -> Nat>(f)(x, y)` 则在传入 `f` 时就会报错。要改变分组，见[用 lambda 适配全函数](06-types-and-propositions.md#全函数与参数分组)。
 
+### 构造器作为函数值
+
+有普通字段的归纳构造器可以用作全函数。直接写可见的构造器名，按预期类型推断泛型参数，也可以显式提供类型和索引。
+
+```lym
+import lym.core.*
+
+val bump: Nat -> Nat = Nat.Succ
+val prepend: (Nat, List<Nat>) -> List<Nat> = List.cons
+```
+
+对于单构造器记录 `Box<A>(value: A)`，`Box.intro` 表示构造器，`Box` 仍可用作类型名。没有字段的构造器给出值。写空括号不能省略所需字段。含 `ghost` 字段的构造器在运行程序中仍须直接调用，构造器的可见性与直接调用相同。
+
+函数的返回类型可以依赖字段。[历史记录的客户](../../tests/installed-toolchain/indexed/client/History.lymx)用 `(i: Nat, Nat) -> Piece<Nat, i>` 保存 `Piece.at`，并用反身性核对它与 `Piece.at<Nat>` 的等式。逻辑项保留构造器本身，运行时由闭包把实参按原来的字段顺序交给它。
+
 ### 具名实参与类型推断
 
 类型和命题中也可以继续读取调用结果的字段或调用其方法，例如 `Iff<parse(input).isOk() == true, Valid<input>>`。类型实参和 lambda 参数类型沿用同一调用规则。显式 universe 参数写作 `.{...}`。

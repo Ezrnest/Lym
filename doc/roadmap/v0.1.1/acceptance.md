@@ -387,6 +387,12 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 随后只发布泛型 `frame.relabel`，移走提供方源码。客户在同一程序里对自然数逐项加一，并把另一份布尔载荷映射成自然数。客户源文件和薄接口都移走后，缺实现时链接失败，提供库时成功。移走库再运行，输入 `(7, true)`、`(42, false)` 分别输出 `((4, [1, 9, 0, 8]), [7])` 和 `((4, [1, 44, 0, 43]), [0])`。这里核对具体执行和擦除结果。
 
+### 构造器回调与相依字段
+
+[同一客户](../../../tests/installed-toolchain/indexed/client/History.lymx)把 `Succ` 直接传给 `relabel`，从 `numbered` 的预期类型推断 `Piece.at` 的载荷类型。用 `refl` 核对构造器本身和映射后的具体值。改为 `Piece.at<Bool>` 会在检查函数值时失败。安装版 `--case history --case frames --case transfers --profile --jobs 3` 共 43.05 秒。`sameBuilder`、`observed` 的附件分别为 22,552 和 31,661 字节，单独复核用时 2.36 和 2.21 秒。`countMap` 补齐 `recordMap` 后用时 2.28 秒，均无公理依赖。
+
+[程序核对](../../../src/semantics/src/test/kotlin/lymc/installation/ProgramInstallationTest.kt)拒绝换族、改成同类型的另一构造器、交换两个同类型字段和漏字段。[跨包回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/TopLevelValueTest.kt)覆盖私有构造器和逻辑字段的限制。[JVM 执行](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIndexedMatchTest.kt)把带固定索引的构造器、列表构造器和后继分别存为函数值。两个字段实参依次将同一计数器加一，后一个值再取后继。初值 0 和 7 分别得到 `([1, 3], 2)` 和 `([8, 10], 9)`。
+
 ### 良基递归的展开方程
 
 [提供方](../../../tests/installed-toolchain/recursion/stride/Countdown.lymx)用自然数强递归生成 `Chain<n>`。长度为零和一时直接构造。长度为 `Succ(Succ(k))` 时先得到长度为 `k` 的递归结果，再放入两个元素。证明步骤保持逐点相等时，只需要在这个 `k` 和对应的下降证据上使用假设。[客户](../../../tests/installed-toolchain/recursion/client/Countdown.lymx)对任意 `k` 证明长度为 `Succ(k)` 的结果等于在长度为 `k` 的结果前放一个 `k`。后继分支先用公开展开定理，再用归纳假设。

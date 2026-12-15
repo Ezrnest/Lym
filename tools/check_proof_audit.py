@@ -722,6 +722,7 @@ def check_history(checker, inputs, issuer, environment, record):
         ("wrongPrevious", "collect<t, k, e>", "collect<a, b, c>", ["index does not match the smaller field"]),
         ("missingCall", "count(relabel(f, log)) == count(log)", "count(log) == count(log)", ["pattern did not match"]),
         ("missingInduction", "congrArg(Succ, count(relabel(f, prior)), count(prior), ih)", "refl", ["type mismatch"]),
+        ("wrongBuilder", "Piece<Nat, i> #transparent = Piece.at", "Piece<Nat, i> #transparent = Piece.at<Bool>", ["mismatch"]),
         ("wrongOrder", "1, 9, 0, 8", "1, 8, 0, 9", ["type mismatch"]),
     ])
     record("history", rejectionSeconds=elapsed)
@@ -865,7 +866,8 @@ CASES = {
         provider_root=LEVELS, client_root=LEVELS, inspect_client=check_levels,
         independent=(("inspect", "inspect/Reverse.lymx"),)),
     "history": example("frame", ["frame/Frame.lymx", "frame/Transfer.lymx", "frame/History.lymx"],
-        "client/History.lymx", "frame.recordMap", "client.countMap", controls=(("values", "client.observed"),),
+        "client/History.lymx", "frame.recordMap", "client.countMap",
+        controls=(("values", "client.observed"), ("builder", "client.sameBuilder")),
         provider_root=INDEXED, client_root=INDEXED, inspect_client=check_history),
     "frames": example("frame", ["frame/Frame.lymx"],
         "client/Frame.lymx", "frame.pieceIndex", "client.secondIndex",
