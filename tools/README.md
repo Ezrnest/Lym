@@ -72,6 +72,8 @@ client_sha=$(printf '%s\n' "$receipt" | sed -n 's/^sha256=//p')
 
 每行 `dependency` 给出目标到一个不透明前提或实际公理的引用路径。只核验客户时，路径止于签发定理。补入提供方证明后，路径沿已核对的引用继续延伸。仅由签发者申报的公理不会产生路径。
 
+`verify-proof --declarations` 对每个随附模块列出安装的核心声明数 `retained` 和本次证明及工作体到达的声明 `reached`。可以与 `--materials` 同用。引用包含尚未提供证明的签名，核验结果仍看 `verified`、`opaque` 及工作体和公理报告。[逐层补证示例](../doc/roadmap/v0.1.1/acceptance.md#逐层补证的声明引用)
+
 导出前请确认可以交付所选证明用到的私有定义体和文件信息。私有声明的[规范名](../src/frontend/src/main/kotlin/lymc/elab/LogicSymbols.kt)包含编码后的源文件名，同包有重名文件时另含次序，附件和依赖路径报告都会保留该名字。接收方按附件摘要固定这些内容。已发布的不透明签名不能由附件改写或展开。每份附件上限为 64 MiB。详见[独立证明复核](../doc/roadmap/v0.1.1/proof-audit.md)。
 
 ### 复核公开计算入口

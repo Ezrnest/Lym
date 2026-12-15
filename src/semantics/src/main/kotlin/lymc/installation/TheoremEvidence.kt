@@ -53,7 +53,11 @@ class VerifiedTheoremEvidence internal constructor(
     val reportedAxioms: Map<LName, Set<LName>>,
     val dependencyPaths: Map<LName, List<LName>>,
     val linkedEntries: Map<LName, LName>,
+    /** The target and all checked references, excluding issuer claims. */
+    val references: Set<LName>,
 )
+
+class PublishedCoreUsage internal constructor(val retained: Int, val reached: List<LName>)
 
 /**
  * Follow the published view of each equation, interleaving private definitions with proofs.
@@ -181,7 +185,11 @@ internal fun LymEnvironment.evidenceReport(
     val paths = (opaque + definitions + axioms + linkedEntries.values).associateWith { endpoint ->
         generateSequence(endpoint) { previous[it] }.toList().asReversed()
     }
+    val references = buildSet(previous.size + 1) {
+        add(target)
+        addAll(previous.keys)
+    }
     return VerifiedTheoremEvidence(java.util.Set.copyOf(verified), java.util.Set.copyOf(opaque),
         java.util.Set.copyOf(definitions), java.util.Set.copyOf(axioms), java.util.Map.copyOf(reported), paths,
-        java.util.Map.copyOf(linkedEntries))
+        java.util.Map.copyOf(linkedEntries), references)
 }

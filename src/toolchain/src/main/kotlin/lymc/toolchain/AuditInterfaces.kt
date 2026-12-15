@@ -1,6 +1,7 @@
 package lymc.toolchain
 
 import lymc.artifact.ArtifactIdentity
+import lymc.installation.PublishedCoreUsage
 
 /**
  * Select complete modules from the original publication graph. An import names
@@ -69,3 +70,5 @@ internal class AuditPublication(
 internal data class ProofMaterial(
     val publication: String, val sha256: String, val bytes: Int, val modules: List<String>, val packages: List<String>,
 )
+
+internal data class ProofDeclarations(val publication: String, val module: String, val usage: PublishedCoreUsage)

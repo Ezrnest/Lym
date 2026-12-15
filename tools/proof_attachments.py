@@ -189,13 +189,15 @@ class ProofAudit:
         self.record(stage, **{stage: diagnostic})
 
     def verify(self, stage, name, additions=(), *, pending=None, verified=(), package=(), actual=(), claims=None,
-               paths=None, required_workers=(), workers=(), definitions=()):
+               paths=None, required_workers=(), workers=(), definitions=(), declarations=None):
         # The issuer's source, libraries and cache must already have been deleted. Each run gets a new JVM.
         pending, claims = pending or {}, claims or {}
         if not set(workers).issubset(required_workers):
             raise ValueError(f"unexpected worker submission for {name}")
         missing = set(required_workers).difference(workers)
         command = self.command(name, additions, not (pending or missing or definitions), workers)
+        if declarations is not None:
+            command.append("--declarations")
         lines = self.run(stage, self.maintenance, command, self.receiver, self.environment)
         rules = [line for line in lines if line.startswith("kernelRules=[")]
         if len(rules) != 1 or rules == ["kernelRules=[]"] or self.rules is not None and rules != self.rules:
@@ -205,6 +207,8 @@ class ProofAudit:
         target = self.files[name].get("target", name)
         expected = [
             f"verified proof {target} publication={self.files[name]['publication']}",
+            *(f"declarations publication={pin} module={module} retained={count} reached={names(used)}"
+              for (pin, module), (count, used) in sorted((declarations or {}).items())),
             f"verified={names({target, *verified})}", f"opaque={names(pending)}",
             *(f"opaque {entry} publication={pending[entry]}" for entry in sorted(pending)),
             f"opaqueDefinitions={names(definitions)}",

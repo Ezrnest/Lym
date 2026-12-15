@@ -632,10 +632,27 @@ class CheckedModule private constructor(
     /** Project only the public logical meaning and compiler metadata needed by source consumers. */
     fun publicationInterface(): PublishedModuleInterface = publicationProjection().surface
 
-    fun publicationProjection(identifyWorker: ((List<WorkerDeclaration>) -> String)? = null): ModuleInterfaceProjection {
-        val owned = checked.environment.allDeclarations().mapNotNullTo(linkedSetOf()) { declaration ->
+    private fun ownedCoreNames(): Set<LName> =
+        checked.environment.allDeclarations().mapNotNullTo(linkedSetOf()) { declaration ->
             declaration.name.takeUnless(::externalDeclaration)
         }
+
+    /** Only an original interface declaration present in the referring scope counts.
+     * A fresh, private step of an isolated proof may bear an unrelated module's name. */
+    fun publishedCoreUsage(references: Map<CheckedModule, Set<LName>>): PublishedCoreUsage {
+        check(interfaceImports != null)
+        val owned = ownedCoreNames()
+        val reached = owned.filter { symbol ->
+            val original = checked.environment.lookup(symbol)
+            references.any { (scope, names) ->
+                symbol in names && scope.checked.environment.lookup(symbol) === original
+            }
+        }
+        return PublishedCoreUsage(owned.size, reached.sorted())
+    }
+
+    fun publicationProjection(identifyWorker: ((List<WorkerDeclaration>) -> String)? = null): ModuleInterfaceProjection {
+        val owned = ownedCoreNames()
         val publishedClasses = nominalClasses.values.filter { it.name in exports }.map { it to it.publicLayout() }
         val constructorNames = publishedClasses.mapNotNullTo(hashSetOf()) { it.second.opaqueConstructor }
         val effects = effectPrograms.filterKeys { it in exports || it in constructorNames }.map { (name, program) ->

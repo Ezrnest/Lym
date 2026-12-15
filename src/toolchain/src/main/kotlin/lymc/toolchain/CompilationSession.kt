@@ -120,6 +120,11 @@ class CheckedCompilation internal constructor(
             ?: throw LogicInputError("missing or ambiguous publication for theorem '$name'")
     internal fun workerPublication(name: LName): Pair<CheckedModule, String> = libraries.workerPublication(name)
 
+    internal fun proofDeclarations(references: Map<CheckedModule, Set<LName>>): List<ProofDeclarations> =
+        libraries.map { (owner, origin) ->
+            ProofDeclarations(origin.publication.hex, owner.name, owner.publishedCoreUsage(references))
+        }.sortedWith(compareBy(ProofDeclarations::publication, ProofDeclarations::module))
+
     internal fun sourceWorkerOwner(name: LName): CheckedModule? =
         reached.values.map { it.module }.distinct().singleOrNull { it !in libraries && name in it.exports }
 

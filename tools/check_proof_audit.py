@@ -149,11 +149,15 @@ def materials_case(checker, record, *, profile=False):
                 or client[base]["bytes"] >= originals[base]):
             raise RuntimeError("incorrect projection of pinned library modules")
         audit.record("selection", originalBytes=originals)
-        audit.verify("clientOnly", goal, pending={late: edition})
-        audit.verify("outer", goal, [late], pending={early: edition}, verified=[late])
-        audit.verify("inner", goal, [late, early], pending={leaf: base}, verified=[late, early])
+        declarations = {(owner, "customer"): (2, [goal]), (edition, "second"): (1, [late]),
+                        (edition, "first"): (1, []), (base, "basis"): (1, [])}
+        audit.verify("clientOnly", goal, pending={late: edition}, declarations=declarations)
+        declarations[edition, "first"] = (1, [early])
+        audit.verify("outer", goal, [late], pending={early: edition}, verified=[late], declarations=declarations)
+        declarations[base, "basis"] = (1, [leaf])
+        audit.verify("inner", goal, [late, early], pending={leaf: base}, verified=[late, early], declarations=declarations)
         audit.reject("sameLogic", goal, [late, "otherEdition", leaf], "mismatched publication")
-        audit.verify("completeEvidence", goal, [early, leaf, late], verified=[late, early, leaf])
+        audit.verify("completeEvidence", goal, [early, leaf, late], verified=[late, early, leaf], declarations=declarations)
 
 
 def imported_family_case(checker, record, *, profile=False):

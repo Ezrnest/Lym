@@ -206,6 +206,19 @@ Fold 首轮记录使用透明策略，后续已改用不公开计算方程的入
 
 与 `deployment`、`privateProofs` 合跑 `--profile --jobs 3` 共 31.76 秒。客户附件 9,748 字节，按乱序补齐三份证明后用时 2.04 秒，核对四条定理，无待补依赖和公理。进程内读入及核对三份补证的接口占 1 毫秒，证据核验占 21 毫秒。
 
+### 逐层补证的声明引用
+
+`--case materials` 给[客户](../../../tests/installed-toolchain/proof-materials/customer/Result.lymx)增加未用的公开定理 `inactive`。四个模块的接口共保留五条核心声明。对同一客户目标运行 `verify-proof --declarations`，清单按实际核对的证据变化。
+
+| 已交证明 | 累计到达的接口声明数 | 尚待复核 |
+| --- | ---: | --- |
+| `customer.commute` | 2 | `second.shifted` |
+| 再交 `second.shifted` | 3 | `first.invert` |
+| 再交 `first.invert` | 4 | `basis.flip` |
+| 四份证明齐全 | 4 | 无 |
+
+与 `importedFamily` 合跑 `--profile --jobs 2` 共 29.80 秒。客户附件 9,962 字节，完整复核用时 1.71 秒。另在[回归](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ProofAuditTest.kt)中给 `basis.flip` 增加名为 `customer.inactive` 的附件私有引理，四个模块的引用清单保持不变。
+
 ### 导入归纳族中的未选构造器
 
 `--case importedFamily` 的[提供方](../../../tests/installed-toolchain/proof-materials/laws/Ticket.lymx)为 `Ticket` 定义两种构造器。`standard` 没有参数，`custom` 的参数类型通过 `Message` 使用了 `laws.exchange`。[客户](../../../tests/installed-toolchain/proof-materials/gate/Check.lym)只导入 `Ticket`，只构造 `standard`。

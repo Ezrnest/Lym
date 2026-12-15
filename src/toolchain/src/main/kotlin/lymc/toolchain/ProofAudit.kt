@@ -21,6 +21,7 @@ internal data class ProofAuditReport(
     val pendingWorkers: Map<LName, String>,
     val verifiedWorkers: Map<LName, String>,
     val materials: List<ProofMaterial>,
+    val declarations: List<ProofDeclarations>,
 ) {
     val opaque: Set<LName> get() = pending.keys
     val reportedAxioms: Set<LName> get() = issuerClaims.values.flatten().toSet()
@@ -93,6 +94,7 @@ internal fun ProofAttachment.checkForExport(checked: CheckedCompilation, expecte
 internal fun verifyProof(
     target: String, input: ProofInput, additions: List<ProofInput>, complete: Boolean,
     timings: CompilationTimings?, workerInputs: List<ProofInput> = emptyList(),
+    includeDeclarations: Boolean = false,
 ): ProofAuditReport {
     val attachments = linkedMapOf<LName, ProofAttachment>()
     val (root, workers) = timings.measurePhase("proof-read") {
@@ -124,6 +126,7 @@ internal fun verifyProof(
         val selected = checked.selectExport(target)
         if (selected.name != root.target) throw LogicInputError("expected the original declaration '$target'")
         val certified = linkedMapOf<LName, CheckedModule>()
+        val references = mutableMapOf<CheckedModule, MutableSet<LName>>()
         val definitions = linkedSetOf<LName>()
         val pending = linkedMapOf<LName, String>()
         val axioms = linkedSetOf<LName>()
@@ -157,6 +160,7 @@ internal fun verifyProof(
                 }
                 deployment.verify(program).dependencies.also { verifiedWorkers[program] = publication }
             }
+            if (includeDeclarations) references.getOrPut(owner, ::hashSetOf).addAll(result.references)
             // A private helper counts outside this check only if the same installed
             // interface pins its theorem signature. A fresh local name never suffices.
             for (theorem in result.verified) {
@@ -215,6 +219,6 @@ internal fun verifyProof(
             }, pendingWorkers, verifiedWorkers, records.map { record ->
                 ProofMaterial(record.publication.hex, record.fileIdentity.hex, root.interfaces.getValue(record.publication).size,
                     record.contents.modules.keys.sorted(), record.contents.packageModules.keys.sorted())
-            }.sortedBy(ProofMaterial::publication))
+            }.sortedBy(ProofMaterial::publication), if (includeDeclarations) checked.proofDeclarations(references) else emptyList())
     }
 }

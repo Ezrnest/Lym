@@ -951,6 +951,26 @@ class ProofAuditTest {
         assertContains(materials, "interface publication=$release sha256=${ArtifactIdentity.content(stageBytes).hex} " +
             "bytes=${stageBytes.size} modules=[first, second] packages=[first, second]")
         assertFalse("spare" in materials || "extra" in materials)
+        assertFalse("declarations " in materials)
+        fun declarations(vararg supplements: Proof): Map<String, String> {
+            val args = command + "--declarations" + supplements.flatMap { listOf("--with-proof", it.file.toString(), it.digest) }
+            return maintain(args).lineSequence().filter { it.startsWith("declarations ") }.associate { line ->
+                line.substringAfter(" module=").substringBefore(' ') to line.substringAfter(" retained=")
+            }
+        }
+        val initial = declarations()
+        assertEquals(mapOf("customer" to "2 reached=[customer.commute]", "second" to "1 reached=[second.shifted]",
+            "first" to "1 reached=[]", "basis" to "1 reached=[]"), initial)
+        assertEquals(initial + ("first" to "1 reached=[first.invert]"), declarations(late))
+        val used = initial + mapOf("first" to "1 reached=[first.invert]", "basis" to "1 reached=[basis.flip]")
+        assertEquals(used, declarations(late, early))
+        val sameName = tamper(flip) { proof ->
+            val target = proof.evidence.single()
+            val helper = target.copy(name = LName("customer.inactive"))
+            proof.copy(evidence = listOf(helper, target.copy(value = LymTerm.Const(helper.name))))
+        }
+        assertEquals(used, declarations(sameName, late, early))
+        maintain(command + listOf("--declarations", "--declarations"), 2)
         assertReport(verify(goal), late.target, goal.target)
         assertReport(verify(goal, late), early.target, goal.target, late.target)
         assertReport(verify(goal, late, early), flip.target, goal.target, late.target, early.target)
@@ -1536,7 +1556,12 @@ class ProofAuditTest {
         assertContains(verify(prepared, law, expected = 1), "unrelated proof")
         for ((target, extra) in listOf(direct to emptyList(), prepared to worker)) {
             val check = listOf("verify-proof", target.target, target.file.toString(), target.digest) + extra
-            val partial = maintain(check)
+            val partial = maintain(check + "--declarations")
+            val declarations = partial.lineSequence().single { it.startsWith("declarations publication=$release module=laws ") }
+            assertContains(declarations, "laws.Ticket.custom")
+            assertContains(declarations, "laws.exchange")
+            assertFalse("laws.unused" in declarations)
+            assertFalse(".stamp" in partial.lineSequence().single { it.contains(" module=gate ") })
             assertContains(partial, "opaque ${law.target} publication=$release")
             assertContains(partial, "reportedAxioms=[$axiom]")
             assertContains(partial, "axioms=[]")
