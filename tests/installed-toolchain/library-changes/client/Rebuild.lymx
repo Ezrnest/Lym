@@ -4,5 +4,5 @@ import algebra.*
 
 universe u
 
-public theorem rebuild<A: Type u>(s: Semiring<A>, p: Inverses<A, s.parent>):
+public theorem rebuild<A: Type u>(s: Semiring<A>, p: Inverses<A, s.addition>):
     Ring.mk<A>(s, p).semiring == s by proof { @exact(refl) }

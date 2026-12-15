@@ -404,17 +404,17 @@ def check_polynomial(checker, inputs, issuer, environment, record):
                                 or [e["operation"] for e in t["events"]] != ["exact"] for t in traces):
         raise RuntimeError(f"unexpected polynomial certificates: {traces}")
     check_rejections(checker, inputs, issuer, environment, elapsed, [
-        ("wrongTerm", "op(x, y), s.parent.multiplication.op(y, y)",
-         "op(y, y), s.parent.multiplication.op(y, y)", ["@ring failed", "type mismatch"]),
-        ("wrongStructure", "s: CommSemiring<A>, x: A):\n    s.parent.parent.op(x, s.parent.parent.identity)",
-         "s: CommSemiring<A>, t: CommSemiring<A>, x: A):\n    t.parent.parent.op(x, t.parent.parent.identity)",
+        ("wrongTerm", "op(x, y), s.multiplication.op(y, y)",
+         "op(y, y), s.multiplication.op(y, y)", ["@ring failed", "type mismatch"]),
+        ("wrongStructure", "s: CommSemiring<A>, x: A):\n    s.op(x, s.identity)",
+         "s: CommSemiring<A>, t: CommSemiring<A>, x: A):\n    t.op(x, t.identity)",
          ["@ring failed", "type mismatch"]),
-        ("semiringOnly", "s: CommSemiring<A>, x: A, y: A):\n    s.parent.multiplication.op(x, y) == s.parent.multiplication.op(y, x)",
+        ("semiringOnly", "s: CommSemiring<A>, x: A, y: A):\n    s.multiplication.op(x, y) == s.multiplication.op(y, x)",
          "s: Semiring<A>, x: A, y: A):\n    s.multiplication.op(x, y) == s.multiplication.op(y, x)",
          ["unresolved argument", "algebra.certificates"]),
         ("parentConflict", "universe u", """universe u
-            public fun conflict<A: Type u>(s: Semiring<A>, g: AddGroup<A>, same: s.parent == g.parent): Ring<A> =
+            public fun conflict<A: Type u>(s: Semiring<A>, g: AddGroup<A>, same: s.addition == g.super): Ring<A> =
                 Ring.mk<A>(s, inverseLaws(g))""",
-         ["Ring.semiring.parent.op", "Ring.additive.base.op"]),
+         ["Ring.semiring.addition.op", "Ring.additive.base.op"]),
     ])
     record("polynomial", searchSeconds=elapsed, tacticTrace=traces)

@@ -35,7 +35,7 @@ class ScopedInstanceTest {
             import algebra.*
             universe u
 
-            public fun small<A: Type>(context s: Semiring<A>): Monoid<A> #transparent = s.parent
+            public fun small<A: Type>(context s: Semiring<A>): Monoid<A> #transparent = s.addition
             public interface Source<A: Type u> { context val ring: Ring<A> }
             public fun unwrap<A: Type u>(context stored: Source<A>): Ring<A> #transparent = stored.ring
 
@@ -45,13 +45,13 @@ class ScopedInstanceTest {
                 }
 
             public theorem addZeroLaw<A: Type u>(r: Ring<A>, x: A): addZero(r, x) == x by proof {
-                @exact(asAddGroup(r).parent.rightUnit(x))
+                @exact(asAddGroup(r).rightUnit(x))
             }
 
             public fun preferExact<A: Type u>(s: Semiring<A>, x: A): A #transparent =
-                withContext(s, chosen = s.parent, instance semiringProduct) { withUnit(x) }
+                withContext(s, chosen = s.addition, instance semiringProduct) { withUnit(x) }
 
-            public theorem exactLaw<A: Type u>(s: Semiring<A>, x: A): preferExact(s, x) == withUnit(s.parent, x) by proof {
+            public theorem exactLaw<A: Type u>(s: Semiring<A>, x: A): preferExact(s, x) == withUnit(s.addition, x) by proof {
                 @exact(refl)
             }
 
@@ -59,13 +59,13 @@ class ScopedInstanceTest {
                 withContext(s) { withContext(instance semiringProduct) { withUnit(x) } }
 
             public theorem innerLaw<A: Type u>(s: Semiring<A>, x: A):
-                preferInner(s.parent, s, x) == withUnit(s.multiplication, x) by proof { @exact(refl) }
+                preferInner(s.addition, s, x) == withUnit(s.multiplication, x) by proof { @exact(refl) }
 
             public ghost fun wide<A: Type 1>(s: Semiring<A>, x: A): A =
                 withContext(s) { withContext(instance small, instance semiringProduct) { withUnit(x) } }
 
             public ghost fun explicit<A: Type u>(s: Semiring<A>, x: A): A =
-                withContext(s) { withContext(instance semiringAddition, instance semiringProduct) { withUnit(s.parent, x) } }
+                withContext(s) { withContext(instance semiringAddition, instance semiringProduct) { withUnit(s.addition, x) } }
         """.trimIndent()
         CompilationSession(listOf(input)).use { compiler ->
             fun check(text: String): CheckedCompilation {

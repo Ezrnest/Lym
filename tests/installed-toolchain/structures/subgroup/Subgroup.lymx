@@ -7,8 +7,8 @@ universe u
 
 // H determines membership. Every closure law is indexed by the very same ambient operations.
 public inductive class Subgroup<A: Type u, g: AddGroup<A>, H: A -> Prop>(
-    zero: H(g.parent.identity),
-    plus: (x: A, y: A, H(x), H(y)) -> H(g.parent.op(x, y)),
+    zero: H(g.identity),
+    plus: (x: A, y: A, H(x), H(y)) -> H(g.op(x, y)),
     minus: (x: A, H(x)) -> H(g.neg(x))
 ): Type u
 
@@ -31,11 +31,11 @@ public theorem memberExt<A: Type u, H: A -> Prop>(x: Subtype<A, H>, y: Subtype<A
 }
 
 public fun subZero<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>): Subtype<A, H> #transparent =
-    Subtype<A, H>(g.parent.identity, c.zero)
+    Subtype<A, H>(g.identity, c.zero)
 
 public fun subAdd<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>,
     x: Subtype<A, H>, y: Subtype<A, H>): Subtype<A, H> #transparent =
-    Subtype<A, H>(g.parent.op(x.value, y.value), c.plus(x.value, y.value, x.property, y.property))
+    Subtype<A, H>(g.op(x.value, y.value), c.plus(x.value, y.value, x.property, y.property))
 
 public fun subNeg<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>,
     x: Subtype<A, H>): Subtype<A, H> #transparent =
@@ -47,10 +47,10 @@ public fun subgroupGroup<A: Type u, H: A -> Prop>(context g: AddGroup<A>, contex
         Monoid.mk<Subtype<A, H>>(
             { x, y -> subAdd(g, c, x, y) },
             subZero(g, c),
-            { x -> memberExt(subAdd(g, c, subZero(g, c), x), x)(g.parent.leftUnit(x.value)) },
-            { x -> memberExt(subAdd(g, c, x, subZero(g, c)), x)(g.parent.rightUnit(x.value)) },
+            { x -> memberExt(subAdd(g, c, subZero(g, c), x), x)(g.leftUnit(x.value)) },
+            { x -> memberExt(subAdd(g, c, x, subZero(g, c)), x)(g.rightUnit(x.value)) },
             { x, y, z -> memberExt(subAdd(g, c, subAdd(g, c, x, y), z), subAdd(g, c, x, subAdd(g, c, y, z)))(
-                g.parent.assoc(x.value, y.value, z.value)) }),
+                g.assoc(x.value, y.value, z.value)) }),
         { x -> subNeg(g, c, x) },
         { x -> memberExt(subAdd(g, c, subNeg(g, c, x), x), subZero(g, c))(g.leftInverse(x.value)) },
         { x -> memberExt(subAdd(g, c, x, subNeg(g, c, x)), subZero(g, c))(g.rightInverse(x.value)) })

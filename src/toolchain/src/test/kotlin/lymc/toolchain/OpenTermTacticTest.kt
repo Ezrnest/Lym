@@ -50,7 +50,7 @@ class OpenTermTacticTest {
             public theorem later<A: Type u>(r: Retraction<A>, x: A): r.retract(x) == x by proof {
                 @applyLaw(A, r, "stable", x)
             }
-            public theorem large<A: Type 1>(m: Monoid<A>, x: A): m.parent.op(x, m.identity) == x by proof {
+            public theorem large<A: Type 1>(m: Monoid<A>, x: A): m.op(x, m.identity) == x by proof {
                 @applyLaw(A, m, "rightUnit", x)
             }
             public theorem laterBound<A: Type 1>(r: Retraction<A>): (x: A) -> r.retract(x) == x by proof {

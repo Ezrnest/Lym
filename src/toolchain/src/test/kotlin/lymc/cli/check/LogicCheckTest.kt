@@ -263,7 +263,7 @@ class LogicCheckTest {
         assertEquals(4, success.split("\"kind\":\"argument\"").size - 1)
         assertContains(success, "\"contextTrace\":[{\"span\":")
         assertContains(success, "\"bindings\":2,\"parentEdges\":0,\"rules\":0,\"attempts\":0,\"candidates\":1")
-        assertContains(success, "\"result\":\"parent\",\"choices\":[\"b.direct = b.deep.parent\"]")
+        assertContains(success, "\"result\":\"parent\",\"choices\":[\"b.direct = b.deep.super\"]")
         assertContains(success, "\"parentEdges\":3,\"rules\":0,\"attempts\":0,\"candidates\":2")
         assertContains(success, "\"via\":[\"trace.unwrap\"],\"result\":\"exact\"")
         assertContains(success, "\"via\":[],\"result\":\"instance\"")

@@ -7,31 +7,31 @@ import strategy.ring
 universe u
 
 public theorem addZeroRight<A: Type u>(s: CommSemiring<A>, x: A):
-    s.parent.parent.op(x, s.parent.parent.identity) == x by proof { @ring(certificates(s)) }
+    s.op(x, s.identity) == x by proof { @ring(certificates(s)) }
 
 public theorem mulOneRight<A: Type u>(s: CommSemiring<A>, x: A):
-    s.parent.multiplication.op(x, s.parent.multiplication.identity) == x by proof { @ring(certificates(s)) }
+    s.multiplication.op(x, s.multiplication.identity) == x by proof { @ring(certificates(s)) }
 
 public theorem mulZeroRight<A: Type u>(s: CommSemiring<A>, x: A):
-    s.parent.multiplication.op(x, s.parent.parent.identity) == s.parent.parent.identity by proof {
+    s.multiplication.op(x, s.identity) == s.identity by proof {
     @ring(certificates(s))
 }
 
 public theorem commute<A: Type u>(s: CommSemiring<A>, x: A, y: A):
-    s.parent.multiplication.op(x, y) == s.parent.multiplication.op(y, x) by proof {
+    s.multiplication.op(x, y) == s.multiplication.op(y, x) by proof {
     @ring(certificates(s))
 }
 
 public theorem automatedSquare<A: Type u>(s: CommSemiring<A>, x: A, y: A):
-    s.parent.multiplication.op(s.parent.parent.op(x, y), s.parent.parent.op(x, y)) ==
-        s.parent.parent.op(
-            s.parent.parent.op(s.parent.multiplication.op(x, x), s.parent.multiplication.op(x, y)),
-            s.parent.parent.op(s.parent.multiplication.op(x, y), s.parent.multiplication.op(y, y))) by proof {
+    s.multiplication.op(s.op(x, y), s.op(x, y)) ==
+        s.op(
+            s.op(s.multiplication.op(x, x), s.multiplication.op(x, y)),
+            s.op(s.multiplication.op(x, y), s.multiplication.op(y, y))) by proof {
     @ring(certificates(s))
 }
 
 public theorem distribute<A: Type 1>(s: CommSemiring<A>, x: A, y: A, z: A):
-    s.parent.multiplication.op(s.parent.parent.op(x, y), z) ==
-        s.parent.parent.op(s.parent.multiplication.op(z, y), s.parent.multiplication.op(x, z)) by proof {
+    s.multiplication.op(s.op(x, y), z) ==
+        s.op(s.multiplication.op(z, y), s.multiplication.op(x, z)) by proof {
     @ring(certificates(s))
 }

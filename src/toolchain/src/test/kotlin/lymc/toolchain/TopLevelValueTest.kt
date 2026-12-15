@@ -31,7 +31,7 @@ internal class TopLevelValueTest : ReplayCacheFixture() {
             import lym.core.*
             import box.*
             public type IsNext(n: Nat, k: Nat) = Nat.Succ(n) == k
-            public theorem projected(n: Nat): IsNext<n, Natural.parent.next(n)> by proof { @exact(refl) }
+            public theorem projected(n: Nat): IsNext<n, Natural.next(n)> by proof { @exact(refl) }
             public type IsProof(w: True) = True
             public theorem direct(): IsProof<Alias.first()> by proof { @exact(True.intro) }
             public theorem shadow(Alias: Pair<Nat, Nat>): Alias.first == Pair.first(Alias) by proof { @exact(refl) }
@@ -42,13 +42,13 @@ internal class TopLevelValueTest : ReplayCacheFixture() {
             for (name in listOf("projected", "direct", "shadow")) {
                 checked.selectExport("use.$name").owner.replay(LName("use.$name"))
             }
-            client.writeText(text + "\npublic theorem Natural.parent.next(n: Nat): True by proof { @exact(True.intro) }")
+            client.writeText(text + "\npublic theorem Natural.next(n: Nat): True by proof { @exact(True.intro) }")
             assertContains(assertFailsWith<LogicDiagnostic> {
                 session.check(listOf(client), roots)
             }.message.orEmpty(), "type mismatch")
             client.writeText(text)
             session.check(listOf(client), roots).selectExport("use.projected").owner.replay(LName("use.projected"))
-            client.writeText(text.replace("Natural.parent.next(n)", "Natural.parent.next(0)"))
+            client.writeText(text.replace("Natural.next(n)", "Natural.next(0)"))
             assertContains(assertFailsWith<LogicDiagnostic> {
                 session.check(listOf(client), roots)
             }.message.orEmpty(), "type mismatch")

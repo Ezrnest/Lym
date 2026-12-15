@@ -27,14 +27,14 @@ internal class TheoremContextTest : ReplayCacheFixture() {
         public theorem exchange<A: Type u>(x: A, context s: Base<A>, y: A):
             s.op(x, y) == s.op(y, x) by proof { @exact(s.comm(x, y)) }
         public theorem local<A: Type u>(context g: Group<A>, x: A, y: A):
-            g.parent.op(x, y) == g.parent.op(y, x) by proof { @exact(exchange(x, y)) }
+            g.op(x, y) == g.op(y, x) by proof { @exact(exchange(x, y)) }
     """.trimIndent()
     private val customer = """
         package client
         import laws.*
         universe u
         public theorem apply<A: Type u>(context g: Group<A>, x: A, y: A):
-            g.parent.op(x, y) == g.parent.op(y, x) by proof { @exact(exchange(x, y)) }
+            g.op(x, y) == g.op(y, x) by proof { @exact(exchange(x, y)) }
         public theorem explicit<A: Type u>(context s: Base<A>, context t: Base<A>, x: A, y: A):
             s.op(x, y) == s.op(y, x) by proof { @exact(exchange(x, s, y)) }
     """.trimIndent()
@@ -118,7 +118,7 @@ internal class TheoremContextTest : ReplayCacheFixture() {
             session.check(listOf(client), roots)
             session.replaceLibraries(listOf(second))
             assertFailsWith<LogicDiagnostic> { session.check(listOf(client), roots) }
-            client.writeText(customer.replace("exchange(x, y)", "exchange(x, g.parent, y)"))
+            client.writeText(customer.replace("exchange(x, y)", "exchange(x, g.super, y)"))
             session.check(listOf(client), roots)
             client.writeText(customer)
             session.replaceLibraries(listOf(first))

@@ -51,11 +51,11 @@ internal class PolynomialTacticTest : ReplayCacheFixture() {
             }
             reject(original + "\npublic ghost fun steal(): Type = Expression", "unknown logical name 'Expression'")
             reject(original + "\npublic ghost fun steal(x: Nat): Nat = normalize(x)", "unknown logical name 'normalize'")
-            reject(original.replaceFirst("certificates(s)", "s.parent"), "ring: missing field")
+            reject(original.replaceFirst("certificates(s)", "s.super"), "ring: missing field")
             reject(original.replaceFirst("s: CommSemiring<A>, x: A", "s: CommSemiring<A>, t: CommSemiring<A>, x: A")
                 .replaceFirst("certificates(s)", "certificates(t)"), "@ring failed: type mismatch")
-            reject(original.replace("op(x, y), s.parent.multiplication.op(y, y)",
-                "op(y, y), s.parent.multiplication.op(y, y)"), "@ring failed: type mismatch")
+            reject(original.replace("op(x, y), s.multiplication.op(y, y)",
+                "op(y, y), s.multiplication.op(y, y)"), "@ring failed: type mismatch")
             reject(original + "\npublic theorem unrelated<A: Type u>(s: CommSemiring<A>, P: Prop): P by proof " +
                 "{ @ring(certificates(s)) }", "ring: expected an equality")
             basic.writeText(original)

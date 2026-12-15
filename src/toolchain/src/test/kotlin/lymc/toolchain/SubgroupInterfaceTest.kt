@@ -75,7 +75,7 @@ class SubgroupInterfaceTest {
             reject(header + "withContext(typeCoercion carrier) { val m: c = x return x }", "type mismatch")
             reject(header + "subAdd(g, c, x, x)", "type mismatch")
             reject(sameMembers + "subNeg(k, c, x)", "type mismatch")
-            reject(header + "Subtype<A, K>(g.parent.identity, c.zero)", "type mismatch")
+            reject(header + "Subtype<A, K>(g.identity, c.zero)", "type mismatch")
             fun rejectWithout(conversion: String, at: String, reason: String) {
                 val failure = assertFailsWith<LogicDiagnostic> { check(source.replace(conversion, "")) }
                 assertContains(failure.message.orEmpty(), reason)

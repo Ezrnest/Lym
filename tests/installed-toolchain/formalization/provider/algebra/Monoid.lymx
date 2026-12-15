@@ -19,8 +19,8 @@ public interface Semigroup<A: Type u> {
 
 public interface Monoid<A: Type u>: Semigroup<A> {
     context val identity: A
-    theorem leftUnit(value: A): parent.op(identity, value) == value
-    theorem rightUnit(value: A): parent.op(value, identity) == value
+    theorem leftUnit(value: A): op(identity, value) == value
+    theorem rightUnit(value: A): op(value, identity) == value
 }
 
 public val NatAddition: Monoid<Nat> #transparent =
@@ -33,23 +33,23 @@ public val NatMultiplication: Monoid<Nat> #transparent =
 
 public fun monoidFold<A: Type u>(context ctx: Monoid<A>, xs: List<A>): A #transparent = when (xs) {
     case List.nil => ctx.identity
-    case List.cons(head, tail) => ctx.parent.op(head, monoidFold(ctx, tail))
+    case List.cons(head, tail) => ctx.op(head, monoidFold(ctx, tail))
 }
 
 public theorem monoidFoldAppend<A: Type u>(context ctx: Monoid<A>, xs: List<A>): (ys: List<A>) ->
-    monoidFold(ctx, listAppend(xs, ys)) == ctx.parent.op(monoidFold(ctx, xs), monoidFold(ctx, ys)) by proof {
+    monoidFold(ctx, listAppend(xs, ys)) == ctx.op(monoidFold(ctx, xs), monoidFold(ctx, ys)) by proof {
     @induct(xs) {
         case List.nil => {
             @intro(ys)
-            @exact(eqSym(ctx.parent.op(ctx.identity, monoidFold(ctx, ys)), monoidFold(ctx, ys), ctx.leftUnit(monoidFold(ctx, ys))))
+            @exact(eqSym(ctx.op(ctx.identity, monoidFold(ctx, ys)), monoidFold(ctx, ys), ctx.leftUnit(monoidFold(ctx, ys))))
         }
         case List.cons(head, tail) with ih => {
             @intro(ys)
             @rewrite(ih(ys))
             @exact(eqSym(
-                ctx.parent.op(ctx.parent.op(head, monoidFold(ctx, tail)), monoidFold(ctx, ys)),
-                ctx.parent.op(head, ctx.parent.op(monoidFold(ctx, tail), monoidFold(ctx, ys))),
-                ctx.parent.associativity(head, monoidFold(ctx, tail), monoidFold(ctx, ys))
+                ctx.op(ctx.op(head, monoidFold(ctx, tail)), monoidFold(ctx, ys)),
+                ctx.op(head, ctx.op(monoidFold(ctx, tail), monoidFold(ctx, ys))),
+                ctx.associativity(head, monoidFold(ctx, tail), monoidFold(ctx, ys))
             ))
         }
     }

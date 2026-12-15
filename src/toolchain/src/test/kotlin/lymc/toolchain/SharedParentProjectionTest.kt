@@ -53,7 +53,7 @@ class SharedParentProjectionTest {
             assertContains(expanded.opaqueTheorems, LName("algebra.squareSum"))
             assertEquals(emptySet(), expanded.axioms)
 
-            val split = client.replace("add(x, r.semiring.parent.identity)", "add(x)(r.semiring.parent.identity)")
+            val split = client.replace("add(x, r.identity)", "add(x)(r.identity)")
             val regrouped = assertFailsWith<LogicDiagnostic> { check(split) }
             assertContains(regrouped.message.orEmpty(), "parameter group")
             assertEquals(split.lines().indexOfFirst { "add(x)(" in it } + 1, regrouped.span.start.line)
@@ -67,11 +67,11 @@ class SharedParentProjectionTest {
             assertEquals(wrongParent.lines().size, conflict.span.start.line)
 
             val disputed = client + "\n" + """
-                public fun conflict<A: Type u>(s: Semiring<A>, g: AddGroup<A>, same: s.parent == g.parent): Ring<A> =
+                public fun conflict<A: Type u>(s: Semiring<A>, g: AddGroup<A>, same: s.addition == g.super): Ring<A> =
                     Ring.mk<A>(s, inverseLaws(g))
             """.trimIndent()
             val mismatch = assertFailsWith<LogicDiagnostic> { check(disputed) }
-            assertContains(mismatch.message.orEmpty(), "Ring.semiring.parent.op")
+            assertContains(mismatch.message.orEmpty(), "Ring.semiring.addition.op")
             assertContains(mismatch.message.orEmpty(), "Ring.additive.base.op")
             assertContains(mismatch.message.orEmpty(), "algebra.Inverses")
             assertEquals(disputed.lines().size, mismatch.span.start.line)
@@ -93,7 +93,7 @@ class SharedParentProjectionTest {
                 "timesZeroLeft, timesZeroRight" to "timesZeroRight, timesZeroLeft",
             )) reject(before, after)
 
-            val distinct = client.replace("asSemiring(r).parent ==", "asSemiring(r).multiplication ==")
+            val distinct = client.replace("asSemiring(r).addition ==", "asSemiring(r).multiplication ==")
             val unrelated = assertFailsWith<LogicDiagnostic> { check(distinct) }
             assertContains(unrelated.message.orEmpty(), "type mismatch")
             assertEquals(distinct.lines().indexOfFirst { "theorem shared" in it } + 1, unrelated.span.start.line)

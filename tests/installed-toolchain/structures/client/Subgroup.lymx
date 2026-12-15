@@ -8,10 +8,10 @@ import lym.core.*
 universe u, v
 
 public fun cancel<A: Type u>(context g: AddGroup<A>, x: A): A #transparent =
-    g.parent.op(x, g.neg(x))
+    g.op(x, g.neg(x))
 
 public theorem cancelLaw<A: Type u>(context g: AddGroup<A>, x: A):
-    cancel(g, x) == g.parent.identity by proof { @exact(g.rightInverse(x)) }
+    cancel(g, x) == g.identity by proof { @exact(g.rightInverse(x)) }
 
 public fun inSubgroup<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>, x: Subtype<A, H>):
     Subtype<A, H> #transparent = withContext(g, c, instance subgroupGroup) { cancel(x) }
@@ -23,7 +23,7 @@ public theorem cancelInside<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup
 
 public theorem inclusionAdd<A: Type u, H: A -> Prop>(g: AddGroup<A>, c: Subgroup<A, g, H>,
     x: Subtype<A, H>, y: Subtype<A, H>):
-    inclusion(g, c).toFun(subAdd(g, c, x, y)) == g.parent.op(x.value, y.value) by proof {
+    inclusion(g, c).toFun(subAdd(g, c, x, y)) == g.op(x.value, y.value) by proof {
     @exact(inclusion(g, c).mapAdd(x, y))
 }
 
@@ -36,12 +36,12 @@ public fun image<A: Type u, B: Type v, H: A -> Prop>(g: AddGroup<A>, k: AddGroup
 
 public theorem imageZero<A: Type u, B: Type v, H: A -> Prop>(g: AddGroup<A>, k: AddGroup<B>,
     c: Subgroup<A, g, H>, f: GroupHom<A, B, g, k>):
-    image(g, k, c, f, subZero(g, c)) == k.parent.identity by proof {
+    image(g, k, c, f, subZero(g, c)) == k.identity by proof {
     @exact(restrict(g, k, c, f).mapZero)
 }
 
 public theorem imageAdd<A: Type u, B: Type v, H: A -> Prop>(g: AddGroup<A>, k: AddGroup<B>,
     c: Subgroup<A, g, H>, f: GroupHom<A, B, g, k>, x: Subtype<A, H>, y: Subtype<A, H>):
-    image(g, k, c, f, subAdd(g, c, x, y)) == k.parent.op(image(g, k, c, f, x), image(g, k, c, f, y)) by proof {
+    image(g, k, c, f, subAdd(g, c, x, y)) == k.op(image(g, k, c, f, x), image(g, k, c, f, y)) by proof {
     @exact(mapSubAdd(g, k, c, f, x, y))
 }

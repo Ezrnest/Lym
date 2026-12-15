@@ -98,7 +98,7 @@ internal class OutputParameterTest : ReplayCacheFixture() {
                 val result = withContext(c) { fetch(x) }
                 return result
             }
-            public theorem law(c: Child<Nat, Bool>, x: Nat): inherited(c, x) == c.parent.read(x) by proof { @exact(refl) }
+            public theorem law(c: Child<Nat, Bool>, x: Nat): inherited(c, x) == c.super.read(x) by proof { @exact(refl) }
             public fun built<A: Type>(box: Box<A>): A #transparent {
                 val value = withContext(instance unwrap) { fetch(box) }
                 return value

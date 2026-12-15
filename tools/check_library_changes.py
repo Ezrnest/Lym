@@ -446,12 +446,12 @@ def structure_customer(issuer, filename, *others):
 def parent_case(checker, record, *, profile=False):
     """The same fields and field types can have different implicit parent paths."""
     ring = (FIXTURES / "polynomial" / RING).read_text()
-    both = ring.replace(": Monoid<A> {\n    context val multiplication: Monoid<A>",
-                        ": Monoid<A> as parent, Monoid<A> as multiplication {")
+    both = ring.replace(": Monoid<A> as addition {\n    context val multiplication: Monoid<A>",
+                        ": Monoid<A> as addition, Monoid<A> as multiplication {")
     # Keep the exported conversion consistent with the new index of the inverse laws.
-    changed = ring.replace("Inverses<A, semiring.parent> as additive",
+    changed = ring.replace("Inverses<A, semiring.addition> as additive",
                            "Inverses<A, semiring.multiplication> as additive").replace(
-        "AddGroup.mk<A>(r.semiring.parent,", "AddGroup.mk<A>(r.semiring.multiplication,")
+        "AddGroup.mk<A>(r.semiring.addition,", "AddGroup.mk<A>(r.semiring.multiplication,")
     unit = "algebra.unitLaw"
     with tempfile.TemporaryDirectory(prefix="lym-evidence-") as directory:
         audit = ProofAudit(checker, record, Path(directory), profile=profile)
@@ -464,7 +464,7 @@ def parent_case(checker, record, *, profile=False):
             issuer.export(customer.target, [*selection([original]), *customer.inputs])
             customer.exercise("unrelated", [original], [spare], initial=[unit], replayed=customer.names)
             customer.exercise("ambiguous", [original], [extra], initial=[unit], replayed=["client.untouched"],
-                              rejection=(["ambiguous lexical context", "r.semiring.parent", "r.semiring.multiplication"],
+                              rejection=(["ambiguous lexical context", "r.semiring.addition", "r.semiring.multiplication"],
                                          "withUnit(x)"))
             structure_customer(issuer, "Explicit").exercise("specified", [original], [extra], initial=[unit],
                                                            replayed=["client.explicit"])
