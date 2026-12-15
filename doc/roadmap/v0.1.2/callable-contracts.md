@@ -170,4 +170,6 @@ fun forEachCounted<A>(
 | 保持遍历依赖 | 检查实际闭包和接收者的读写与发布行为。拒绝通过别名清空列表，也拒绝只读比较器重入依赖完整链接的[树查询](tree-map.md#可观察边界与成本) |
 | 异常前缀 | 区分最后一次失败的调用与之前已经完成的调用，按实际顺序交付后堆和原异常。后续调用次数为零 |
 
+[单次调用](../../../examples/program-contracts/composition/actions/Once.lym)的 `once` 以实际入口计数为基准，正常时返回增加后的计数，失败时保留同一次写入并抛出给定的对象。`counted` 还在无异常路径上保护回调句柄。[发布测试](../../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)核对两个工作体各有一次直接回调、无循环和自行写字段的指令，独立客户核对两种出口。漏调、重调或改传停止参数都会被拒绝。计数器后件单独只能证明数值变化。句柄不发布的保证另有[逐前缀反例](../../../src/toolchain/src/test/kotlin/lymc/toolchain/ReferencePublicationTest.kt)，现行适用范围见[语言参考](../../language-reference/08-effects-purity-termination.md#保护回调句柄)。
+
 先用具名契约和库定理复用这些性质。仅当通用形式难以自然表达时，再评估专用标注。

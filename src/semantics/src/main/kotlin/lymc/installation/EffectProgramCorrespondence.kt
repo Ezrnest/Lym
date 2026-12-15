@@ -3178,7 +3178,7 @@ internal fun checkEffectProgramCorrespondence(
                         ::operands, ::reject)
                     val arguments = packetArguments.take(shape.parameterTypes.size)
                     ReferencePublication.checkCallback(kernel, scope, shape, nominalAt)
-                    if (publication != null) publication.invokeCallback(shape.bounds?.protectedAt(arguments).orEmpty(), ::authoredParameter)
+                    publication?.invokeCallback(scope, parameter, shape, arguments, ::authoredParameter)
                     val target = RuntimeGuardCallee.Callback(end.handle)
                     val entryReads = checkEntry(target, shape.entryObservations, packetArguments.subList(arguments.size,
                         arguments.size + shape.entryObservations.size), end.arguments)

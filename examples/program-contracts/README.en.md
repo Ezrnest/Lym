@@ -28,6 +28,16 @@ out=$(mktemp -d)
 
 The counter starts at 10. The output `[(42, 12), (1, 11), (2, 12)]` covers success, both callbacks set to fail, and only the second callback set to fail. If the first callback throws, the second is skipped.
 
+## A single invocation and handle publication
+
+The [once function](composition/actions/Once.lym) guarantees one counter increment on return and on failure. The [client](composition/consumer/Once.lym) also checks the exception identity. The second function, `counted`, calls its argument through a local alias and promises `#noescape(f)` for that handle. The output is `[[6, 6, 7, 7], [1, 6, 7, 7]]`. The leading 1 on the second row identifies the original exception.
+
+```sh
+out=$(mktemp -d)
+"$lymc" once --project examples/program-contracts/composition --jar "$out/main.jar"
+"$lym" "$out/main.jar"
+```
+
 ## One sorting contract, two algorithms
 
 The [sorting contract](sorting/sortlaw/Sorting.lymx) uses the [total preorder and permutation definitions](../../prelude/lym/collections/sorting/Order.lymx) from Prelude. The supplied comparison determines sortedness. A permutation proof accounts for every element. [Insertion sort](sorting/insertion/Insertion.lymx) inserts each element into a sorted suffix. [Selection sort](sorting/selection/Selection.lymx) scans for a minimum and uses length preservation to show that the next round has exactly one fewer element. Each proves `#satisfies(sorting(o))`.

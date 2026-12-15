@@ -190,6 +190,65 @@ class ReferencePublicationTest {
         }
     }
 
+    @Test fun aScopedHandleCanBeCalledButCannotReachAPublicationChannel() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("actions").createDirectories().resolve("Scope.lym")
+        val preamble = """
+            package actions
+            import lym.core.*
+            public type Action = fun(n: Nat): Nat #nothrow #terminating #reads {} #modifies {}
+            public class Sink(var stored: Action)
+            public fun apply(f: Action,n: Nat): Nat #terminating #nothrow #noescape(f) {
+                val invoke = f
+                return invoke(n)
+            }
+            public fun plain(f: Action,n: Nat): Nat #nothrow = f(n)
+            public fun transfer(f: Action,n: Nat): Nat #nothrow #noescape(f) = apply(f,n)
+            public fun first(f: Action,g: Action): Nat #nothrow #noescape(f) = f(1)
+        """.trimIndent()
+        val exposed = "public fun save(f: Action,s: Sink): Nat #nothrow { val n = f(1); s.stored = f; return n }"
+        val snapshot = root.resolve("actions.snapshot")
+        val surface = root.resolve("actions.lymlib")
+        val inputs = CompilationSession().use { compiler ->
+            for ((variant, reason) in listOf(
+                "f: Action): Action #noescape(f) = f" to "return type",
+                "f: Action): Sink #noescape(f) = Sink(f)" to "return type",
+                "f: Action,s: Sink): Nat #noescape(f) { val g = f; val n = g(1); val old = s.stored; s.stored = g; s.stored = old; return n }" to "field write",
+                "f: Action,s: Sink): Unit #noescape(f) { if (false) { s.stored = f } }" to "field write",
+                "f: Action,g: Action): Nat #noescape(f) = first(g,f)" to "call to 'first'",
+                "f: Action): Nat #noescape(f) = plain(f,1)" to "call to 'plain'",
+                "f: fun(): Nat #nothrow): Nat #noescape(f) = f()" to "write bound",
+                "s: Sink,f: fun(): Nat #nothrow #modifies {s.stored}): Nat #noescape(f) = f()" to "callback write",
+                "f: fun(): Nat #throws RuntimeException #modifies {}): Nat #noescape(f) = f()" to "callback invocation",
+            )) {
+                provider.writeText(preamble + "\npublic fun escape(" + variant)
+                val failure = assertFailsWith<LogicDiagnostic>(variant) { compiler.check(listOf(provider), listOf(providerRoot)) }
+                assertContains(failure.message.orEmpty(), "#noescape", message = variant)
+                assertContains(failure.message.orEmpty(), reason, message = variant)
+            }
+            // The identical write is a legal program with no such promise.
+            provider.writeText(preamble + "\n" + exposed)
+            val digest = compiler.writeLocalBuildSnapshot(listOf(provider), listOf(providerRoot), snapshot)
+            val header = compiler.publishInterface(listOf(provider), listOf(providerRoot), surface)
+            listOf(LogicLibraryInput.localSnapshot(snapshot, digest), LogicLibraryInput(surface, header.sha256))
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val entry = clientRoot.resolve("use").createDirectories().resolve("Use.lym")
+        for (input in inputs) CompilationSession(listOf(input)).use { session ->
+            val relay = """
+                package use
+                import actions.*
+                public fun run(f: Action): Nat #nothrow #noescape(f) = transfer(f,1)
+            """.trimIndent()
+            entry.writeText(relay)
+            session.check(listOf(entry), listOf(clientRoot))
+            entry.writeText(relay.replace("transfer(f,1)", "plain(f,1)"))
+            val failure = assertFailsWith<LogicDiagnostic> { session.check(listOf(entry), listOf(clientRoot)) }
+            assertContains(failure.message.orEmpty(), "#noescape")
+        }
+    }
+
     @Test fun signaturesPreservePositionsAndReplayRejectsAnUnprovedPromise() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("cells").createDirectories().resolve("Cell.lym")

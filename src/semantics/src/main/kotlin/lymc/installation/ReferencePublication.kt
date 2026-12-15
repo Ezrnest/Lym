@@ -20,9 +20,14 @@ import lymc.sir.nominalTypeHead
  * reference can leave through a store, an exit, or a call without a matching
  * guarantee. A distinct binder alone never establishes separation. */
 internal class ReferencePublication private constructor(
-    private val kernel: LymKernel, private val roots: Map<Int, CheckedNominalClass>,
+    private val kernel: LymKernel, private val roots: Map<Int, Root>,
     private val nominal: (LName) -> CheckedNominalClass?,
 ) {
+    private sealed interface Root {
+        class Object(val owner: CheckedNominalClass) : Root
+        data object Handle : Root
+    }
+
     companion object {
         fun check(
             kernel: LymKernel, access: SirDeclaredAccess?, arguments: EffectArgumentTelescope,
@@ -41,7 +46,7 @@ internal class ReferencePublication private constructor(
                 bound(arguments.parameterTypes.lastIndex - position)
             }
             // Declaration guards index the generic prefix as well.
-            return checkPositions(kernel, scope, receivers, arguments.requirements, 0, nominal)
+            return checkPositions(kernel, scope, receivers, arguments.requirements, 0, nominal, arguments.callbackParameters.keys)
         }
 
         /** An adapter or factory may expose a decision even if the private
@@ -62,14 +67,18 @@ internal class ReferencePublication private constructor(
         private fun checkPositions(
             kernel: LymKernel, scope: CoreContext, receivers: Map<Int, LymTerm>,
             requirements: List<EffectRequirement>, offset: Int, nominal: (LName) -> CheckedNominalClass?,
+            callbacks: Set<Int> = emptySet(),
         ): ReferencePublication {
             val roots = receivers.mapValues { (position, receiver) ->
                 val type = kernel.whnf(scope, kernel.infer(scope, receiver))
+                if (position in callbacks && EffectCallbackType.shape(type)?.hasSupportedBound == true) {
+                    return@mapValues Root.Handle
+                }
                 val owner = nominalTypeHead(type)?.name?.let(nominal)
                 if (owner == null || CheckedNominalInstance.instantiate(kernel, scope, owner, type) == null) {
-                    throw CoreKernelException("#noescape needs an object at ${rootLabel(position)}")
+                    throw CoreKernelException("#noescape needs an object or program callback at ${rootLabel(position)}")
                 }
-                owner
+                Root.Object(owner)
             }
             val result = ReferencePublication(kernel, roots, nominal)
             // Failed entry decisions run before the worker. They can allocate a
@@ -93,12 +102,30 @@ internal class ReferencePublication private constructor(
         for ((position, root) in roots) if (!separate(scope, type, root, emptyMap())) reject(position, channel)
     }
 
-    fun invokeCallback(protected: List<LymTerm>, origin: (LymTerm.BVar) -> Int?) {
-        // A callback can have unknown captures, even when it takes no data
-        // arguments. Require the exact object on each application.
-        for (position in roots.keys) {
-            if (protected.none { (it as? LymTerm.BVar)?.let(origin) == position }) {
+    fun invokeCallback(
+        scope: CoreContext, parameter: Int?, shape: EffectCallbackType.Shape, arguments: List<LymTerm>,
+        origin: (LymTerm.BVar) -> Int?,
+    ) {
+        val bounds = shape.bounds
+        val protected = bounds?.protectedAt(arguments).orEmpty()
+        for ((position, root) in roots) when (root) {
+            // A callback can have unknown captures, even with no arguments.
+            is Root.Object -> if (protected.none { (it as? LymTerm.BVar)?.let(origin) == position }) {
                 reject(position, "a callback without matching #noescape")
+            }
+            // Invoking the very handle under protection is safe only when
+            // neither an exceptional exit nor a write through a captured
+            // alias can publish it. The caller still checks every use of
+            // the returned value. A write bound alone is insufficient.
+            Root.Handle -> {
+                if (parameter != position || EffectCallbackType.exceptionBound(shape.errorType) != EffectCallbackType.publicError ||
+                    shape.requirements.any { it.runtime != null }) reject(position, "an unprotected callback invocation")
+                val writes = bounds?.writeRootsAt(arguments) ?: reject(position, "a callback without a write bound")
+                for (receiver in writes) {
+                    if (!separate(scope, kernel.infer(scope, receiver), root, emptyMap())) {
+                        reject(position, "a callback write that may carry a handle")
+                    }
+                }
             }
         }
     }
@@ -121,7 +148,7 @@ internal class ReferencePublication private constructor(
      * behind an inductive constructor. Follow a recursive edge only when the
      * entire family instance repeats. An abstract domain can carry aliases. */
     private fun separate(
-        scope: CoreContext, type: LymTerm, root: CheckedNominalClass, active: Map<LName, Seen>,
+        scope: CoreContext, type: LymTerm, root: Root, active: Map<LName, Seen>,
     ): Boolean {
         if (kernel.isErasedRuntimeBinding(scope, type)) return true
         val normalized = kernel.whnf(scope, type)
@@ -133,8 +160,9 @@ internal class ReferencePublication private constructor(
         val layout = nominal(head.name)
         if (layout != null) {
             if (layout.constructor.open || layout.referenceOnly || layout.referenceProtocol != null || layout.indexed ||
-                layout.hasVirtualSlots || root.referenceProtocol != null || root.constructor.open) return false
-            if (generateSequence(layout) { it.parent }.any { it.name == root.name }) return false
+                layout.hasVirtualSlots) return false
+            if (root is Root.Object && (root.owner.referenceProtocol != null || root.owner.constructor.open ||
+                    generateSequence(layout) { it.parent }.any { it.name == root.owner.name })) return false
             val instance = CheckedNominalInstance.instantiate(kernel, scope, layout, normalized) ?: return false
             return instance.ancestry(kernel, scope).all { owner ->
                 !owner.layout.referenceOnly && owner.layout.constructor.argumentTypes.all {

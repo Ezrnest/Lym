@@ -67,7 +67,7 @@ class SirAccessPath(
 }
 
 class SirDeclaredAccess(reads: List<SirAccessPath>?, modifies: List<SirAccessPath>?, noEscape: List<Int> = emptyList()) {
-    /** Object positions in the authored parameter telescope, independent of the read and write bounds. */
+    /** Protected object and callback positions, independent of the read and write bounds. */
     val noEscape: List<Int> = java.util.List.copyOf(noEscape)
     init {
         require(noEscape.all { it >= 0 } && noEscape == noEscape.distinct().sorted()) { "invalid #noescape positions" }

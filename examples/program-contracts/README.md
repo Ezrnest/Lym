@@ -28,6 +28,16 @@ out=$(mktemp -d)
 
 初始计数为 10。输出 `[(42, 12), (1, 11), (2, 12)]` 依次对应正常完成、两步都设置为失败、只有第二步设置为失败。第一步抛出时不会调用第二步。
 
+## 一次调用与句柄发布
+
+[单次调用](composition/actions/Once.lym)的 `once` 在成功和抛出时都保证计数增加一次。失败时[客户](composition/consumer/Once.lym)还会核对原异常的身份。`counted` 通过局部别名调用回调，并用 `#noescape(f)` 约束句柄的发布。结果为 `[[6, 6, 7, 7], [1, 6, 7, 7]]`。第二行开头的 1 表示捕获了原异常。
+
+```sh
+out=$(mktemp -d)
+"$lymc" once --project examples/program-contracts/composition --jar "$out/main.jar"
+"$lym" "$out/main.jar"
+```
+
 ## 一份排序协议，两种算法
 
 [排序协议](sorting/sortlaw/Sorting.lymx)使用 Prelude 的[全预序和排列关系](../../prelude/lym/collections/sorting/Order.lymx)。有序性由实际比较器决定，保留、交换和复合给出元素未增未减的证据。[插入排序](sorting/insertion/Insertion.lymx)把元素插到有序后缀中。[选择排序](sorting/selection/Selection.lymx)每轮扫描选出最小元素，利用排列保持长度的定理证明下一轮恰少一个元素。两者各自证明 `#satisfies(sorting(o))`。

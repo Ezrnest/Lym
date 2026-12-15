@@ -41,6 +41,12 @@ class CallbackBounds private constructor(
         return protectedReceivers.map { it.instantiateArguments(values) }
     }
 
+    /** Use the invocation operands, including any receiver supplied at this call. */
+    internal fun writeRootsAt(values: List<LymTerm>): List<LymTerm>? {
+        require(values.size == arguments)
+        return writes?.map { it.receiver.instantiateArguments(values) }?.distinct()
+    }
+
     fun access(prefix: List<LymTerm>): SirDeclaredAccess? {
         if (reads == null && writes == null && protectedReceivers.isEmpty()) return null
         val operands = prefix.map { it.weaken(arguments) } + (arguments - 1 downTo 0).map(::bound)

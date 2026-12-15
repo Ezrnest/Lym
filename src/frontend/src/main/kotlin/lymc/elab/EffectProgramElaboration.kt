@@ -914,7 +914,7 @@ internal fun elaborateEffectBody(
     val protected = declaration.noEscape.map { clause ->
         val position = declaration.params.indexOfFirst { it.name == clause.parameter }
         if (position !in parameterTypes.indices) {
-            throw LogicDiagnostic(clause.span, "#noescape needs an object parameter of this application")
+            throw LogicDiagnostic(clause.span, "#noescape needs an object or program callback parameter of this application")
         }
         position
     }.sorted()

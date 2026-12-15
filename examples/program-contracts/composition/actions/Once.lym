@@ -1,0 +1,25 @@
+package actions
+import lym.core.*
+
+public class Counter(var calls: Nat)
+
+public fun once(c: Counter,issue: RuntimeException,stop: Bool,
+    f: fun(halt: Bool): Nat #terminating #throws RuntimeException #reads {c.calls} #modifies {c.calls}
+        #ensures { c.calls == Nat.Succ(old(c.calls)) }
+        #ensures { if (halt) False else (result == c.calls) }
+        #ensures throws { if (halt) ((error == issue) ∧ (c.calls == Nat.Succ(old(c.calls)))) else False }
+): Nat #terminating #throws RuntimeException #reads {c.calls} #modifies {c.calls}
+    #ensures { c.calls == Nat.Succ(old(c.calls)) }
+    #ensures { if (stop) False else (result == c.calls) }
+    #ensures throws { if (stop) ((error == issue) ∧ (c.calls == Nat.Succ(old(c.calls)))) else False } = f(stop)
+
+public fun counted(c: Counter,
+    f: fun(): Nat #terminating #nothrow #reads {c.calls} #modifies {c.calls}
+        #ensures { c.calls == Nat.Succ(old(c.calls)) }
+        #ensures { result == c.calls }
+): Nat #terminating #nothrow #noescape(f) #reads {c.calls} #modifies {c.calls}
+    #ensures { result == c.calls }
+    #ensures { c.calls == Nat.Succ(old(c.calls)) } {
+    val invoke = f
+    return invoke()
+}

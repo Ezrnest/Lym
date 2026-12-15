@@ -1,0 +1,28 @@
+package consumer
+import actions.*
+import lym.core.*
+
+public fun call(c: Counter,issue: RuntimeException,stop: Bool): Nat #terminating
+    #throws RuntimeException #reads {c.calls} #modifies {c.calls}
+    #ensures { c.calls == Nat.Succ(old(c.calls)) }
+    #ensures { if (stop) False else (result == c.calls) }
+    #ensures throws { if (stop) ((error == issue) ∧ (c.calls == Nat.Succ(old(c.calls)))) else False } =
+        once(c,issue,stop,{ halt -> {
+            c.calls = Nat.Succ(c.calls)
+            if (halt) { throw issue }
+            c.calls
+        } })
+
+private fun run(stop: Bool): List<Nat> #nothrow {
+    val c = Counter(5)
+    val issue = RuntimeException("stopped")
+    val value: Nat = try { call(c,issue,stop) } catch { case caught: RuntimeException => if (sameRef(caught,issue)) 1 else 2 }
+    val calls = c.calls
+    val normal = counted(c,{ -> {
+        c.calls = Nat.Succ(c.calls)
+        c.calls
+    } })
+    return [value,calls,normal,c.calls]
+}
+
+public fun main(): List<List<Nat>> #nothrow = [run(false),run(true)]

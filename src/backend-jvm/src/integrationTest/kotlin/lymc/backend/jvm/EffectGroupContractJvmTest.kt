@@ -12,7 +12,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import lymc.backend.jvm.application.LibrarySnapshot
+import lymc.elab.LogicDiagnostic
 import lymc.erasure.lowerEffectToMir
+import lymc.installation.CheckedExecutable
+import lymc.sir.SirEffectTerminator
+import lymc.sir.effectTerminators
 import lymc.testing.testResource
 import lymc.toolchain.CompilationSession
 import lymc.translation.validation.CheckedEffectMir
@@ -367,6 +371,54 @@ class EffectGroupContractJvmTest {
         val jar = root.resolve("use.jar")
         generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
         withJvmFixture(jar) { assertEquals("[6, 7, 7]", it.display()) }
+    }
+
+    @Test fun anInvocationAndItsExceptionalWriteSurviveAnIndependentLink() {
+        val example = testResource("examples/program-contracts/composition")
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("actions").createDirectories().resolve("Once.lym")
+        val code = example.resolve("actions/Once.lym").readText()
+        CompilationSession().use { compiler ->
+            for (bad in listOf(
+                code.replace("= f(stop)", "= 0"),
+                code.replace("= f(stop)", "{ f(false); return f(stop) }"),
+                code.replace("= f(stop)", "= f(false)"),
+                code.replace("return invoke()", "invoke(); return invoke()"),
+            )) {
+                provider.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(provider), listOf(providerRoot)) }
+                assertContains(failure.message.orEmpty(), "#ensures")
+            }
+        }
+        provider.writeText(code)
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("actions.jar"),
+            listOf("actions.once", "actions.counted")) { targets ->
+            assertTrue(targets.trustedAxioms.isEmpty())
+            val entries = targets.programs.values.filterIsInstance<CheckedExecutable.Effect>()
+            assertEquals(2, entries.size)
+            for (action in entries) {
+                val steps = effectTerminators(action.entry.sir.blocks).toList()
+                assertEquals(1, steps.count { it is SirEffectTerminator.InvokeCallback })
+                assertTrue(steps.none { it is SirEffectTerminator.Loop || it is SirEffectTerminator.FieldRequest })
+            }
+        }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("consumer").createDirectories().resolve("Once.lym")
+        val source = example.resolve("consumer/Once.lym").readText()
+        val compilation = CompilationSession(listOf(logic)).use { compiler ->
+            client.writeText(source)
+            val checked = compiler.check(listOf(client), listOf(clientRoot))
+            client.writeText(source.replace("if (halt) { throw issue }", "if (halt) { throw RuntimeException(\"other\") }"))
+            val failure = assertFailsWith<LogicDiagnostic> { compiler.check(listOf(client), listOf(clientRoot)) }
+            assertContains(failure.message.orEmpty(), "#ensures")
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("consumer.main"))
+        val verified = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(verified, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[[6, 6, 7, 7], [1, 6, 7, 7]]", it.display()) }
     }
 
     @Test fun checkedCallbackPostsDoNotReplayCapturedEffects() {
