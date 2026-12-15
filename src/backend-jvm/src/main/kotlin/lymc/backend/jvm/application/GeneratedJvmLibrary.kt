@@ -24,6 +24,7 @@ import lymc.backend.jvm.ir.JvmTargetConfig
 import lymc.backend.jvm.ir.effectMethodSignature
 import lymc.backend.jvm.ir.nominalBoundary
 import lymc.backend.jvm.ir.ordinaryJvmSignature
+import lymc.backend.jvm.kotlin.KotlinIntegerConstants
 import lymc.backend.jvm.kotlin.renderKotlinLibrary
 import lymc.backend.jvm.kotlin.renderNominalClassSources
 import lymc.backend.jvm.lowering.lowerJvmEffect
@@ -137,9 +138,10 @@ fun publishJvmInterfaceLibrary(
     val calls = bound.calls(target.externalSignatures, nominal)
     val deployment = observer.during(JvmBuildPhase.LINKING) { calls.link() }
     val (source, derivedSources) = observer.during(JvmBuildPhase.KOTLIN_EMISSION) {
+        val integers = KotlinIntegerConstants()
         val source = renderKotlinLibrary(checked, valueAbi, nominal, calls.groupedEntries + exports.mapNotNull { it.grouped },
-            exportedNames)
-        source to renderNominalClassSources(nominal, valueAbi, target, sharesCapacityError = true)
+            exportedNames, integers)
+        source to renderNominalClassSources(nominal, valueAbi, target, sharesCapacityError = true, integers = integers)
     }
     val carriers = (nominal.classes - nominal.importedGenericClassEntries) + valueAbi.storageClasses
     return publishJvmArchive(

@@ -1,6 +1,7 @@
 package lymc.backend.jvm.kotlin
 
 import java.math.BigInteger
+import java.util.Base64
 import lymc.backend.jvm.ir.JvmCommandResult
 import lymc.backend.jvm.ir.JvmCommandScalar
 import lymc.backend.jvm.abi.JvmValueAbi
@@ -40,6 +41,7 @@ import lymc.compiler.backend.writeBigIntegerSizeConversion
 internal fun renderKotlinLibrary(
     checked: CheckedJvmExecutable, valueAbi: JvmValueAbi, nominalAbi: JvmNominalAbi,
     groupedEntries: List<JvmGroupedEntry>, exportedNames: Map<JvmStaticMethod, String>,
+    integers: KotlinIntegerConstants,
 ): Map<String, String> {
     val owners = checked.target.staticWorkers().map { it.second.method.className }.distinct().toList()
     if (owners.isEmpty()) return emptyMap()
@@ -51,7 +53,7 @@ internal fun renderKotlinLibrary(
         for ((index, owner) in owners.withIndex().reversed()) {
             put("LymLibrary$index.kt", renderKotlin(checked, valueAbi, sharesCapacityError = true,
                 nominalAbi = nominalAbi, groupedEntries = groupedEntries, exportedNames = namesByOwner[owner].orEmpty(),
-                packageOwner = owner, shared = shared, convertsSize = convertsSize))
+                packageOwner = owner, shared = shared, convertsSize = convertsSize, integers = integers))
         }
     }
 }
@@ -74,6 +76,7 @@ internal fun renderKotlin(
     exportedNames: Map<JvmStaticMethod, String> = emptyMap(),
     packageOwner: String? = null, shared: LocalCarriers? = null,
     convertsSize: Boolean = checked.target.requiresSizeConversion(nominalAbi),
+    integers: KotlinIntegerConstants = KotlinIntegerConstants(),
 ): String = buildString {
     require(commandLine == null || commandLine.entry === checked) { "JVM result encoding belongs to another entry" }
     val target = checked.target
@@ -89,7 +92,7 @@ internal fun renderKotlin(
     appendLine("public object `$className` {")
     if (convertsSize) writeSizeConversion(sharesCapacityError)
     val values = KotlinValues(owner, valueAbi, target.layouts, nominalAbi = nominalAbi, groupedEntries = groupedEntries,
-        shared = shared)
+        shared = shared, integers = integers)
     val publicEntries = if (exportRoots) (target.roots + target.superExports).mapTo(mutableSetOf()) {
         target.localAt(it).method
     } else emptySet()
@@ -108,6 +111,7 @@ internal fun renderKotlin(
     )
     values.writeTypeDeclarations(this)
     appendLine("}")
+    integers.writeDeclarations(owner, this)
     insert(importOffset, values.rootImports())
 }
 
@@ -290,6 +294,29 @@ internal class LocalCarriers(val owner: String) {
     val variants = linkedMapOf<JvmValueType.Variant, String>()
 }
 
+/** A compilation owns one table, including packages and separately emitted nominal classes.
+ * The first source referencing a value supplies its holder. JVM class initialization decodes
+ * the two's-complement payload once on first use, including the sign of a negative Int. */
+internal class KotlinIntegerConstants {
+    private val holders = mutableMapOf<BigInteger, String>()
+    private val byOwner = mutableMapOf<String, MutableList<BigInteger>>()
+
+    fun holder(owner: String, value: BigInteger): String = holders.getOrPut(value) {
+        byOwner.getOrPut(owner, ::mutableListOf).add(value)
+        "$owner\$SupportInteger${holders.size}"
+    }
+
+    fun writeDeclarations(owner: String, output: StringBuilder) {
+        for (value in byOwner.remove(owner).orEmpty()) {
+            val name = holders.getValue(value).substringAfterLast('.')
+            val encoded = Base64.getEncoder().encodeToString(value.toByteArray()).kotlinTextExpression()
+            output.appendLine("internal object `$name` {")
+            output.appendLine("    @kotlin.jvm.JvmField internal val value = java.math.BigInteger(java.util.Base64.getDecoder().decode($encoded))")
+            output.appendLine("}")
+        }
+    }
+}
+
 internal class KotlinValues(
     val owner: String,
     private val valueAbi: JvmValueAbi? = null,
@@ -298,6 +325,7 @@ internal class KotlinValues(
     private val nominalAbi: JvmNominalAbi? = null,
     groupedEntries: List<JvmGroupedEntry> = emptyList(),
     private val shared: LocalCarriers? = null,
+    private val integers: KotlinIntegerConstants = KotlinIntegerConstants(),
 ) {
     val directApplications = DirectApplications(groupedEntries, owner)
     private val carriers = shared ?: LocalCarriers(owner)
@@ -435,13 +463,9 @@ internal class KotlinValues(
                 val raw = if (bits == Long.MIN_VALUE) "kotlin.Long.MIN_VALUE" else "${bits}L"
                 "kotlin.Double.fromBits($raw)"
             }
-            is JvmValue.Natural -> if (this.value.bitLength() < Long.SIZE_BITS) {
-                "java.math.BigInteger.valueOf(${this.value}L)"
-            } else {
-                "java.math.BigInteger(\"${this.value}\")"
-            }
+            is JvmValue.Natural -> exactInteger(this.value)
             is JvmValue.NaturalSuccessor -> "(${render(operand, depth)}).add(java.math.BigInteger.ONE)"
-            is JvmValue.IntegerConstructor -> render(operand, depth).let { payload ->
+            is JvmValue.IntegerConstructor -> literalInteger()?.let(::exactInteger) ?: render(operand, depth).let { payload ->
                 if (negativeSuccessor) negateSuccessor(payload) else payload
             }
             is JvmValue.FixedWidthFromExact -> narrowFixedWidth(kind, operand, depth)
@@ -622,14 +646,23 @@ internal class KotlinValues(
 
     private fun scope(returning: Boolean, statements: String): String = if (returning) statements else "kotlin.run { $statements }"
 
-    private fun narrowFixedWidth(kind: FixedWidthInteger, operand: JvmValue, depth: Int): String {
-        val exact = when (operand) {
-            is JvmValue.Natural -> operand.value
-            is JvmValue.IntegerConstructor -> (operand.operand as? JvmValue.Natural)?.value?.let { magnitude ->
-                if (operand.negativeSuccessor) magnitude.negate() - BigInteger.ONE else magnitude
-            }
-            else -> null
+    private fun exactInteger(value: BigInteger): String {
+        if (value.bitLength() >= Long.SIZE_BITS) return classReference(integers.holder(owner, value)) + ".value"
+        val word = value.toLong()
+        val literal = if (word == Long.MIN_VALUE) "kotlin.Long.MIN_VALUE" else "${word}L"
+        return "java.math.BigInteger.valueOf($literal)"
+    }
+
+    private fun JvmValue.literalInteger(): BigInteger? = when (this) {
+        is JvmValue.Natural -> value
+        is JvmValue.IntegerConstructor -> (operand as? JvmValue.Natural)?.value?.let { magnitude ->
+            if (negativeSuccessor) magnitude.negate() - BigInteger.ONE else magnitude
         }
+        else -> null
+    }
+
+    private fun narrowFixedWidth(kind: FixedWidthInteger, operand: JvmValue, depth: Int): String {
+        val exact = operand.literalInteger()
         if (exact != null) {
             return when (kind) {
                 FixedWidthInteger.UINT16 -> "(${exact.toInt() and 0xffff}).toChar()"

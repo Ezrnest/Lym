@@ -3,6 +3,7 @@ package lymc.backend.jvm
 import java.math.BigInteger
 import java.net.URLClassLoader
 import java.nio.file.Path
+import java.util.Base64
 import lymc.backend.jvm.abi.JvmValueAbi
 import lymc.backend.jvm.application.JvmNativeBinding
 import lymc.translation.validation.CheckedNativeReference
@@ -23,6 +24,7 @@ import lymc.backend.jvm.ir.JvmValueAdaptation
 import lymc.backend.jvm.ir.JvmValueType
 import lymc.backend.jvm.ir.canonicalValueLayout
 import lymc.backend.jvm.ir.linkage
+import lymc.backend.jvm.kotlin.KotlinIntegerConstants
 import lymc.backend.jvm.kotlin.KotlinValues
 import lymc.backend.jvm.kotlin.renderKotlin
 import lymc.backend.jvm.lowering.JvmValueLowering
@@ -124,10 +126,17 @@ class JvmReturnTest {
         val returned = assertIs<JvmValue.Intrinsic>(lowered.entry.returnExpression)
         val verifier = JvmValueVerification(config::canonicalValueLayout, { method })
         verifier.check(source(pair), returned)
-        val rendered = KotlinValues(method.className, JvmValueAbi.forProgram(lowered)).render(returned)
+        val integers = KotlinIntegerConstants()
+        val values = KotlinValues(method.className, JvmValueAbi.forProgram(lowered), integers = integers)
+        val rendered = values.render(returned)
         assertContains(rendered, ".subtract(java.math.BigInteger.ONE).max(java.math.BigInteger.ZERO)")
-        assertContains(rendered, ".min(java.math.BigInteger(\"$wide\"))")
+        assertContains(rendered, ".min(${values.render(JvmValue.Natural(wide))})")
+        val declarations = buildString { integers.writeDeclarations(method.className, this) }
+        assertContains(declarations, Base64.getEncoder().encodeToString(wide.toByteArray()))
         assertContains(rendered, ".divideAndRemainder(p1)")
+        assertContains(assertFailsWith<IllegalArgumentException> {
+            verifier.check(MirValue.Natural(nat, wide), JvmValue.Natural(wide + BigInteger.ONE))
+        }.message.orEmpty(), "changes a natural literal")
         assertContains(assertFailsWith<IllegalArgumentException> {
             verifier.check(source(pair), JvmValue.Intrinsic(returned.operation, returned.type, returned.operands.reversed()))
         }.message.orEmpty(), "changes the intrinsic operation")

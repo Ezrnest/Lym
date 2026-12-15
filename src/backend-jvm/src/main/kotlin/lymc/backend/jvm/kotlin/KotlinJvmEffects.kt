@@ -102,6 +102,7 @@ private fun KotlinValues.nominalConstructor(
 /** Emit provider-owned classes in their defining compilation. */
 internal fun renderNominalClassSources(
     nominalAbi: JvmNominalAbi, valueAbi: JvmValueAbi, target: JvmProgram, sharesCapacityError: Boolean = false,
+    integers: KotlinIntegerConstants = KotlinIntegerConstants(),
 ): Map<String, String> = buildMap {
     for (signature in nominalAbi.ownedProviderClasses.values) {
         if (signature.surface == JvmNominalAbiSurface.REFERENCE) continue
@@ -109,7 +110,7 @@ internal fun renderNominalClassSources(
         val layout = nominalAbi.layouts[slot]
         val className = checkNotNull(nominalAbi.className(slot))
         val simpleName = className.substringAfterLast('.')
-        val values = KotlinValues(className, valueAbi, nominalAbi.layouts, "${simpleName}\$Support", nominalAbi)
+        val values = KotlinValues(className, valueAbi, nominalAbi.layouts, "${simpleName}\$Support", nominalAbi, integers = integers)
         val parentArguments = (layout.parentConstructor as? JvmParentConstructor.Local)?.arguments.orEmpty()
         val workers = layout.virtualSlots.map { target.localAt(checkNotNull(it.worker)) }
         put("LymNominal$slot.kt", buildString {
@@ -126,6 +127,7 @@ internal fun renderNominalClassSources(
             }
             writeNominalClass(target, slot, values, nominalAbi, "`$simpleName`", indent = "", publicFields = true)
             values.writeTypeDeclarations(this)
+            integers.writeDeclarations(className, this)
             insert(importOffset, values.rootImports())
         })
     }

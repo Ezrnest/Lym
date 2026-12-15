@@ -12,6 +12,7 @@ import lymc.backend.jvm.ir.JvmStaticMethod
 import lymc.backend.jvm.ir.JvmTargetConfig
 import lymc.backend.jvm.ir.canonicalJvmScalarLayouts
 import lymc.backend.jvm.ir.nominalBoundary
+import lymc.backend.jvm.kotlin.KotlinIntegerConstants
 import lymc.backend.jvm.kotlin.renderKotlin
 import lymc.backend.jvm.kotlin.renderLibraryStubs
 import lymc.backend.jvm.kotlin.renderNominalClassSources
@@ -164,11 +165,12 @@ class GeneratedJvmApplication internal constructor(
                     requireNotNull(nativeArchives[sha256]) { "missing pinned native JAR '$sha256'" }
                 })
                 val usesHostRuntime = calls.plan.hasImports || nativeResources.isNotEmpty() || command == null
+                val integers = KotlinIntegerConstants()
                 val source = renderKotlin(checked, valueAbi, usesHostRuntime, command, nominalAbi, exportRoots = false,
-                    groupedEntries = calls.groupedEntries)
+                    groupedEntries = calls.groupedEntries, integers = integers)
                 val carriers = (nominalAbi.classes - nominalAbi.importedGenericClassEntries) + valueAbi.classes
                 ApplicationCode(checked, nominalAbi, source, calls, carriers,
-                    renderNominalClassSources(nominalAbi, valueAbi, target, sharesCapacityError = usesHostRuntime),
+                    renderNominalClassSources(nominalAbi, valueAbi, target, sharesCapacityError = usesHostRuntime, integers = integers),
                     usesHostRuntime, nativeResources)
             }
         }
