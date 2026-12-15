@@ -11,6 +11,45 @@ import lymc.core.level
 import lymc.elab.LogicDiagnostic
 
 internal class DerivedNumeralTest : ReplayCacheFixture() {
+    @Test fun anIndexedMethodKeepsTheEntireNaturalAcrossPublicationAndReplay() {
+        val prefix = "1" + "0".repeat(9999)
+        val digits = prefix + "7"
+        val definitions = source("digits/Map.lymx", """
+            package digits
+            import lym.core.*
+            universe u
+            public interface NaturalMap<A: Type u> {
+                fun fromNat(n: Nat): A
+                instance fun ofNat(n: Nat): OfNat<A, n> = OfNat.mk(value = fromNat(n))
+            }
+            public fun explicit<A: Type u>(s: NaturalMap<A>): OfNat<A, $digits> #transparent =
+                s.ofNat($digits)
+        """)
+        val sources = listOf(root.resolve("sources"))
+        val archive = root.resolve("digits.lymlib")
+        val publication = clientSession().use { it.publishInterface(listOf(definitions), sources, archive) }
+        Files.delete(definitions)
+        fun customer(literal: String) = """
+            package customer
+            import lym.core.*
+            import digits.*
+            universe u
+            public fun read<A: Type u>(context s: NaturalMap<A>): A #transparent = $literal
+            public theorem exactIndex<A: Type u>(context s: NaturalMap<A>):
+                read(s) == explicit(s).value by proof { @exact(refl) }
+        """.trimIndent()
+        val file = source("customer/Read.lymx", customer(digits))
+        clientSession(listOf(LogicLibraryInput(archive, publication.sha256))).use { compiler ->
+            val name = LName("customer.exactIndex")
+            val checked = compiler.check(listOf(file), sources)
+            checked.selectExport(name.value).owner.replay(name)
+            checked.program("customer.read").specialize(listOf(level(0)), listOf(CorePrelude.boolType()))
+            file.writeText(customer(prefix + "8"))
+            assertContains(assertFailsWith<LogicDiagnostic> { compiler.check(listOf(file), sources) }.message.orEmpty(),
+                "type mismatch")
+        }
+    }
+
     @Test fun literalsFollowTheSamePublishedReceiverAsArithmetic() {
         val definitions = source("digits/Operations.lymx", """
             package digits

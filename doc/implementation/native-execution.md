@@ -42,6 +42,12 @@ use-native accelerated host.encoder
 
 [项目清单](project-cli.md) · [内核规则](../kernel-rule-spec.md)
 
+## JVM 整数常量
+
+`Nat` 和 `Int` 在 JVM 上使用 `BigInteger`。有符号 64 位范围内的常量由 `BigInteger.valueOf` 从机器整数直接构造。超出这个范围时，编译器把有符号值的二补码字节编码为 Base64，分块写入类文件，避免单个字符串常量的长度限制。首次访问时，JVM 初始化持有该值的辅助类并解码一次。
+
+同一次应用或库编译中，跨包函数和类方法按数学值共享大整数常量。例如正数在 `Nat` 和 `Int` 位置可以共用同一份数据。独立编译的库各自持有常量。类文件、归档大小和可用内存仍受目标环境限制。定宽整数沿用各自的范围检查和机器表示。 [JVM 代码生成](../../src/backend-jvm/src/main/kotlin/lymc/backend/jvm/kotlin/KotlinJvmMethods.kt) · [跨包发布和执行测试](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmIntegerConstantTest.kt)
+
 ## 内置数组表示
 
 以下保留历史参考执行与单次运行认证的数组实现记录。v0.1.0 的编译和发行边界见[编译与执行架构](architecture.md#编译转换核验)。

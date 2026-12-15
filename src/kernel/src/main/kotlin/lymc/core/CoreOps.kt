@@ -468,7 +468,6 @@ private class ScopedTransformStack {
     private var rebuilds = BooleanArray(16)
     private var size = 0
     val values = ArrayDeque<LymTerm>()
-    var memo: ScopedTermResults? = null
 
     fun isNotEmpty(): Boolean = size != 0
 
@@ -527,7 +526,8 @@ private fun interface ScopedTransform {
     fun finish(term: LymTerm, depth: Int): LymTerm?
 }
 
-/** Large traversals share rebuilt nodes at the same binder depth. */
+/** Preserve sharing at each binder depth from the first rebuilt child. Even a small
+ * substitution can duplicate an arbitrarily expensive suspended computation. */
 private fun LymTerm.transformScoped(
     initialDepth: Int,
     budget: CoreTransformBudget? = null,
@@ -538,25 +538,23 @@ private fun LymTerm.transformScoped(
     val pending = scratch.spare ?: ScopedTransformStack()
     // Shifting an inserted argument can recursively start another transform.
     scratch.spare = null
+    val memo = scratch.borrowMemo()
     try {
-        return transformPending(pending, scratch, initialDepth, budget, transform)
+        return transformPending(pending, memo, initialDepth, budget, transform)
     } finally {
-        pending.memo?.let { scratch.releaseMemo(it) }
-        pending.memo = null
+        scratch.releaseMemo(memo)
         if (pending.clearForReuse()) scratch.spare = pending
     }
 }
 
 private fun LymTerm.transformPending(
     pending: ScopedTransformStack,
-    scratch: ScopedTransformScratch,
+    memo: ScopedTermResults,
     initialDepth: Int,
     budget: CoreTransformBudget?,
     transform: ScopedTransform,
 ): LymTerm {
     val values = pending.values
-    var remainingBeforeMemo = 128
-    var memo: ScopedTermResults? = null
     pending.push(this, initialDepth)
     while (pending.isNotEmpty()) {
         budget?.visit()
@@ -565,22 +563,17 @@ private fun LymTerm.transformPending(
         val term = pending.popTerm()
         if (rebuild) {
             val result = term.rebuildTransformed(values)
-            memo?.put(term, depth, result)
+            if (term !== this) memo.put(term, depth, result)
             values.addLast(result)
             continue
         }
-        val result = if (term === this) null else transform.finish(term, depth)
-        if (result != null) {
-            values.addLast(result)
-            continue
-        }
-        if (memo == null && --remainingBeforeMemo == 0) {
-            memo = scratch.borrowMemo().also { pending.memo = it }
-        }
-        val reused = memo?.get(term, depth)
-        if (reused != null) {
-            values.addLast(reused)
-            continue
+        // The root was already offered to finish and cannot recur among its own children.
+        if (term !== this) {
+            val result = transform.finish(term, depth) ?: memo.get(term, depth)
+            if (result != null) {
+                values.addLast(result)
+                continue
+            }
         }
         pending.push(term, depth, rebuild = true)
         for (index in term.childCount - 1 downTo 0) {

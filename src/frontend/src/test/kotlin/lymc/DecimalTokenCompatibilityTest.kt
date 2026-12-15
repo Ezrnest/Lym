@@ -1,6 +1,7 @@
 package lymc
 
 import java.math.BigInteger
+import lymc.frontend.DiagnosticBag
 import lymc.frontend.Lexer
 import lymc.frontend.Parser
 import lymc.frontend.SourceFile
@@ -10,12 +11,46 @@ import lymc.frontend.ast.Expr
 import lymc.frontend.ast.FunDecl
 import lymc.frontend.ast.LevelAst
 import lymc.frontend.ast.TypeAst
+import lymc.frontend.ast.render
+import lymc.frontend.decimalMagnitude
+import lymc.frontend.readInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DecimalTokenCompatibilityTest {
+    @Test fun valueAndIndexShareTheDecimalRulesAndPreserveIndexSpelling() {
+        val padded = "０".repeat(4097)
+        for (digits in listOf(padded, padded + "٤", "٩" + "0".repeat(4096) + "６", "１２٣45".repeat(2049))) {
+            val source = SourceFile("indexed.lym", "fun f(): Box<$digits> = $digits")
+            val (program, diagnostics) = Parser(Lexer(source).lex()).parseProgram()
+            assertTrue(diagnostics.isEmpty(), diagnostics.joinToString())
+            val function = assertIs<FunDecl>(program.declarations.single())
+            val index = assertIs<TypeAst.Literal>(assertIs<TypeAst.App>(function.returnType).args.single())
+            val expected = BigInteger(digits)
+            assertEquals(expected, assertIs<Expr.IntLiteral>(function.body).value)
+            assertEquals(expected, index.value)
+            assertEquals(digits, index.render())
+        }
+    }
+
+    @Test fun impossibleMagnitudeReportsHostCapacityBeforeAllocating() {
+        // A virtual digit sequence avoids allocating more than the JVM can represent.
+        val oversized = object : CharSequence {
+            override val length = Int.MAX_VALUE
+            override fun get(index: Int) = '9'
+            override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = error("converted oversized input")
+        }
+        val token = Lexer(SourceFile("capacity.lym", "9")).lex().first()
+        val diagnostics = DiagnosticBag()
+        assertNull(token.readInteger(diagnostics) { decimalMagnitude(oversized) })
+        val error = diagnostics.all().single()
+        assertEquals("source.integer.capacity", error.code)
+        assertEquals(token.span, error.span)
+    }
+
     @Test fun firstBlockCommentTerminatorResumesTokenization() {
         val source = SourceFile("comment.lym", "/* outer /* marker */42")
         val (number, eof) = Lexer(source).lex()
@@ -29,7 +64,7 @@ class DecimalTokenCompatibilityTest {
         val source = SourceFile("token-boundary.lym", "// 😀\n  -００١٢3x9  1𝟟3")
         val tokens = Lexer(source).lex()
         assertEquals(listOf(TokenKind.SYMBOL, TokenKind.INT, TokenKind.IDENT, TokenKind.INT,
-            TokenKind.SYMBOL, TokenKind.SYMBOL, TokenKind.INT, TokenKind.EOF), tokens.map { it.kind })
+            TokenKind.SYMBOL, TokenKind.INT, TokenKind.EOF), tokens.map { it.kind })
 
         val (sign, number, following) = tokens
         assertEquals("-", sign.text)
@@ -40,15 +75,14 @@ class DecimalTokenCompatibilityTest {
         assertEquals("x9", following.text)
         assertEquals("x9  1𝟟3", source.text.substring(number.span.end.offset))
 
-        val (first, high, low, last) = tokens.drop(3)
+        val (first, supplementary, last) = tokens.drop(3)
         assertEquals("1", first.text)
         assertEquals("3", last.text)
-        assertEquals("𝟟", high.text + low.text)
-        assertEquals(1, high.span.end.offset - high.span.start.offset)
-        assertEquals(1, low.span.end.offset - low.span.start.offset)
-        assertEquals(first.span.end, high.span.start)
-        assertEquals(high.span.end, low.span.start)
-        assertEquals(low.span.end, last.span.start)
+        assertEquals("𝟟", supplementary.text)
+        assertEquals(2, supplementary.span.end.offset - supplementary.span.start.offset)
+        assertEquals(2, supplementary.span.end.column - supplementary.span.start.column)
+        assertEquals(first.span.end, supplementary.span.start)
+        assertEquals(supplementary.span.end, last.span.start)
     }
 
     @Test fun termMagnitudesAndBoundedUniverseLevelsHaveDifferentConsumers() {

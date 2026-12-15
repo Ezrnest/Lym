@@ -98,6 +98,27 @@ class LymKernelWhnfSharingTest {
         }
     }
 
+    @Test fun smallBetaStepsKeepTheRecursiveCallSharedBetweenTargetAndSelectedBranch() {
+        val kernel = kernelWithTestData()
+        val call = bound(1).app(bound(0))
+        val repeatCall = LymTerm.Lam("f", LymTerm.Pi(bool, bool),
+            LymTerm.Lam("x", bool, branch(call, call, call)))
+        var chain: LymTerm = LymTerm.Lam("x", bool, bound(0))
+        repeat(24) { chain = repeatCall.app(chain) }
+        val yes = CorePrelude.trueValue()
+        val no = CorePrelude.falseValue()
+        for ((base, opposite) in listOf(yes to no, no to yes)) {
+            val term = chain.app(base)
+            // Rebuilding each copy of f(x) independently would double the work at each level.
+            val result = kernel.typeQueries().withNormalizationBudget(2048, 2048) {
+                kernel.whnf(CoreContext.empty, term)
+            }
+            assertEquals(base, result)
+            kernel.checkTerm(CoreContext.empty, term, bool)
+            assertFalse(kernel.isDefEq(CoreContext.empty, bool, term, opposite))
+        }
+    }
+
     @Test fun openTermsKeepTheirLocalTypingContextAndDoNotLeakCompletedHeadsBetweenQueries() {
         val kernel = kernel()
         val argument = LymTerm.BVar(0, "argument")
