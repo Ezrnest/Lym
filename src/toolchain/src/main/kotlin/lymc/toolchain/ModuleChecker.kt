@@ -682,8 +682,19 @@ internal class ModuleChecker(
             val surface = claim.surface
             val installed = if (surface != null) {
                 claim.validateInterfaceSymbols()
+                val decisionScopes = if (surface.defaultDecisions.isEmpty()) emptyMap() else {
+                    val reexports = decisionReexports(exports, scopes)
+                    buildMap {
+                        for (scope in scopes.values) for (program in scope.publicNames) {
+                            if (program !in surface.defaultDecisions) continue
+                            val additional = reexports[program]
+                            put(program, if (additional == null) scope.publicNames else scope.publicNames + additional)
+                        }
+                    }
+                }
                 installation.installInterface(name, modules, visibleExports(visibleImports.values) + implicitCoreReferences,
-                    scopes.values.flatMapTo(linkedSetOf()) { it.publicNames }, surface, checkpoint, publication = publicIdentity.hex)
+                    scopes.values.flatMapTo(linkedSetOf()) { it.publicNames }, surface, checkpoint, publication = publicIdentity.hex,
+                    decisionScopes = decisionScopes)
             } else {
                 claim.validateScope(scopes, visibleExports(dependencies.values))
                 installModule(name, modules, scopes.values, checkpoint, decisionReexports(exports, scopes)) { sessions ->

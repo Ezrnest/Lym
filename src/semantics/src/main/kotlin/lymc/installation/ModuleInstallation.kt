@@ -381,6 +381,7 @@ internal class ProgramBinding(
     override val name get() = sir.name
     override val contract = CallableContract.ordinary(definition.type, sir.callSignature, postcondition)
     override val parameterTypes get() = sir.parameterTypes
+    override val returnType get() = sir.returnType
     val hasIndexUses: Boolean = body.indexUses.isNotEmpty() || body.calls.any { (it.target as? ProgramBinding)?.hasIndexUses == true }
     val referencedIndexBinders: Set<Int> = buildSet {
         body.indexUses.forEach { add(it.index) }
@@ -815,7 +816,8 @@ class CheckedModule private constructor(
         val surface = PublishedModuleInterface(core.entries, effects, signatures, accessors, ghostParameters.filterKeys { it in exports },
             publishedClasses.map { it.second }, pureNominalOwners = pureNominalOwners, purePostconditions = purePostconditions,
             constructorParameters = constructorParameters.filterKeys { it in exports }, tacticImplementations = tacticBodies,
-            ruleGroups = ruleGroups.filterKeys { it in exports }, workerIdentities = workerIdentities)
+            ruleGroups = ruleGroups.filterKeys { it in exports }, workerIdentities = workerIdentities,
+            defaultDecisions = decisions.filterKeys { it in exports }.mapValues { it.value.proposition })
         return ModuleInterfaceProjection(surface, core.externalReferences + tacticReferences)
     }
 
@@ -1435,8 +1437,9 @@ class ModuleInstallation(private val resolveWorker: ((LName) -> VerifiedWorkerEv
         surface: PublishedModuleInterface,
         checkpoint: () -> Unit = {},
         publication: String? = null,
+        decisionScopes: Map<LName, Set<LName>> = emptyMap(),
     ): CheckedModule = install(name, imports, emptySet(), checkpoint, java.util.Set.copyOf(visibleImports), prelude = null) {
-        importPublishedInterface(publicNames, surface, publication)
+        importPublishedInterface(publicNames, surface, publication, decisionScopes)
     }
 
     private fun install(
@@ -1695,6 +1698,7 @@ class InstallationTransaction internal constructor(
     /** The toolchain has authenticated the selected external publication before entering this transaction. */
     internal fun importPublishedInterface(
         publicNames: Set<LName>, surface: PublishedModuleInterface, publication: String?,
+        decisionScopes: Map<LName, Set<LName>>,
     ): Unit = submit {
         check(outer == null) { "a published interface belongs to its module transaction" }
         val pendingClasses = surface.nominalClasses.associateBy { it.name }.toMutableMap()
@@ -1802,6 +1806,17 @@ class InstallationTransaction internal constructor(
                     logicalSignatures[name] = signature
                 }
                 CallPhase.EFFECTFUL -> throw CoreKernelException("public effect '$name' requires an effect signature")
+            }
+        }
+        for ((name, proposition) in surface.defaultDecisions) {
+            val program = publishedPureCalls[name]?.takeIf { it.nominalOwner == null }
+                ?: throw CoreKernelException("public default decision '$name' needs a top-level program")
+            decisions[name] = try {
+                checkDecisionBinding(kernel, program, proposition) { authority ->
+                    authority in imported && authority in publicNames && authority in decisionScopes[name].orEmpty()
+                }
+            } catch (failure: DecisionBindingException) {
+                throw CoreKernelException("invalid default decision '$name': ${failure.message}")
             }
         }
         restoredClasses.values.forEach(::checkReferenceProtocolImplementation)
@@ -3290,13 +3305,14 @@ class InstallationTransaction internal constructor(
         } else if (certificate != null) {
             throw ProgramPostconditionException("unexpected certificate for '${sir.name}' without a postcondition")
         }
+        val program = ProgramBinding(sir, checked, certificate?.name, body, arrayBinding, nominalOwner,
+            pureLoopRunner = bundledPrelude && sir.name == pureLoopRunner)
         decisionFor?.let { proposition ->
-            decisions[sir.name] = checkDecisionBinding(kernel, sir, proposition) { authority ->
+            decisions[sir.name] = checkDecisionBinding(kernel, program, proposition) { authority ->
                 owns(authority) && fileScope?.allowsDecision(sir.name, authority) != false
             }
         }
-        programs[sir.name] = ProgramBinding(sir, checked, certificate?.name, body, arrayBinding, nominalOwner,
-            pureLoopRunner = bundledPrelude && sir.name == pureLoopRunner)
+        programs[sir.name] = program
     }
 
     private fun checkOrdinaryEntryFields(name: LName, signature: CallableSignature, domains: List<LymTerm>, visible: (LName) -> Boolean) {

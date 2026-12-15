@@ -168,6 +168,8 @@ lymc check --work --library Demo.lymlib "$digest" Client.lymx
 
 薄接口保存本模块导入的公开包。为恢复原始声明而加载的重导出提供方仍保留原声明身份。公开签名、契约与方程的直接外部引用依这些包的公开导出核验。Kernel 保留完整的依赖环境，可展开已授权方程所需的隐藏支持，并传递公理摘要。公理摘要不会赋予客户对隐藏名字的源码访问权。[跨包导入与信任回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/ThinLibraryInterfaceTest.kt)
 
+公开的顶层 `@decisionFor` 声明在薄接口扩展第 4 版中记录判定函数与命题的声明身份。安装器从受检函数签名重新计算参数位置，再按定义包和公开重导出核验登记权限。客户只导入命题或授权的直接名义类型时也能使用判定。登记变更参与接口摘要和缓存失效。旧接口没有该节时不会从函数返回类型猜测默认判定，提供方重新发布后才会带上登记。[判定、换库和独立复核回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedDecisionTest.kt)
+
 发布物可附带分开编码的编译期策略实现。每个需要私有实现的公开策略保留其受检 Core 闭包。安装器先装入普通逻辑接口，再在独立作用域内检查实现及与原签名的一致性。签发摘要及依赖失效身份包含编译期策略实现，调用时按已安装的声明及依赖身份打开受预算限制的求值作用域。证书生成后按普通逻辑接口核验和重放。 [发布策略测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/SourceTacticTest.kt)
 
 安装时区分策略在项、证据和消去信息中引用的声明，以及解释字面量所需的底层布局。前者要通过可见性检查，两者在重新使用时都须匹配原声明的身份。例如，报告失败的字符串可以依赖字符编码用到的受检布局。若同一个实现还在任一子项中显式调用私有构造器，仍须拒绝。[布局依赖回归](../../src/toolchain/src/test/kotlin/lymc/toolchain/TacticLayoutDependencyTest.kt)

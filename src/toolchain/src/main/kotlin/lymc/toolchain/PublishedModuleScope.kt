@@ -29,6 +29,10 @@ internal fun PublishedLogicModule.validateInterfaceSymbols() {
             val expected = owner.name(null, symbol.spelling, Visibility.PUBLIC)
             format(symbol.name == expected && validDeclarationSpelling(symbol.spelling) && names.add(symbol.name),
                 "inconsistent public declaration '${symbol.name}' in '${pkg.name}'")
+            if (symbol.name in surface?.defaultDecisions.orEmpty()) {
+                format(symbol.member == null && '.' !in symbol.spelling && symbol.spelling == symbol.sourceSpelling,
+                    "invalid top-level default decision '${symbol.name}'")
+            }
             format((symbol.member?.nominalKind ?: NominalMemberKind.FINAL) == (virtualKinds[symbol.name] ?: NominalMemberKind.FINAL),
                 "inconsistent public method kind of '${symbol.name}' in '${pkg.name}'")
         }

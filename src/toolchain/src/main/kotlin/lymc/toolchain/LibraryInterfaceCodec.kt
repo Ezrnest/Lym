@@ -36,6 +36,7 @@ internal object LibraryInterfaceCodec {
     private const val tacticImplementationVersion = 1
     private const val ruleGroupVersion = 2
     private const val workerVersion = 3
+    private const val defaultDecisionVersion = 4
 
     fun encode(surface: PublishedModuleInterface, includeTactics: Boolean = true): ByteArray {
         val implementations = if (includeTactics) surface.tacticImplementations else emptyMap()
@@ -130,7 +131,8 @@ internal object LibraryInterfaceCodec {
                 name(theorem)
             }
             val admitted = surface.effects.filter { it.callbackFieldAdmissions.isNotEmpty() }.sortedBy { it.name }
-            val hasWorkers = surface.workerIdentities.isNotEmpty()
+            val hasDecisions = surface.defaultDecisions.isNotEmpty()
+            val hasWorkers = surface.workerIdentities.isNotEmpty() || hasDecisions
             val hasGroups = surface.ruleGroups.isNotEmpty() || hasWorkers
             if (admitted.isNotEmpty() || implementations.isNotEmpty() || hasGroups) values(admitted) { effect ->
                 name(effect.name)
@@ -141,6 +143,7 @@ internal object LibraryInterfaceCodec {
             }
             if (implementations.isNotEmpty() || hasGroups) {
                 writeInt(when {
+                    hasDecisions -> defaultDecisionVersion
                     hasWorkers -> workerVersion
                     hasGroups -> ruleGroupVersion
                     else -> tacticImplementationVersion
@@ -158,6 +161,10 @@ internal object LibraryInterfaceCodec {
                 if (hasWorkers) values(surface.workerIdentities.toSortedMap().entries) { (worker, identity) ->
                     name(worker)
                     writeString(identity)
+                }
+                if (hasDecisions) values(surface.defaultDecisions.toSortedMap().entries) { (program, proposition) ->
+                    name(program)
+                    name(proposition)
                 }
             }
         }
@@ -242,7 +249,7 @@ internal object LibraryInterfaceCodec {
                 callbackFields.values.all { it.isNotEmpty() && it.toSet().size == it.size }, "invalid public callback field admissions")
             val extension = if (available() == 0) null else readInt()
             val tacticImplementations = if (extension == null) emptyMap() else {
-                format(extension in tacticImplementationVersion..workerVersion, "unsupported interface extension")
+                format(extension in tacticImplementationVersion..defaultDecisionVersion, "unsupported interface extension")
                 unique(values {
                     val entry = name()
                     val implementation = CoreInterfaceCodec().decode(readNBytes(readCount(available())))
@@ -255,9 +262,12 @@ internal object LibraryInterfaceCodec {
                     format(extension != ruleGroupVersion || it.isNotEmpty(), "empty rule group section")
                 }
             }
-            val workers = if (extension != workerVersion) emptyMap() else {
+            val workers = if (extension == null || extension < workerVersion) emptyMap() else {
                 unique(values { name() to ArtifactIdentity.parse(readRequiredString()).hex })
-                    .also { format(it.isNotEmpty(), "empty worker identity section") }
+                    .also { format(extension != workerVersion || it.isNotEmpty(), "empty worker identity section") }
+            }
+            val decisions = if (extension != defaultDecisionVersion) emptyMap() else {
+                unique(values { name() to name() }).also { format(it.isNotEmpty(), "empty default decision section") }
             }
             val linked = core.mapNotNullTo(hashSetOf()) { entry -> when (entry) {
                 is CoreInterfaceEntry.Definition -> entry.declaration.name
@@ -282,7 +292,7 @@ internal object LibraryInterfaceCodec {
                 callbackFields[effect.name]?.let { effect.copy(callbackFieldAdmissions = it) } ?: effect
             }
             PublishedModuleInterface(core, admittedEffects, signatures, accessors, ghosts, nominalClasses, pureNominalOwners,
-                purePostconditions, constructorParameters, tacticImplementations, groups, workers)
+                purePostconditions, constructorParameters, tacticImplementations, groups, workers, decisions)
         }
     }
 

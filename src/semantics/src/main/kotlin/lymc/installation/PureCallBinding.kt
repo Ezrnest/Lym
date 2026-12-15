@@ -22,6 +22,7 @@ internal sealed interface PureCallBinding {
     val contract: CallableContract
     val signature: CallableSignature get() = contract.signature
     val parameterTypes: List<LymTerm>
+    val returnType: LymTerm
     val nominalOwner: LName?
     val postcondition: LName? get() = contract.ordinaryPostcondition
 }
@@ -31,7 +32,7 @@ internal class KernelQuotientCall private constructor(
     private val declaration: LDeclaration,
     override val contract: CallableContract,
     override val parameterTypes: List<LymTerm>,
-    private val returnType: LymTerm,
+    override val returnType: LymTerm,
     private val make: Boolean,
 ) : PureCallBinding {
     override val name: LName get() = declaration.name
@@ -115,7 +116,7 @@ internal class ImportedPureCall private constructor(
     override val contract: CallableContract,
     override val parameterTypes: List<LymTerm>,
     override val nominalOwner: LName?,
-    val returnType: LymTerm,
+    override val returnType: LymTerm,
     val universeParameters: List<Int>,
 ) : PureCallBinding {
     companion object {
