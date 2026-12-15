@@ -33,6 +33,7 @@ class RankedTraversalTest {
                 #ensures { result == n }
                 #ensures { b.size == n }
                 #ensures { marked(b.mark, n) } {
+                var p: Size = 7
                 b.size = 0
                 b.mark = Nat.Succ(Nat.Zero)
                 for (i in n.indices) progress (_, p) yield (q, live)
@@ -81,6 +82,7 @@ class RankedTraversalTest {
                 assertContains(failure.message.orEmpty(), reason)
             }
 
+            reject("b.size = q", "p = i", "assignment needs a mutable local")
             reject("i == p", "i == q", "check failed: type mismatch")
             reject("i == q", "i == p", "check failed: type mismatch")
             reject("b.size = q", "break", "break needs evidence for the actual #exits state")

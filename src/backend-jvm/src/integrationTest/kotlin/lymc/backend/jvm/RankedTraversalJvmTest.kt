@@ -14,6 +14,35 @@ import org.junit.jupiter.api.io.TempDir
 class RankedTraversalJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun theProgressBinderShadowsOuterStateEvenInsideCleanup() {
+        val file = root.resolve("shadow").createDirectories().resolve("Run.lym")
+        file.writeText("""
+            package shadow
+
+            import lym.core.*
+            import lym.program.iteration.*
+
+            public fun entry(n: Size): Pair<Size, Size> #terminating #nothrow {
+                var p: Size = 7
+                var observed: Size = 9
+                for (_ in n.indices) progress (_, p) {
+                    try { continue } finally { observed = p }
+                }
+                return (observed, p)
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(file), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("shadow.entry"))
+        val verified = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("shadow.jar")
+        generateJvmFixture(verified).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("(9, 7)", runtime.display(0))
+            assertEquals("(0, 7)", runtime.display(1))
+            assertEquals("(2, 7)", runtime.display(3))
+        }
+    }
+
     @Test fun halfOpenBoundsAndCleanupUseTheActualSuccessorInBothDirections() {
         val file = root.resolve("ranges").createDirectories().resolve("Run.lym")
         file.writeText("""

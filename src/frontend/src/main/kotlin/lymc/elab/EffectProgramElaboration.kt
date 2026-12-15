@@ -4751,7 +4751,10 @@ internal fun elaborateEffectBody(
             val measureFunction = measure?.let(::bindMeasuredHeader)
             val state = LoopState(variables, packet, measureFunction, depth, invariant, conclusion, access, lexicalRefinement, rank)
             val region = elaborateRegion(EffectRegionBody.Source(iterationBody), iterationScope, null, functionBody = false, allowsReturn = inFunctionFlow, loop = state,
-                capturedMutable = mutable, capturedVersions = versions + carriedVersions, inheritedWriteScope = writeScope,
+                // Keep carrying an outer variable hidden by the progress binder, but
+                // do not let assignment or a cleanup rebind its name in the body.
+                capturedMutable = if (position == null) mutable else mutable.remove(position),
+                capturedVersions = versions + carriedVersions, inheritedWriteScope = writeScope,
                 returnLocals = returnLocals, failureLocals = failureLocals, caughtFailure = caughtFailure,
                 matchEntry = (loopBody as? LoopIteration.Match)?.entry,
                 negativeFallthrough = if (loopBody is LoopIteration.Conditional) LoopTransfer.NATURAL_EXIT else LoopTransfer.BACK)
