@@ -4157,7 +4157,11 @@ class InstallationTransaction internal constructor(
         val linkedPublicExit = normal?.linkedExit?.takeIf {
             observationName != null && !sir.pure && (boundedAccess == null || dataAccess?.linkedAccess != null) &&
                 (postconditions.isEmpty() || (valuePostLink != null && valuePosts.size == postconditions.size)) &&
-                body.calls.directSites.any { call -> call is SirEffectTerminator.Invoke && call.instance in body.registeredCalls }
+                // An issued handle is the public result. Its call payload can
+                // have a higher rank than the handle, as can an input callback.
+                // Project the linked invocation rather than hiding that reply.
+                (body.calls.directSites.any { call -> call is SirEffectTerminator.Invoke && call.instance in body.registeredCalls } ||
+                    it.judgment.nominalEntry == null && (returned != null || body.calls.callbackInvocations.isNotEmpty()))
         }
         val needsStoredProjection = observationName != null && linkedPublicExit == null
         if (supplied != null && (supplied.publicObservation != null) != needsStoredProjection) {

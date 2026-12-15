@@ -22,6 +22,35 @@ import org.junit.jupiter.api.io.TempDir
 class EffectCallbackContractTest {
     @TempDir lateinit var root: Path
 
+    @Test fun forwardingAHandleIncludesTheDependentReplyRankEvenWhenBothPublicDataTypesAreSmall() {
+        val file = root.resolve("ranks").createDirectories().resolve("Pass.lym")
+        val source = """
+            package ranks
+            import lym.core.*
+            public inductive class Box<n: Nat>(value: Nat): Type 2
+            public type Read = fun(n: Nat): Box<n> #nothrow #ensures { result.value == n }
+            public fun read(f: Read,n: Nat): Nat #nothrow {
+                val r = f(n)
+                check { r.value == n } by proof { @assumption() }
+                return r.value
+            }
+            public fun pass(f: Read,n: Nat): Nat #nothrow = read(f,n)
+            public fun make(): Read #nothrow = { n -> Box<n>(n) }
+            public fun test(): Nat #nothrow {
+                val f = make()
+                return pass(f,3)
+            }
+        """.trimIndent()
+        CompilationSession().use { session ->
+            file.writeText(source)
+            val checked = session.check(listOf(file), listOf(root))
+            val symbol = checked.declarationName("ranks.test")
+            assertEquals(emptySet(), checked.modules.single().replayDependencies(symbol).axioms)
+            file.writeText(source.replace("Box<n>(n)", "Box<n>(0)"))
+            assertFailsWith<LogicDiagnostic> { session.check(listOf(file), listOf(root)) }
+        }
+    }
+
     @Test fun assertionsUseTheActualCallbackReplyAndCarryOnlyCheckedLocalEvidence() {
         val surface = Path.of("../../tests/fixtures/program-contracts/surface")
         val file = root.resolve("opencheck").createDirectories().resolve("Open.lym")

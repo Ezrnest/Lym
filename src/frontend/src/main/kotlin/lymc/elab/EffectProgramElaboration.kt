@@ -2654,6 +2654,11 @@ internal fun elaborateEffectBody(
             }
             val telescope = selected?.arguments ?: invocation.telescope
             val firstOperand = if (invocation is EffectInvocation.Bound || invocation is EffectInvocation.Virtual) 1 else 0
+            // The handle itself lives in Type 0. Forwarding it also transports
+            // a receipt over the whole invocation packet and its indexed reply.
+            for (position in telescope.parameterTypes.indices) {
+                telescope.callbackParameter(position)?.let { includePayload(it.payloadUniverse.succ()) }
+            }
             val packetArguments = established.drop(firstOperand).map(PureValue::term)
             val callbackPacket = callback?.pack(packetArguments)
             val packetTelescope = (invocation as? EffectInvocation.Bound)?.registered?.arguments(established.first().term)
@@ -2764,6 +2769,7 @@ internal fun elaborateEffectBody(
             val result = selected?.resultFor(values) ?: callbackPacket?.let { checkNotNull(callback).resultAt(it) }
                 ?: invocation.returnType.instantiateArguments(values)
             includePayload(payloadSort(result, scope.context, span))
+            EffectCallbackType.shape(kernel.whnf(scope.context, result))?.let { includePayload(it.payloadUniverse.succ()) }
             steps += EffectStep(end, result, types, emit = { EffectStepCore.Action(action()) }, failure = failure)
             scope = scope.extend(null, result)
             return reply().value()

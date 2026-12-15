@@ -288,7 +288,7 @@ public fun read(): Nat #nothrow {
 
 若工作体调用一个只声明返回类型的回调，续体须对该类型的任意返回值证明自己的保证。工厂中的 `observeThenEcho` 允许该调用写入共享单元，随后返回自己的实参。要使用特定位置写后读的等式，还需证明该堆的读写规则。
 
-谓词可以引用实际捕获的值，也可以引用只出现在规格里的工厂参数。后者随证明实例化，运行中的闭包只保存执行所需的捕获。输入和依赖结果可以处于不同层级。契约以能容纳两者的层级说明返回保证，去掉保证后仍可按原参数和结果类型调用同一个实例。捕获也可处于更高层级。[普通工厂](../../tests/fixtures/program-contracts/surface/StoredValueLaw.lym) · [跨层级的返回值与调用方](../../tests/fixtures/program-contracts/surface/MixedRankReturn.lym) · [返回条件与可靠性证明](../../prelude/lym/program/semantics/ValueConditions.lymx)
+谓词可以引用实际捕获的值，也可以引用只出现在规格里的工厂参数。后者随证明实例化，运行中的闭包只保存执行所需的捕获。输入和依赖结果可以处于不同层级。即使工厂只返回一个句柄，或转交函数只收发低层级的值，验证调用时仍须容纳该句柄的实参和依赖结果。契约以能容纳两者的层级说明返回保证，去掉保证后仍可按原参数和结果类型调用同一个实例。捕获也可处于更高层级。[普通工厂](../../tests/fixtures/program-contracts/surface/StoredValueLaw.lym) · [跨层级的返回值与调用方](../../tests/fixtures/program-contracts/surface/MixedRankReturn.lym) · [返回条件与可靠性证明](../../prelude/lym/program/semantics/ValueConditions.lymx)
 
 数组闭包先执行 `arr[1] = value` 再返回 `arr[1]` 时，可以声明 `#ensures { result == value }`。检查器将实际工作体与同一堆位置的两次操作核对。写入的回复确定本次访问的有效引用，随后在更新后的堆上读取。调用方可用该实例的返回保证证明 `reply == value`，包括从工件恢复的工厂和调用方。换一个数组或下标，就须另证两次访问之间的关系。仅有请求回复的唯一性无法推出写后读等式。[源码工厂与调用](../../tests/fixtures/program-contracts/surface/SlotReadBack.lym) · [与实际登记和调用相连的证明](../../prelude/lym/program/semantics/LinkedProjectedValue.lymx) · [丢弃写入的确定性解释器](../../tests/fixtures/program-contracts/models/heapcontracts/DiscardedWrite.lymx)
 
