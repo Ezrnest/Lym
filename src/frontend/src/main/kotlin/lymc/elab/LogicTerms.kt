@@ -68,12 +68,20 @@ import lymc.sir.erasedIndexRecursion
 import lymc.sir.nominalTypeHead
 import lymc.sir.runtimeRequirementLiteral
 
+/** The theorem is scoped before its evaluated slot. A prefix still needs the remaining arguments. */
+internal class LocalCallProof(val proof: LymTerm, val remaining: Int) {
+    fun use(operand: SirValue, term: LymTerm, added: Int): PureValue =
+        PureValue(operand, term, proof.weaken(added), remainingPostGroups = remaining)
+}
+
 internal data class PureValue(
     val sir: SirValue, val term: LymTerm, val postconditionProof: LymTerm? = null,
     val dynamicGroup: DynamicGroupCall? = null,
     val argumentFacts: List<LymTerm> = emptyList(),
     val remainingPostGroups: Int = 0,
 ) {
+    val completedPostcondition: LymTerm? get() = postconditionProof?.takeIf { remainingPostGroups == 0 }
+
     fun weakenCore(added: Int): PureValue =
         if (added == 0) this else copy(term = term.weaken(added), postconditionProof = postconditionProof?.weaken(added),
             argumentFacts = argumentFacts.map { it.weaken(added) })
@@ -3461,7 +3469,9 @@ internal class LogicTerms(
                 val local = scope.runtimeLocal(ast.value, ast.span)
                 val position = local?.let(scope::localPosition)
                 if (local != null && position != null) {
-                    PureValue(localValue(scope, position, ast.value, ast.span, genericCount), local)
+                    val operand = localValue(scope, position, ast.value, ast.span, genericCount)
+                    scope.pendingPostconditions[position]?.use(operand, local, scope.bindings.size - position)
+                        ?: PureValue(operand, local)
                 } else if (local == null) programApplication(ast, emptyList(), ast.span, scope, expected, genericCount)
                 else {
                     val match = scope.matchedSubject(ast.value)
@@ -3818,7 +3828,7 @@ internal class LogicTerms(
             let = ::programLet,
             statementExtension = statements?.let { extensions -> { statement -> extensions.statement(frame, statement) } },
             finish = finish,
-            callProof = PureValue::postconditionProof,
+            callProof = PureValue::completedPostcondition,
             provePostcondition = provePostcondition,
         )
         return PureProgramBody(value, proof)
@@ -3834,8 +3844,9 @@ internal class LogicTerms(
                 local.bindProgramLocal(name, binding.type, binding.initializer.term, parameterGroups = binding.parameterGroups)
             else -> local.extend(name, binding.type, parameterGroups = binding.parameterGroups)
         }
-        val known = binding.initializer.argumentFacts.fold(bound) { local, fact -> local.withFact(fact.weaken(1)) }
-        binding.initializer.postconditionProof?.let {
+        val saved = bound.withPendingPostcondition(binding.initializer)
+        val known = binding.initializer.argumentFacts.fold(saved) { local, fact -> local.withFact(fact.weaken(1)) }
+        binding.initializer.completedPostcondition?.let {
             kernel.resultFacts(local, it).fold(known) { scope, proof -> scope.withFact(proof.weaken(1)) }
         } ?: known
     }
@@ -3844,7 +3855,8 @@ internal class LogicTerms(
         PureValue(SirValue.Let(binding.type, binding.initializer.sir, body.sir, binding.loop),
             LymTerm.Let(binding.name, binding.type, binding.initializer.term, body.term),
             body.postconditionProof?.let { LymTerm.Let(binding.name, binding.type, binding.initializer.term, it) },
-            argumentFacts = body.argumentFacts.map { LymTerm.Let(binding.name, binding.type, binding.initializer.term, it) })
+            argumentFacts = body.argumentFacts.map { LymTerm.Let(binding.name, binding.type, binding.initializer.term, it) },
+            remainingPostGroups = body.remainingPostGroups)
 
     internal fun bindGhostAlias(scope: LogicScope, name: String, term: LymTerm, type: LymTerm): LogicScope {
         val bound = scope.withAlias(name, term, isGhost = true)
@@ -5053,8 +5065,9 @@ internal class LogicTerms(
             val static = arguments.take(staticCount).map(PureValue::term)
             val operands = arguments.drop(staticCount).map(PureValue::sir)
             val certificate = purePostcondition(checked.callee.name)
+            // The guarded worker takes every group at once, even if all premises were proved statically.
             val value = checkedPureCall(SirValue.Call(checked.callee.name, checked.callee.levels, static, operands),
-                arguments.map(PureValue::term), certificate)
+                arguments.map(PureValue::term), certificate, remainingGroups = 0)
             if (!guarded) return@establishCallRequirements value
             val head = LymTerm.Const(certificate ?: checked.callee.name, checked.callee.levels)
             val returned = GuardedCallFacts(kernel, outer, head, actuals.map(PureValue::term),
@@ -5068,11 +5081,11 @@ internal class LogicTerms(
 
     private fun checkedPureCall(
         call: SirValue.Call, arguments: List<LymTerm>, certificate: LName? = purePostcondition(call.name),
+        remainingGroups: Int = parameterGroups[call.name]?.sizes?.lastIndex ?: 0,
     ): PureValue {
         val term = arguments.fold(LymTerm.Const(call.name, call.universes) as LymTerm, LymTerm::App)
         val proof = certificate?.let { arguments.fold<LymTerm, LymTerm>(LymTerm.Const(it, call.universes), LymTerm::App) }
-        val remaining = if (proof == null) 0 else parameterGroups[call.name]?.sizes?.lastIndex ?: 0
-        return PureValue(call, term, proof, remainingPostGroups = remaining)
+        return PureValue(call, term, proof, remainingPostGroups = if (proof == null) 0 else remainingGroups)
     }
 
     private fun orderedArgument(

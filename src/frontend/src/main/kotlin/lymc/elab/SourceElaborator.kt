@@ -1043,6 +1043,7 @@ internal data class LogicScope(
     private val programLocals: PersistentMap<Int, ProgramLocalDefinition> = persistentHashMapOf(),
     val groupedParameters: PersistentMap<Int, ApplicationGroups> = persistentHashMapOf(),
     val dynamicGroupCalls: PersistentMap<Int, DynamicGroupCall> = persistentHashMapOf(),
+    val pendingPostconditions: PersistentMap<Int, LocalCallProof> = persistentHashMapOf(),
     private val evaluationObservations: PersistentMap<Int, EffectEvaluationObservation> = persistentHashMapOf(),
     private val hiddenBindings: Set<Int> = emptySet(),
     private val anonymousProofBindings: Set<Int> = emptySet(),
@@ -1292,6 +1293,12 @@ internal data class LogicScope(
     fun withProgramLocalAlias(name: String, position: Int, definition: ProgramLocalDefinition): LogicScope {
         val defined = copy(programLocals = programLocals.put(position, definition))
         return defined.withAlias(name, defined.valueAt(position))
+    }
+
+    fun withPendingPostcondition(value: PureValue): LogicScope {
+        if (value.remainingPostGroups == 0 || value.postconditionProof == null) return this
+        val pending = LocalCallProof(value.postconditionProof, value.remainingPostGroups)
+        return copy(pendingPostconditions = pendingPostconditions.put(bindings.lastIndex, pending))
     }
 
     fun programLocalDefinition(position: Int): ProgramLocalDefinition? = programLocals[position]

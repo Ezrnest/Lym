@@ -553,6 +553,8 @@ fun example(flag: Bool): Bool {
 
 在程序块中，可以给调用语句或 `val` 初始化式最外层的全函数调用加 `gives`。证据只在本次调用正常返回后的作用域内可用。判定失败时，异常处理器无法引用它。`gives` 要求有可实例化的公开值证书。普通有状态调用的执行后置条件仍由[入口定理](#102-ensures)处理。
 
+对于[分组全函数](#分组全函数的静态前提)，只有最后一组完成后才能用 `gives`。例如，若 `left(n)(m)` 保证 `result == n`，则可以写 `val f = left(n)`，再写 `val y = f(m) gives (h: y == n)`。直接写 `left(n) gives (h)` 会被拒绝，此时只得到了等待 `m` 的函数。[分组与多后件测试](../../src/toolchain/src/test/kotlin/lymc/toolchain/CallEvidenceTest.kt) · [跨库执行](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/JvmCallEvidenceTest.kt)
+
 | 调用后缀 | 含义 |
 | --- | --- |
 | `using (h)` | 为唯一的前提提供证据。 |

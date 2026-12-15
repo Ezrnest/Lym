@@ -186,14 +186,14 @@ private data class CheckedLocal(
     val operand: SirValue.Local,
     val term: LymTerm,
     val definition: ProgramLocalDefinition? = null,
-    /** Like the initializer, this proof is scoped just before the evaluated slot. */
-    val resultProof: LymTerm? = null,
+    val resultProof: LocalCallProof? = null,
 ) {
     fun value(): PureValue = PureValue(operand, term)
 
     fun pureArgument(): PureValue {
         val depth = (term as? LymTerm.BVar)?.index ?: return value()
-        return PureValue(operand, definition?.use(depth) ?: term, resultProof?.weaken(depth + 1))
+        val argument = definition?.use(depth) ?: term
+        return resultProof?.use(operand, argument, depth + 1) ?: PureValue(operand, argument)
     }
 }
 
@@ -1163,7 +1163,7 @@ internal fun elaborateEffectBody(
             val definition = scope.programLocalDefinition(operand.index)
             val actual = if (definition == null) value.term else bound(scope.bindings.lastIndex - operand.index)
             if (expected != null) kernel.checkTerm(scope.context, actual, expected)
-            return CheckedLocal(operand, actual, definition)
+            return CheckedLocal(operand, actual, definition, scope.pendingPostconditions[operand.index])
         }
         fun ambientArgs() = ambientArgs(scope)
         fun current(variable: MutableLocal): CheckedLocal {
@@ -1638,8 +1638,8 @@ internal fun elaborateEffectBody(
             // The theorem uses the actual evaluated operands, including
             // any earlier field reads. It stays in that lexical context:
             // a later store cannot change the inputs of this value call.
-            val post = value.postconditionProof
-            if (post != null && value.remainingPostGroups == 0) {
+            val post = value.completedPostcondition
+            if (post != null) {
                 for (fact in kernel.typeQueries().resultFacts(scope, post)) scope = scope.withFact(fact)
                 if (authoredPosts.isNotEmpty()) {
                     noteProofDirective(SirEffectProofDirective.StaticFact(kernel.infer(scope.context, post), post))
@@ -1652,11 +1652,12 @@ internal fun elaborateEffectBody(
                 EffectStepCore.Action(coreCall(EffectCore.done, types + result + value.term))
             })
             val prefix = value.dynamicGroup ?: (value.sir as? SirValue.Local)?.let { scope.dynamicGroupCalls[it.index] }
-            scope = scope.extend(binding, result)
+            scope = scope.extend(binding, result).withPendingPostcondition(value)
             if (prefix != null) {
                 scope = scope.copy(dynamicGroupCalls = scope.dynamicGroupCalls.put(scope.bindings.lastIndex, prefix))
             }
-            return reply().copy(definition = ProgramLocalDefinition(result, value.term), resultProof = value.postconditionProof)
+            val proof = if (post == null) scope.pendingPostconditions[scope.bindings.lastIndex] else LocalCallProof(post, 0)
+            return reply().copy(definition = ProgramLocalDefinition(result, value.term), resultProof = proof)
         }
 
         fun recordEvaluation(value: PureValue, result: LymTerm, span: SourceSpan, binding: String? = null): CheckedLocal {
@@ -4220,7 +4221,7 @@ internal fun elaborateEffectBody(
                     checkShadow(gives.name, gives.span)
                     val actual = atom(expression.copy(gives = null), expected, binding)
                     val returned = actual.pureArgument()
-                    scope = terms.bindCallEvidence(scope, gives, binding, returned.term, returned.postconditionProof)
+                    scope = terms.bindCallEvidence(scope, gives, binding, returned.term, returned.completedPostcondition)
                     mutable = mutable.remove(gives.name)
                     actual
                 }

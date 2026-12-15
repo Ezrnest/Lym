@@ -25,10 +25,11 @@ class JvmCallEvidenceTest {
                 #requires { one: a }
                 #requires { two: b }
                 #ensures { result == x } = x
+            public fun first(x: Nat)(later: Nat): Nat #total #ensures { result == x } = x
             public fun use(x: Nat, y: Nat): Nat #total #requires static { p: x == y } = x
         """.trimIndent())
         val published = publishJvmFixtureLibrary(provider, sources, root.resolve("checked.jar"),
-            listOf("api.choose", "api.use"))
+            listOf("api.choose", "api.first", "api.use"))
         Files.delete(provider)
         val clientRoot = root.resolve("client")
         val source = clientRoot.resolve("client").createDirectories().resolve("Call.lym")
@@ -45,7 +46,10 @@ class JvmCallEvidenceTest {
                 val c = Counter(0)
                 val r = try {
                     val y = choose(tick(c, a), tick(c, b), n) gives (same: y == n)
-                    use(y, n) using (p = same)
+                    val checked = use(y, n) using (p = same)
+                    val saved = first(checked)
+                    val z = saved(0) gives (kept: z == checked)
+                    use(z, checked) using (p = kept)
                 } catch { case err: RuntimeException => 99 }
                 return (r, c.n)
             }
@@ -54,7 +58,7 @@ class JvmCallEvidenceTest {
         val entry = assertNotNull(client.effectExecutionEntry("client.entry"))
         val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
         val jar = root.resolve("call.jar")
-        generateJvmFixture(checked, listOf(published.jvm), client.libraryOrigins).compile().writeJar(jar)
+        generateJvmFixture(checked, listOf(published.jvm), client.libraryOrigins, client.callableGroups).compile().writeJar(jar)
         withJvmFixture(jar) { runtime ->
             assertEquals("(17, 2)", runtime.display(true, true, 17))
             assertEquals("(99, 2)", runtime.display(false, true, 18))

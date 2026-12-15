@@ -54,6 +54,43 @@ class CallEvidenceTest {
         }
     }
 
+    @Test fun onlyTheCompletedGroupSuppliesCallEvidence() {
+        val source = root.resolve("calls").createDirectories().resolve("Grouped.lym")
+        val program = """
+            package calls
+            import lym.core.*
+            private fun left(n: Nat)(m: Nat): Nat #total #ensures { result == n } = n
+            private fun keep(flag: Bool)(n: Nat): Nat #total #requires { ok: flag } #ensures { result == n } = n
+            private fun use(a: Nat, b: Nat): Nat #total #requires static { same: a == b } = a
+            public fun example(n: Nat, other: Nat): Nat #nothrow {
+                val f = left(n)
+                val g = f
+                val m = g(other) gives (post: m == n)
+                return use(m, n) using (post)
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            fun check(text: String) {
+                source.writeText(text)
+                compiler.check(listOf(source), listOf(root))
+            }
+            for (mode in listOf("#nothrow", "#total")) {
+                val staged = program.replace("#nothrow", mode)
+                check(staged)
+                check(staged.replace("g(other)", "left(n)(other)"))
+                check(staged.replace("g(other)", "keep(true)(n)"))
+                val early = assertFailsWith<LogicDiagnostic> {
+                    check(staged.replace("val f = left(n)", "val f = left(n) gives (early)"))
+                }
+                assertContains(early.message.orEmpty(), "completed call")
+                val wrong = assertFailsWith<LogicDiagnostic> { check(staged.replace("left(n)", "left(other)")) }
+                assertContains(wrong.message.orEmpty(), "does not match")
+            }
+            check(program.replace("n: Nat, other: Nat): Nat #nothrow", "n: Nat, other: Nat, flag: Bool): Nat")
+                .replace("g(other)", "keep(flag)(n)"))
+        }
+    }
+
     @Test fun aGuardedCallReturnsAllClausesOfItsOwnCertificate() {
         val source = root.resolve("calls").createDirectories().resolve("Clauses.lym")
         val program = """
