@@ -1367,8 +1367,7 @@ internal fun LymKernel.dataValueProblem(term: LymTerm, expectedType: LymTerm, ru
         var signature = constructor.type.instantiateLevels(levels)
         for ((index, operand) in operands.withIndex()) {
             val binder = signature as LymTerm.Pi
-            if (index >= family.parameterCount && index !in ghosts &&
-                !isProposition(context, binder.domain) && whnf(context, binder.domain) !is LymTerm.Sort) {
+            if (index >= family.parameterCount && index !in ghosts && !isErasedRuntimeBinding(context, binder.domain)) {
                 pending.addLast(operand to binder.domain)
             }
             signature = binder.codomain.instantiateArguments(listOf(operand))

@@ -154,7 +154,7 @@ internal class IndexValueSources(
         val checker = snapshot.copy()
         val context = CoreContext.empty
         val type = checker.infer(context, it)
-        if (checker.isProposition(context, type) || checker.whnf(context, type) is LymTerm.Sort) {
+        if (checker.isErasedRuntimeBinding(context, type)) {
             IndexSource.Missing
         } else {
             val value = checker.normalize(context, type, it)

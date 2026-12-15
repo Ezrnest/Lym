@@ -764,8 +764,8 @@ private inline fun <F> LymKernel.retainedFields(
     val fields = mutableListOf<F>()
     while (telescope is LymTerm.Pi) {
         val index = scope.size - context.size
-        if (index >= staticFieldCount && parameterCount + index !in ghostPositions && !isProposition(scope, telescope.domain) &&
-            whnf(scope, telescope.domain) !is LymTerm.Sort) {
+        if (index >= staticFieldCount && parameterCount + index !in ghostPositions &&
+            !isErasedRuntimeBinding(scope, telescope.domain)) {
             fields += retained(scope, index, telescope.domain) ?: return null
         }
         scope = scope.extend(telescope.nameHint, telescope.domain)

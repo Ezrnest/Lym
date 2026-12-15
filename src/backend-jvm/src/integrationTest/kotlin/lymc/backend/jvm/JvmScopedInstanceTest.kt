@@ -14,6 +14,39 @@ import org.junit.jupiter.api.io.TempDir
 class JvmScopedInstanceTest {
     @TempDir lateinit var root: Path
 
+    @Test fun predicateAndTypeFamilyFieldsEraseWithoutMovingTheOperatorBetweenThem() {
+        val source = root.resolve("filtering").createDirectories().resolve("Entry.lym")
+        source.writeText("""
+            package filtering
+            import lym.core.*
+            public interface Step<A: Type> {
+                fun allowed(x: A, y: A): Prop
+                fun next(x: A): A
+                fun carrier(x: A): Type
+                theorem valid(x: A): allowed(x, next(x))
+                fun after(x: A): A
+            }
+            private fun dictionary(): Step<Nat> #total = Step.mk<Nat>(
+                { x, y -> Nat.Succ(x) == y }, { x -> Nat.Succ(x) }, { x -> Nat },
+                { x -> eqRefl(Nat.Succ(x)) }, { x -> Nat.Succ(Nat.Succ(x)) })
+            private fun applyStep<A: Type>(context s: Step<A>, x: A): Pair<A, A> #total =
+                Pair<A, A>(s.next(x), s.after(x))
+            public fun entry(n: Nat): Pair<Nat, Nat> #nothrow {
+                val s = dictionary()
+                return withContext(s) { applyStep(n) }
+            }
+        """.trimIndent())
+        val compilation = CompilationSession().use { it.check(listOf(source), listOf(root)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("filtering.entry"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("filtering.jar")
+        generateJvmFixture(checked).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime ->
+            assertEquals("(1, 2)", runtime.display(0))
+            assertEquals("(8, 9)", runtime.display(7))
+        }
+    }
+
     @Test fun infixDictionaryBetweenTheTwoOperandsPreservesTheirOrderAndInferredOutput() {
         val source = root.resolve("infixop").createDirectories().resolve("Entry.lym")
         source.writeText("""
