@@ -4118,6 +4118,8 @@ class InstallationTransaction internal constructor(
         val valuePosts = mutableListOf<EffectValueCertificate>()
         val heapPosts = mutableListOf<LName>()
         val completedValues = completion?.goal?.valueProjections.orEmpty()
+        val observesReturned = observationName == null && body.calls.callbackInvocations.values.any { it.origin is CheckedCallbackSource.Returned } &&
+            linkedWorkers.callees.values.any { it.returnsContractedClosure }
         val valuePostLink = if (postconditions.indices.any { postconditions[it] is SirValuePost && it !in completedValues }) {
             prepareValuePostLink(linkedWorkers, certificateReferences)
         } else null
@@ -4131,7 +4133,10 @@ class InstallationTransaction internal constructor(
                         val projected = completedValues[index]?.let { projection ->
                             projectCompletedValuePost(sir, index, checkNotNull(completion), projection, saved)
                         }
-                        (projected ?: certifyValuePost(kernel, linkedWorkers, index, claim, certificateReferences, saved, valuePostLink))
+                        val fromHandle = if (observesReturned && projected == null) {
+                            certifyReturnedValuePost(kernel, linkedWorkers, index, claim, certificateReferences, saved, source.contract, callbackPolicies)
+                        } else null
+                        (projected ?: fromHandle ?: certifyValuePost(kernel, linkedWorkers, index, claim, certificateReferences, saved, valuePostLink))
                             .also(valuePosts::add).certificate.proof
                     }
                     is SirHeapPost -> {
@@ -4361,7 +4366,7 @@ class InstallationTransaction internal constructor(
         val sir = linkedWorkers.sir
         checkReferences(claim.proposition)
         val references = (compilerReferences + effectCompletionReferences + heapPostconditionReferences + effectExitReferences +
-            completionFrameReferences).toMutableSet()
+            completionFrameReferences + returnedRunReferences).toMutableSet()
         val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add, ::findRecordAccessor)
         val layouts = HeapObservationLayouts({ context, identity, type ->
             findObservedField(context, identity, type)
@@ -4388,7 +4393,7 @@ class InstallationTransaction internal constructor(
         val sir = linkedWorkers.sir
         val body = linkedWorkers.body
         val observesHeap = body.proofPoints.hasHeapProof || heapClaims.isNotEmpty() || contract.entryReceivers().isNotEmpty() ||
-            linkedWorkers.callees.values.any { it.sourceInterface.contract.entryReceivers().isNotEmpty() } ||
+            linkedWorkers.callees.values.any { it.returnsContractedClosure || it.sourceInterface.contract.entryReceivers().isNotEmpty() } ||
             // The same completed run must carry the actual callee's postcondition
             // for a direct, bound or callback invocation, even for value-only goals.
             valueClaims.isNotEmpty() && (body.calls.directSites.any() || body.calls.callbackInvocations.isNotEmpty()) ||
@@ -4397,6 +4402,9 @@ class InstallationTransaction internal constructor(
             }
         val references = (compilerReferences + effectCompletionReferences +
             if (observesHeap) heapPostconditionReferences + completionFrameReferences else emptySet()).toMutableSet()
+        if (linkedWorkers.callees.values.any { it.returnsContractedClosure }) {
+            references.addAll(returnedRunReferences + effectExitReferences + readNominalFieldInEqualHeap)
+        }
         val returnedCompletions = body.registeredCalls.keys.mapNotNull { call ->
             (linkedWorkers.callee(call.target) as? CheckedEffectProgram)?.returnedClosureCompletion as? CheckedReturnedClosureCompletion
         }
@@ -4947,6 +4955,30 @@ class InstallationTransaction internal constructor(
             callbackParameters = parameters, factoryValuePosts = boundPosts)
         val calls = LinkedWorkerCalls.prepareValuePosts(body.context, linkedWorkers, requirements, effectArgumentAccessor(references))
         return PreparedValuePostLink(calls, references)
+    }
+
+    /** A run certificate is needed when the claim uses the handle
+     * actually issued by a preceding call. Keep the public value law. */
+    private fun certifyReturnedValuePost(
+        proofKernel: LymKernel, workers: CheckedLinkedWorkers, index: Int, claim: SirValuePost, compilerReferences: Set<LName>,
+        supplied: LymTerm?, contract: CallableContract, callbackPolicies: Map<Int, CheckedAccessPolicy>,
+    ): EffectValueCertificate? {
+        checkReferences(claim.proposition)
+        val references = (compilerReferences + effectCompletionReferences + effectExitReferences + completionFrameReferences +
+            returnedRunReferences + heapPostconditionReferences + linkedNormalValuePostReferences).toMutableSet()
+        val admissions = NominalCompletionAdmissions(proofKernel, ::findNominalClass, true, references::add, ::findRecordAccessor)
+        val layouts = HeapObservationLayouts({ context, identity, type ->
+            findObservedField(context, identity, type)
+        }, ::observedIndexedObject, references::add, ::findRecordAccessor, admissions)
+        val goal = effectCompletionGoal(proofKernel, workers, effectArgumentAccessor(references), supplied, admissions,
+            recordCalledPost = heapPostReferenceRecorder(references), recordFrame = { recordAccessReferences(references, it) },
+            heapLayouts = layouts, runProof = RunProof.Exit, ownContract = contract, valuePosts = listOf(IndexedValue(index, claim)),
+            callbackPolicies = callbackPolicies)
+        val value = goal.valueProjections[index] ?: return null
+        val name = workers.sir.name.child("\$valuePost\$$index")
+        val certificate = installEffectCertificate(name, value.context, value.observation.proposition, references, supplied,
+            workers.sir.universeParameters) { value.observation.prove(goal.prove()) }
+        return EffectValueCertificate(certificate, value.predicate)
     }
 
     private fun certifyValuePost(

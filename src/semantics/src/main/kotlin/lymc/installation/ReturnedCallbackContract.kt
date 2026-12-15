@@ -49,6 +49,17 @@ internal class ReturnedRun(
     fun post(before: LymTerm): LymTerm = applyConstant(completedClosureSelection, signature.levels, indices + before)
 }
 
+internal data class IssuedRun(val run: ReturnedRun, val handle: LymTerm, val registry: LymTerm, val receipt: LymTerm) {
+    fun map(transform: (LymTerm) -> LymTerm) =
+        IssuedRun(run.map(transform), transform(handle), transform(registry), transform(receipt))
+
+    fun carry(later: LymTerm, growth: LymTerm): IssuedRun {
+        val carried = applyConstant(carrySelectedClosure, run.signature.levels,
+            run.indices + listOf(registry, later, handle, receipt, growth))
+        return copy(registry = later, receipt = carried)
+    }
+}
+
 /** The existential worker in the receipt is abstract. Its property mentions
  * the public packet, the caller's arguments and the invocation's own entry. */
 internal class ReturnedRunBuilder(
@@ -79,8 +90,11 @@ internal class ReturnedRunBuilder(
 
     fun at(scope: CoreContext, call: LinkedCallReference, source: CheckedEffectInterface, packet: LymTerm): ReturnedRun {
         val levels = source.universeParameters.zip(call.instance.universeArguments).toMap()
+        // Open projections of the actual packet before building heap reads.
+        // Subsequent calls can then rewrite these same reads in sequence.
+        val arguments = call.arguments.decode(packet, accessor).map { kernel.whnf(scope, it) }
         return open(scope, call.system, call.error, call.table, call.universe,
-            source.returnType.instantiateLevels(levels), source.arguments.parameterTypes, call.arguments.decode(packet, accessor))
+            source.returnType.instantiateLevels(levels), source.arguments.parameterTypes, arguments)
     }
 
     fun law(scope: CoreContext, call: LinkedCallReference, source: CheckedEffectInterface): LymTerm {

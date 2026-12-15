@@ -34,13 +34,14 @@ internal val EffectCallbackType.Shape.hasRunContract: Boolean
 
 private val callable = LName("lym.program.semantics.callable")
 internal val closureWorkerType = callable.child("LinkedClosureWorker")
+internal val carrySelectedClosure = callable.child("carryLinkedSelectedClosure")
 internal val selectedCompletion = callable.child("linkedSelectedClosureCompletionPost")
 internal val selectedExit = callable.child("linkedSelectedClosureExitPost")
 internal val linkedCompletedExit = callable.child("linkedCompletedExit")
 internal val linkedExitNormalValuePost = callable.child("linkedExitNormalValuePost")
-internal val returnedRunReferences = setOf(completesReturningClosure, nativeFactoryCompletesReturningClosure,
+internal val returnedRunReferences = setOf(linkedSelectedClosureReceipt, readNominalFieldInEqualHeap, completesReturningClosure, nativeFactoryCompletesReturningClosure,
     completedClosureSelection, closureWorkerType, selectedCompletion, selectedExit, linkedCompletedExit,
-    linkedExitNormalValuePost, callable.child("carryLinkedSelectedClosure")) + callbackNormalExitReferences
+    linkedExitNormalValuePost, carrySelectedClosure) + callbackNormalExitReferences
 
 internal data class CheckedReturnedClosureCompletion(
     override val theorem: LName, val field: CheckedFieldCallbackAdmission, val model: MeasuredFieldValueModel,

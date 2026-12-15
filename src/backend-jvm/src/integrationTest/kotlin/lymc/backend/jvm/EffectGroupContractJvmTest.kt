@@ -21,6 +21,58 @@ import org.junit.jupiter.api.io.TempDir
 class EffectGroupContractJvmTest {
     @TempDir lateinit var root: Path
 
+    @Test fun anIssuedWorkerReopensTheActualEntryOfEveryInvocationAcrossLibraries() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("factories").createDirectories().resolve("Compose.lym")
+        provider.writeText("""
+            package factories
+            import lym.core.*
+            public class Count(var n: Nat)
+            public type Op(c: Count) = fun(x: Nat): Nat #nothrow #terminating #ensures { c.n == Nat.Succ(old(c.n)) }
+            public type PairOp(c: Count) = fun(x: Nat): Nat #nothrow #terminating #ensures { c.n == Nat.Succ(Nat.Succ(old(c.n))) }
+            public fun compose(c: Count,f: Op<c>,g: Op<c>): PairOp<c> #nothrow #terminating = { x -> g(f(x)) }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("factory.jar"),
+            listOf("factories.compose")) { assertTrue(it.trustedAxioms.isEmpty()) }
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("client").createDirectories().resolve("Main.lym")
+        val calls = """
+            package client
+            import lym.core.*
+            import factories.*
+            public fun use(c: Count,n: Nat): Nat #nothrow #terminating #ensures { c.n == Nat.Succ(Nat.Succ(Nat.Succ(Nat.Succ(old(c.n))))) } {
+                val step = compose(c,{ x -> c.n = Nat.Succ(c.n); Nat.Succ(x) },{ x -> c.n = Nat.Succ(c.n); Nat.Succ(x) })
+                return step(step(n))
+            }
+            public fun sample(): Pair<Nat,Nat> #nothrow {
+                val c = Count(9)
+                val value = use(c,38)
+                return (value,c.n)
+            }
+        """.trimIndent()
+        val compilation = CompilationSession(listOf(logic)).use { session ->
+            client.writeText(calls)
+            val checked = session.check(listOf(client), listOf(clientRoot))
+            val use = checked.declarationName("client.use")
+            assertTrue(checked.modules.single().replayDependencies(use).axioms.isEmpty())
+            for (bad in listOf(
+                calls.replace("return step(step(n))", "return step(n)"),
+                calls.replace("val step =", "c.n = Nat.Succ(c.n)\n                val step ="),
+                calls.replaceFirst("c.n = Nat.Succ(c.n)", "c.n = n"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<IllegalArgumentException>(bad) { session.check(listOf(client), listOf(clientRoot)) }
+            }
+            checked
+        }
+        val entry = assertNotNull(compilation.effectExecutionEntry("client.sample"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val jar = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(jar)
+        withJvmFixture(jar) { runtime -> assertEquals("(42, 13)", runtime.display()) }
+    }
+
     @Test fun aPublishedFactoryCanCaptureCallbacksAndItsOwnPreviousResult() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("factories").createDirectories().resolve("Compose.lym")

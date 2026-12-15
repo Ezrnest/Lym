@@ -339,7 +339,9 @@ public fun twice(f: Keep, n: Nat): Nat #nothrow #ensures { result == n } =
 public fun compose(f: Stage,g: Stage): Stage #nothrow = { x -> g(f(x)) }
 ```
 
-[独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)先得到 `step`，再调用 `compose(step,step)`。两次构造只登记闭包。对最后的闭包输入一个值，才依次执行四次回调。每次登记和调用都核对实际传入的句柄及其不抛出保证。[重放检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt)会拒绝在发布材料中交换两个同型捕获。若客户需要逐次证明状态关系，可以使用[两组参数的组合器](#有状态的自定义契约)。
+[独立客户](../../src/backend-jvm/src/integrationTest/kotlin/lymc/backend/jvm/EffectGroupContractJvmTest.kt)先得到 `step`，再调用 `compose(step,step)`。两次构造只登记闭包。对最后的闭包输入一个值，才依次执行四次回调。每次登记和调用都核对实际传入的句柄及其不抛出保证。[重放检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/EffectInterfaceReplayTest.kt)会拒绝在发布材料中交换两个同型捕获。
+
+工厂直接返回 lambda 时，返回类型还可以声明逐次调用的 `#ensures` 和 `#terminating`。例如，两个回调都保证共享计数器 `c.n` 增加一次，组合后的 `step` 就能保证增加两次。对 `step(step(n))`，外层的 `old(c.n)` 指内层完成时的计数。独立客户可以证明总计增加四次。创建另一个闭包不会使先前取得的句柄失效。只有不抛出保证的闭包仍不足以推出调用终止。需要在两步之间传递静态前提、区分两次异常时，可以使用[两组参数的组合器](#有状态的自定义契约)。
 
 当回调既有前提又有稳定的值后件，后件还可以为下一次调用提供静态证据。例如，导入 `lym.math.nat.order.*` 后可以写
 

@@ -58,6 +58,36 @@ class PublishedClosureDepthTest {
             CompilationSession(listOf(change("api.plain", true))).use { it.checkLibraryFor("api.plain") }
         }
         assertContains(forged.message.orEmpty(), "invalid returned callback contract")
+        val client = root.resolve("client").createDirectories().resolve("Call.lym")
+        val calls = """
+            package client
+            import lym.core.*
+            import api.*
+            public fun call(n: Nat): Nat #nothrow #ensures { result == n } {
+                val left = keep()
+                val x = left(n)
+                val right = keep()
+                return left(right(x))
+            }
+        """.trimIndent()
+        CompilationSession(listOf(published)).use { session ->
+            client.writeText(calls)
+            val call = session.check(listOf(client), listOf(root)).selectExport("client.call")
+            assertEquals(emptySet(), call.owner.replayDependencies(call.name).axioms)
+            for (bad in listOf(
+                calls.replace("left(n)", "left(0)"),
+                calls.replace("right = keep()", "right = plain()"),
+                calls.replace("#nothrow #ensures", "#nothrow #terminating #ensures"),
+            )) {
+                client.writeText(bad)
+                assertFailsWith<LogicDiagnostic>(bad) { session.check(listOf(client), listOf(root)) }
+            }
+        }
+        client.writeText(calls)
+        val missing = assertFailsWith<LogicDiagnostic> {
+            CompilationSession(listOf(change("api.keep", false))).use { it.check(listOf(client), listOf(root)) }
+        }
+        assertContains(missing.message.orEmpty(), "could not establish #ensures")
     }
 
     @Test fun importedNestedCallsNeedEachCheckedReply() {
