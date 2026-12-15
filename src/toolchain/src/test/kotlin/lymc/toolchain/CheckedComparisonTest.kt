@@ -12,6 +12,34 @@ import org.junit.jupiter.api.io.TempDir
 class CheckedComparisonTest {
     @TempDir lateinit var root: Path
 
+    @Test fun annotatedInputsDeterminePredicateCodomainsBeforeComparisonElaboration() {
+        val file = root.resolve("predicates").createDirectories().resolve("Compare.lymx")
+        val source = """
+            package predicates
+            import lym.core.*
+            import lym.math.int.*
+            public theorem transport(x: Int, y: Int, path: x == y): y == x by proof {
+                @exact(subst({ t: Int -> t == x }, x, y, path, eqRefl(x)))
+            }
+            public theorem reflexive<A: Type, B: Type>(r: (A, B) -> Prop, x: A, y: B, h: r(x, y)): r(x, y)
+                by proof { @exact(h) }
+            public theorem equal(x: Int): x == x by proof {
+                @exact(reflexive({ a: Int, b: Int -> a == b }, x, x, eqRefl(x)))
+            }
+            public fun test<A: Type>(p: A -> Bool, x: A): Bool #transparent = p(x)
+            public fun same(x: Int, y: Int): Bool #transparent = test({ a: Int -> a == y }, x)
+            public theorem agrees(x: Int, y: Int): same(x, y) == intEqual(x, y) by proof { @exact(refl) }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(source)
+            compiler.check(listOf(file), listOf(root)).program("predicates.same").prepare()
+            file.writeText(source.replace("t == x", "t == y"))
+            assertContains(assertFailsWith<LogicDiagnostic> {
+                compiler.check(listOf(file), listOf(root))
+            }.message.orEmpty(), "type mismatch")
+        }
+    }
+
     @Test fun executableComparisonsMustCertifyTheActualOperandsAndResult() {
         val file = root.resolve("bad").createDirectories().resolve("Operations.lymx")
         CompilationSession().use { compiler ->

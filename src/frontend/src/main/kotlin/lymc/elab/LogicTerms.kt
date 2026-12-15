@@ -962,7 +962,26 @@ internal class LogicTerms(
         })
 
     private fun operand(ast: Expr, scope: LogicScope) = LogicArgument(ast.span, ast,
-        if (ast is Expr.Hole) null else { expected -> expr(ast, scope, expected) })
+        if (ast is Expr.Hole) null else { expected -> expr(ast, scope, expected) }).withLambdaInputs(ast) { scope }
+
+    // A predicate such as { x: Int -> x == y } needs its Prop codomain before
+    // elaborating ==. Only the annotated prefix contributes constraints here.
+    // The full lambda, including its inputs, is still checked against the solved type.
+    private inline fun LogicArgument.withLambdaInputs(source: Expr?, crossinline scope: () -> LogicScope): LogicArgument {
+        if (source !is Expr.Lambda || source.params.isEmpty() || source.params.first().type is TypeAst.Hole) return this
+        return copy(inputHint = { formal, inference, arity ->
+            var pattern = formal
+            var local = scope()
+            for ((depth, parameter) in source.params.withIndex()) {
+                if (parameter.type is TypeAst.Hole || pattern !is LymTerm.Pi) break
+                val type = typeAnnotation(parameter.type, local)
+                inference.match(pattern.domain, type, arity, depth)
+                local = local.extend(parameter.name, type)
+                pattern = pattern.codomain
+            }
+            null
+        })
+    }
 
     private fun integerLiteral(ast: Expr): BigInteger? = when (ast) {
         is Expr.IntLiteral -> ast.value
@@ -3876,10 +3895,11 @@ internal class LogicTerms(
                 { inputGroups }, slot - staticCount)
             val inputs = if (labels.isEmpty()) {
                 generics + callOperands.mapIndexed { index, input ->
-                    input?.let { LogicArgument(it.span, it.source, it::logicalTerm) } ?: context(staticCount + index)
+                    input?.let { LogicArgument(it.span, it.source, it::logicalTerm).withLambdaInputs(it.source) { scope } }
+                        ?: context(staticCount + index)
                 }
             } else {
-                val operands = arguments.map { LogicArgument(it.span, it.source, it::logicalTerm) }
+                val operands = arguments.map { LogicArgument(it.span, it.source, it::logicalTerm).withLambdaInputs(it.source) { scope } }
                 bindNamedArguments(declaration, sourceBindings[target]?.parameterNames, staticCount, writtenGenerics, operands, labels, span,
                     signature?.contextParameters.orEmpty().toSet(), ::context)
             }
@@ -3938,7 +3958,7 @@ internal class LogicTerms(
                 }
                 save(value)
                 value.term
-            }
+            }.withLambdaInputs(input.source, ::currentScope)
         }
         // The entire explicit telescope can constrain inference. The declared call
         // still executes before the operands applied to its returned function.
