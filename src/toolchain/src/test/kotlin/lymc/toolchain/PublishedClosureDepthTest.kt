@@ -12,6 +12,7 @@ import kotlin.test.assertNotNull
 import lymc.artifact.ArtifactIdentity
 import lymc.core.termDependencies
 import lymc.elab.LogicDiagnostic
+import lymc.installation.EffectProofs
 import lymc.installation.PublishedModuleInterface
 import lymc.signature.preludeName
 import org.junit.jupiter.api.io.TempDir
@@ -203,7 +204,12 @@ class PublishedClosureDepthTest {
         }
         Files.delete(provider)
         val effects = assertNotNull(PublishedLogicLibrary.read(published).contents.modules.getValue("factories").surface).effects
-        fun depth(name: String) = effects.single { it.name == names("factories.$name") }.returnedClosureDepth
+        fun depth(name: String): Int {
+            val effect = effects.single { it.name == names("factories.$name") }
+            assertEquals(name != "call", effect.forwardsValueClosure)
+            assertEquals(false, effect.returnsContractedClosure)
+            return effect.returnedClosureDepth
+        }
         assertEquals(4, depth("start"))
         assertEquals(3, depth("factory"))
         assertEquals(2, depth("selectFor"))
@@ -214,7 +220,27 @@ class PublishedClosureDepthTest {
             val linked = call.owner.linkedEffectNormalExitsOf(call.name)
             assertEquals(emptySet(), linked.axioms)
             assertContains(termDependencies(linked.proof, null), preludeName("lym.program.semantics.callable.returnedClosureWith"))
-            assertEquals(emptySet(), call.owner.replayDependencies(call.name).axioms)
+            val replay = call.owner.replayDependencies(call.name)
+            assertEquals(emptySet(), replay.axioms)
+            assertContains(replay.certificates.keys, names("factories.selectWriter").child("\$returnedValueClosure"))
+        }
+        val image = PublishedLogicLibrary.read(saved).contents
+        val module = image.modules.getValue("factories")
+        val step = module.steps.single { it.candidate.replayName == names("factories.selectWriter") }
+        val proof = assertNotNull(step.effectProofs)
+        val normal = assertNotNull(proof.normalExits)
+        assertNotNull(normal.returnedValueClosure)
+        for (replacement in listOf(null, assertNotNull(normal.returnedClosure))) {
+            val changed = EffectProofs(normal.copy(returnedValueClosure = replacement), proof.dataAccess, proof.postconditions,
+                proof.purity, proof.publicObservation, proof.termination, proof.completionPoints, proof.literalWorkers)
+            val steps = module.steps.map { if (it === step) it.copy(effectProofs = changed) else it }
+            val bytes = LogicLibraryCodec.encode(image.copy(modules = image.modules + ("factories" to module.copy(steps = steps))))
+            val forged = Files.write(root.resolve("forged.snapshot"), bytes)
+            assertFailsWith<LogicInputError> {
+                CompilationSession(listOf(LogicLibraryInput.localSnapshot(forged, ArtifactIdentity.content(bytes).hex))).use {
+                    it.checkLibraryFor("factories.call")
+                }
+            }
         }
     }
 

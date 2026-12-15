@@ -245,11 +245,12 @@ private fun ReplayWriter.effectWorkerProofs(proofs: EffectProofs, pure: Boolean,
         term(normal.term)
         writeByte((if (normal.usesUnprunedHandlers) 1 else 0) or (if (normal.returnedClosure != null) 2 else 0) or
             (if (normal.measuredFieldNormal != null) 4 else 0) or (if (normal.measuredFieldCompletion != null) 8 else 0) or
-            (if (normal.returnedClosureCompletion != null) 16 else 0))
+            (if (normal.returnedClosureCompletion != null) 16 else 0) or (if (normal.returnedValueClosure != null) 32 else 0))
         normal.returnedClosure?.let(::term)
         normal.measuredFieldNormal?.let(::term)
         normal.measuredFieldCompletion?.let(::term)
         normal.returnedClosureCompletion?.let(::term)
+        normal.returnedValueClosure?.let(::term)
     }
     optional(proofs.dataAccess, ::term)
     values(proofs.postconditions, ::term)
@@ -282,9 +283,9 @@ private fun ReplayReader.effectWorkerProofs(pure: Boolean, terminating: Boolean)
     val normal = optional {
         val proof = term()
         val flags = readUnsignedByte()
-        format(flags in 0..31, "invalid normal exit guarantees")
+        format(flags in 0..63, "invalid normal exit guarantees")
         EffectNormalProof(proof, flags and 1 != 0, if (flags and 2 != 0) term() else null, if (flags and 4 != 0) term() else null,
-            if (flags and 8 != 0) term() else null, if (flags and 16 != 0) term() else null)
+            if (flags and 8 != 0) term() else null, if (flags and 16 != 0) term() else null, if (flags and 32 != 0) term() else null)
     }
     val access = optional(::term)
     val posts = values(::term)

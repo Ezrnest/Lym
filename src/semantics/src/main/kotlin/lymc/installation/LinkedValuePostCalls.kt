@@ -61,6 +61,16 @@ private fun onSuccessfulOutcome(
     return LymTerm.Lam("outcome", result, LymTerm.App(observed.weaken(1), bound(0)))
 }
 
+/** Specialize only to the actual packed call. Outer binders in the
+ * predicates already belong to this signature's declaration scope. */
+internal fun EffectCallbackType.Shape.valuePredicate(packet: LymTerm, accessor: (LName) -> LName): LymTerm.Lam {
+    val result = resultAt(packet)
+    val operands = unpack(packet, accessor).map { it.weaken(1) } + bound(0)
+    return valuePosts().map { post ->
+        LymTerm.Lam("result", result, post.proposition.instantiateArguments(operands))
+    }.reduceRight(::conjoinValuePredicates)
+}
+
 /** An incoming contract is a condition on calls to this exact handle, including
  * its data and entry witnesses. The assumption is closed over the installed registry. */
 internal class CallbackValuePostLaw(
@@ -70,12 +80,7 @@ internal class CallbackValuePostLaw(
     private val opened = shape.weaken(1)
     private val result = opened.resultAt(bound(0))
     private val program = opened.invoke(universe, system.weaken(1), error.weaken(1), handle.weaken(1), bound(0))
-    private val predicate = run {
-        val operands = opened.unpack(bound(0), accessor).map { it.weaken(1) } + bound(0)
-        opened.valuePosts().map { post ->
-            LymTerm.Lam("result", result, post.proposition.instantiateArguments(operands))
-        }.reduceRight(::conjoinValuePredicates)
-    }
+    private val predicate = opened.valuePredicate(bound(0), accessor)
     val type = LymTerm.Pi("argument", shape.argumentType, linkedNormalValuePostType(system.weaken(1),
         error.weaken(1), result, table.weaken(1), base.weaken(1), program, predicate, universe))
 

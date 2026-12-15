@@ -16,6 +16,12 @@
 
 允许恢复时，系统先暂存本地记录。在发布边界核对当前源码和取消状态，通过后才提交。失败或取消保留已完成的发布。外部客户选择已签发的薄接口及文件摘要；本机工件、私有证明归档、公开接口和目标实现各自有明确的入口。[三种逻辑工件的使用](logical-bootstrap.md#独立发布与无源码导入) · [分别发布接口与实现](kotlin-library.md#分别发布接口与实现)
 
+## 返回回调的发布与重放
+
+回调的公开返回类型只给出每层的参数和结果。工厂还要证明本次交回的句柄确实可以按该类型调用。[公开接口](../../src/toolchain/src/main/kotlin/lymc/toolchain/LibraryInterfaceCodec.kt)记录已核验的返回层数。直接构造闭包时可以额外保证构造完成且堆不变。转发工厂可以只保证最后一层的正常返回值满足所列后件，前面的调用可以有自己的效果。
+
+[本机重放](../../src/toolchain/src/main/kotlin/lymc/toolchain/ModuleReplayCodec.kt)分别保存可调用性和末层值后件的证据。每一层都从实际入口的登记表取证。最后的调用使用本次参数和实际返回值，工作体的公开后件须通过捕获和参数的适配。删去所需的值证明，或者将它换成同一函数的不抛出证明，都会在[重放检查](../../src/toolchain/src/test/kotlin/lymc/toolchain/PublishedClosureDepthTest.kt)中失败。
+
 ## 普通函数调用方的增量恢复
 
 部分 `#nothrow` 提供方的私有工作体改动后，客户可在当前提供方环境中重放保存的证明。客户定型、生成证明义务和写缓存的工作量可以降为零。扩大公开权限、改变读取的方程、增加名字候选或改变实际使用的公理时，受影响的证明重新检查。链接和运行使用本次选择的实际实现。[冻结字段范围的双模块实验](../../tests/fixtures/program-contracts/incremental-fields/README.md)

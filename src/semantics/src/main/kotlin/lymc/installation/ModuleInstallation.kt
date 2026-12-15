@@ -176,6 +176,7 @@ data class EffectNormalProof(
     val measuredFieldNormal: LymTerm? = null,
     val measuredFieldCompletion: LymTerm? = null,
     val returnedClosureCompletion: LymTerm? = null,
+    val returnedValueClosure: LymTerm? = null,
 )
 
 /** A stored structural projection. Linked exit views are derived from the replayed normal-exit certificate. */
@@ -271,6 +272,7 @@ internal sealed interface EffectCallBinding {
     val hasNormalExitProof: Boolean get() = sourceInterface.noThrow
     val returnedClosureDepth: Int
     val returnsContractedClosure: Boolean
+    val forwardsValueClosure: Boolean
     val returnsNormalClosure: Boolean get() = returnedClosureDepth > 0
     val returnedMeasuredField: CheckedFieldCallbackAdmission? get() = null
 }
@@ -291,6 +293,7 @@ internal class ImportedEffectCall(
     override val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
     override val callbackPolicies: Map<Int, CheckedAccessPolicy> = emptyMap(),
     override val returnsContractedClosure: Boolean = false,
+    override val forwardsValueClosure: Boolean = false,
 ) : EffectCallBinding {
     override val mayEscape: Boolean get() = sourceInterface.errorBound != null
     override val fieldPostconditions = java.util.List.copyOf(fieldPostconditions)
@@ -299,7 +302,7 @@ internal class ImportedEffectCall(
     fun withPublicNominalAdmissions(admissions: List<CheckedNominalAdmission>): ImportedEffectCall =
         ImportedEffectCall(name, sourceInterface, nominalOwner, virtualMethod, accessPolicy, fieldPostconditions,
             axioms, publication, constructorOwner, admissions, returnedClosureDepth, callbackFieldAdmissions, virtualAccessAdmissions,
-            callbackPolicies, returnsContractedClosure)
+            callbackPolicies, returnsContractedClosure, forwardsValueClosure)
 }
 
 internal class CheckedStaticEffectWorker(val points: CheckedEffectPoints, val proofReferences: Set<LName>)
@@ -336,8 +339,10 @@ internal class CheckedEffectProgram(
     val measuredFieldNormal: CheckedMeasuredFieldNormal? = null,
     val measuredFieldCompletion: CheckedMeasuredFieldCompletion? = null,
     val returnedClosureCompletion: ClosureCompletionCertificate? = null,
+    val returnedValueClosure: CheckedReturnedClosure? = null,
 ) : EffectCallBinding {
     override val returnsContractedClosure get() = returnedClosureCompletion is ReturnedContractCertificate
+    override val forwardsValueClosure get() = !returnsContractedClosure && returnedValueClosure != null
     override val accessPolicy get() = dataAccess?.policy
     override val callbackPolicies get() = dataAccess?.callbackPolicies.orEmpty()
     override val virtualAccessAdmissions = dataAccess?.virtualAdmissions.orEmpty()
@@ -613,7 +618,8 @@ class CheckedModule private constructor(
             }
             PublishedEffectSignature(name, source.contract, program.nominalOwner, declarationAxioms(name),
                 program.virtualMethod, source.universeParameters, program.returnedClosureDepth,
-                program.fieldCallbackNormalAdmissions().map { it.path }, program.virtualAccessAdmissions, program.returnsContractedClosure)
+                program.fieldCallbackNormalAdmissions().map { it.path }, program.virtualAccessAdmissions, program.returnsContractedClosure,
+                program.forwardsValueClosure)
         }
         val privateStorage = publishedClasses.filter { it.second.opaqueConstructor != null }
             .flatMapTo(hashSetOf()) { (layout, _) -> layout.generatedNames - layout.referenceNames }
@@ -904,6 +910,7 @@ class CheckedModule private constructor(
             val returned = program.returnedClosure
             returned?.let { add(it.theorem) }
             program.returnedClosureCompletion?.let { add(it.theorem) }
+            program.returnedValueClosure?.let { add(it.theorem) }
             program.measuredFieldNormal?.let { add(it.theorem) }
             program.measuredFieldCompletion?.let { add(it.theorem) }
             val calls = (returned?.requirements?.calls.orEmpty().map(EffectCallInstance::target)) + when (normal) {
@@ -1573,6 +1580,7 @@ class InstallationTransaction internal constructor(
                 accessPolicy, fieldPostconditions, signature.axioms, publication, constructorOwner?.name,
                 returnedClosureDepth = signature.returnedClosureDepth, callbackFieldAdmissions = callbackFields,
                 virtualAccessAdmissions = signature.virtualAccessAdmissions, returnsContractedClosure = signature.returnsContractedClosure,
+                forwardsValueClosure = signature.forwardsValueClosure,
                 callbackPolicies = if (accessPolicy == null) emptyMap() else callbackPolicies)
             localNames.add(name)
         }
@@ -4097,30 +4105,12 @@ class InstallationTransaction internal constructor(
             (normal?.normal as? CheckedEffectNormal.Linked)?.requirements, certificateReferences, supplied)
         val measuredCompletion = certifyMeasuredFieldCompletion(kernel, linkedWorkers, measuredField?.first?.field,
             certificateReferences, supplied)
-        val returned = if (noThrow && normal != null &&
-            (body.calls.callbackSites.isNotEmpty() || linkedWorkers.callees.values.any { it.returnsNormalClosure })) {
-            val references = (certificateReferences + returnedClosureReferences).toMutableSet()
-            returnedClosureGoal(kernel, linkedWorkers, effectArgumentAccessor(references))?.let { goal ->
-                if (goal.forwarded) {
-                    references.addAll(virtualNormalExitReferences)
-                    references.add(effectArgumentProjection(LName("lym.program.semantics.LiveState.table")))
-                }
-                addBoundNormalReferences(references, goal.requirements.factories, body, linkedWorkers.callees)
-                goal.measuredField?.let { field ->
-                    references.addAll(measuredFieldCallbackReferences)
-                    references.addAll(field.layoutReferences)
-                }
-                if (supplied != null && supplied.normalExits?.returnedClosure == null) {
-                    throw CoreKernelException("program '${sir.name}' is missing its returned callback evidence")
-                }
-                val certificate = installEffectCertificate(sir.name.child("\$returnedClosure"), goal.context, goal.proposition,
-                    references, supplied?.normalExits?.returnedClosure, sir.universeParameters, goal.prove)
-                CheckedReturnedClosure(certificate.name, goal.requirements, goal.measuredField, goal.depth) to certificate.proof
-            }
-        } else null
-        if (returned == null && supplied?.normalExits?.returnedClosure != null) {
-            throw CoreKernelException("program '${sir.name}' has mismatched returned callback evidence")
-        }
+        val mayIssue = noThrow && normal != null &&
+            (body.calls.callbackSites.isNotEmpty() || linkedWorkers.callees.values.any { it.returnsNormalClosure })
+        val returned = certifyClosureReceipt(kernel, linkedWorkers, certificateReferences, supplied, mayIssue, withValues = false)
+        val depth = returned?.first?.takeIf { it.measuredField == null }?.depth
+        val hasValues = depth != null && checkedCallbackShape(kernel, body.context, body.resultType, depth)?.hasTerminalValue(depth) == true
+        val valueClosure = certifyClosureReceipt(kernel, linkedWorkers, certificateReferences, supplied, hasValues, withValues = true)
         val returnedCompletion = certifyReturnedClosureCompletion(kernel, linkedWorkers, source, returned?.first, certificateReferences, supplied)
         val purity = if (!sir.pure) null else certifyPurity(kernel, linkedWorkers, certificateReferences, supplied?.purity)
         val fieldPosts = mutableListOf<CheckedEffectFieldPost>()
@@ -4261,15 +4251,48 @@ class InstallationTransaction internal constructor(
             valuePostTheorems = valuePosts.map { it.certificate.name }, heapPostTheorems = heapPosts,
             indexedOperation = indexedOperation, staticLeaf = staticLeaf, publicNominalAdmissions = publicAdmissions,
             returnedClosure = returned?.first, measuredFieldNormal = measuredField?.first,
-            measuredFieldCompletion = measuredCompletion?.first, returnedClosureCompletion = returnedCompletion?.first)
+            measuredFieldCompletion = measuredCompletion?.first, returnedClosureCompletion = returnedCompletion?.first,
+            returnedValueClosure = valueClosure?.first)
         if (virtualMember != null) {
             virtualWorkerNames.add(sir.name)
             localNames.remove(sir.name)
             recordName(sourceName, exported)
         }
         EffectProofs(normal?.let { EffectNormalProof(it.certificate.proof, it.usesUnprunedHandlers, returned?.second, measuredField?.second,
-            measuredCompletion?.second, returnedCompletion?.second) }, dataAccess?.certificate?.proof, ensures,
+            measuredCompletion?.second, returnedCompletion?.second, valueClosure?.second) }, dataAccess?.certificate?.proof, ensures,
             purity?.certificate?.proof, publicObservation, termination?.proof, completion?.points.orEmpty())
+    }
+
+    /** The normal receipt and its value strengthening can have different
+     * premises. Keep each root and its replay dependencies independent. */
+    private fun certifyClosureReceipt(
+        proofKernel: LymKernel, workers: CheckedLinkedWorkers, compilerReferences: Set<LName>, supplied: EffectProofs?,
+        candidate: Boolean, withValues: Boolean,
+    ): Pair<CheckedReturnedClosure, LymTerm>? {
+        val name = workers.sir.name
+        val references = if (candidate) (compilerReferences + returnedClosureReferences).toMutableSet() else mutableSetOf()
+        val goal = if (candidate) returnedClosureGoal(proofKernel, workers, effectArgumentAccessor(references), withValues) else null
+        val saved = if (withValues) supplied?.normalExits?.returnedValueClosure else supplied?.normalExits?.returnedClosure
+        val kind = if (withValues) "returned callback value evidence" else "returned callback evidence"
+        if (goal == null) {
+            if (saved != null) throw CoreKernelException("program '$name' has mismatched $kind")
+            return null
+        }
+        if (supplied != null && saved == null) throw CoreKernelException("program '$name' is missing its $kind")
+        if (withValues) references.addAll(returnedValueReferences)
+        if (goal.forwarded) {
+            references.addAll(virtualNormalExitReferences)
+            references.add(effectArgumentProjection(LName("lym.program.semantics.LiveState.table")))
+        }
+        addBoundNormalReferences(references, goal.requirements.factories, workers.body, workers.callees)
+        goal.measuredField?.let { field ->
+            references.addAll(measuredFieldCallbackReferences)
+            references.addAll(field.layoutReferences)
+        }
+        val suffix = if (withValues) "\$returnedValueClosure" else "\$returnedClosure"
+        val certificate = installEffectCertificate(name.child(suffix), goal.context, goal.proposition, references,
+            saved, workers.sir.universeParameters, goal.prove)
+        return CheckedReturnedClosure(certificate.name, goal.requirements, goal.measuredField, goal.depth) to certificate.proof
     }
 
     private fun certifyReturnedClosureCompletion(

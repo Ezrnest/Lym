@@ -36,10 +36,13 @@ internal data class ReturnedClosureAt(
 /** Each nested clause describes the invocation of the very handle returned at this point.
  * Only a certified factory chain supplies the depth. The family supplies the packet binders. */
 internal class ReturnedClosureContract(
-    private val signature: LinkedCallbackReceiptSignature, val depth: Int, private val measured: LymTerm? = null,
+    val signature: LinkedCallbackReceiptSignature, val depth: Int, private val measured: LymTerm? = null,
+    private val values: ((LName) -> LName)? = null,
 ) {
-    private val nested = depth > 1
-    val indices: List<LymTerm> = if (!nested) signature.indices + listOfNotNull(measured) else {
+    private val withPost = depth > 1 || values != null
+    val indices: List<LymTerm> = if (!withPost) signature.indices + listOfNotNull(measured)
+    else if (depth == 1) signature.indices + signature.returnedValuePost(checkNotNull(values))
+    else {
         check(measured == null)
         val (system, error) = signature.indices
         val family = signature.indices[4] as LymTerm.Lam
@@ -47,38 +50,38 @@ internal class ReturnedClosureContract(
             ?: throw CoreKernelException("nested callback evidence exceeds its checked return type")
         val next = linkedCallbackNormalSignature(system.weaken(1), error.weaken(1), signature.indices.last().weaken(1),
             shape, signature.levels.first())
-        signature.indices + LymTerm.Lam(family.domain, ReturnedClosureContract(next, depth - 1).observation())
+        signature.indices + LymTerm.Lam(family.domain, ReturnedClosureContract(next, depth - 1, values = values).observation())
     }
 
     val guarantee get() = when {
         measured != null -> linkedWorkerReturnsSelectedClosure
-        nested -> nestedClosureType
+        withPost -> nestedClosureType
         else -> returnedClosureType
     }
 
     val factoryLaw get() = when {
         measured != null -> linkedNativeFactoryReturnsSelectedClosure
-        nested -> nestedFactoryLaw
+        withPost -> nestedFactoryLaw
         else -> returnedFactoryLaw
     }
 
     val growthLaw get() = callable.child(when {
         measured != null -> "linkedReturnedSelectedClosureAfterGrowth"
-        nested -> "linkedReturnedClosureWithAfterGrowth"
+        withPost -> "linkedReturnedClosureWithAfterGrowth"
         else -> "linkedReturnedClosureAfterGrowth"
     })
 
     fun observation(): LymTerm = applyConstant(when {
         measured != null -> returnedClosureSelection
-        nested -> nestedObservation
+        withPost -> nestedObservation
         else -> returnedClosureObservation
     }, signature.levels, indices)
 
     fun normal(registry: LymTerm, handle: LymTerm, receipt: LymTerm): LymTerm =
-        if (!nested) receipt else applyConstant(nestedNormal, signature.levels, indices + listOf(registry, handle, receipt))
+        if (!withPost) receipt else applyConstant(nestedNormal, signature.levels, indices + listOf(registry, handle, receipt))
 
     fun post(registry: LymTerm, handle: LymTerm, receipt: LymTerm): LymTerm {
-        check(nested)
+        check(withPost)
         return applyConstant(nestedPost, signature.levels, indices + listOf(registry, handle, receipt))
     }
 }
@@ -103,13 +106,14 @@ internal fun LinkedCallReference.returnedFieldGuarantee(
 
 internal fun linkedInvocationReturnedClosureType(
     kernel: LymKernel, scope: CoreContext, call: LinkedCallReference, accessor: (LName) -> LName, depth: Int,
+    withValues: Boolean = false,
 ): LymTerm {
     val under = call.weaken(1)
     val packet = bound(0)
     val context = scope.extend("argument", call.argumentType)
     val signature = under.returnedClosureSignature(kernel, context, packet, accessor, depth)
     val measured = under.returnedFieldGuarantee(kernel, context, packet, accessor)
-    val contract = ReturnedClosureContract(signature, depth, measured?.property())
+    val contract = ReturnedClosureContract(signature, depth, measured?.property(), accessor.takeIf { withValues })
     return linkedInvocationWithReceipts(call, accessor) { added, at ->
         applyConstant(contract.guarantee, signature.levels,
             contract.indices.map { it.weaken(added) } + listOf(at, under.invoke(packet).weaken(added)))
@@ -169,7 +173,7 @@ private fun CheckedLinkedWorkers.factoryPath(): FactoryPath? {
  * consumes one certified layer. The final bind must return that very reply.
  * The proof reopens each issued receipt at the actual registry reached. */
 private fun CheckedLinkedWorkers.forwardedClosureGoal(
-    kernel: LymKernel, accessor: (LName) -> LName,
+    kernel: LymKernel, accessor: (LName) -> LName, withValues: Boolean,
 ): ReturnedClosureGoal? {
     if (callees.values.none { it.returnsNormalClosure }) return null
     var code = entry(0)
@@ -202,8 +206,13 @@ private fun CheckedLinkedWorkers.forwardedClosureGoal(
     if (targets.size != body.registeredCalls.size || body.factorySlots.isNotEmpty() || body.callbackSlots.isNotEmpty()) return null
     val depth = replies.last()
     val shape = checkedCallbackShape(kernel, body.context, body.resultType, depth) ?: return null
+    if (withValues && (!shape.hasTerminalValue(depth) || targets.any {
+            val producer = callee(it.target)
+            !producer.forwardsValueClosure && !(producer.returnsContractedClosure &&
+                EffectCallbackType.shape(producer.sourceInterface.returnType)?.hasTerminalValue(1) == true)
+        })) return null
     val requirements = LinkedWorkerRequirements(targets.toList(), emptyList(), returnedCalls = targets,
-        callbackParameters = normalCallbackParameters(body.arguments))
+        returnedValues = withValues, callbackParameters = normalCallbackParameters(body.arguments))
     val calls = LinkedWorkerCalls.prepare(body.context, this, requirements, accessor, kernel = kernel) { _, call, _ ->
         linkedInvocationNormalType(call, accessor)
     }
@@ -212,7 +221,7 @@ private fun CheckedLinkedWorkers.forwardedClosureGoal(
     val system = systemAt(context)
     val error = errorAt(context)
     val signature = linkedCallbackNormalSignature(system, error, calls.tableAt(context), shape.weaken(added), body.workUniverse)
-    val contract = ReturnedClosureContract(signature, depth)
+    val contract = ReturnedClosureContract(signature, depth, values = accessor.takeIf { withValues })
     val program = applyConstant(sir.name, sir.workerUniverses, (context.size - 1 downTo added).map(::bound))
     val goal = applyConstant(contract.guarantee, signature.levels, contract.indices + listOf(calls.baseAt(context), program))
     return ReturnedClosureGoal(context, goal, requirements, depth, forwarded = true) {
@@ -224,10 +233,10 @@ private fun CheckedLinkedWorkers.forwardedClosureGoal(
 
 /** Certify an issued callback only if this worker returns the exact reply from its checked factory. */
 internal fun returnedClosureGoal(
-    kernel: LymKernel, worker: CheckedLinkedWorkers, accessor: (LName) -> LName,
+    kernel: LymKernel, worker: CheckedLinkedWorkers, accessor: (LName) -> LName, withValues: Boolean = false,
 ): ReturnedClosureGoal? {
     val body = worker.body
-    val path = worker.factoryPath() ?: return worker.forwardedClosureGoal(kernel, accessor)
+    val path = worker.factoryPath() ?: return worker.forwardedClosureGoal(kernel, accessor, withValues)
     val target = path.creation.origin.instance
     val callee = worker.callees[target.target] ?: return null
     if (!callee.hasNormalExitProof || worker.nominalAdmissions(target.target).isNotEmpty()) return null
@@ -248,16 +257,22 @@ internal fun returnedClosureGoal(
     val depth = 1 + if (captured == null) callee.returnedClosureDepth else 0
     val shape = checkedCallbackShape(kernel, body.context, body.resultType, depth)
         ?: throw CoreKernelException("nested callback evidence exceeds its checked return type")
+    if (withValues && (captured != null || !shape.hasTerminalValue(depth) ||
+            depth > 1 && !callee.forwardsValueClosure && !callee.returnsContractedClosure)) return null
     val requirements = LinkedWorkerRequirements(calls = (path.calls + target).toList(), factories = path.factories.toList(),
         callbacks = listOf(target), callbackParameters = parameters,
-        returnedCalls = if (depth > 1) setOf(target) else emptySet(),
+        returnedCalls = if (depth > 1) setOf(target) else emptySet(), returnedValues = withValues,
         measuredCalls = if (captured == null) emptySet() else setOf(target))
     val calls = LinkedWorkerCalls.prepare(body.context, worker, requirements, accessor, kernel = kernel) { scope, call, _ ->
         if (captured == null) linkedInvocationNormalType(call, accessor) else {
             LinkedMeasuredFieldInvocation(kernel, scope, call, checkNotNull(measured).field, accessor).type()
         }
     }
-    val context = calls.context
+    val terminal = if (withValues && depth == 1) {
+        accessor(LName("lym.program.semantics.LiveState.table"))
+        ReturnedWorkerValues(calls.context, path.creation, calls, callee)
+    } else null
+    val context = terminal?.context ?: calls.context
     val added = context.size - body.context.size
     val registry = calls.registry()
     val signature = linkedCallbackNormalSignature(worker.systemAt(context), worker.errorAt(context), calls.tableAt(context),
@@ -272,7 +287,7 @@ internal fun returnedClosureGoal(
         val concrete = LinkedCallbackField(place, place.signature(kernel, context, system, error, table, body.workUniverse))
         concrete.measuredGuarantee(kernel, context, linkedNormalStateType(system, error, table, body.workUniverse), accessor)
     }
-    val contract = ReturnedClosureContract(signature, depth, field?.property())
+    val contract = ReturnedClosureContract(signature, depth, field?.property(), accessor.takeIf { withValues })
     val indices = contract.indices + calls.baseAt(context)
     val program = applyConstant(worker.sir.name, worker.sir.workerUniverses, (context.size - 1 downTo added).map(::bound))
     return ReturnedClosureGoal(context, applyConstant(contract.guarantee, signature.levels, indices + program), requirements, depth, captured) {
@@ -306,7 +321,7 @@ internal fun returnedClosureGoal(
             }
             val nested = if (depth > 1) {
                 registry.callbackWorkerReturnsClosure(scope, site)
-            } else null
+            } else terminal?.prove(scope, site)
             return applyConstant(contract.factoryLaw, signature.levels, indices.map { it.weaken(extra) } +
                 listOf(operands[2], operands[4], operands[5], site.ticket, site.adapter.worker,
                     calls.callbackSelection(scope, target), site.capture, checked) + listOfNotNull(nested))

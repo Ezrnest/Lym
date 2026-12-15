@@ -53,6 +53,7 @@ internal class LinkedWorkerRequirements(
     val requiresWorkerSelection: Boolean = false,
     val fieldCallbacks: Boolean = false,
     val returnedCalls: Set<EffectCallInstance> = emptySet(),
+    val returnedValues: Boolean = false,
     val fieldAdmissions: List<CheckedFieldCallbackAdmission> = emptyList(),
     val measuredCalls: Set<EffectCallInstance> = emptySet(),
     val measuredCompletionCalls: Set<EffectCallInstance> = emptySet(),
@@ -208,6 +209,7 @@ internal class LinkedWorkerCalls private constructor(
     private val callbackParameters: Map<Int, ParameterCallbackPremise>,
     val accessor: (LName) -> LName,
     private val loops: Map<Int, RecursiveLoopPremise>,
+    val returnedValues: Boolean,
 ) {
     fun registry(): LinkedProofRegistry = LinkedProofRegistry(this, emptyList())
 
@@ -373,7 +375,7 @@ internal class LinkedWorkerCalls private constructor(
                         throw CoreKernelException("call to '${callee.name}' needs a checked returned callback")
                     }
                     val type = linkedInvocationReturnedClosureType(checkNotNull(kernel), scope, call.weaken(scope.size - slot), accessor,
-                        callee.returnedClosureDepth)
+                        callee.returnedClosureDepth, requirements.returnedValues)
                     scope = scope.extend("returnedClosure", type)
                 }
                 // Use the ordinary registered normal-exit theorem for this very invocation.
@@ -510,7 +512,7 @@ internal class LinkedWorkerCalls private constructor(
                 ParameterCallbackPremise(handleSlot, slot, signature, post)
             }
             return LinkedWorkerCalls(scope, universe, tableSlot, baseSlot, slots, laws, callees, factories, callbacks, callbackAdapters,
-                callbackParameters, accessor, loops)
+                callbackParameters, accessor, loops, requirements.returnedValues)
         }
     }
 }
@@ -629,7 +631,8 @@ internal class LinkedProofRegistry internal constructor(private val calls: Linke
     fun withCallbackReceipt(
         scope: CoreContext, signature: LinkedCallbackReceiptSignature, handle: LymTerm, registry: LymTerm,
         growth: LymTerm, receipt: LymTerm, depth: Int = 1,
-    ): LinkedProofRegistry = LinkedProofRegistry(calls, issued + ReceivedCallback(scope.size, signature, handle, registry, growth, receipt, depth))
+    ): LinkedProofRegistry = LinkedProofRegistry(calls, issued + ReceivedCallback(scope.size, signature, handle, registry, growth, receipt, depth,
+        calls.accessor.takeIf { calls.returnedValues }))
     /** Re-export only the receipt from the actual return, at that registry. */
     fun forwardedReceipt(scope: CoreContext, handle: LymTerm, registry: LymTerm, depth: Int): LymTerm {
         val received = issued.lastOrNull() as? ReceivedCallback
@@ -1208,8 +1211,9 @@ internal sealed interface LinkedRegistryStep {
 private class ReceivedCallback(
     private val depth: Int, private val signature: LinkedCallbackReceiptSignature, private val handle: LymTerm,
     private val registry: LymTerm, private val growth: LymTerm, private val receipt: LymTerm, val layers: Int,
+    values: ((LName) -> LName)?,
 ) : LinkedRegistryStep {
-    private val contract = ReturnedClosureContract(signature, layers)
+    private val contract = ReturnedClosureContract(signature, layers, values = values)
     fun signature(scope: CoreContext) = signature.weaken(scope.size - depth)
     fun handle(scope: CoreContext) = handle.weaken(scope.size - depth)
     override fun registry(scope: CoreContext) = registry.weaken(scope.size - depth)

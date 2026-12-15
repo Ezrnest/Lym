@@ -200,6 +200,10 @@ class CheckedEffectInterface private constructor(
                     checkedCallbackShape(kernel, parameterScope, authoredResult)?.hasRunContract != true)) {
                 throw CoreKernelException("invalid returned callback contract in public effect signature '${signature.name}'")
             }
+            if (signature.forwardsValueClosure && (depth == 0 || signature.returnsContractedClosure ||
+                    checkedCallbackShape(kernel, parameterScope, authoredResult, depth)?.hasTerminalValue(depth) != true)) {
+                throw CoreKernelException("invalid forwarded callback value contract in public effect signature '${signature.name}'")
+            }
             return CheckedEffectInterface(arguments, authoredResult, contract, universes, errorBound, kernel)
         }
     }
@@ -279,6 +283,8 @@ data class PublishedEffectSignature(
     val virtualAccessAdmissions: List<PublishedVirtualAccessAdmission> = emptyList(),
     /** The factory completes without changing the heap and issues a checked worker contract. */
     val returnsContractedClosure: Boolean = false,
+    /** A chain with a terminal value guarantee, without a creation completion claim. */
+    val forwardsValueClosure: Boolean = false,
 ) {
     val type get() = contract.type
     val returnsNormalClosure get() = returnedClosureDepth > 0
