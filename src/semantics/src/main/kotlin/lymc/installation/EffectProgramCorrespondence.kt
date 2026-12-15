@@ -1258,14 +1258,15 @@ internal fun checkEffectProgramCorrespondence(
                         null
                     }
                 } }
-                val separation = if (restore.isEmpty()) null else checkNotNull(invariantReentry).separate(
-                    block.end, callees, checkedArguments, kernel, scope, nominalAt, referenceIdentity,
-                ) { local ->
-                    if (local.index !in firstLexicalValue until lexicalSize(scopeSize) || coreSlot(local.index) in hiddenSlots) null
-                    else bound(scopeSize - 1 - coreSlot(local.index))
-                }
-                val required = restore.map { (name, predicate) ->
-                    checkHeapPredicate(scope, predicate, separation = separation).copy(invariant = name)
+                val required = restore.map { (condition, predicate) ->
+                    val separation = checkNotNull(invariantReentry).separate(
+                        condition, block.end, callees, checkedArguments, kernel, scope, nominalAt, referenceIdentity,
+                    ) { local ->
+                        if (local.index !in firstLexicalValue until lexicalSize(scopeSize) || coreSlot(local.index) in hiddenSlots) null
+                        else bound(scopeSize - 1 - coreSlot(local.index))
+                    }
+                    checkHeapPredicate(scope, predicate, separation = separation)
+                        .copy(invariant = condition)
                 }
                 if (heap.isNotEmpty() || required.isNotEmpty()) {
                     val previous = proofDirectives.put(programPoint, heap + required)

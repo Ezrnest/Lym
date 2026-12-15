@@ -294,6 +294,87 @@ class NominalInvariantTest {
         CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { it.checkLibraryFor("observe.run") }
     }
 
+    @Test fun updatesRestoreEachWrittenPeerEvenOnExceptionAndInReplay() {
+        val file = root.resolve("peers").createDirectories().resolve("Pair.lym")
+        val code = """
+            package peers
+            import lym.core.*
+            public class Cell<A:Type>(private var x: A, private var y: A) {
+                public #invariant aligned { this.x == this.y }
+                private #invariant hidden { this.y == this.x }
+                public fun resetBoth(other: Cell<A>, n: A, fail: Bool): Unit {
+                    if (sameRef(this,other)) { return Unit.unit }
+                    this.x = n
+                    this.y = n
+                    other.x = n
+                    try {
+                        if (fail) { throw RuntimeException("interrupt") }
+                    } finally {
+                        other.y = n
+                    }
+                }
+            }
+        """.trimIndent()
+        val snapshot = root.resolve("peers.snapshot")
+        val digest = CompilationSession().use { session ->
+            file.writeText(code)
+            val identity = session.writeLocalBuildSnapshot(listOf(file), listOf(root), snapshot)
+            for ((edit, diagnosis) in listOf(
+                "if (!fail) { other.y = n }" to "exceptional exit",
+                "if (fail) { other.y = n }" to "normal exit",
+                "this.y = n" to "parameter 2",
+            )) {
+                file.writeText(code.replace("other.y = n", edit))
+                val failure = assertFailsWith<LogicDiagnostic>(edit) { session.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), diagnosis)
+            }
+            identity
+        }
+        Files.delete(file)
+        CompilationSession(listOf(LogicLibraryInput.localSnapshot(snapshot, digest))).use { compiler ->
+            val name = "peers.Cell.resetBoth"
+            val checked = compiler.checkLibraryFor(name).selectExport(name)
+            assertEquals(emptySet(), checked.owner.replayDependencies(checked.name).axioms)
+        }
+    }
+
+    @Test fun observationOfAnIndependentFieldDoesNotRequirePrematureRepair() {
+        val file = root.resolve("parts").createDirectories().resolve("Parts.lym")
+        val code = """
+            package parts
+            import lym.core.*
+            public class Cell(private var x: Nat, private var y: Nat, private var count: Nat) {
+                public ghost val first: Nat = this.x
+                public ghost val calls: Nat = this.count
+                public #invariant aligned { this.first == this.y }
+                public fun update(n: Nat, f: fun(): Nat #terminating #nothrow #reads {this.calls} #modifies {}): Nat #nothrow {
+                    this.x = n
+                    val value = f()
+                    this.y = n
+                    return value
+                }
+            }
+        """.trimIndent()
+        CompilationSession().use { compiler ->
+            file.writeText(code)
+            compiler.check(listOf(file), listOf(root))
+            val peer = code.replace("update(n:", "update(other: Cell, n:")
+                .replace("this.x = n", "other.x = n").replace("this.y = n", "other.y = n")
+                .replace("this.calls}", "other.first}")
+            for (bad in listOf(
+                peer, peer.replace("other.first}", "this.first}"),
+                code.replace("this.calls}", "this.first}"),
+                code.replace("this.calls}", "this.calls,this.aligned}"),
+                code.replace("#modifies {}", "#modifies {this.first}"),
+                code.replace("this.calls}", "this}"),
+            )) {
+                file.writeText(bad)
+                val failure = assertFailsWith<LogicDiagnostic>(bad) { compiler.check(listOf(file), listOf(root)) }
+                assertContains(failure.message.orEmpty(), "open class invariant 'aligned'")
+            }
+        }
+    }
+
     @Test fun changingAPropertyIntoAnInvariantInvalidatesUncheckedAllocations() {
         val file = root.resolve("raw").createDirectories().resolve("Cell.lym")
         file.writeText("""

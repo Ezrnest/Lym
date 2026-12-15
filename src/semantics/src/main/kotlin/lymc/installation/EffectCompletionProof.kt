@@ -2160,7 +2160,9 @@ private class EffectCompletionProof(
                 is CheckedEffectProofDirective.Assert -> {
                     val values = proofHeapValues(scope, machine, state, directive.predicate.inputs)
                     val goal = directive.predicate.predicate.applyKnownLambdas(values.map { it.value })
-                    val obligation = directive.invariant?.let { "restore open class invariant '$it' before observation" }
+                    val obligation = directive.invariant?.let {
+                        "restore open class invariant '${it.property.spelling}' before observation of ${it.subject}"
+                    }
                         ?: if (directive.predicate.inputs.isEmpty()) "prove the assertion at the reached return"
                         else "prove the heap assertion"
                     val prove = { heapProofPhase(obligation) {

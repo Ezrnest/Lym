@@ -3575,6 +3575,7 @@ class InstallationTransaction internal constructor(
         virtualMember: Pair<LName, PublishedVirtualMethod>? = null,
         constructorOwner: LName? = null,
         terminating: Boolean = false,
+        invariantReentry: InvariantReentry? = null,
         privatePostCount: Int = 0,
     ): EffectProofs = submit {
         if (definition.trusted || definition.value == null || definition.transparency != CoreTransparency.TRANSPARENT) {
@@ -4300,7 +4301,7 @@ class InstallationTransaction internal constructor(
             indexedSlotAt = { context, type -> findNominalArraySlot(context, null, type) }, indexedAt = ::findIndexedObject,
             guardProjectionAt = ::findGuardProjection,
             access = access, nominalAt = ::findNominalClass,
-            invariantReentry = InvariantReentry.plan(memberOwner, sir),
+            invariantReentry = invariantReentry,
             peerProtection = group?.protections.orEmpty(),
             proofObservationFieldAt = { context, field, type -> findObservedField(context, field, type, memberOwner) },
             selectedIndexedAt = ::observedIndexedObject,
@@ -5923,17 +5924,18 @@ class InstallationTransaction internal constructor(
                     if (sir.name != workerName || definition.name != workerName) {
                         throw CoreKernelException("member '$memberName' differs from its class declaration")
                     }
-                    val conditions = owner.invariantPosts(sir, noThrow)
+                    val reentry = InvariantReentry.plan(owner, sir)
+                    val conditions = reentry?.posts(noThrow).orEmpty()
                     try {
                         installEffectProgram(sir, definition, member.exported, noThrow, access,
                             postconditions + conditions.map { it.claim }, supplied, owner, normalExitSearch, loopWorkers,
                             virtualMember = slot?.let { memberName to it }, terminating = terminating,
-                            privatePostCount = conditions.count { it.property.privateToOwner })
+                            invariantReentry = reentry, privatePostCount = conditions.count { it.privateToOwner })
                     } catch (failure: EffectPostconditionException) {
-                        val condition = conditions.getOrNull(failure.index - postconditions.size) ?: throw failure
-                        val exit = if (condition.claim.exit == SirPostExit.RETURNED) "normal" else "exceptional"
-                        throw CoreKernelException("member '$memberName' cannot restore class invariant '${condition.property.spelling}' " +
-                            "on $exit exit: ${failure.message}")
+                        val post = conditions.getOrNull(failure.index - postconditions.size) ?: throw failure
+                        val exit = if (post.claim.exit == SirPostExit.RETURNED) "normal" else "exceptional"
+                        throw CoreKernelException("member '$memberName' cannot restore class invariant '${post.condition.property.spelling}' " +
+                            "for ${post.condition.subject} on $exit exit: ${failure.message}")
                     }
                 }
                 try {

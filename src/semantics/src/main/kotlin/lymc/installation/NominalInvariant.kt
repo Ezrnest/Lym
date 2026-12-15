@@ -56,48 +56,58 @@ internal fun CheckedNominalClass.initializationPosts(arguments: EffectArgumentTe
         SirHeapPost(fields, property.body.weaken(arguments.workerDomains.size + 1, under = fields.size))
     }
 
-internal data class InvariantPost(val property: NominalObservation, val claim: SirHeapPost)
-
-/** Rebuild the preservation obligations during installation, including
- * replay. A method never obtains a free assumption about the incoming heap.
- * Each law relates its own entrance and exit on the same receiver. */
-internal fun CheckedNominalClass.invariantPosts(sir: SirEffectFunction, noThrow: Boolean): List<InvariantPost> {
-    if (invariants.isEmpty()) return emptyList()
-    val receiver = SirHeapReceiver.Parameter(0)
-    val exits = if (noThrow) listOf(SirPostExit.RETURNED) else SirPostExit.entries
-    val prefix = sir.arguments.typeParameters.size - typeParameters.size + sir.arguments.workerDomains.size + 1
-    return invariants.flatMap { property ->
-        val entry = fieldsAt(property, receiver, SirHeapPhase.ENTRY)
-        val exit = fieldsAt(property, receiver, SirHeapPhase.EXIT)
-        val before = property.body.weaken(prefix, under = entry.size).weaken(exit.size)
-        val after = property.body.weaken(prefix + entry.size, under = exit.size)
-        val preservation = LymTerm.Pi(before, after.weaken(1))
-        exits.map { InvariantPost(property, SirHeapPost(entry + exit, preservation, it)) }
-    }
+internal data class ProtectedInvariant(val parameter: Int, val property: NominalObservation) {
+    val subject: String get() = if (parameter == 0) "current receiver" else "parameter ${parameter + 1}"
 }
 
-/** Find places at which a receiver with outstanding writes could become
- * observable. Each branch starts with its actual incoming obligations. The
- * handler and cleanup see all writes from the protected region. A back edge
- * can carry any write in the iteration, even to its first call. */
+internal data class InvariantPost(val condition: ProtectedInvariant, val claim: SirHeapPost) {
+    // Additional writes are implementation details. Publishing a guarantee
+    // about a peer requires an explicit post in the authored signature.
+    val privateToOwner: Boolean get() = condition.parameter != 0 || condition.property.privateToOwner
+}
+
+/** Track each condition on the receiver that was actually written. Branches
+ * carry their incoming obligations. Cleanup and handlers must account for
+ * every write in the protected region, loops also for any previous iteration. */
 internal class InvariantReentry private constructor(
-    private val owner: CheckedNominalClass, sir: SirEffectFunction,
+    private val owner: CheckedNominalClass, private val sir: SirEffectFunction,
 ) {
-    private val receiver = SirValue.Local(sir.firstValueSlot)
-    private val sites = IdentityHashMap<SirEffectTerminator, Set<NominalObservation>>()
+    private val sites = IdentityHashMap<SirEffectTerminator, Set<ProtectedInvariant>>()
     private val fields = owner.invariants.flatMap { property ->
         property.inputs.map { index -> owner.constructor.parameters[index].spelling to property }
     }.groupBy({ it.first }, { it.second })
+    private val modified = scan(sir.blocks, emptySet())
 
-    fun obligations(site: SirEffectTerminator, scopeSize: Int): List<Pair<String, SirHeapPredicate>> {
+    private fun receiver(condition: ProtectedInvariant) = SirValue.Local(sir.firstValueSlot + condition.parameter)
+
+    /** No method gets a free assumption about the incoming heap. Each
+     * preservation proof uses the same parameter at both observations. */
+    fun posts(noThrow: Boolean): List<InvariantPost> {
+        val exits = if (noThrow) listOf(SirPostExit.RETURNED) else SirPostExit.entries
+        val prefix = sir.arguments.typeParameters.size - owner.typeParameters.size + sir.arguments.workerDomains.size + 1
+        val conditions = owner.invariants.map { ProtectedInvariant(0, it) } + modified.filter { it.parameter != 0 }
+        return conditions.flatMap { condition ->
+            val receiver = SirHeapReceiver.Parameter(condition.parameter)
+            val property = condition.property
+            val entry = owner.fieldsAt(property, receiver, SirHeapPhase.ENTRY)
+            val exit = owner.fieldsAt(property, receiver, SirHeapPhase.EXIT)
+            val before = property.body.weaken(prefix, under = entry.size).weaken(exit.size)
+            val after = property.body.weaken(prefix + entry.size, under = exit.size)
+            val preservation = LymTerm.Pi(before, after.weaken(1))
+            exits.map { InvariantPost(condition, SirHeapPost(entry + exit, preservation, it)) }
+        }
+    }
+
+    fun obligations(site: SirEffectTerminator, scopeSize: Int): List<Pair<ProtectedInvariant, SirHeapPredicate>> {
         val affected = sites[site] ?: return emptyList()
         val added = scopeSize - EffectCore.ambientBinders - owner.typeParameters.size
-        return affected.map { property ->
+        return affected.map { condition ->
+            val property = condition.property
             val inputs = property.inputs.map { index ->
                 val field = SirHeapProjection.Field(owner.observationName(index))
-                SirProofHeapInput.Reached(SirProofHeapObservation(receiver, field))
+                SirProofHeapInput.Reached(SirProofHeapObservation(receiver(condition), field))
             }
-            property.spelling to SirHeapPredicate(inputs, property.body.weaken(added, under = inputs.size))
+            condition to SirHeapPredicate(inputs, property.body.weaken(added, under = inputs.size))
         }
     }
 
@@ -105,7 +115,7 @@ internal class InvariantReentry private constructor(
      * use the root alone for a grant following a reference into another
      * allocation. Missing bounds or unknown targets demand restoration. */
     private fun accessRoots(
-        step: SirEffectTerminator, calls: Map<LName, EffectCallSignature>, checked: EffectArgumentTelescope,
+        condition: ProtectedInvariant, step: SirEffectTerminator, calls: Map<LName, EffectCallSignature>, checked: EffectArgumentTelescope,
     ): Set<SirValue.Local>? {
         val access: SirDeclaredAccess
         val operands: List<SirValue>
@@ -115,10 +125,10 @@ internal class InvariantReentry private constructor(
                 operands = step.arguments
             }
             is SirEffectTerminator.InvokeCallback -> {
-                val slot = step.handle.index - receiver.index
+                val slot = step.handle.index - sir.firstValueSlot
                 val callback = checked.callbackParameter(slot) ?: return null
                 access = callback.bounds?.access((0 until slot).reversed().map(::bound)) ?: return null
-                operands = List(slot) { SirValue.Local(receiver.index + it) } + step.arguments
+                operands = List(slot) { SirValue.Local(sir.firstValueSlot + it) } + step.arguments
             }
             else -> return null
         }
@@ -126,7 +136,14 @@ internal class InvariantReentry private constructor(
         for (path in (access.reads ?: return null) + (access.modifies ?: return null)) {
             if (path.root.projections.isNotEmpty() || path.selection != null || path.fields.size > 1 || path.selector != null) return null
             val root = operands.getOrNull(path.parameter) as? SirValue.Local ?: return null
-            if (root == receiver) return null
+            // Public observations name private fields by their projection
+            // keys. Resolve both spellings before comparing storage dependencies.
+            val field = path.fields.singleOrNull()
+            if (field != null && field.owner == owner.name) {
+                val spelling = owner.projectionFields[field]?.spelling ?: field.spelling
+                if (condition.property !in fields[spelling].orEmpty()) continue
+            }
+            if (root == receiver(condition)) return null
             roots.add(root)
         }
         return roots
@@ -135,13 +152,13 @@ internal class InvariantReentry private constructor(
     /** Null leaves only restoration. The empty conjunction is static
      * separation. Otherwise actual sameRef facts must be proved at the site. */
     fun separate(
-        step: SirEffectTerminator, calls: Map<LName, EffectCallSignature>, checked: EffectArgumentTelescope,
+        condition: ProtectedInvariant, step: SirEffectTerminator, calls: Map<LName, EffectCallSignature>, checked: EffectArgumentTelescope,
         kernel: LymKernel, scope: CoreContext,
         nominalAt: (LName) -> CheckedNominalClass?, identity: ReferenceIdentityResolver,
         operand: (SirValue.Local) -> LymTerm?,
     ): LymTerm? {
-        val roots = accessRoots(step, calls, checked) ?: return null
-        val self = operand(receiver) ?: return null
+        val roots = accessRoots(condition, step, calls, checked) ?: return null
+        val self = operand(receiver(condition)) ?: return null
         val selfType = kernel.whnf(scope, kernel.infer(scope, self))
         val proofs = mutableListOf<LymTerm>()
         for (local in roots) {
@@ -158,29 +175,39 @@ internal class InvariantReentry private constructor(
         return ProofConjunction(proofs).type
     }
 
-    private fun written(step: SirEffectTerminator): List<NominalObservation> {
-        if (step !is SirEffectTerminator.WriteField || step.field.owner != owner.name) return emptyList()
-        val affected = fields[step.field.spelling] ?: return emptyList()
-        if (step.receiver != receiver) {
-            throw CoreKernelException("class invariant of '${owner.name}' only authorizes writes on the current receiver")
+    private fun written(step: SirEffectTerminator): List<ProtectedInvariant> {
+        val write: SirEffectTerminator.FieldRequest = when (step) {
+            is SirEffectTerminator.WriteField -> step
+            is SirEffectTerminator.WriteArraySlot -> step
+            else -> return emptyList()
         }
-        return affected
+        if (write.field.owner != owner.name) return emptyList()
+        val affected = fields[write.field.spelling] ?: return emptyList()
+        val position = write.receiver.index - sir.firstValueSlot
+        // A peer needs a stable address in the entry telescope. In particular
+        // its type arguments must be the same ones used by the property body.
+        if (position !in sir.parameterTypes.indices ||
+            sir.parameterTypes[position] != sir.parameterTypes.first().weaken(position)) {
+            throw CoreKernelException("class invariant of '${owner.name}' requires the current receiver or a parameter of the same type")
+        }
+        return affected.map { ProtectedInvariant(position, it) }
     }
 
-    private fun scan(blocks: List<SirEffectBlock>, incoming: Set<NominalObservation>): Set<NominalObservation> {
+    private fun scan(blocks: List<SirEffectBlock>, incoming: Set<ProtectedInvariant>): Set<ProtectedInvariant> {
         var open = incoming
         for (block in blocks) {
             val step = block.end
             val observe = when (step) {
-                is SirEffectTerminator.Invocation, is SirEffectTerminator.InvokeCallback -> true
-                is SirEffectTerminator.ReadField -> step.observation != null
-                is SirEffectTerminator.WriteField -> step.receiver != receiver
-                is SirEffectTerminator.WriteArraySlot, is SirEffectTerminator.WriteIndexedSlot -> true
-                else -> false
+                is SirEffectTerminator.Invocation, is SirEffectTerminator.InvokeCallback,
+                is SirEffectTerminator.WriteIndexedSlot -> open
+                is SirEffectTerminator.ReadField -> if (step.observation != null) open else emptySet()
+                is SirEffectTerminator.WriteField -> open.filter { receiver(it) != step.receiver }
+                is SirEffectTerminator.WriteArraySlot -> open.filter { receiver(it) != step.receiver }
+                else -> emptySet()
             }
-            if (observe && open.isNotEmpty()) sites[step] = sites[step].orEmpty() + open
+            if (observe.isNotEmpty()) sites[step] = sites[step].orEmpty() + observe
             open = when (step) {
-                is SirEffectTerminator.WriteField -> open + written(step)
+                is SirEffectTerminator.WriteField, is SirEffectTerminator.WriteArraySlot -> open + written(step)
                 is SirEffectTerminator.Selection -> scan(step.whenTrue.blocks, open) + scan(step.whenFalse.blocks, open)
                 is SirEffectTerminator.Match -> step.cases.fold(open) { union, case -> union + scan(case.region.blocks, open) }
                 is SirEffectTerminator.Handling -> scan(step.handler.blocks, scan(step.protected.blocks, open))
@@ -200,9 +227,7 @@ internal class InvariantReentry private constructor(
     companion object {
         fun plan(owner: CheckedNominalClass?, sir: SirEffectFunction): InvariantReentry? {
             if (owner == null || owner.invariants.isEmpty()) return null
-            val plan = InvariantReentry(owner, sir)
-            plan.scan(sir.blocks, emptySet())
-            return plan.takeIf { it.sites.isNotEmpty() }
+            return InvariantReentry(owner, sir)
         }
     }
 }

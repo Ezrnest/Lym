@@ -787,6 +787,58 @@ class NominalObservationJvmTest {
         withJvmFixture(application) { assertEquals("[5, 5, 7]", it.display()) }
     }
 
+    @Test fun independentlyPublishedPeersRepairTheirOwnFieldsBeforeReturning() {
+        val providerRoot = root.resolve("provider")
+        val provider = providerRoot.resolve("cells").createDirectories().resolve("Pair.lym")
+        provider.writeText("""
+            package cells
+            import lym.core.*
+            public class Cell(private var x: Nat, private var y: Nat, private var stamp: Nat) {
+                public ghost val first: Nat = this.x
+                public ghost val revision: Nat = this.stamp
+                public #invariant aligned { this.x == this.y }
+                private #invariant reverse { this.y == this.x }
+                public fun value(): Nat #nothrow = this.y
+                public fun version(): Nat #terminating #nothrow #reads {this.revision} #modifies {} = this.stamp
+                public fun resetBoth(other: Cell, n: Nat,
+                    f: fun(): Nat #terminating #nothrow #reads {other.revision} #modifies {}): Nat #nothrow
+                    #ensures { old(other.aligned) -> other.aligned } {
+                    if (sameRef(this,other)) { return 0 }
+                    this.x = n
+                    this.y = n
+                    other.x = n
+                    val rev = f()
+                    other.y = n
+                    return rev
+                }
+            }
+        """.trimIndent())
+        val (logic, library) = publishJvmFixtureLibrary(provider, providerRoot, root.resolve("cells.jar"),
+            listOf("cells.Cell.resetBoth", "cells.Cell.value", "cells.Cell.version"))
+        Files.delete(provider)
+        val clientRoot = root.resolve("client")
+        val client = clientRoot.resolve("clients").createDirectories().resolve("Main.lym")
+        client.writeText("""
+            package clients
+            import lym.core.*
+            import cells.Cell
+            public fun main(): List<Nat> #nothrow {
+                val a = Cell(1,1,7)
+                val b = Cell(2,2,8)
+                val alias = b
+                val rev = a.resetBoth(b, 5, { -> alias.version() })
+                val self = b.resetBoth(alias, 6, { -> b.version() })
+                return [rev,self,a.value(),alias.value()]
+            }
+        """.trimIndent())
+        val compilation = CompilationSession(listOf(logic)).use { it.check(listOf(client), listOf(clientRoot)) }
+        val entry = assertNotNull(compilation.effectExecutionEntry("clients.main"))
+        val checked = CheckedEffectMir.verifyErasure(entry, lowerEffectToMir(entry))
+        val application = root.resolve("client.jar")
+        generateJvmFixture(checked, listOf(library), compilation.libraryOrigins).compile().writeJar(application)
+        withJvmFixture(application) { assertEquals("[8, 0, 5, 5]", it.display()) }
+    }
+
     @Test fun constructionProofsEraseAndCleanupRestoresTheReceiverOnFailure() {
         val providerRoot = root.resolve("provider")
         val provider = providerRoot.resolve("paired").createDirectories().resolve("Pair.lym")
