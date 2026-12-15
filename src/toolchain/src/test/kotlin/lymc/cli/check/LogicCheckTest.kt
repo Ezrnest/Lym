@@ -1063,7 +1063,7 @@ class LogicCheckTest {
 
             public fun keepWith<A: Type>(value: A, context op: Operation<A>): A #transparent = op.keep(value)
 
-            public interface WithDefault<A: Type>: Operation<A> {
+            public interface WithDefault<A: Type>: Operation<A> as parent {
                 context val defaultValue: A
                 theorem defaultFixed(): keepWith(defaultValue) == defaultValue
             }
