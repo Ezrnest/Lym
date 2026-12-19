@@ -35,4 +35,6 @@
 
 章内片段可能依赖上文的导入、声明或局部变量。第 20 章给出可独立检查的项目、入口及预期结果。工具链随附 Prelude，扩展库的安装和版本选择见[标准库指南](../stdlib/README.md)。
 
-[语言导论](../introduction.md) · [快速上手](../getting-started.md) · [内核规则](../kernel-rule-spec.md) · [实现架构](../implementation/README.md) · [路线图](../roadmap/README.md) · [Lean 4 设计参考](../design-references/lean.md)
+[语言导论](../introduction.md) · [快速上手](../getting-started.md) · [内核规则](../kernel-rule-spec.md) · [实现架构](../implementation/README.md) · [路线图](../roadmap/README.md)
+
+其他语言的设计参考包括 [Lean 4](../design-references/lean.md) 和 [Rattle 与 AnTT](../design-references/rattle.md)。

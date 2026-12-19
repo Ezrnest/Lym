@@ -16,6 +16,6 @@
 | [编译器结构与性能](compiler-refactoring.md) | 按需引导、受检产物复用、JVM 布局特化和MIR 转换的人工审查。 |
 | [长期方向](long-term.md) | 结构化并发、数学库、证明自动化、宿主互操作和组件自举。 |
 
-设计新功能时，可按主题查阅 [Lean 4 设计参考](../design-references/lean.md)，对照 Lean 实现、Lym 用例和待验证的问题。
+设计新功能时，可按主题查阅 [Lean 4 设计参考](../design-references/lean.md)和 [Rattle 与 AnTT 设计参考](../design-references/rattle.md)，对照各语言的实现、Lym 用例和待验证的问题。
 
 现行源码语义见[语言参考](../language-reference/README.md)。工程验证规则见[验证与完成标准](../../AGENTS.md#验证与完成标准)。
